@@ -142,10 +142,10 @@ describe("AppRailUsage", () => {
       await renderAccounts(undefined);
       await expect.element(page.getByRole("button", { name: /^Codex usage:/ })).toBeVisible();
       await expect
-        .element(page.getByRole("button", { name: /^Antigravity usage:/ }))
+        .element(page.getByRole("button", { name: /Antigravity usage:/ }))
         .not.toBeInTheDocument();
       releaseQuota(antigravity);
-      await expect.element(page.getByRole("button", { name: /^Antigravity usage:/ })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /Antigravity usage:/ })).toBeVisible();
     } finally {
       releaseQuota(antigravity);
     }
@@ -158,7 +158,7 @@ describe("AppRailUsage", () => {
     expect(settings.railUsageProviders).toEqual(["codex"]);
   });
 
-  it("selects up to four accounts in Settings and shows each Claude account's ring and hover card", async () => {
+  it("selects up to four accounts in Settings and shows both Claude accounts in one usage control", async () => {
     settings.railUsageInstanceIds = [];
     const { rerender } = await renderAccounts(claudeSnapshots, claudeSettings, true);
     const railSwitch = (label: string) =>
@@ -178,8 +178,12 @@ describe("AppRailUsage", () => {
     }
     await expect.element(railSwitch("OpenCode")).toBeDisabled();
 
-    const personal = page.getByRole("button", { name: /^Claude · Default account usage:/ });
-    const work = page.getByRole("button", { name: /^Claude · Work usage:/ });
+    const button = page.getByRole("button", {
+      name: /Claude · Default account usage:.*Claude · Work usage:/,
+    });
+    await expect.element(button).toBeVisible();
+    const personal = button.getByRole("img", { name: /^Claude · Default account usage:/ });
+    const work = button.getByRole("img", { name: /^Claude · Work usage:/ });
     await expect.element(personal).toBeVisible();
     await expect.element(work).toBeVisible();
     expect(
@@ -192,13 +196,19 @@ describe("AppRailUsage", () => {
       work.element().querySelector("circle[stroke-dasharray]")?.getAttribute("stroke-dasharray"),
     ).toBe("20 100");
     expect(work.element().querySelector('[data-accent="#2563eb"]')).not.toBeNull();
-    await userEvent.hover(work);
+    await userEvent.hover(button);
+    await expect.element(page.getByText("75% left", { exact: true }).last()).toBeVisible();
     await expect.element(page.getByText("Claude · Work", { exact: true }).last()).toBeVisible();
     await expect.element(page.getByText("20% left", { exact: true }).last()).toBeVisible();
 
     await workSwitch.click();
     await rerender();
-    await expect.element(work).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: /Claude · Work usage:/ }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: /Claude · Default account usage:/ }))
+      .toBeVisible();
     await expect.element(railSwitch("OpenCode")).toBeEnabled();
   });
 
@@ -219,8 +229,12 @@ describe("AppRailUsage", () => {
       ...claudeSettings,
       providerInstances: { claude_work: { driver: "claudeAgent", displayName: "Work" } },
     });
-    const personal = page.getByRole("button", { name: /^Claude · Default account usage:/ });
-    const work = page.getByRole("button", { name: /^Claude · Work usage:/ });
+    const button = page.getByRole("button", {
+      name: /Claude · Default account usage:.*Claude · Work usage:/,
+    });
+    await expect.element(button).toBeVisible();
+    const personal = button.getByRole("img", { name: /^Claude · Default account usage:/ });
+    const work = button.getByRole("img", { name: /^Claude · Work usage:/ });
     expect(personal.element().querySelector('span[aria-hidden="true"]')).toBeNull();
     expect(work.element().querySelector('span[aria-hidden="true"]')).not.toBeNull();
   });

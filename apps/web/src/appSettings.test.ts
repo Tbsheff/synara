@@ -52,7 +52,7 @@ import {
   resolveNewChatDefault,
   resolveSelectableProviderInstanceId,
   resolveTerminalFontFamilyStack,
-  revealHubsRailItemOnce,
+  applyCompactRailDefaultsOnce,
   serverSettingsToAppSettings,
 } from "./appSettings";
 
@@ -1810,24 +1810,55 @@ function memoryStorage(entries: Record<string, string>): Storage {
     setItem: (key, value) => void map.set(key, value),
   };
 }
-const readHidden = (storage: Storage) =>
-  JSON.parse(storage.getItem("synara:app-settings:v1") ?? "{}").hiddenRailItems;
-
-describe("revealHubsRailItemOnce", () => {
-  it("shows Hubs saved under the old hidden default once, then keeps a later hide", () => {
-    const storage = memoryStorage({
-      "synara:app-settings:v1": JSON.stringify({ hiddenRailItems: ["studio", "kanban"] }),
+describe("applyCompactRailDefaultsOnce", () => {
+  const key = "synara:app-settings:v1";
+  const previous = {
+    railItemOrder: [
+      "home",
+      "mates",
+      "inbox",
+      "canvas",
+      "spaces",
+      "kanban",
+      "tasks",
+      "pullRequests",
+      "automations",
+      "studio",
+    ],
+    hiddenRailItems: [],
+    railShortcuts: ["project:saved"],
+  };
+  it("updates an untouched order once without losing project shortcuts", () => {
+    const storage = memoryStorage({ [key]: JSON.stringify(previous) });
+    applyCompactRailDefaultsOnce(storage);
+    expect(JSON.parse(storage.getItem(key)!)).toEqual({
+      railItemOrder: [
+        "home",
+        "inbox",
+        "mates",
+        "canvas",
+        "pullRequests",
+        "kanban",
+        "tasks",
+        "studio",
+        "automations",
+        "spaces",
+      ],
+      hiddenRailItems: ["kanban", "tasks", "studio", "automations", "spaces"],
+      railShortcuts: previous.railShortcuts,
     });
-
-    revealHubsRailItemOnce(storage);
-    expect(readHidden(storage)).toEqual(["kanban"]);
-
-    storage.setItem(
-      "synara:app-settings:v1",
-      JSON.stringify({ hiddenRailItems: ["kanban", "studio"] }),
-    );
-    revealHubsRailItemOnce(storage);
-    expect(readHidden(storage)).toEqual(["kanban", "studio"]);
+    storage.setItem(key, JSON.stringify(previous));
+    applyCompactRailDefaultsOnce(storage);
+    expect(JSON.parse(storage.getItem(key)!)).toEqual(previous);
+  });
+  it.each([
+    JSON.stringify({ ...previous, hiddenRailItems: ["studio"] }),
+    JSON.stringify({ ...previous, railItemOrder: ["canvas", "home"] }),
+    "{",
+  ])("leaves custom or broken settings unchanged (%#)", (raw) => {
+    const storage = memoryStorage({ [key]: raw });
+    applyCompactRailDefaultsOnce(storage);
+    expect(storage.getItem(key)).toBe(raw);
   });
 });
 

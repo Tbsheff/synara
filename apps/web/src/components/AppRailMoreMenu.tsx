@@ -1,12 +1,7 @@
-// FILE: AppRailMoreMenu.tsx
-// Purpose: The rail's "…" menu (as in Codex): open Studio, choose which Spaces and single
-//          projects sit in the rail as their own shortcuts, and open the rail's Customize
-//          editor (order and visibility of every rail item).
-// Layer: App shell component (rendered by ThreadSidebar into the rail)
-
+import { CustomizeIcon, PinIcon } from "~/lib/icons";
+import { useEditorRailStore } from "~/editorRailStore";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
-import { APP_RAIL_GLYPH_CLASS_NAME, appRailButtonClassName, RAIL_MORE_GLYPHS } from "./AppRail";
-import { SidebarIconButton } from "./SidebarIconButton";
+import { AppRailButton, RAIL_MORE_GLYPHS, type AppRailItem } from "./AppRail";
 import {
   Menu,
   MenuCheckboxItem,
@@ -15,6 +10,9 @@ import {
   MenuItem,
   MenuSeparator,
   MenuTrigger,
+  MenuSub,
+  MenuSubTrigger,
+  MenuSubPopup,
 } from "./ui/menu";
 import { useTranslation } from "~/i18n";
 
@@ -29,82 +27,108 @@ export function AppRailMoreMenu({
   projects,
   pinnedKeys,
   onToggleShortcut,
-  onOpenStudio,
+  items,
   onCustomize,
-  active,
 }: {
   readonly spaces: ReadonlyArray<AppRailMoreMenuEntry>;
   readonly projects: ReadonlyArray<AppRailMoreMenuEntry>;
   readonly pinnedKeys: ReadonlySet<string>;
   readonly onToggleShortcut: (key: string) => void;
-  /** Null when the Studio section is hidden in Settings. */
-  readonly onOpenStudio: (() => void) | null;
+  readonly items: readonly AppRailItem[];
   /** Opens the Customize popover beside the rail. */
   readonly onCustomize: () => void;
-  /** Studio has no rail button of its own, so "…" stands for it while it is open. */
-  readonly active: boolean;
 }) {
   const { t } = useTranslation();
-
+  const editing = useEditorRailStore((state) => state.items !== null);
+  const alerts = items.flatMap((item) =>
+    item.badge && item.id !== "automations" ? [item.badge.accessibleLabel] : [],
+  );
   return (
     <Menu>
-      <SidebarIconButton
-        render={<MenuTrigger />}
-        icon={active ? RAIL_MORE_GLYPHS.active : RAIL_MORE_GLYPHS.idle}
-        iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
-        label={t("common:more")}
-        tooltip={t("common:more")}
-        tooltipSide="right"
-        aria-current={active ? "page" : undefined}
-        className={appRailButtonClassName(active)}
+      <AppRailButton
+        trigger={<MenuTrigger />}
+        item={{
+          id: "more",
+          label: t("common:more"),
+          glyphs: RAIL_MORE_GLYPHS,
+          active: !editing && items.some((item) => item.active),
+          badge: alerts.length ? { text: "", accessibleLabel: alerts.join(", ") } : null,
+        }}
       />
       <ComposerPickerMenuPopup
         align="start"
         side="right"
         className="max-h-[min(36rem,80vh)] w-64 min-w-64 overflow-y-auto"
       >
-        {onOpenStudio ? (
-          <>
+        {items.map((item) => {
+          const Glyph = item.active ? item.glyphs.active : item.glyphs.idle;
+          return (
+            <MenuItem
+              key={item.id}
+              onClick={item.onSelect}
+              onMouseEnter={item.onMouseEnter}
+              onFocus={item.onFocus}
+              aria-current={!editing && item.active ? "page" : undefined}
+              className="aria-[current=page]:bg-sidebar-accent"
+            >
+              <Glyph className="size-4" />
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              {item.badge ? (
+                <span
+                  className="text-ui-sm tabular-nums text-muted-foreground"
+                  aria-label={item.badge.accessibleLabel}
+                >
+                  {item.badge.text}
+                </span>
+              ) : null}
+            </MenuItem>
+          );
+        })}
+        {items.length ? <MenuSeparator /> : null}
+        <MenuSub>
+          <MenuSubTrigger>
+            <PinIcon className="size-4" />
+            <span className="flex-1">{t("workspace:shortcuts")}</span>
+          </MenuSubTrigger>
+          <MenuSubPopup className="max-h-[min(36rem,80vh)] w-56 overflow-y-auto">
             <MenuGroup>
-              <MenuItem onClick={onOpenStudio}>{t("common:hubs")}</MenuItem>
+              <MenuGroupLabel>{t("common:spaces")}</MenuGroupLabel>
+              {spaces.map((entry) => (
+                <MenuCheckboxItem
+                  key={entry.key}
+                  checked={pinnedKeys.has(entry.key)}
+                  onCheckedChange={() => onToggleShortcut(entry.key)}
+                >
+                  <span className="min-w-0 truncate">{entry.label}</span>
+                </MenuCheckboxItem>
+              ))}
             </MenuGroup>
             <MenuSeparator />
-          </>
-        ) : null}
+            <MenuGroup>
+              <MenuGroupLabel>{t("workspace:sections_projects")}</MenuGroupLabel>
+              {projects.length === 0 ? (
+                <div className="px-2.5 py-1 text-ui text-muted-foreground">
+                  {t("common:emptyStates_noProjects")}
+                </div>
+              ) : (
+                projects.map((entry) => (
+                  <MenuCheckboxItem
+                    key={entry.key}
+                    checked={pinnedKeys.has(entry.key)}
+                    onCheckedChange={() => onToggleShortcut(entry.key)}
+                  >
+                    <span className="min-w-0 truncate">{entry.label}</span>
+                  </MenuCheckboxItem>
+                ))
+              )}
+            </MenuGroup>
+          </MenuSubPopup>
+        </MenuSub>
         <MenuGroup>
-          <MenuGroupLabel>{t("common:spacesInTheRail")}</MenuGroupLabel>
-          {spaces.map((entry) => (
-            <MenuCheckboxItem
-              key={entry.key}
-              checked={pinnedKeys.has(entry.key)}
-              onCheckedChange={() => onToggleShortcut(entry.key)}
-            >
-              <span className="min-w-0 truncate">{entry.label}</span>
-            </MenuCheckboxItem>
-          ))}
-        </MenuGroup>
-        <MenuSeparator />
-        <MenuGroup>
-          <MenuGroupLabel>{t("common:projectsInTheRail")}</MenuGroupLabel>
-          {projects.length === 0 ? (
-            <div className="px-2.5 py-1 text-ui text-muted-foreground">
-              {t("common:emptyStates_noProjects")}
-            </div>
-          ) : (
-            projects.map((entry) => (
-              <MenuCheckboxItem
-                key={entry.key}
-                checked={pinnedKeys.has(entry.key)}
-                onCheckedChange={() => onToggleShortcut(entry.key)}
-              >
-                <span className="min-w-0 truncate">{entry.label}</span>
-              </MenuCheckboxItem>
-            ))
-          )}
-        </MenuGroup>
-        <MenuSeparator />
-        <MenuGroup>
-          <MenuItem onClick={onCustomize}>{t("common:customize")}</MenuItem>
+          <MenuItem onClick={onCustomize}>
+            <CustomizeIcon className="size-4" />
+            {t("common:customize")}
+          </MenuItem>
         </MenuGroup>
       </ComposerPickerMenuPopup>
     </Menu>

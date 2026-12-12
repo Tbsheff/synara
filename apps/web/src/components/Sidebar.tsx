@@ -166,7 +166,6 @@ import {
   type RailOrderableItemId,
   railProjectShortcutKey,
   railSpaceShortcutKey,
-  resolveActiveRailShortcutKey,
   resolveRailShortcuts,
   toggleRailShortcutKey,
 } from "../appRail.logic";
@@ -8154,14 +8153,6 @@ export default function Sidebar() {
     // The rail customizes from its "…" menu.
     onCustomizeSidebar: null,
   };
-  // A pinned Space or project stands for what the panel shows, so Home/Spaces step back.
-  const activeRailShortcutKey = resolveActiveRailShortcutKey({
-    activeItem: railActiveItem,
-    activeSpaceId,
-    spacesProjectId: railSpacesProjectId,
-    shortcuts: railShortcuts,
-  });
-  // Groups sits in the "…" menu and, when the user adds it from Customize, in the rail too.
   // The rail item keeps its stored id "studio" so saved rail orders stay valid.
   const openRailStudio = groupsSectionVisible
     ? () => {
@@ -8169,11 +8160,8 @@ export default function Sidebar() {
         handleSidebarViewChange("groups");
       }
     : null;
-  // Where Tasks takes Kanban's slot it also stands for the board it switches to, so the
-  // Kanban route selects (and keeps visible, even if hidden) the Tasks item.
   const railSlotActiveItem =
     tasksSurfaceEnabled && railActiveItem === "kanban" ? "tasks" : railActiveItem;
-  // The rail's top items, in the user's Customize order (hidden ones drop out unless active).
   const railItemOrder = resolveTasksSurfaceSlot(
     normalizeRailItemOrder(appSettings.railItemOrder),
     tasksSurfaceEnabled,
@@ -8191,7 +8179,7 @@ export default function Sidebar() {
       return {
         ...base,
         badge: null,
-        active: railActiveItem === id && activeRailShortcutKey === null,
+        active: railActiveItem === id,
         onSelect: () => {
           // Home is the threads panel, so it keeps the Activity view the user chose;
           // only the Spaces drill-in replaces it.
@@ -8246,13 +8234,12 @@ export default function Sidebar() {
     inboxAvailable,
     matesAvailable: MATES_ON,
   };
-  const railVisibleItemIds = buildRailItemOrder({
+  const { available, pinned, more } = buildRailItemOrder({
     order: railItemOrder,
     hidden: hiddenRailItems,
-    activeItem: railSlotActiveItem,
     ...railAvailability,
   });
-  const railItems: AppRailItem[] = railVisibleItemIds.map(railItemFor);
+  const railItems: AppRailItem[] = pinned.map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
     ["inbox", "mates", "kanban", "studio", "automations"] as const
   )
@@ -8320,7 +8307,7 @@ export default function Sidebar() {
           glyphs: railCentralGlyphs(spaceDisplayIcon(shortcut.spaceId, spaces, voidSpace)),
           label: spaceDisplayName(shortcut.spaceId, spaces, voidSpace, t),
           badge: null,
-          active: activeRailShortcutKey === shortcut.key,
+          active: false,
           onSelect: () => {
             setActivityViewEnabledSmoothly(false);
             selectRailPanelItem("home");
@@ -8340,7 +8327,7 @@ export default function Sidebar() {
         glyphs: railProjectGlyphs(project.cwd, project.appearance ?? null),
         label: resolveSidebarProjectRowLabel(project),
         badge: null,
-        active: activeRailShortcutKey === shortcut.key,
+        active: false,
         onSelect: () => {
           setActivityViewEnabledSmoothly(false);
           selectRailPanelItem("spaces");
@@ -8366,23 +8353,17 @@ export default function Sidebar() {
           railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key),
         })
       }
-      onOpenStudio={openRailStudio}
+      items={[...more.map(railItemFor), ...railShortcutItems]}
       onCustomize={() => setIsCustomizingNav(true)}
-      // "…" stands for Groups while it is open, unless Groups has its own rail button.
-      active={railActiveItem === "studio" && !railVisibleItemIds.includes("studio")}
     />
   );
-  // Customize rows: the rail popover lists the rail's own items (Groups only while its
-  // section is enabled, Inbox only where it ships), then its Space/project shortcuts.
-  const railCustomizeItems: SidebarCustomizeItem[] = railItemOrder
-    .filter((id) => isRailItemAvailable(id, railAvailability))
-    .map((id) => ({
-      id,
-      icon: railItemGlyphs(id).idle,
-      label: railItemLabel(id),
-      visible: !hiddenRailItems.has(id),
-      locked: !railItemCanHide(id),
-    }));
+  const railCustomizeItems: SidebarCustomizeItem[] = available.map((id) => ({
+    id,
+    icon: railItemGlyphs(id).idle,
+    label: railItemLabel(id),
+    visible: !hiddenRailItems.has(id),
+    locked: !railItemCanHide(id),
+  }));
   const handleRailItemReorder = (activeId: string, overId: string) => {
     // Same rule as the nav: an unshipped item (Inbox on Stable) stays out of the saved order.
     // Groups keeps its slot, since it is only switched off, not missing from the build.
@@ -8411,7 +8392,6 @@ export default function Sidebar() {
     if (fromIndex < 0 || toIndex < 0) return;
     updateSettings({ railShortcuts: arrayMove(keys, fromIndex, toIndex) });
   };
-  // Unchecking a shortcut removes it from the rail; the "…" menu adds it back.
   const handleRailShortcutVisibleChange = (key: string, visible: boolean) => {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
@@ -8499,7 +8479,6 @@ export default function Sidebar() {
 
   const appRailProps = {
     items: railItems,
-    shortcuts: railShortcutItems,
     moreSlot: railMoreMenu,
     bottomItems: [],
     bottomSlot: (

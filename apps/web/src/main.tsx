@@ -6,7 +6,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 
 import { appHistory } from "./appNavigation";
-import { revealHubsRailItemOnce } from "./appSettings";
+import { applyCompactRailDefaultsOnce } from "./appSettings";
 import { getRouter } from "./router";
 import { APP_DISPLAY_NAME } from "./branding";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
@@ -19,7 +19,7 @@ const disposeRendererDiagnostics = installRendererErrorDiagnostics();
 if (import.meta.hot) import.meta.hot.dispose(() => disposeRendererDiagnostics?.());
 
 // Before the first render: settings hooks read the stored rail on mount.
-revealHubsRailItemOnce();
+applyCompactRailDefaultsOnce();
 
 const router = getRouter(appHistory);
 // Start loading the active chat route chunk immediately before the first React

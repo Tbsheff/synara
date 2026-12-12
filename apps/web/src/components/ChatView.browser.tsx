@@ -4447,6 +4447,38 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("opens unpinned tools from More without duplicating or moving rail buttons", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("compact-rail"),
+        targetText: "Compact rail",
+      }),
+    });
+    try {
+      await waitForLayout();
+      const rail = page.getByRole("navigation", { name: "Primary" });
+      const more = rail.getByRole("button", { name: /^More/ });
+      const ids = () =>
+        Array.from(rail.element().querySelectorAll("[data-app-tour]"), (el) =>
+          el.getAttribute("data-app-tour"),
+        );
+      const original = ids();
+      expect(original).toEqual(["home", "inbox", "mates", "canvas", "pullRequests", "more"]);
+      await more.click();
+      await expect.element(page.getByRole("menuitem", { name: "Hubs" })).toBeVisible();
+      await expect.element(page.getByRole("menuitem", { name: "Inbox" })).not.toBeInTheDocument();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
+      await expect.element(more).toHaveAttribute("aria-current", "page");
+      expect(ids()).toEqual(original);
+      await rail.getByRole("button", { name: "Threads", exact: true }).click();
+      await expect.element(more).not.toHaveAttribute("aria-current");
+    } finally {
+      await mounted.cleanup();
+      useRailShellStore.getState().selectPanelItem("home");
+    }
+  });
+
   it("preserves the hidden board slot when Tasks replaces Kanban in the rail", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ hiddenRailItems: ["kanban"] }));
     const mounted = await mountChatView({
@@ -4493,7 +4525,9 @@ describe("ChatView transcript geometry (full app)", () => {
         .not.toBeInTheDocument();
       await page.getByRole("button", { name: "Toggle thread sidebar", exact: true }).click();
       const rail = page.getByRole("navigation", { name: "Primary" });
-      await expect.element(rail.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+      await expect
+        .element(rail.getByRole("button", { name: "Threads", exact: true }))
+        .toBeVisible();
       // Customize has no shell slot to anchor to on phones; it opens beside the sheet's rail.
       await rail.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
@@ -4527,6 +4561,7 @@ describe("ChatView transcript geometry (full app)", () => {
         .getByRole("navigation", { name: "Primary" })
         .getByRole("button", { name: "More", exact: true })
         .click();
+      await page.getByRole("menuitem", { name: "Shortcuts", exact: true }).click();
       await page.getByRole("menuitemcheckbox", { name: "Void", exact: true }).click();
       await expect
         .poll(
@@ -4620,7 +4655,7 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it.each([
-    { destination: "Home", keepsActivity: true },
+    { destination: "Threads", keepsActivity: true },
     { destination: "Spaces", keepsActivity: false },
     { destination: "Project", keepsActivity: false },
     { destination: "Void", keepsActivity: false },
@@ -4641,10 +4676,13 @@ describe("ChatView transcript geometry (full app)", () => {
       try {
         await page.getByRole("button", { name: "Switch to activity view", exact: true }).click();
         await expect.element(page.getByRole("button", { name: "Activity options" })).toBeVisible();
-        await page
-          .getByRole("navigation", { name: "Primary" })
-          .getByRole("button", { name: destination, exact: true })
-          .click();
+        const rail = page.getByRole("navigation", { name: "Primary" });
+        if (destination !== "Threads") {
+          await rail.getByRole("button", { name: /^More/ }).click();
+          await page.getByRole("menuitem", { name: destination, exact: true }).click();
+        } else {
+          await rail.getByRole("button", { name: destination, exact: true }).click();
+        }
         if (keepsActivity) {
           await expect
             .element(page.getByRole("button", { name: "Switch to classic view", exact: true }))
@@ -4695,8 +4733,9 @@ describe("ChatView transcript geometry (full app)", () => {
     try {
       await page
         .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
+        .getByRole("button", { name: /^More/ })
         .click();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       const header = await waitForElement(
         () =>
           Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(
@@ -4844,8 +4883,9 @@ describe("ChatView transcript geometry (full app)", () => {
       });
       await page
         .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
+        .getByRole("button", { name: /^More/ })
         .click();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       const header = await waitForElement(
         () =>
           Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(

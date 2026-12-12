@@ -33,9 +33,11 @@ decoration pauses while its chat is hidden.
 
 ## The main surfaces
 
-- **Sidebar** — projects, spaces, tasks, and activity requiring attention. The rail
-  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Canvas, Automations, Hubs, and
-  Settings, with the thread panel beside it and the route shown as a card inset from the window.
+- **Sidebar** — the compact rail opens Threads, Inbox, Mates, Canvas, and Code review where
+  available. Switch Spaces in Threads. **More** opens Tasks, Hubs, Automations, the Spaces
+  browser, and saved project and Space shortcuts. Choose **More → Shortcuts** to add or remove
+  shortcuts. Use **More → Customize** to reorder tools or move them between the rail and More.
+  Threads stays on the rail. Opening a tool in More highlights More and keeps the icons in place.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
   place while you work through them, and read rows stay until **Clear read from Priority** in
@@ -167,7 +169,7 @@ reconnect instead of creating work locally. Window appearance, zoom, and app key
 to the controlling app; project-script shortcuts stay with the project on its computer. Opening
 Keybindings from a remote chat takes you to the controlling app's settings.
 
-Wherever a project appears (sidebar rows, pinned rail shortcuts, hover cards, search, pickers, and the
+Wherever a project appears (sidebar rows, shortcuts in More, hover cards, search, pickers, and the
 Edit project preview), its glyph is the project's local favicon when one is available, with a folder
 as the fallback. An emoji, icon, or folder color chosen in Edit project takes priority over the
 detected favicon. The folder opens and closes with its sidebar row; a pinned row, or a row showing

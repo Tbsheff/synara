@@ -11,6 +11,7 @@ import {
   createContext,
   type MouseEvent,
   type ReactNode,
+  type ReactElement,
   useContext,
 } from "react";
 import { createPortal } from "react-dom";
@@ -23,7 +24,7 @@ import {
   ClockIcon,
   CodeReviewIcon,
   FoldersIcon,
-  HomeIcon,
+  ChatBubbleIcon,
   HubIcon,
   InboxIcon,
   TasksIcon,
@@ -99,7 +100,7 @@ type SingleGlyphRailItemId =
   | "studio"
   | "mates";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
-  home: sameGlyphs(HomeIcon),
+  home: sameGlyphs(ChatBubbleIcon),
   canvas: sameGlyphs(CanvasIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
@@ -144,9 +145,6 @@ export type AppRailItem = {
 
 type AppRailProps = {
   items: ReadonlyArray<AppRailItem>;
-  /** Spaces and projects the user added from the "…" menu, below the fixed items. */
-  shortcuts: ReadonlyArray<AppRailItem>;
-  /** The "…" menu trigger, after the shortcuts. */
   moreSlot?: ReactNode;
   bottomItems: ReadonlyArray<AppRailItem>;
   /** Rendered above the bottom items (the usage rings, then the Help menu like Codex's rail). */
@@ -164,13 +162,16 @@ export function appRailButtonClassName(active: boolean): string {
   return cn(
     "size-9 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
     active
-      ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
+      ? cn(
+          SIDEBAR_ROW_ACTIVE_CLASS_NAME,
+          "relative before:absolute before:start-[calc((2.25rem-var(--app-rail-width))/2)] before:h-5 before:w-0.5 before:rounded-full before:bg-[var(--color-text-accent)]",
+        )
       : cn(SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
   );
 }
 
 export const APP_RAIL_LABEL_KEYS = {
-  home: "common:home",
+  home: "chat:views_threads",
   spaces: "common:spaces",
   inbox: "workspace:inbox",
   canvas: "workspace:canvasTitle",
@@ -186,7 +187,12 @@ export const APP_RAIL_LABEL_KEYS = {
   "editor:search": "workspace:primaryActions_search",
 } as const satisfies Record<RailItemId | `editor:${EditorRailItem["id"]}`, string>;
 
-function AppRailButton({ item }: { item: AppRailItem }) {
+export function AppRailButton({
+  item,
+  trigger,
+}:
+  | { item: AppRailItem; trigger?: never }
+  | { item: Omit<AppRailItem, "onSelect">; trigger: ReactElement }) {
   const { t } = useTranslation();
 
   const labelKey = Object.hasOwn(APP_RAIL_LABEL_KEYS, item.id)
@@ -207,7 +213,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
       tooltipSide="right"
       aria-current={item.active ? "page" : undefined}
       className={appRailButtonClassName(item.active)}
-      onClick={item.onSelect}
+      {...(trigger ? { render: trigger } : { onClick: item.onSelect })}
       {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
       {...(item.onFocus ? { onFocus: item.onFocus } : {})}
     />
@@ -239,14 +245,7 @@ function editorRailItem(item: EditorRailItem): AppRailItem {
   };
 }
 
-export function AppRail({
-  items,
-  shortcuts,
-  moreSlot,
-  bottomItems,
-  bottomSlot,
-  onContextMenu,
-}: AppRailProps) {
+export function AppRail({ items, moreSlot, bottomItems, bottomSlot, onContextMenu }: AppRailProps) {
   const { t } = useTranslation();
 
   // While an editor view is open its panes take the rail's active slot: the
@@ -277,17 +276,6 @@ export function AppRail({
               <AppRailButton key={item.id} item={editorRailItem(item)} />
             ))}
           </div>
-        ) : null}
-        {shortcuts.length > 0 ? (
-          <>
-            <div
-              aria-hidden
-              className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
-            />
-            {shortcuts.map((item) => (
-              <AppRailButton key={item.id} item={item} />
-            ))}
-          </>
         ) : null}
         {moreSlot}
       </div>
