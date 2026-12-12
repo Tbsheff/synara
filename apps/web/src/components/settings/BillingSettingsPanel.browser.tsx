@@ -36,6 +36,9 @@ vi.mock("../account/accountDialogStore", () => ({
 vi.mock("./ProviderUsageSettingsPanel", () => ({
   ProviderUsageSettingsPanel: () => <p>Provider limits</p>,
 }));
+vi.mock("./UsageProviderSettings", () => ({
+  UsageProviderSettings: () => <p>Usage providers</p>,
+}));
 
 const disabled: AccountBillingStatus = {
   provider: "polar",

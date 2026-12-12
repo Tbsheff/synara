@@ -386,6 +386,14 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
   {
+    id: "usage:providers",
+    section: "usage",
+    title: "settings:usageProviders",
+    description: "settings:usageProvidersHubDescription",
+    keywords: ["CLIProxy", "hub", "pool", "quota", "HTTP source", "management key"],
+    target: "usage-providers",
+  },
+  {
     id: "connectors:catalog",
     section: "connectors",
     title: "settings:connectors",

@@ -11,6 +11,21 @@ import * as Equal from "effect/Equal";
 import { deepMerge, type DeepPartial } from "./Struct";
 import { defaultInstanceIdForProvider, deriveProviderInstances } from "./providerInstances";
 
+function mergeUsageLimitSources(
+  current: ServerSettings["usageLimitSources"],
+  patch: NonNullable<ServerSettingsPatch["usageLimitSources"]>,
+): ServerSettings["usageLimitSources"] {
+  const next = { ...current };
+  for (const [id, value] of Object.entries(patch)) {
+    if (value === null) {
+      delete next[id];
+    } else {
+      next[id] = value;
+    }
+  }
+  return next;
+}
+
 function defaultModelForProvider(provider: ProviderKind): string | undefined {
   // OMP resolves its model through role config, so a provider switch keeps the
   // current model rather than inventing a default.
@@ -53,8 +68,18 @@ export function applyServerSettingsPatch(
           },
         }
       : withInstances;
+  const sourced: ServerSettings =
+    patch.usageLimitSources === undefined
+      ? next
+      : {
+          ...next,
+          usageLimitSources: mergeUsageLimitSources(
+            current.usageLimitSources,
+            patch.usageLimitSources,
+          ),
+        };
   if (!selectionPatch) {
-    return next;
+    return sourced;
   }
 
   const patchedInstanceId =
@@ -81,7 +106,7 @@ export function applyServerSettingsPatch(
     : (selectionPatch.options ?? current.textGenerationModelSelection.options);
 
   return {
-    ...next,
+    ...sourced,
     textGenerationModelSelection: {
       provider,
       ...(instanceId !== undefined ? { instanceId } : {}),

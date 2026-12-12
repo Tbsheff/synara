@@ -86,5 +86,6 @@ export * from "./accountBilling";
 export * from "./uiLocale";
 
 export * from "./usageLimit";
+export * from "./usageLimitSource";
 
 export * from "./designCanvas";

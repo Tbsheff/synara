@@ -501,6 +501,10 @@ import {
   ServerVoiceTranscriptionResult,
 } from "./server";
 import {
+  ServerListUsageLimitSourcesInput,
+  ServerListUsageLimitSourcesResult,
+} from "./usageLimitSource";
+import {
   TerminalAckOutputInput,
   TerminalClearInput,
   TerminalCloseInput,
@@ -1741,6 +1745,15 @@ export const WsServerListProviderUsageRpc = Rpc.make(WS_METHODS.serverListProvid
   error: WsRpcError,
 });
 
+export const WsServerListUsageLimitSourcesRpc = Rpc.make(
+  WS_METHODS.serverListUsageLimitSources,
+  {
+    payload: ServerListUsageLimitSourcesInput,
+    success: ServerListUsageLimitSourcesResult,
+    error: WsRpcError,
+  },
+);
+
 export const WsServerConsumeCodexResetCreditRpc = Rpc.make(
   WS_METHODS.serverConsumeCodexResetCredit,
   {
@@ -2760,6 +2773,7 @@ export type WsFeatureRpc =
   | typeof WsServerStopLocalServerRpc
   | typeof WsServerGetProviderUsageSnapshotRpc
   | typeof WsServerListProviderUsageRpc
+  | typeof WsServerListUsageLimitSourcesRpc
   | typeof WsServerConsumeCodexResetCreditRpc
   | typeof WsStatsGetProfileStatsRpc
   | typeof WsStatsGetProfileTokenStatsRpc
@@ -3001,6 +3015,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerStopLocalServerRpc,
   WsServerGetProviderUsageSnapshotRpc,
   WsServerListProviderUsageRpc,
+  WsServerListUsageLimitSourcesRpc,
   WsServerConsumeCodexResetCreditRpc,
   WsStatsGetProfileStatsRpc,
   WsStatsGetProfileTokenStatsRpc,

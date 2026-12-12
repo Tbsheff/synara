@@ -178,6 +178,64 @@ describe("ServerSettingsService", () => {
     });
   });
 
+  it("keeps a usage-source key out of the settings file and restores it after restart", async () => {
+    const key = "hub-test-key";
+    const result = await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const config = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* service.start;
+        const view = yield* service.updateSettingsView({
+          usageLimitSources: {
+            "cliproxy-local": {
+              kind: "cliproxy",
+              label: "Local",
+              url: "http://127.0.0.1:8317",
+              managementKey: key,
+              enabled: true,
+            },
+          },
+        });
+        const kept = yield* service.updateSettingsView({
+          usageLimitSources: {
+            "cliproxy-local": {
+              kind: "cliproxy",
+              label: "Renamed",
+              url: "http://127.0.0.1:8317",
+              managementKey: "",
+              managementKeyRedacted: true,
+              enabled: true,
+            },
+          },
+        });
+        const raw = yield* fs.readFileString(config.settingsPath);
+        const restarted = yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsService;
+          yield* fresh.start;
+          return yield* fresh.getSettings;
+        }).pipe(
+          Effect.provide(
+            ServerSettingsLive.pipe(
+              Layer.provide(Layer.merge(NodeServices.layer, Layer.succeed(ServerConfig, config))),
+            ),
+          ),
+        );
+        return { view, kept, raw, restarted };
+      }),
+    );
+
+    expect(result.view.usageLimitSources["cliproxy-local"]).toMatchObject({
+      managementKey: "",
+      managementKeyRedacted: true,
+    });
+    expect(result.kept.usageLimitSources["cliproxy-local"]?.label).toBe("Renamed");
+    expect(result.kept.usageLimitSources["cliproxy-local"]?.managementKey).toBe("");
+    expect(result.raw.includes(key)).toBe(false);
+    expect(result.restarted.usageLimitSources["cliproxy-local"]?.managementKey).toBe(key);
+    expect(result.restarted.usageLimitSources["cliproxy-local"]?.label).toBe("Renamed");
+  });
+
   it("persists updates and reloads them", async () => {
     const result = await runWithSettings(
       Effect.gen(function* () {

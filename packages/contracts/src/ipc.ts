@@ -444,6 +444,10 @@ import type {
   ServerVoiceTranscriptionResult,
 } from "./server";
 import type {
+  ServerListUsageLimitSourcesInput,
+  ServerListUsageLimitSourcesResult,
+} from "./usageLimitSource";
+import type {
   TerminalAckOutputInput,
   TerminalClearInput,
   TerminalCloseInput,
@@ -1538,6 +1542,9 @@ export interface NativeApi {
     listProviderUsage: (
       input: ServerListProviderUsageInput,
     ) => Promise<ServerListProviderUsageResult>;
+    listUsageLimitSources: (
+      input: ServerListUsageLimitSourcesInput,
+    ) => Promise<ServerListUsageLimitSourcesResult>;
     consumeCodexResetCredit: (
       input: ServerConsumeCodexResetCreditInput,
     ) => Promise<ServerConsumeCodexResetCreditResult>;
