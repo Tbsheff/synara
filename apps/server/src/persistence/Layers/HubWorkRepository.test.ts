@@ -1,6 +1,7 @@
 import { ProjectId, ThreadId, type HubWorkRecord } from "@synara/contracts";
 import { assert, it } from "@effect/vitest";
 import { Effect, Exit, Layer } from "effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { HubWorkRepository, type HubWorkRepositoryShape } from "../Services/HubWorkRepository";
 import { ProjectAgentRepository } from "../Services/ProjectAgentRepository";
@@ -328,3 +329,46 @@ layer("Hub work durable admission", (it) => {
     }),
   );
 });
+
+it.effect("shares parallel capacity between an existing Mate and a second Mate", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const repository = yield* HubWorkRepository;
+    const first = ProjectId.makeUnsafe("first-mate");
+    const second = ProjectId.makeUnsafe("second-mate");
+    for (const id of [first, second]) {
+      yield* configure(id);
+      yield* sql`INSERT INTO mate_profiles
+        (project_id, kind, role, mascot_shape, mascot_color, scope_json, autonomy, pinned_skills_json, pinned, created_at, updated_at)
+        VALUES (${id}, 'mate', '', 'circle', 'blue', '{}', 'ask', '[]', 0, ${now}, ${now})`;
+      yield* submitWork(
+        repository,
+        [0, 1, 2].map((index) => ({
+          ...work(`${id}-${index}`, index),
+          targetProjectId: id,
+          projectId: id,
+        })),
+      );
+    }
+    yield* sql`INSERT INTO mate_settings (id, settings_json, updated_at) VALUES (1, '{"maxParallelTasks":2}', ${now})`;
+    const claims = yield* Effect.all(
+      [0, 1, 2].map(() => repository.claimNext(first)),
+      { concurrency: 3 },
+    );
+    assert.equal(claims.filter(Boolean).length, 2);
+    assert.equal(yield* repository.claimNext(second), null);
+    const held = claims.find(Boolean)!;
+    yield* repository.save({
+      record: { ...held, state: "cancelled", slotHeld: false, revision: held.revision + 1 },
+      expectedRevision: held.revision,
+    });
+    assert.equal((yield* repository.claimNext(second))?.id, "second-mate-0");
+    assert.equal(yield* repository.claimNext(first), null);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(HubWorkRepositoryLive, ProjectAgentRepositoryLive).pipe(
+        Layer.provideMerge(SqlitePersistenceMemory),
+      ),
+    ),
+  ),
+);

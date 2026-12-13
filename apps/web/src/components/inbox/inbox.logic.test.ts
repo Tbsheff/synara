@@ -55,7 +55,8 @@ describe("resolveInboxDay", () => {
       process.env.TZ = "Europe/Rome";
     });
     afterAll(() => {
-      process.env.TZ = originalTimeZone;
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
     });
 
     it.each([
@@ -420,4 +421,27 @@ describe("selectInboxTasks", () => {
     expect(tasks.doneToday.map((item) => item.todo.id)).toEqual(["done-today"]);
     expect(tasks.overdue).toBe(1);
   });
+});
+
+it("keeps pending crew decisions visible while latest turns hydrate", () => {
+  const worker = makeThread("worker", {
+    latestTurn: null,
+    hasPendingApprovals: true,
+    hasPendingUserInput: true,
+  });
+  const archived = makeThread("archived", {
+    latestTurn: null,
+    hasPendingApprovals: true,
+    archivedAt: "2026-10-01T00:00:00.000Z",
+  });
+  expect(groupInboxThreads([worker, archived]).needsYou).toEqual([
+    { kind: "approval", thread: worker },
+  ]);
+  expect(countNeedsYouActions([worker, archived], null)).toBe(1);
+  expect(
+    countNeedsYouActions(
+      [{ ...worker, hasPendingApprovals: false, hasPendingUserInput: false }],
+      null,
+    ),
+  ).toBe(0);
 });

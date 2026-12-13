@@ -4463,10 +4463,18 @@ describe("ChatView transcript geometry (full app)", () => {
         Array.from(rail.element().querySelectorAll("[data-app-tour]"), (el) =>
           el.getAttribute("data-app-tour"),
         );
+      await expect
+        .element(page.getByRole("button", { name: "New Captain", exact: true }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Needs you", exact: true }))
+        .toBeVisible();
       const original = ids();
-      expect(original).toEqual(["home", "inbox", "mates", "canvas", "pullRequests", "more"]);
+      expect(original).toEqual(["home", "canvas", "pullRequests", "more"]);
       await more.click();
-      await expect.element(page.getByRole("menuitem", { name: "Hubs" })).toBeVisible();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Captains" }))
+        .not.toBeInTheDocument();
       await expect.element(page.getByRole("menuitem", { name: "Inbox" })).not.toBeInTheDocument();
       await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       await expect.element(more).toHaveAttribute("aria-current", "page");
@@ -4534,7 +4542,7 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       // Settings remains available from the account menu while using the local-only mode.
-      await rail.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Settings\b/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe("/settings");
     } finally {
@@ -12807,7 +12815,7 @@ describe("ChatView transcript geometry (full app)", () => {
       useProjectAgentSummariesStore
         .getState()
         .applyOverview(fixture.projectAgentOverviews[STUDIO_PROJECT_ID] as ProjectAgentOverview);
-      await page.getByRole("button", { name: "Close hub panel", exact: true }).click();
+      await page.getByRole("button", { name: "Close Captain panel", exact: true }).click();
       for (const viewport of [DEFAULT_VIEWPORT, { name: "narrow", width: 480, height: 640 }]) {
         await mounted.setViewport(viewport);
         for (const count of [0, 4]) {

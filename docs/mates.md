@@ -4,8 +4,8 @@ Mates are a layer above every chat. You talk to **SynMate**, the main mate; it h
 starts **tasks** in their own worktree, and when the work is done you get one short recap.
 
 > **Synara Alto.** Mates need a Synara Alto (Pro) subscription in Synara Stable and when Synara
-> runs from the command line. Mates carry a Beta label in Synara. They run next to [Hubs](hubs.md) and are
-> listed here, not in the Hubs sidebar section. Without Alto you can still stop mates that are
+> runs from the command line. Mates carry a Beta label in Synara. Find their named conversations with [Captains](hubs.md)
+> in the sidebar and manage them through **Mates**. Without Alto you can still stop mates that are
 > running, and work that was already running still settles; its report reaches the mate that asked
 > once Alto is back. If Synara can't reach your account for a moment, Mates keep working for up
 > to a minute before it locks.
@@ -91,8 +91,8 @@ A window closed on the Mates page reopens there, on the same mate.
 1. You ask SynMate (or any mate) in its chat.
 2. It answers, starts tasks, or hands work to the mate that fits (`→ Frontend is on it`). Mates
    may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
-   asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
-   at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
+   asked again, a turn hands out at most 4 pieces of work, and independent tasks can run in parallel.
+   All mates share 3 slots by default (Settings → Mates → Parallel tasks, 1–8).
    A hand-off is a message: the brief (with your original request, and the project and branch the
    asking mate names) lands in the other mate's chat as **Message from \<mate\>**, and that mate
    reads it and starts the work itself, in its own tasks. A mate that asks before starting shows

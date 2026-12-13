@@ -802,6 +802,7 @@ export const ProjectAgentExcludeThreadInput = Schema.Struct({
   projectId: ProjectId,
   threadId: ThreadId,
   excluded: Schema.Boolean,
+  scope: Schema.optional(Schema.Literal("crew")),
 });
 export type ProjectAgentExcludeThreadInput = typeof ProjectAgentExcludeThreadInput.Type;
 

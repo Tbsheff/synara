@@ -46,7 +46,8 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                 ) legacy WHERE NOT EXISTS (
                   SELECT 1 FROM project_agent_work_items tracked WHERE tracked.worker_thread_id = legacy.thread_id
                 ))
-            ) < MIN(8, COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), 8))
+            ) < CASE WHEN EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)
+              THEN 8 ELSE MIN(8, COALESCE(json_extract(config.limits_json, '$.maxConcurrentWorkers'), 8)) END
             -- SynMate: mates also share one cap across every mate (Settings → Mates → Parallel tasks).
             AND (
               NOT EXISTS (SELECT 1 FROM mate_profiles mate WHERE mate.project_id = queued.project_id)

@@ -177,8 +177,12 @@ function Harness(props: { threadsHydrated: boolean; callbacks: Callbacks }) {
             {thread.title}
           </li>
         )}
-        renderListSectionHeader={(label) => <div data-testid="section-header">{label}</div>}
-        renderPinnedThreadsSection={() => null}
+        renderListSectionHeader={(label, toolbar) => (
+          <div data-testid="section-header">
+            {label}
+            {toolbar}
+          </div>
+        )}
         onOpenThread={props.callbacks.onOpenThread}
         onOpenGroupSettings={props.callbacks.onOpenGroupSettings}
         onProjectContextMenu={props.callbacks.onProjectContextMenu}
@@ -283,15 +287,15 @@ describe("SidebarGroupsSurface", () => {
         coordinatorStatus: "idle",
       }));
       if (retry) harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
-      await page.getByRole("button", { name: "New hub", exact: true }).click();
-      await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+      await page.getByRole("button", { name: "New Captain", exact: true }).click();
+      await page.getByRole("textbox", { name: "New Captain" }).fill("Atlas");
       await page.getByRole("textbox", { name: "Goal (optional)" }).fill("Ship the guide");
       await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
-      await page.getByRole("button", { name: "Create hub" }).click();
+      await page.getByRole("button", { name: "Create Captain" }).click();
       if (retry) {
         await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
         expect(callbacks.onOpenThread).not.toHaveBeenCalled();
-        await page.getByRole("button", { name: "Create hub" }).click();
+        await page.getByRole("button", { name: "Create Captain" }).click();
         await vi.waitFor(() =>
           expect(harness.configure.mock.calls[1]).toEqual(harness.configure.mock.calls[0]),
         );
@@ -323,12 +327,12 @@ describe("SidebarGroupsSurface", () => {
       coordinatorStatus: "idle",
     }));
     harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
-    await page.getByRole("button", { name: "New hub", exact: true }).click();
-    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
-    await page.getByRole("button", { name: "Create hub" }).click();
+    await page.getByRole("button", { name: "New Captain", exact: true }).click();
+    await page.getByRole("textbox", { name: "New Captain" }).fill("Atlas");
+    await page.getByRole("button", { name: "Create Captain" }).click();
     await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
-    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas Docs");
-    await page.getByRole("button", { name: "Create hub" }).click();
+    await page.getByRole("textbox", { name: "New Captain" }).fill("Atlas Docs");
+    await page.getByRole("button", { name: "Create Captain" }).click();
     await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
 
     const commands = harness.dispatchCommand.mock.calls.map(
@@ -347,10 +351,10 @@ describe("SidebarGroupsSurface", () => {
 
   it("shows the Hubs empty state before and after hydration", async () => {
     await mount({ projects: [], threadsHydrated: false });
-    await waitForText("Loading hubs…");
+    await waitForText("Loading Captains…");
 
     await mount({ projects: [], threadsHydrated: true });
-    await waitForText("No hubs yet");
+    await waitForText("No Captains yet");
   });
 
   it("shows the coordinator as the hub row and expands its chats from the chevron", async () => {
@@ -613,7 +617,7 @@ describe("SidebarGroupsSurface", () => {
         expect.objectContaining({
           type: "project.meta.update",
           projectId: STUDIO_ID,
-          title: "Hubs",
+          title: "Captains",
         }),
       );
     });

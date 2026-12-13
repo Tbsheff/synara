@@ -144,6 +144,7 @@ export type AppRailItem = {
 };
 
 type AppRailProps = {
+  inline?: boolean;
   items: ReadonlyArray<AppRailItem>;
   moreSlot?: ReactNode;
   bottomItems: ReadonlyArray<AppRailItem>;
@@ -245,7 +246,14 @@ function editorRailItem(item: EditorRailItem): AppRailItem {
   };
 }
 
-export function AppRail({ items, moreSlot, bottomItems, bottomSlot, onContextMenu }: AppRailProps) {
+export function AppRail({
+  inline,
+  items,
+  moreSlot,
+  bottomItems,
+  bottomSlot,
+  onContextMenu,
+}: AppRailProps) {
   const { t } = useTranslation();
 
   // While an editor view is open its panes take the rail's active slot: the
@@ -256,9 +264,19 @@ export function AppRail({ items, moreSlot, bottomItems, bottomSlot, onContextMen
     <nav
       aria-label={t("common:primary")}
       onContextMenu={onContextMenu}
-      className="flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 pt-2.5 pb-2.5 font-system-ui"
+      className={
+        inline
+          ? "flex min-w-0 flex-1 items-center font-system-ui [&_button]:before:hidden"
+          : "flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 pt-2.5 pb-2.5 font-system-ui"
+      }
     >
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]">
+      <div
+        className={
+          inline
+            ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5"
+            : "flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]"
+        }
+      >
         {fixedItems.map((item) => (
           <AppRailButton key={item.id} item={item} />
         ))}

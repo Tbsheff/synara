@@ -35,6 +35,7 @@ import {
   type ProjectInboxEvent,
   type OrchestrationThreadShell,
   type LibraryEntry,
+  type ProjectAgentExcludeThreadInput,
   type ProjectThreadIndexEntry,
   type ProjectAgentDeleteGroupResult,
   type ProjectAgentGroupThreadEntry,
@@ -3237,6 +3238,44 @@ export const makeProjectAgentService = Effect.gen(function* () {
     }
   });
 
+  const validateThreadCoverage = (
+    input: ProjectAgentExcludeThreadInput,
+    current: ProjectThreadIndexEntry | undefined,
+  ) =>
+    Effect.gen(function* () {
+      const shell = yield* snapshotQuery
+        .getThreadShellById(input.threadId)
+        .pipe(Effect.mapError(toServiceError("Failed to load the source thread.")));
+      if (Option.isNone(shell))
+        return yield* Effect.fail(fail("Thread was not found.", "not-found"));
+      const thread = shell.value;
+      if (input.scope !== "crew") {
+        if (thread.projectId !== input.projectId && !current) {
+          return yield* Effect.fail(fail("This thread is outside the crew.", "forbidden"));
+        }
+        return thread.projectId;
+      }
+      if (
+        thread.projectId === input.projectId ||
+        thread.creationSource === "synara_mcp" ||
+        thread.parentThreadId ||
+        thread.archivedAt ||
+        thread.sidechatSourceThreadId
+      ) {
+        return yield* Effect.fail(
+          fail("Only an active, independent conversation can change crews.", "forbidden"),
+        );
+      }
+      const owner = yield* impl.resolvePrincipalForThread(input.threadId);
+      if (
+        owner.kind !== "unmanaged" &&
+        !(owner.kind === "group-member" && owner.projectId === input.projectId)
+      ) {
+        return yield* Effect.fail(fail("This conversation belongs to another crew.", "forbidden"));
+      }
+      return thread.projectId;
+    });
+
   const impl: ProjectAgentServiceShape = {
     notifyWorkItemChanged: (input) =>
       Effect.gen(function* () {
@@ -5545,9 +5584,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
           lastUpdatedAt: isoNow(),
           lastSummarizedAt: current?.lastSummarizedAt ?? null,
         };
-        yield* repository
-          .upsertThreadIndex(entry)
-          .pipe(Effect.mapError(toServiceError("Failed to update thread coverage.")));
+        const sourceProjectId = yield* validateThreadCoverage(input, current);
+        if (input.scope === "crew") {
+          if ((!current && !input.excluded) || (current && input.excluded)) {
+            const changed = yield* repository
+              .setLinkedThreadMembership(entry, sourceProjectId)
+              .pipe(Effect.mapError(toServiceError("Failed to change crew membership.")));
+            if (!changed)
+              return yield* Effect.fail(
+                fail("Check the repository link and crew ownership.", "forbidden"),
+              );
+          } else if (!current || current.excluded) {
+            return yield* Effect.fail(fail("The conversation is not in this crew.", "not-found"));
+          }
+        } else {
+          yield* repository
+            .upsertThreadIndex(entry)
+            .pipe(Effect.mapError(toServiceError("Failed to update thread coverage.")));
+        }
         yield* publishThreadIndexUpserts(input.projectId, [entry]);
         yield* impl.scheduleDigest(input.projectId);
         return entry;

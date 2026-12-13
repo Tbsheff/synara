@@ -839,7 +839,10 @@ function RemoteMateRow({
   );
 }
 
-export function MatesSidebar() {
+export function MatesSidebar({
+  embedded,
+  onManage,
+}: { embedded?: boolean; onManage?: () => void } = {}) {
   const { t } = useTranslation();
   const root = useFillScrollView();
   const showMoreUnreads = useUnreadBelow(root);
@@ -857,7 +860,7 @@ export function MatesSidebar() {
   // The page shows the same mate: a stale `?mate=` highlights SynMate, as the page opens it. On
   // another computer's page, none of this computer's mates is the one shown.
   const activeMateId =
-    location.pathname === "/remote" ? null : (selectedMate(data, search.mate)?.id ?? null);
+    location.pathname !== "/mates" ? null : (selectedMate(data, search.mate)?.id ?? null);
   const tiles = main ? [main, ...pinned] : pinned;
   // Every connected computer's mates sit with this one's, as the classic sidebar lists every
   // computer's projects: its SynMate and pinned mates as tiles, the rest as rows.
@@ -865,7 +868,10 @@ export function MatesSidebar() {
   const order = useMemo(() => sidebarMateOrder(data.mates, sessions), [data.mates, sessions]);
   const remoteTiles = order.tiles.filter(isRemote);
   const running = matesRunningCount(data);
-  const clockMs = useNowMs(order.rows.length > 0, ROW_CLOCK_MS);
+  const clockMs = useNowMs(
+    order.rows.length > 0 || (embedded === true && order.tiles.length > 0),
+    ROW_CLOCK_MS,
+  );
   const now = Math.floor(clockMs / ROW_CLOCK_MS) * ROW_CLOCK_MS;
   const renderRow = (entry: SidebarMateEntry) =>
     entry.where === "here" ? (
@@ -886,6 +892,41 @@ export function MatesSidebar() {
       />
     );
 
+  if (embedded) {
+    return (
+      <div className="hb mates-sidebar">
+        <nav className="conversations" aria-label={t("mates:myMates")}>
+          {order.tiles.map(renderRow)}
+          {order.rows.map(renderRow)}
+        </nav>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onManage}>
+            {t("mates:pageTitle")}{" "}
+            <Badge variant="secondary" size="sm">
+              {t("mates:betaBadge")}
+            </Badge>
+          </Button>
+          {status === "ready" ? (
+            <SidebarIconButton
+              icon={AddPlusIcon}
+              label={t("mates:newMate")}
+              tooltip={t("mates:newMate")}
+              tooltipSide="bottom"
+              onClick={() => {
+                onManage?.();
+                openCreate();
+              }}
+            />
+          ) : null}
+          {running > 0 ? (
+            <Button variant="ghost" size="sm" onClick={askToStopAllMates}>
+              {t("mates:stopAll")}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
   let body: ReactNode;
   if (status === "subscription_required") {
     body = <p className="conversations__none">{t("mates:altoSidebarNote")}</p>;

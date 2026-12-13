@@ -945,7 +945,7 @@ const make = Effect.gen(function* () {
                 ...(spec.taskModelSelection ? { modelSelection: spec.taskModelSelection } : {}),
                 runtimeMode: "full-access",
               },
-              limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+              limits: { ...DEFAULT_PROJECT_AGENT_LIMITS },
               captureEnabled: true,
               ...(spec.instructions.trim()
                 ? { importedInstructions: `# Instructions\n\n${spec.instructions.trim()}\n` }

@@ -15,7 +15,7 @@ import {
 import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
 
 import { createGroupProject, findLegacyStudioContainerForAdoption } from "../lib/groupProjects";
-import { NewThreadIcon, SettingsIcon } from "../lib/icons";
+import { AddPlusIcon, SettingsIcon } from "../lib/icons";
 import { newCommandId, newProjectId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
@@ -29,7 +29,7 @@ import { ChatSortMenu, type ThreadSortMenuProps } from "./Sidebar";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
 import { SidebarCollapsibleSection } from "./SidebarListSection";
-import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
+
 import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import { ThreadPinToggleButton } from "./ThreadPinToggleButton";
 import {
@@ -111,7 +111,8 @@ export function SidebarGroupsSurface({
   threadSortMenuProps,
   renderThreadRow,
   renderListSectionHeader,
-  renderPinnedThreadsSection,
+  specialists,
+  adoptLegacy = true,
   onCreated,
   defaultModelSelection,
   onOpenThread,
@@ -130,8 +131,13 @@ export function SidebarGroupsSurface({
     topLevel?: boolean,
     projectContextLabel?: string,
   ) => ReactNode;
-  readonly renderListSectionHeader: (label: string, toolbar: ReactNode) => ReactNode;
-  readonly renderPinnedThreadsSection: () => ReactNode;
+  readonly renderListSectionHeader: (
+    label: string,
+    toolbar: ReactNode,
+    options?: { revealOnHover?: boolean },
+  ) => ReactNode;
+  readonly specialists?: ReactNode;
+  readonly adoptLegacy?: boolean;
   readonly onCreated?: (threadId: ThreadId) => void;
   readonly defaultModelSelection?: ModelSelection;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -200,7 +206,7 @@ export function SidebarGroupsSurface({
   // lands after the API negotiated, so gating on it retries adoption once the
   // transport is live instead of silently returning on a null api.
   useEffect(() => {
-    if (!threadsHydrated) {
+    if (!adoptLegacy || !threadsHydrated) {
       return;
     }
     const legacy = findLegacyStudioContainerForAdoption(groupProjects, {
@@ -238,6 +244,7 @@ export function SidebarGroupsSurface({
         studioAdoptionInFlightIds.delete(legacy.id);
       });
   }, [
+    adoptLegacy,
     chatWorkspaceRoot,
     groupProjects,
     groupsWorkspaceRoot,
@@ -354,25 +361,24 @@ export function SidebarGroupsSurface({
 
   return (
     <>
-      <SidebarGroup className="px-1.5 pt-1 pb-1.5">
-        <SidebarMenu className="gap-0.5">
-          <SidebarPrimaryAction
-            icon={NewThreadIcon}
-            iconClassName="size-3.5"
-            label={t("workspace:newHub")}
-            // The /hubs route gates on the same root: without it
-            // createGroupProject can only fail, so hold the action off.
-            disabled={!groupsWorkspaceRoot}
-            onClick={() => {
-              setNewGroupDialogOpen(true);
-            }}
-          />
-        </SidebarMenu>
-      </SidebarGroup>
       <SidebarGroup className="px-1.5 py-1.5">
-        {renderPinnedThreadsSection()}
-        {renderListSectionHeader("Hubs", <ChatSortMenu {...threadSortMenuProps} />)}
-        <SidebarMenu className="gap-3">
+        {renderListSectionHeader(
+          t("common:hubs"),
+          <>
+            <ChatSortMenu {...threadSortMenuProps} />
+            <SidebarIconButton
+              icon={AddPlusIcon}
+              label={t("workspace:newHub")}
+              tooltip={t("workspace:newHub")}
+              tooltipSide="bottom"
+              disabled={!groupsWorkspaceRoot}
+              onClick={() => setNewGroupDialogOpen(true)}
+            />
+          </>,
+          { revealOnHover: false },
+        )}
+        {specialists}
+        <SidebarMenu className="gap-1">
           {activeGroups.length > 0 ? (
             activeGroups.map((project) => {
               const projectSidebarData = projectSidebarDataById.get(project.id);
@@ -571,7 +577,7 @@ export function SidebarGroupsSurface({
                 </SidebarMenuItem>
               );
             })
-          ) : !remoteProjects?.length ? (
+          ) : !specialists && !remoteProjects?.length ? (
             <div className={SIDEBAR_EMPTY_STATE_CLASS_NAME}>
               {emptyState === "loading" ? t("workspace:loadingHubs") : t("common:noHubsYet")}
             </div>
