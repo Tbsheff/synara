@@ -143,11 +143,16 @@ function emitProjectAgentEvent(event: ProjectAgentStreamEvent) {
   harness.projectAgentListeners.forEach((listener) => listener(event));
 }
 
-function renderPanel() {
+function renderPanel(handoffs?: {
+  onEdit: () => void;
+  activity: React.ReactNode;
+  library: React.ReactNode;
+}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectPanel
+        {...(handoffs ? { handoffs } : {})}
         open
         variant="docked"
         projectId={PROJECT_ID}
@@ -183,6 +188,21 @@ describe("ProjectPanel configured state", () => {
     });
   });
 
+  it("uses the Captain tabs and keeps handoff settings and files in their own profile", async () => {
+    const onEdit = vi.fn();
+    await renderPanel({
+      onEdit,
+      activity: <div>Review the layout</div>,
+      library: <div>Sidebar guide</div>,
+    });
+    await expect.element(page.getByText("Review the layout")).toBeVisible();
+    for (const name of ["Crew", "PRs", "Plan", "Files"])
+      await page.getByRole("radio", { name, exact: true }).click();
+    await expect.element(page.getByText("Sidebar guide")).toBeVisible();
+    await page.getByRole("button", { name: "Captain settings", exact: true }).click();
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect(harness.api.projectAgent.configure).not.toHaveBeenCalled();
+  });
   it("shows the configured state after the dialog saves while the panel is open", async () => {
     const saved = overview();
     harness.api.projectAgent.configure.mockImplementation(async () => {

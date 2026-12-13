@@ -337,7 +337,7 @@ import {
   type SidebarThreadTerminalStatus,
 } from "./SidebarThreadRowContent";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
-import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
+import { NewCaptainDialog, SidebarGroupsSurface } from "./SidebarGroupsSurface";
 import {
   activateThreadWhenHydrated,
   isGroupThreadRoute,
@@ -350,10 +350,9 @@ import { RenameThreadDialog } from "./RenameThreadDialog";
 import { SNOOZE_PRESETS } from "../lib/threadSnooze";
 import { useMateProjectIds, withoutMateHubs } from "../mates/mateHubs";
 import { useMatesLiveSync, useMatesStore } from "../mates/matesStore";
-import { useMateEditor } from "./mates/editor/mateEditorStore";
 import { useOpenMate } from "./mates/matesNav";
 import { openSidebarMate, sidebarMateOrder } from "../mates/remoteMates.logic";
-import { MatesSidebar } from "./mates/shell/MatesSidebar";
+import { HandoffCaptainRows, StopHandoffsButton } from "./mates/shell/MatesSidebar";
 import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
 import { GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
@@ -1539,7 +1538,13 @@ export default function Sidebar() {
   // Cmd-K finds mates by name and starts a new one.
   const matesMates = useMatesStore((store) => store.data.mates);
   const openMate = useOpenMate();
-  const openMateCreate = useMateEditor((store) => store.openCreate);
+  const [newCaptainOpen, setNewCaptainOpen] = useState(false);
+  useEffect(() => {
+    if (!GROUPS_ON) return;
+    return window.desktopBridge?.onMenuAction?.((action) => {
+      if (action === "mates-new-mate") setNewCaptainOpen(true);
+    });
+  }, []);
   // The rail badge follows mates across the app, not only on the Mates page.
   useMatesLiveSync();
   // Lightweight read of automations to drive the sidebar count badge. Shares the
@@ -2389,7 +2394,7 @@ export default function Sidebar() {
       studioWorkspaceRoot,
     ],
   );
-  const showCaptains = groupsSectionVisible || isOnGroups;
+  const showCaptains = groupsSectionVisible || isOnGroups || isOnMates;
   const pinCandidates = useMemo(
     () =>
       showCaptains
@@ -5886,7 +5891,11 @@ export default function Sidebar() {
   // SynMate owns the panel on its page: the mate list replaces the threads.
 
   const showRailSpacesPanel =
-    railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
+    railPanelView === "spaces" &&
+    !isOnGroups &&
+    !isOnMates &&
+    !isOnSettings &&
+    !activityViewEnabled;
   const workspaceProjectThreadData = useMemo(
     () =>
       new Map(
@@ -8131,14 +8140,6 @@ export default function Sidebar() {
     if (id === "studio") {
       return {
         ...base,
-        badge: null,
-        active: railActiveItem === "studio",
-        onSelect: () => openRailStudio?.(),
-      };
-    }
-    if (id === "mates") {
-      return {
-        ...base,
         badge:
           matesNeedsYou > 0
             ? {
@@ -8146,11 +8147,8 @@ export default function Sidebar() {
                 accessibleLabel: t("mates:railBadge", { count: matesNeedsYou }),
               }
             : null,
-        active: railActiveItem === "mates",
-        onSelect: () => {
-          selectRailRouteItem("mates");
-          void navigate({ to: "/mates" });
-        },
+        active: railActiveItem === "studio",
+        onSelect: () => openRailStudio?.(),
       };
     }
     const item = sidebarNavDescriptors[id];
@@ -8169,7 +8167,6 @@ export default function Sidebar() {
   const railAvailability = {
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
-    matesAvailable: MATES_ON,
   };
   const { available, pinned, more } = buildRailItemOrder({
     order: railItemOrder,
@@ -8184,12 +8181,10 @@ export default function Sidebar() {
     (!activityViewEnabled || isOnGroups || isOnMates);
   const showTool = (id: RailOrderableItemId) =>
     !inlineRail ||
-    (id !== "studio" &&
-      id !== "mates" &&
-      (id !== "inbox" || isOnSettings || showRailAutomationsPanel));
+    (id !== "studio" && (id !== "inbox" || isOnSettings || showRailAutomationsPanel));
   const railItems: AppRailItem[] = pinned.filter(showTool).map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
-    ["inbox", "mates", "kanban", "studio", "automations"] as const
+    ["inbox", "kanban", "studio", "automations"] as const
   )
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => {
@@ -8203,8 +8198,7 @@ export default function Sidebar() {
         icon: item.glyphs.idle,
       };
     });
-  if (isRailItemAvailable("mates", railAvailability)) {
-    const matesItem = railItemFor("mates");
+  if (MATES_ON) {
     const { tiles: mateTiles, rows: mateRows } = sidebarMateOrder(matesMates, workspaceSessions);
     for (const entry of [...mateTiles, ...mateRows]) {
       const { mate } = entry;
@@ -8216,22 +8210,21 @@ export default function Sidebar() {
             : `mate-${mate.id}`,
         label: mate.name,
         description: [host, mate.role || t("mates:mateSearchHint")].filter(Boolean).join(" · "),
-        keywords: [mate.name, mate.role, ...(host ? [host] : []), "mate", "mates"],
-        icon: matesItem.glyphs.idle,
+        keywords: [mate.name, mate.role, ...(host ? [host] : []), "captain", "mate", "mates"],
+        icon: railItemGlyphs("studio").idle,
         run: () => openSidebarMate(entry, openMate),
         requiresQuery: true,
       });
     }
+  }
+  if (GROUPS_ON && groupsWorkspaceRoot) {
     searchPaletteNavigationActions.push({
-      id: "new-mate",
-      label: t("mates:newMate"),
-      description: t("mates:newMateSearchHint"),
-      keywords: ["mate", "mates", "create", "new"],
+      id: "new-captain",
+      label: t("workspace:newHub"),
+      description: t("workspace:createAHubContainerForCoordinatedWork"),
+      keywords: ["captain", "mate", "mates", "create", "new"],
       icon: AddPlusIcon,
-      run: () => {
-        matesItem.onSelect();
-        openMateCreate();
-      },
+      run: () => setNewCaptainOpen(true),
     });
   }
   if (projects.length > 0) {
@@ -8615,16 +8608,15 @@ export default function Sidebar() {
                   {listedCaptains && showCaptains ? (
                     <SidebarGroupsSurface
                       adoptLegacy={isOnGroups}
-                      specialists={
-                        MATES_ON ? (
-                          <MatesSidebar embedded onManage={railItemFor("mates").onSelect} />
+                      handoffActions={MATES_ON ? <StopHandoffsButton /> : null}
+                      handoffRows={
+                        MATES_ON &&
+                        (matesMates.length > 0 ||
+                          workspaceSessions.some((session) => session.summary?.mates?.length)) ? (
+                          <HandoffCaptainRows />
                         ) : null
                       }
-                      defaultModelSelection={resolveDraftFallbackModelSelection({
-                        projectDefault: null,
-                        newChatDefault,
-                      })}
-                      onCreated={openNewCoordinator}
+                      onNewCaptain={() => setNewCaptainOpen(true)}
                       groupProjects={groupProjects}
                       remoteProjects={remoteGroupProjects.map((entry) => (
                         <SidebarMenuItem key={entry.key}>
@@ -8643,8 +8635,6 @@ export default function Sidebar() {
                       }}
                       onProjectContextMenu={handleProjectContextMenu}
                     />
-                  ) : listedCaptains && MATES_ON ? (
-                    <MatesSidebar embedded onManage={railItemFor("mates").onSelect} />
                   ) : null}
                   {activityViewEnabled && !isOnGroups && !isOnMates ? (
                     <SidebarGroup className="px-1.5 py-1.5">
@@ -9410,6 +9400,18 @@ export default function Sidebar() {
         </Suspense>
       ) : null}
 
+      {newCaptainOpen ? (
+        <NewCaptainDialog
+          defaultModelSelection={resolveDraftFallbackModelSelection({
+            projectDefault: null,
+            newChatDefault,
+          })}
+          onCreated={openNewCoordinator}
+          {...(MATES_ON ? { onHandoffCreated: openMate } : {})}
+          onSetup={(projectId) => setProjectAgentDialogState({ projectId, mode: "onboarding" })}
+          onClose={() => setNewCaptainOpen(false)}
+        />
+      ) : null}
       {editProjectDialogProject ? (
         <Suspense fallback={null}>
           <LazyEditProjectDialog

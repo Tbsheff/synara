@@ -221,7 +221,10 @@ export function sidebarRowMark(
 }
 
 /** A mate's tasks, newest first. */
-export function tasksForMate(data: MatesData, mateId: ProjectId): readonly HubWorkItem[] {
+export function tasksForMate(
+  data: Pick<MatesData, "tasks">,
+  mateId: ProjectId,
+): readonly HubWorkItem[] {
   return data.tasks
     .filter((entry) => entry.mateId === mateId)
     .map((entry) => entry.task)

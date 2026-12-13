@@ -108,6 +108,11 @@ const GROUP_PANEL_STATUS_DOT: Record<
 };
 
 export interface ProjectPanelProps {
+  handoffs?: {
+    onEdit: () => void;
+    activity: React.ReactNode;
+    library: React.ReactNode;
+  };
   open: boolean;
   variant: "docked" | "floating";
   projectId: ProjectId | null;
@@ -128,6 +133,7 @@ export interface ProjectPanelProps {
 }
 
 export function ProjectPanel({
+  handoffs,
   open,
   variant,
   projectId,
@@ -219,6 +225,7 @@ export function ProjectPanel({
   // panel is open, and debounced re-lists on automation events). A stale
   // unconfigured overview must not shadow a fresher configured summary.
   const configured =
+    !!handoffs ||
     projectAgentOverviewConfigured(agent.overview) ||
     (projectId !== null && summariesByProjectId.get(projectId)?.configured === true);
   // The coordinator model line reads live state off the same sidebar thread
@@ -398,7 +405,7 @@ export function ProjectPanel({
                 type="button"
                 label={t("workspace:hubSettings")}
                 tooltip={t("workspace:hubSettings")}
-                onClick={() => setAgentDialogOpen(true)}
+                onClick={handoffs?.onEdit ?? (() => setAgentDialogOpen(true))}
               >
                 <SettingsIcon className="size-3.5" />
               </IconButton>
@@ -583,6 +590,10 @@ export function ProjectPanel({
               />
             </section>
           </section>
+        ) : handoffs && tab === "context" ? (
+          handoffs.library
+        ) : handoffs && tab === "activity" ? (
+          handoffs.activity
         ) : configured && tab === "context" && projectId ? (
           <section aria-label={t("workspace:hubContext")} className="flex flex-col gap-3">
             <div className={GROUP_PANEL_TILE_CLASS_NAME}>
@@ -752,6 +763,7 @@ export function ProjectPanel({
     </div>
   );
 
+  if (handoffs) return content;
   return (
     <>
       <SidePanelOverlay open={open} variant={variant} cardClassName="max-h-full w-72">

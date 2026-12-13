@@ -10,7 +10,7 @@
 //             new-chat hook.
 
 import { isSidechatThread } from "@synara/shared/sidechatThread";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Navigate, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { useAppSettings } from "../appSettings";
@@ -153,6 +153,8 @@ function HubsIndexRouteView() {
     threadsHydrated,
     groupCount: groupProjectIds.size,
   });
+  if (groupsEmptyState === "no-groups" && mateProjectIds.size > 0)
+    return <Navigate to="/mates" replace />;
   if (groupsEmptyState === "no-groups") {
     return <HubsEmptyState />;
   }

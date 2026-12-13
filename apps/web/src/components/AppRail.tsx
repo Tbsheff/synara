@@ -37,7 +37,6 @@ import {
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
-import { MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
@@ -97,8 +96,7 @@ type SingleGlyphRailItemId =
   | "automations"
   | "tasks"
   | "spaces"
-  | "studio"
-  | "mates";
+  | "studio";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(ChatBubbleIcon),
   canvas: sameGlyphs(CanvasIcon),
@@ -109,8 +107,6 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
-  // SynMate: the main mascot's outline.
-  mates: sameGlyphs(MatesMarkIcon),
 };
 
 /** Central glyphs matching the Codex rail for the remaining fixed rail items. */
@@ -181,7 +177,6 @@ export const APP_RAIL_LABEL_KEYS = {
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
   studio: "common:hubs",
-  mates: "mates:railLabel",
   settings: "workspace:toast_settings",
   "editor:file": "workspace:toolCallDetails_filesSection",
   "editor:diff": "workspace:toolCallDetails_diffSection",

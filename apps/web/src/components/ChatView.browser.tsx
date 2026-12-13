@@ -74,6 +74,8 @@ import {
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
   getScrollContainerDistanceFromBottom,
 } from "../chat-scroll";
+import { makeMate, makeMateTask } from "../mates/matesTestFixtures";
+import { useMatesStore } from "../mates/matesStore";
 import { useGroupPanelClosedStore } from "../groupPanelClosedStore";
 import { useLatestProjectStore } from "../latestProjectStore";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
@@ -12769,6 +12771,45 @@ describe("ChatView transcript geometry (full app)", () => {
       }
     },
   );
+
+  it("opens a handoff worker from the shared rail under its Captain", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("captain-rail"),
+        targetText: "Captains",
+      }),
+    });
+    try {
+      const frontend = makeMate({ status: "working" });
+      const task = makeMateTask({
+        title: "Check contrast",
+        workerThreadId: ThreadId.makeUnsafe("crew-handoff"),
+      });
+      useMatesStore.setState({
+        status: "ready",
+        data: {
+          ...useMatesStore.getInitialState().data,
+          mates: [frontend],
+          tasks: [{ mateId: frontend.id, task }],
+        },
+      });
+      await expect
+        .element(page.getByRole("button", { name: "Open Frontend", exact: true }))
+        .toBeVisible();
+      await page.getByRole("button", { name: /Show threads.*Frontend/i }).click();
+      await expect.element(page.getByText("Check contrast", { exact: true })).toBeVisible();
+      await page.getByText("Check contrast", { exact: true }).click();
+      await expect.poll(() => mounted.router.state.location.pathname).toBe("/mates");
+      expect(mounted.router.state.location.search).toMatchObject({
+        mate: frontend.id,
+        task: task.workerThreadId,
+      });
+    } finally {
+      await mounted.cleanup();
+      useMatesStore.setState(useMatesStore.getInitialState(), true);
+    }
+  });
 
   it("keeps hub suggestions above the composer as image attachments change", async () => {
     const previousSummaries = useProjectAgentSummariesStore.getState();

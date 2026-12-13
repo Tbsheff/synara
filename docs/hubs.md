@@ -12,8 +12,9 @@ other non-code work.
 > **Stable.** Hubs are available in Synara 1.0.2 Stable and later.
 > Each app keeps its own Hubs, chats, settings, and data home; no data is copied between apps.
 
-> **Mates:** [Mates](mates.md) run next to Hubs with Synara Alto in Stable.
-> Mates are built on Hubs and appear on the Mates page.
+> **Handoffs (Beta).** With Synara Alto, turn on **Allow handoffs** in **New Captain** to
+> let Captains send work to one another. [Existing Mates](mates.md) appear here too.
+> Their chats, permissions, history and links stay intact.
 
 > **Compatibility:** Existing hubs keep their files and saved settings. The on-disk parent folder
 > remains `~/Documents/Synara/Groups/`; the stored feature key and API identifiers retain `groups`.
@@ -258,7 +259,7 @@ the count in the chat header opens **Crew**.
 
 - **Plan** shows the goal, acceptance criteria, tasks, queued work and automations. Select a task
   with a worker to open its thread.
-- **PRs** opens each pull request or its worker. On hosts with Mates access, use the bell on an
+- **PRs** opens each pull request or its worker. On hosts with handoff access, use the bell on an
   open PR with one matching worktree worker. Confirm to check every five minutes. The first
   successful check sets the baseline. A new failing commit or a changed review can start one
   approval-required turn in that worker. Use **Plan** to stop the watch. The watch does not merge.

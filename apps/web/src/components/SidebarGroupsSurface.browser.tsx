@@ -4,6 +4,9 @@
 // Layer: Browser UI test
 
 import "../index.css";
+import { useState } from "react";
+import { useMatesStore } from "../mates/matesStore";
+import { makeMate } from "../mates/matesTestFixtures";
 
 import { ProjectId, ThreadId, type ProjectAgentSummary } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +15,7 @@ import { page, userEvent } from "vitest/browser";
 
 const harness = vi.hoisted(() => ({
   configure: vi.fn(),
+  create: vi.fn(),
 
   dispatchCommand: vi.fn(async (_command: unknown) => ({ sequence: 1 })),
   listSummaries: vi.fn(
@@ -21,6 +25,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 const api = {
+  mates: { create: harness.create },
   projectAgent: {
     configure: harness.configure,
     listSummaries: harness.listSummaries,
@@ -71,6 +76,7 @@ import type { Project, SidebarThreadSummary } from "../types";
 import { SidebarProvider } from "./ui/sidebar";
 import {
   resetStudioAdoptionDispatchedIdsForTests,
+  NewCaptainDialog,
   SidebarGroupsSurface,
 } from "./SidebarGroupsSurface";
 import type { SidebarDerivedProjectData } from "./Sidebar.logic";
@@ -156,12 +162,13 @@ const PATHS = {
 };
 
 function Harness(props: { threadsHydrated: boolean; callbacks: Callbacks }) {
+  const [open, setOpen] = useState(false);
   const projects = useStore((state) => state.projects);
   const groupProjects = projects.filter((project) => isGroupContainerProject(project, PATHS));
   return (
     <SidebarProvider>
       <SidebarGroupsSurface
-        defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+        onNewCaptain={() => setOpen(true)}
         groupProjects={groupProjects}
         projectSidebarDataById={props.callbacks.dataById}
         threadsHydrated={props.threadsHydrated}
@@ -187,6 +194,14 @@ function Harness(props: { threadsHydrated: boolean; callbacks: Callbacks }) {
         onOpenGroupSettings={props.callbacks.onOpenGroupSettings}
         onProjectContextMenu={props.callbacks.onProjectContextMenu}
       />
+      {open ? (
+        <NewCaptainDialog
+          defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+          onCreated={props.callbacks.onOpenThread}
+          onSetup={(projectId) => props.callbacks.onOpenGroupSettings(projectId, "onboarding")}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
     </SidebarProvider>
   );
 }
@@ -256,6 +271,7 @@ let mountedRoot: { unmount(): void | Promise<void> } | null = null;
 describe("SidebarGroupsSurface", () => {
   beforeEach(() => {
     harness.configure.mockReset();
+    harness.create.mockReset();
 
     harness.dispatchCommand.mockClear();
     harness.listSummaries.mockReset();
@@ -273,6 +289,48 @@ describe("SidebarGroupsSurface", () => {
     await page.viewport(1280, 800);
     await mountedRoot?.unmount();
     mountedRoot = null;
+    useMatesStore.setState(useMatesStore.getInitialState(), true);
+  });
+
+  it("sets up handoffs from New Captain without creating a second coordinator", async () => {
+    useMatesStore.setState({ status: "ready" });
+    const created = makeMate({ name: "Atlas" });
+    harness.create.mockRejectedValueOnce(new Error("Lost reply")).mockResolvedValueOnce(created);
+    const onOpen = vi.fn();
+    mountedRoot = await render(
+      <NewCaptainDialog
+        defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+        onHandoffCreated={onOpen}
+        onCreated={vi.fn()}
+        onSetup={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await page.getByRole("textbox", { name: "New Captain" }).fill("Atlas");
+    await page.getByRole("textbox", { name: "Goal (optional)" }).fill("Ship the guide");
+    await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
+    const handoffs = page.getByRole("switch", { name: "Allow handoffs" });
+    await expect.element(handoffs).toHaveAttribute("aria-checked", "false");
+    await handoffs.click();
+    await page.getByRole("textbox", { name: "Role" }).fill("Docs");
+    const submit = page.getByRole("button", { name: "Create Captain" });
+    await submit.click();
+    await vi.waitFor(() => expect(harness.create).toHaveBeenCalledTimes(1));
+    await submit.click();
+    await vi.waitFor(() => expect(onOpen).toHaveBeenCalledWith(created));
+    expect(harness.create.mock.calls[1]).toEqual(harness.create.mock.calls[0]);
+    expect(harness.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Atlas",
+        goal: "Ship the guide",
+        instructions: "Keep it short",
+        role: "Docs",
+        autonomy: "ask",
+      }),
+    );
+    expect(useMatesStore.getState().data.mates.filter((m) => m.id === created.id)).toHaveLength(1);
+    expect(harness.configure).not.toHaveBeenCalled();
+    expect(harness.dispatchCommand).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(

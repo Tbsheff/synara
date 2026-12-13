@@ -687,6 +687,8 @@ A Captain owns a goal and a crew of threads. Use **Crew** to check progress or a
 **PRs** to open pull requests, **Plan** to check the goal, tasks and automations, and **Files** to
 open the shared Library, memory and linked repositories. Existing Hubs keep their IDs and routes.
 New Captains run up to three workers at once by default. Change the limit in **General**.
+Captains with [handoffs](./mates.md) share a separate limit in **Settings → Captain handoffs**.
+They include existing Mates. Their **Files** tab shows the files and links in their chat.
 Read the [Captains guide](./hubs.md) for setup and ownership rules.
 
 ## Parallel work
