@@ -324,7 +324,7 @@ import { DesktopUpdateRailButton } from "./DesktopUpdateRailButton";
 import { SidebarIconButton, sidebarIconButtonSlotClass } from "./SidebarIconButton";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
 import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
-import { SIDEBAR_PANEL_TITLE_CLASS_NAME, SidebarPanelTitle } from "./SidebarPanelTitle";
+import { SidebarPanelTitle } from "./SidebarPanelTitle";
 import { SidebarMetaChipStack } from "./SidebarMetaChip";
 import { SidebarRowHoverActions } from "./SidebarRowHoverActions";
 import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
@@ -337,7 +337,7 @@ import {
   type SidebarThreadTerminalStatus,
 } from "./SidebarThreadRowContent";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
-import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
+import { NewCaptainDialog, SidebarGroupsSurface } from "./SidebarGroupsSurface";
 import {
   activateThreadWhenHydrated,
   isGroupThreadRoute,
@@ -350,10 +350,9 @@ import { RenameThreadDialog } from "./RenameThreadDialog";
 import { SNOOZE_PRESETS } from "../lib/threadSnooze";
 import { useMateProjectIds, withoutMateHubs } from "../mates/mateHubs";
 import { useMatesLiveSync, useMatesStore } from "../mates/matesStore";
-import { useMateEditor } from "./mates/editor/mateEditorStore";
 import { useOpenMate } from "./mates/matesNav";
 import { openSidebarMate, sidebarMateOrder } from "../mates/remoteMates.logic";
-import { MatesSidebar } from "./mates/shell/MatesSidebar";
+import { HandoffCaptainRows, StopHandoffsButton } from "./mates/shell/MatesSidebar";
 import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
 import { GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
@@ -457,6 +456,7 @@ import {
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
+  useOptionalSidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
@@ -1353,91 +1353,6 @@ export function SidebarActivityBellButton({
   );
 }
 
-const SIDEBAR_SURFACE_PICKER_COPY: Record<SidebarView, { title: string; description: string }> = {
-  threads: { title: "Synara", description: "workspace:buildDebugShip" },
-  groups: { title: "common:hubs", description: "workspace:coordinatedAcrossRepos" },
-};
-
-/**
- * App-switcher style surface picker: a compact pill with the active surface
- * name that opens a menu of surfaces, each with a one-line description and a
- * check on the active entry.
- */
-export function SidebarSurfacePicker({
-  views,
-  activeView,
-  onSelectView,
-  onPrewarmView,
-}: {
-  views: ReadonlyArray<SidebarView>;
-  activeView: SidebarView;
-  onSelectView: (view: SidebarView) => void;
-  onPrewarmView?: (view: SidebarView) => void;
-}) {
-  const { t } = useTranslation();
-
-  const activeCopy = SIDEBAR_SURFACE_PICKER_COPY[activeView];
-
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label={t("workspace:switchSidebarSurface")}
-            className={cn(
-              "flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5",
-              SIDEBAR_ROW_FOCUS_CLASS_NAME,
-              SIDEBAR_ROW_HOVER_CLASS_NAME,
-            )}
-          />
-        }
-      >
-        <span className={SIDEBAR_PANEL_TITLE_CLASS_NAME}>{t(activeCopy.title)}</span>
-        <DisclosureChevron open className="text-[var(--color-text-foreground-tertiary)]" />
-      </MenuTrigger>
-      <ComposerPickerMenuPopup
-        align="start"
-        side="bottom"
-        className="sidebar-surface-picker-menu min-w-64"
-      >
-        <MenuRadioGroup
-          className="flex flex-col gap-0.5"
-          value={activeView}
-          onValueChange={(value) => {
-            const view = value as SidebarView;
-            onPrewarmView?.(view);
-            onSelectView(view);
-          }}
-        >
-          {views.map((view) => {
-            const copy = SIDEBAR_SURFACE_PICKER_COPY[view];
-            return (
-              <MenuRadioItem
-                key={view}
-                value={view}
-                // Base UI radio items keep the menu open by default; this picker is a
-                // one-shot surface switch, so selecting an entry should dismiss it.
-                closeOnClick
-                className="items-center rounded-[10px] data-checked:bg-[var(--color-background-button-secondary-hover)]"
-              >
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-ui-lg font-medium leading-none text-foreground">
-                    {t(copy.title)}
-                  </span>
-                  <span className="text-ui-sm leading-snug text-muted-foreground">
-                    {t(copy.description)}
-                  </span>
-                </span>
-              </MenuRadioItem>
-            );
-          })}
-        </MenuRadioGroup>
-      </ComposerPickerMenuPopup>
-    </Menu>
-  );
-}
-
 /** Pinned rows sit flush (`px-2`), with no gutter before the glyph. */
 const PINNED_ROW_PADDING_PX = 8;
 
@@ -1550,6 +1465,7 @@ export default function Sidebar() {
   // Nav destinations live in the rail (portaled next to this panel) and the panel shows
   // Home or Spaces.
   const isMobile = useIsMobile();
+  const inlineRail = useOptionalSidebar()?.open !== false || isMobile;
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const railSpacesProjectId = useRailShellStore((store) => store.spacesProjectId);
@@ -1622,7 +1538,13 @@ export default function Sidebar() {
   // Cmd-K finds mates by name and starts a new one.
   const matesMates = useMatesStore((store) => store.data.mates);
   const openMate = useOpenMate();
-  const openMateCreate = useMateEditor((store) => store.openCreate);
+  const [newCaptainOpen, setNewCaptainOpen] = useState(false);
+  useEffect(() => {
+    if (!GROUPS_ON) return;
+    return window.desktopBridge?.onMenuAction?.((action) => {
+      if (action === "mates-new-mate") setNewCaptainOpen(true);
+    });
+  }, []);
   // The rail badge follows mates across the app, not only on the Mates page.
   useMatesLiveSync();
   // Lightweight read of automations to drive the sidebar count badge. Shares the
@@ -1873,7 +1795,7 @@ export default function Sidebar() {
     projectId: ProjectId;
     mode: "onboarding" | "edit";
     /** Posted to the coordinator as its first turn once onboarding saves. */
-    firstMessage?: string;
+    sourceThread?: Pick<Thread, "id" | "title">;
     /** The dialog opening also created the group — Cancel may offer discard. */
     discardable?: boolean;
   } | null>(null);
@@ -2040,6 +1962,7 @@ export default function Sidebar() {
     displaySidebarThreads,
     groupProjectIdSet,
     groupThreads: groupSidebarThreads,
+    inboxThreads,
     visibleNonGroupThreads: visibleNonGroupSidebarThreads,
     activityNonGroupThreads: activityNonGroupSidebarThreads,
   } = useActivityThreads({ hideAutomationRunThreads });
@@ -2090,8 +2013,8 @@ export default function Sidebar() {
   const inboxBadge = useMemo(() => {
     if (!inboxAvailable) return null;
     const count = countNeedsYouActions(
-      visibleNonGroupSidebarThreads,
-      activeSidebarThreadId,
+      inboxThreads,
+      inlineRail ? null : activeSidebarThreadId,
       dismissedThreadStatusKeyByThreadId,
     );
     const labels = [
@@ -2103,19 +2026,23 @@ export default function Sidebar() {
             }),
           ]
         : []),
-      ...(unreadChatRecaps > 0
+      ...(!inlineRail && unreadChatRecaps > 0
         ? [t("workspace:inboxChat_unreadCount", { count: unreadChatRecaps })]
         : []),
     ];
     return labels.length > 0
-      ? { text: String(count + unreadChatRecaps), accessibleLabel: labels.join(", ") }
+      ? {
+          text: String(count + (inlineRail ? 0 : unreadChatRecaps)),
+          accessibleLabel: labels.join(", "),
+        }
       : null;
   }, [
     activeSidebarThreadId,
     dismissedThreadStatusKeyByThreadId,
     inboxAvailable,
+    inlineRail,
     unreadChatRecaps,
-    visibleNonGroupSidebarThreads,
+    inboxThreads,
     t,
   ]);
   const dismissThreadStatus = useCallback(
@@ -2467,13 +2394,20 @@ export default function Sidebar() {
       studioWorkspaceRoot,
     ],
   );
-  const pinnedThreads = useMemo(
+  const showCaptains = groupsSectionVisible || isOnGroups || isOnMates;
+  const pinCandidates = useMemo(
     () =>
-      getPinnedThreadsForSidebar(
-        isOnGroups ? groupSidebarTreeThreads : activeSpaceNonGroupSidebarTreeThreads,
-        pinnedThreadIds,
-      ),
-    [activeSpaceNonGroupSidebarTreeThreads, isOnGroups, pinnedThreadIds, groupSidebarTreeThreads],
+      showCaptains
+        ? [
+            ...groupSidebarTreeThreads.filter((thread) => !mateProjectIds?.has(thread.projectId)),
+            ...activeSpaceNonGroupSidebarTreeThreads,
+          ]
+        : activeSpaceNonGroupSidebarTreeThreads,
+    [showCaptains, groupSidebarTreeThreads, activeSpaceNonGroupSidebarTreeThreads, mateProjectIds],
+  );
+  const pinnedThreads = useMemo(
+    () => getPinnedThreadsForSidebar(pinCandidates, pinnedThreadIds),
+    [pinCandidates, pinnedThreadIds],
   );
   // Rendering and keyboard navigation share the same visible pinned families.
   const visiblePinnedEntries = useMemo<SidebarProjectEntry[]>(() => {
@@ -2487,11 +2421,7 @@ export default function Sidebar() {
     }
     const pinned = new Set(pinnedThreadIds);
     const families = groupSidebarThreadFamilies(
-      nestAgentCreatedThreadEntries(
-        isOnGroups ? groupSidebarTreeThreads : activeSpaceNonGroupSidebarTreeThreads,
-        collapsedChildParentIds,
-        pinned,
-      ),
+      nestAgentCreatedThreadEntries(pinCandidates, collapsedChildParentIds, pinned),
     );
     const byRootId = new Map<ThreadId, SidebarProjectEntry[]>();
     for (const family of families) {
@@ -2501,15 +2431,7 @@ export default function Sidebar() {
       }
     }
     return pinnedThreads.flatMap((thread) => byRootId.get(thread.id) ?? [pinnedEntry(thread)]);
-  }, [
-    activeSpaceNonGroupSidebarTreeThreads,
-    collapsedChildParentIds,
-    groupSidebarTreeThreads,
-    isOnGroups,
-    nestChildThreads,
-    pinnedThreadIds,
-    pinnedThreads,
-  ]);
+  }, [pinCandidates, collapsedChildParentIds, nestChildThreads, pinnedThreadIds, pinnedThreads]);
   const openPrLink = useCallback(
     (event: MouseEvent<HTMLElement>, prUrl: string) => {
       event.preventDefault();
@@ -3611,23 +3533,6 @@ export default function Sidebar() {
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
   );
 
-  // Segment-switch counterpart of primeThreadActivation: hovering/clicking a
-  // segment resolves the thread the switch will land on and opens its detail
-  // subscription early, so the destination transcript is warm instead of popping
-  // in after a subscribe round-trip once the route has already swapped.
-  const prewarmSidebarViewTarget = useCallback(
-    (view: SidebarView) => {
-      if (view !== "groups" && view !== "threads") {
-        return;
-      }
-      const target = view === "groups" ? resolveBackToGroupsTarget() : resolveBackToThreadsTarget();
-      if (target.kind === "thread") {
-        prewarmThreadDetailForActivation(ThreadId.makeUnsafe(target.threadId));
-      }
-    },
-    [prewarmThreadDetailForActivation, resolveBackToGroupsTarget, resolveBackToThreadsTarget],
-  );
-
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
   const copyPathToClipboard = useCopyPathToClipboard();
   const handoffThread = useCallback(
@@ -3739,6 +3644,34 @@ export default function Sidebar() {
     [t],
   );
 
+  const attachCrewThread = useCallback(
+    async (
+      projectId: ProjectId,
+      coordinatorThreadId: ThreadId,
+      source: Pick<Thread, "id" | "title">,
+    ) => {
+      const api = readNativeApi();
+      if (!api?.projectAgent) return;
+      try {
+        await api.projectAgent.excludeThread({
+          requestId: randomUUID(),
+          projectId,
+          threadId: source.id,
+          scope: "crew",
+          excluded: false,
+        });
+        if (api === readNativeApi())
+          await postGroupPickupMessage(coordinatorThreadId, groupPickupMessageText(source));
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("workspace:couldNotMoveTheThreadToTheHub"),
+          description: error instanceof Error ? error.message : undefined,
+        });
+      }
+    },
+    [postGroupPickupMessage, t],
+  );
   const continueThreadAsGroup = useCallback(
     async (thread: Thread) => {
       const api = readNativeApi();
@@ -3790,7 +3723,7 @@ export default function Sidebar() {
       setProjectAgentDialogState({
         projectId: groupId,
         mode: "onboarding",
-        ...(overview ? { firstMessage: groupPickupMessageText(thread) } : {}),
+        ...(overview ? { sourceThread: { id: thread.id, title: thread.title } } : {}),
         discardable: true,
       });
     },
@@ -3836,7 +3769,7 @@ export default function Sidebar() {
       if (api !== readNativeApi()) return;
       const coordinatorThreadId = overview.config?.coordinatorThreadId;
       if (coordinatorThreadId) {
-        await postGroupPickupMessage(coordinatorThreadId, groupPickupMessageText(thread));
+        await attachCrewThread(targetGroupProjectId, coordinatorThreadId, thread);
       } else {
         toastManager.add({
           type: "info",
@@ -3845,7 +3778,7 @@ export default function Sidebar() {
         });
       }
     },
-    [postGroupPickupMessage, t],
+    [attachCrewThread, t],
   );
 
   const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
@@ -4935,7 +4868,7 @@ export default function Sidebar() {
   // Phones have no shell slot: the rail rides inside the sidebar sheet, so its own wrapper
   // anchors the editor there.
   const [mobileRailElement, setMobileRailElement] = useState<HTMLDivElement | null>(null);
-  const railCustomizeAnchor = railSlot ?? mobileRailElement;
+  const railCustomizeAnchor = mobileRailElement ?? railSlot;
   const [navCustomizeMenuPosition, setNavCustomizeMenuPosition] = useState<{
     x: number;
     y: number;
@@ -5050,8 +4983,24 @@ export default function Sidebar() {
   }, [isCustomizingNav]);
 
   const sidebarThreadsByProjectId = useMemo(
-    () => groupSidebarThreadsByProjectId(displaySidebarTreeThreads),
-    [displaySidebarTreeThreads],
+    () =>
+      groupSidebarThreadsByProjectId(
+        showCaptains
+          ? [
+              ...nonGroupSidebarTreeThreads,
+              ...groupSidebarTreeThreads.filter((thread) =>
+                groupProjectIdSet.has(thread.projectId),
+              ),
+            ]
+          : displaySidebarTreeThreads,
+      ),
+    [
+      displaySidebarTreeThreads,
+      groupProjectIdSet,
+      nonGroupSidebarTreeThreads,
+      groupSidebarTreeThreads,
+      showCaptains,
+    ],
   );
   // Rows hold still while the pointer is over the list, so opening an unread
   // chat or a chat starting work never moves the row the user is about to click.
@@ -5156,10 +5105,9 @@ export default function Sidebar() {
           thread.archivedAt ||
           thread.parentThreadId ||
           !thread.isPinned ||
-          (isOnGroups
-            ? section !== "studio"
+          (section === "studio"
+            ? !showCaptains
             : section === undefined ||
-              section === "studio" ||
               (remoteProjectSpaces.get(
                 checkoutKey({ environmentId, projectId: thread.projectId }),
               ) ?? null) !== activeSpaceId)
@@ -5174,7 +5122,7 @@ export default function Sidebar() {
         ];
       });
     });
-  }, [activeSpaceId, isOnGroups, remoteProjectSpaces, workspaceSessions]);
+  }, [activeSpaceId, showCaptains, remoteProjectSpaces, workspaceSessions]);
   const localEnvironmentId = readExecutionContext()?.controller.environmentId ?? "local";
   const [workspaceProjectOrder, setWorkspaceProjectOrder] = useLocalStorage(
     executionKey("sidebar-project-order:v1"),
@@ -5674,7 +5622,7 @@ export default function Sidebar() {
     return memberThreadIdsByProjectId;
   }, [groupProjects, summariesByProjectId]);
   const groupScopedStatusThreadsByProjectId = useMemo(() => {
-    if (!isOnGroups) return statusThreadsByProjectId;
+    if (!showCaptains) return statusThreadsByProjectId;
     const statusThreads = [...statusThreadsByProjectId.values()].flat();
     return mergeGroupMemberThreadsIntoProjectBuckets({
       sortedSidebarThreadsByProjectId: statusThreadsByProjectId,
@@ -5683,9 +5631,9 @@ export default function Sidebar() {
       includeSubagentDescendants: true,
       sortThreads: (threads) => threads,
     });
-  }, [groupMemberThreadIdsByProjectId, isOnGroups, statusThreadsByProjectId]);
+  }, [groupMemberThreadIdsByProjectId, showCaptains, statusThreadsByProjectId]);
   const groupScopedSortedSidebarThreadsByProjectId = useMemo(() => {
-    if (!isOnGroups) return sortedSidebarThreadsByProjectId;
+    if (!showCaptains) return sortedSidebarThreadsByProjectId;
     return mergeGroupMemberThreadsIntoProjectBuckets({
       sortedSidebarThreadsByProjectId,
       threads: displaySidebarTreeThreads,
@@ -5700,7 +5648,7 @@ export default function Sidebar() {
     displaySidebarTreeThreads,
     groupMemberThreadIdsByProjectId,
     heldSidebarThreadSortKeys,
-    isOnGroups,
+    showCaptains,
     sidebarThreadAttentionFirst,
     sidebarThreadSortOrder,
     sortedSidebarThreadsByProjectId,
@@ -5708,10 +5656,7 @@ export default function Sidebar() {
   const groupProjectSidebarDataById = useMemo<
     ReadonlyMap<ProjectId, SidebarDerivedProjectData>
   >(() => {
-    // Off-Groups this map is unused (surfaceProjectSidebarDataById picks the
-    // standard one), so skip the derivation instead of recomputing it on every
-    // Projects-side store change.
-    if (!isOnGroups) {
+    if (!showCaptains) {
       return EMPTY_PROJECT_SIDEBAR_DATA;
     }
     return deriveSidebarProjectData({
@@ -5732,7 +5677,7 @@ export default function Sidebar() {
     nestChildThreads,
     collapsedChildParentIds,
     routeActiveSidebarThreadId,
-    isOnGroups,
+    showCaptains,
     threadListExtraPagesByProjectCwd,
     pinnedThreadIds,
     groupScopedSortedSidebarThreadsByProjectId,
@@ -5740,9 +5685,6 @@ export default function Sidebar() {
     resolveThreadStatusForSidebar,
     groupScopedStatusThreadsByProjectId,
   ]);
-  const surfaceProjectSidebarDataById = isOnGroups
-    ? groupProjectSidebarDataById
-    : standardProjectSidebarDataById;
   const allProjectsExpanded = useMemo(
     () =>
       workspaceProjects.length > 0 &&
@@ -5947,9 +5889,13 @@ export default function Sidebar() {
 
   const showRailAutomationsPanel = isOnAutomations;
   // SynMate owns the panel on its page: the mate list replaces the threads.
-  const showRailMatesPanel = isOnMates;
+
   const showRailSpacesPanel =
-    railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
+    railPanelView === "spaces" &&
+    !isOnGroups &&
+    !isOnMates &&
+    !isOnSettings &&
+    !activityViewEnabled;
   const workspaceProjectThreadData = useMemo(
     () =>
       new Map(
@@ -6003,8 +5949,8 @@ export default function Sidebar() {
         { threadId, session },
       );
     };
-    if (isOnSettings || showRailAutomationsPanel || showRailMatesPanel) return rows;
-    if (activityViewEnabled && !isOnGroups) {
+    if (isOnSettings || showRailAutomationsPanel) return rows;
+    if (activityViewEnabled && !isOnGroups && !isOnMates) {
       const localActivityThreadIds = new Set(
         activityNonGroupSidebarThreads.map((thread) => thread.id),
       );
@@ -6033,7 +5979,7 @@ export default function Sidebar() {
     }
     for (const entry of visiblePinnedEntries) add(entry.rowId, null);
     for (const entry of remotePinnedThreads) add(entry.thread.id, entry.session);
-    if (isOnGroups) {
+    if (showCaptains) {
       for (const entry of remoteGroupProjects) {
         if (collapsedWorkspaceProjectKeys.has(entry.key)) continue;
         for (const child of workspaceProjectThreadData.get(entry.key)?.visibleEntries ?? [])
@@ -6048,7 +5994,6 @@ export default function Sidebar() {
           for (const entry of data.visibleEntries) add(entry.rowId, null);
         }
       }
-      return rows;
     }
     for (const entry of workspaceProjects) {
       if (entry.session) {
@@ -6076,9 +6021,10 @@ export default function Sidebar() {
     classicSnoozedVisibleThreadIds,
     isOnSettings,
     showRailAutomationsPanel,
-    showRailMatesPanel,
     activityViewEnabled,
     isOnGroups,
+    showCaptains,
+    isOnMates,
     activityVisibleThreadIds,
     activityNonGroupSidebarThreads,
     workspaceActivity,
@@ -7009,7 +6955,7 @@ export default function Sidebar() {
     dragHandleProps: SortableProjectHandleProps | null,
   ) {
     const isProjectPinned = pinnedProjectIdSet.has(project.id);
-    const projectSidebarData = surfaceProjectSidebarDataById.get(project.id);
+    const projectSidebarData = standardProjectSidebarDataById.get(project.id);
     if (!projectSidebarData) {
       return null;
     }
@@ -8194,14 +8140,6 @@ export default function Sidebar() {
     if (id === "studio") {
       return {
         ...base,
-        badge: null,
-        active: railActiveItem === "studio",
-        onSelect: () => openRailStudio?.(),
-      };
-    }
-    if (id === "mates") {
-      return {
-        ...base,
         badge:
           matesNeedsYou > 0
             ? {
@@ -8209,11 +8147,8 @@ export default function Sidebar() {
                 accessibleLabel: t("mates:railBadge", { count: matesNeedsYou }),
               }
             : null,
-        active: railActiveItem === "mates",
-        onSelect: () => {
-          selectRailRouteItem("mates");
-          void navigate({ to: "/mates" });
-        },
+        active: railActiveItem === "studio",
+        onSelect: () => openRailStudio?.(),
       };
     }
     const item = sidebarNavDescriptors[id];
@@ -8232,16 +8167,24 @@ export default function Sidebar() {
   const railAvailability = {
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
-    matesAvailable: MATES_ON,
   };
   const { available, pinned, more } = buildRailItemOrder({
     order: railItemOrder,
     hidden: hiddenRailItems,
     ...railAvailability,
   });
-  const railItems: AppRailItem[] = pinned.map(railItemFor);
+  const listedCaptains =
+    inlineRail &&
+    !isOnSettings &&
+    !showRailAutomationsPanel &&
+    !showRailSpacesPanel &&
+    (!activityViewEnabled || isOnGroups || isOnMates);
+  const showTool = (id: RailOrderableItemId) =>
+    !inlineRail ||
+    (id !== "studio" && (id !== "inbox" || isOnSettings || showRailAutomationsPanel));
+  const railItems: AppRailItem[] = pinned.filter(showTool).map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
-    ["inbox", "mates", "kanban", "studio", "automations"] as const
+    ["inbox", "kanban", "studio", "automations"] as const
   )
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => {
@@ -8255,8 +8198,7 @@ export default function Sidebar() {
         icon: item.glyphs.idle,
       };
     });
-  if (isRailItemAvailable("mates", railAvailability)) {
-    const matesItem = railItemFor("mates");
+  if (MATES_ON) {
     const { tiles: mateTiles, rows: mateRows } = sidebarMateOrder(matesMates, workspaceSessions);
     for (const entry of [...mateTiles, ...mateRows]) {
       const { mate } = entry;
@@ -8268,22 +8210,21 @@ export default function Sidebar() {
             : `mate-${mate.id}`,
         label: mate.name,
         description: [host, mate.role || t("mates:mateSearchHint")].filter(Boolean).join(" · "),
-        keywords: [mate.name, mate.role, ...(host ? [host] : []), "mate", "mates"],
-        icon: matesItem.glyphs.idle,
+        keywords: [mate.name, mate.role, ...(host ? [host] : []), "captain", "mate", "mates"],
+        icon: railItemGlyphs("studio").idle,
         run: () => openSidebarMate(entry, openMate),
         requiresQuery: true,
       });
     }
+  }
+  if (GROUPS_ON && groupsWorkspaceRoot) {
     searchPaletteNavigationActions.push({
-      id: "new-mate",
-      label: t("mates:newMate"),
-      description: t("mates:newMateSearchHint"),
-      keywords: ["mate", "mates", "create", "new"],
+      id: "new-captain",
+      label: t("workspace:newHub"),
+      description: t("workspace:createAHubContainerForCoordinatedWork"),
+      keywords: ["captain", "mate", "mates", "create", "new"],
       icon: AddPlusIcon,
-      run: () => {
-        matesItem.onSelect();
-        openMateCreate();
-      },
+      run: () => setNewCaptainOpen(true),
     });
   }
   if (projects.length > 0) {
@@ -8353,17 +8294,22 @@ export default function Sidebar() {
           railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key),
         })
       }
-      items={[...more.map(railItemFor), ...railShortcutItems]}
+      items={[
+        ...more.filter((id) => showTool(id) || (inlineRail && id === "inbox")).map(railItemFor),
+        ...railShortcutItems,
+      ]}
       onCustomize={() => setIsCustomizingNav(true)}
     />
   );
-  const railCustomizeItems: SidebarCustomizeItem[] = available.map((id) => ({
-    id,
-    icon: railItemGlyphs(id).idle,
-    label: railItemLabel(id),
-    visible: !hiddenRailItems.has(id),
-    locked: !railItemCanHide(id),
-  }));
+  const railCustomizeItems: SidebarCustomizeItem[] = available
+    .filter((id) => showTool(id) || id === "inbox")
+    .map((id) => ({
+      id,
+      icon: railItemGlyphs(id).idle,
+      label: railItemLabel(id),
+      visible: !hiddenRailItems.has(id),
+      locked: !railItemCanHide(id),
+    }));
   const handleRailItemReorder = (activeId: string, overId: string) => {
     // Same rule as the nav: an unshipped item (Inbox on Stable) stays out of the saved order.
     // Groups keeps its slot, since it is only switched off, not missing from the build.
@@ -8398,15 +8344,14 @@ export default function Sidebar() {
   };
   // The rail owns the route destinations, so the panel keeps only "New thread": always
   // there, since the rail's Customize has no New thread row to bring it back.
-  const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
+  const panelSidebarNavIds: readonly SidebarNavItemId[] =
+    inboxAvailable && !hiddenRailItems.has("inbox") ? ["newThread", "inbox"] : ["newThread"];
   // Switching Home/Spaces or the Spaces level replays the surface enter animation.
   const sidebarSurfaceKey = showRailSpacesPanel
     ? `spaces:${railSpacesProject?.id ?? ""}`
-    : isOnGroups
-      ? "groups"
-      : activityViewEnabled
-        ? "activity"
-        : "threads";
+    : activityViewEnabled && !isOnGroups
+      ? "activity"
+      : "threads";
   const relocateProjectDialogProject = relocateProjectDialogId
     ? (projectById.get(relocateProjectDialogId) ?? null)
     : null;
@@ -8505,7 +8450,7 @@ export default function Sidebar() {
 
   return (
     <>
-      {isMobile ? null : <AppRailPortal {...appRailProps} />}
+      {inlineRail ? null : <AppRailPortal {...appRailProps} />}
       {railCustomizeAnchor ? (
         <Popover
           open={isCustomizingNav}
@@ -8542,22 +8487,38 @@ export default function Sidebar() {
           </PopoverPopup>
         </Popover>
       ) : null}
-      {/* Phones show the sidebar as a sheet over the shell, so the rail rides inside it,
-          beside the panel. On desktop both wrappers vanish (`contents`) and the rail is
-          portaled into the shell instead. */}
-      <div className={isMobile ? "flex min-h-0 flex-1" : "contents"}>
-        {isMobile ? (
-          <div ref={setMobileRailElement} className="flex shrink-0">
-            <AppRail {...appRailProps} />
-          </div>
-        ) : null}
-        <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
-          <SidebarContent
-            ref={setSidebarContentElement}
-            // SynMate's panel scrolls its own mate list and keeps New mate / Stop all at its foot,
-            // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
-          >
+      <div className="contents">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {inlineRail ? (
+            <div
+              ref={setMobileRailElement}
+              className="flex shrink-0 items-center gap-1 px-1.5 pt-1"
+            >
+              <AppRail {...appRailProps} inline bottomSlot={null} />
+              <SidebarIconButton
+                icon={SearchIcon}
+                label={t("workspace:primaryActions_search")}
+                glyph="leading"
+                size="header"
+                tooltip={
+                  searchShortcutLabel
+                    ? t("workspace:search", { value0: searchShortcutLabel })
+                    : t("workspace:primaryActions_search")
+                }
+                tooltipSide="bottom"
+                onClick={() => setSearchPaletteOpen(true)}
+              />
+              {!isOnGroups && !isOnSettings && !showRailAutomationsPanel ? (
+                <SidebarActivityBellButton
+                  active={activityViewEnabled}
+                  showUnreadDot={hasUnreadActivity}
+                  shortcutLabel={activityShortcutLabel}
+                  onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <SidebarContent ref={setSidebarContentElement} className="gap-0 font-system-ui">
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
                 <Alert variant="warning" className="rounded-2xl border-warning/40 bg-warning/8">
@@ -8611,86 +8572,51 @@ export default function Sidebar() {
                   onCreateOpenChange={setAutomationCreateOpen}
                 />
               </Suspense>
-            ) : showRailMatesPanel ? (
-              <MatesSidebar />
             ) : (
               <>
-                <div
-                  // The panel has no header above it, so the title row gets breathing room from
-                  // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
-                  // edge as its first letter is from the side.
-                  className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
-                >
-                  <SidebarSurfacePicker
-                    views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
-                    activeView={isOnGroups ? "groups" : "threads"}
-                    onSelectView={handleSidebarViewChange}
-                    onPrewarmView={prewarmSidebarViewTarget}
-                  />
-                  <div className="ml-auto flex items-center gap-1.5">
-                    <SidebarIconButton
-                      icon={SearchIcon}
-                      label={t("workspace:primaryActions_search")}
-                      glyph="leading"
-                      size="header"
-                      tooltip={
-                        searchShortcutLabel
-                          ? t("workspace:search", { value0: searchShortcutLabel })
-                          : t("workspace:primaryActions_search")
-                      }
-                      tooltipSide="bottom"
-                      onClick={() => {
-                        setSearchPaletteOpen(true);
-                      }}
-                    />
-                    {!isOnGroups ? (
-                      <SidebarActivityBellButton
-                        active={activityViewEnabled}
-                        showUnreadDot={hasUnreadActivity}
-                        shortcutLabel={activityShortcutLabel}
-                        onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
-                      />
-                    ) : null}
-                  </div>
-                </div>
-                {/* The keyed content remounts with a short enter animation while the picker
-                stays mounted so its thumb can glide between Projects and Groups. */}
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
                   {/* Primary sidebar actions stay limited to features we currently ship. */}
-                  {!isOnGroups ? (
-                    <SidebarGroup
-                      className="px-1.5 pt-1 pb-1.5"
-                      onContextMenu={handleNavContextMenu}
-                    >
-                      <SidebarMenu className="gap-0.5">
-                        {panelSidebarNavIds.map((id) => {
-                          const item = sidebarNavDescriptors[id];
-                          return (
-                            <SidebarPrimaryAction
-                              key={id}
-                              tourAnchor={id}
-                              icon={item.icon}
-                              {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
-                              label={item.label}
-                              active={item.active}
-                              badge={item.badge}
-                              onClick={item.onClick}
-                              {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-                              {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-                            />
-                          );
-                        })}
-                      </SidebarMenu>
-                    </SidebarGroup>
-                  ) : null}
-
-                  {isOnGroups ? (
-                    <SidebarGroupsSurface
-                      defaultModelSelection={resolveDraftFallbackModelSelection({
-                        projectDefault: null,
-                        newChatDefault,
+                  <SidebarGroup className="px-1.5 pt-1 pb-1.5" onContextMenu={handleNavContextMenu}>
+                    <SidebarMenu className="gap-0.5">
+                      {panelSidebarNavIds.map((id) => {
+                        const item = sidebarNavDescriptors[id];
+                        return (
+                          <SidebarPrimaryAction
+                            key={id}
+                            tourAnchor={id}
+                            icon={item.icon}
+                            {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
+                            label={id === "inbox" ? t("workspace:needsYou") : item.label}
+                            active={item.active}
+                            badge={item.badge}
+                            onClick={
+                              id === "inbox"
+                                ? () => {
+                                    selectRailRouteItem("inbox");
+                                    void navigate({ to: "/inbox" });
+                                  }
+                                : item.onClick
+                            }
+                            {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                            {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                          />
+                        );
                       })}
-                      onCreated={openNewCoordinator}
+                    </SidebarMenu>
+                  </SidebarGroup>
+
+                  {listedCaptains && showCaptains ? (
+                    <SidebarGroupsSurface
+                      adoptLegacy={isOnGroups}
+                      handoffActions={MATES_ON ? <StopHandoffsButton /> : null}
+                      handoffRows={
+                        MATES_ON &&
+                        (matesMates.length > 0 ||
+                          workspaceSessions.some((session) => session.summary?.mates?.length)) ? (
+                          <HandoffCaptainRows />
+                        ) : null
+                      }
+                      onNewCaptain={() => setNewCaptainOpen(true)}
                       groupProjects={groupProjects}
                       remoteProjects={remoteGroupProjects.map((entry) => (
                         <SidebarMenuItem key={entry.key}>
@@ -8703,14 +8629,14 @@ export default function Sidebar() {
                       threadSortMenuProps={threadSortMenuProps}
                       renderThreadRow={renderThreadRow}
                       renderListSectionHeader={renderListSectionHeader}
-                      renderPinnedThreadsSection={renderPinnedThreadsSection}
                       onOpenThread={activateThreadFromSidebarIntent}
                       onOpenGroupSettings={(projectId, mode, options) => {
                         setProjectAgentDialogState({ projectId, mode, ...options });
                       }}
                       onProjectContextMenu={handleProjectContextMenu}
                     />
-                  ) : activityViewEnabled ? (
+                  ) : null}
+                  {activityViewEnabled && !isOnGroups && !isOnMates ? (
                     <SidebarGroup className="px-1.5 py-1.5">
                       <SidebarActivityView
                         threads={activityThreads}
@@ -8891,11 +8817,9 @@ export default function Sidebar() {
               </>
             )}
             {!isOnSettings &&
-            !isOnGroups &&
-            !activityViewEnabled &&
+            (!activityViewEnabled || isOnGroups) &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailMatesPanel &&
             snoozedSidebarThreads.length > 0 ? (
               <SidebarGroup className="px-1.5 pt-1 pb-2">
                 <SidebarSnoozedThreadsSection
@@ -8906,11 +8830,9 @@ export default function Sidebar() {
               </SidebarGroup>
             ) : null}
             {!isOnSettings &&
-            !isOnGroups &&
-            !activityViewEnabled &&
+            (!activityViewEnabled || isOnGroups) &&
             !showRailSpacesPanel &&
             !showRailAutomationsPanel &&
-            !showRailMatesPanel &&
             chatsSectionVisible ? (
               // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
               // animates in step with the keyed surface wrapper above.
@@ -9040,10 +8962,12 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          <SidebarFooter
-            // Help and the update button live in the rail; the footer only carries debug tools.
-            className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui"
-          >
+          <SidebarFooter className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui">
+            {inlineRail ? (
+              <div className="flex flex-wrap items-center justify-between gap-1 border-t border-sidebar-border pt-1">
+                {appRailProps.bottomSlot}
+              </div>
+            ) : null}
             <SidebarMenu>
               <SidebarMenuItem>
                 <div className="flex flex-col gap-1">
@@ -9476,6 +9400,18 @@ export default function Sidebar() {
         </Suspense>
       ) : null}
 
+      {newCaptainOpen ? (
+        <NewCaptainDialog
+          defaultModelSelection={resolveDraftFallbackModelSelection({
+            projectDefault: null,
+            newChatDefault,
+          })}
+          onCreated={openNewCoordinator}
+          {...(MATES_ON ? { onHandoffCreated: openMate } : {})}
+          onSetup={(projectId) => setProjectAgentDialogState({ projectId, mode: "onboarding" })}
+          onClose={() => setNewCaptainOpen(false)}
+        />
+      ) : null}
       {editProjectDialogProject ? (
         <Suspense fallback={null}>
           <LazyEditProjectDialog
@@ -9521,9 +9457,9 @@ export default function Sidebar() {
             onSaved={(overview) => {
               if (projectAgentDialogState?.mode !== "onboarding") return;
               const coordinatorThreadId = overview.config?.coordinatorThreadId;
-              const firstMessage = projectAgentDialogState.firstMessage;
-              if (coordinatorThreadId && firstMessage) {
-                void postGroupPickupMessage(coordinatorThreadId, firstMessage);
+              const source = projectAgentDialogState.sourceThread;
+              if (coordinatorThreadId && source) {
+                void attachCrewThread(projectAgentDialogProject.id, coordinatorThreadId, source);
               }
               if (coordinatorThreadId) {
                 openNewCoordinator(coordinatorThreadId);

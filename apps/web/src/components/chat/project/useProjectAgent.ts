@@ -775,12 +775,13 @@ export function useProjectAgent(input: {
   }, [activityCursor, isCurrent]);
 
   const excludeThread = useCallback(
-    async (threadId: ThreadId, excluded: boolean) =>
+    async (threadId: ThreadId, excluded: boolean, scope?: "crew") =>
       runMutation(async (projectAgent, projectId) => {
         await projectAgent.excludeThread({
           requestId: crypto.randomUUID(),
           projectId,
           threadId,
+          ...(scope ? { scope } : {}),
           excluded,
         });
       }),

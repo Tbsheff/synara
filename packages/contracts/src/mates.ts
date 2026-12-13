@@ -504,6 +504,7 @@ export type MatesEnsureMainInput = typeof MatesEnsureMainInput.Type;
 
 export const MatesCreateInput = Schema.Struct({
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  goal: Schema.optional(Schema.String.check(Schema.isMaxLength(8_000))),
   name: MateName,
   role: MateRole,
   mascot: MateMascot,
