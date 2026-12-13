@@ -288,9 +288,9 @@ The Environment panel's Usage section shows enabled accounts for the active prov
 separate row and detail menu for each account. Providers with multiple accounts show account names
 beside the provider label. Settings → Usage uses the same account-specific snapshots.
 In Settings → Usage → Sidebar, select up to four enabled accounts for the rail rings, including
-two accounts of the same provider (for example, personal and work Claude accounts). Each ring's
-hover card identifies the account and shows its own usage. The rings use the same account color
-dots as the model picker. Existing provider selections keep
+two accounts of the same provider (for example, personal and work Claude accounts). One rail button groups the rings.
+Hover to see each account and its limits. Select the button to open Usage settings.
+The rings use the same account color dots as the model picker. Existing provider selections keep
 their default accounts selected. Temporarily disabled accounts keep their saved selection;
 only the first four available selected accounts appear in the rail.
 Usage checks follow each account's configured credentials; unassigned thread telemetry and

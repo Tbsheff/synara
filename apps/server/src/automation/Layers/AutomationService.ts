@@ -3599,7 +3599,16 @@ export const AutomationServiceLive = Layer.effect(
       now: string,
     ) =>
       Effect.gen(function* () {
-        const observation = yield* evaluate(definition, gate);
+        const observed = yield* evaluate(definition, gate);
+        const previous = definition.watchGateState?.value;
+        const observation =
+          gate.type === "pr-checks" &&
+          gate.crew &&
+          observed.ok &&
+          !observed.value.failure &&
+          previous?.failure
+            ? { ok: true as const, value: { ...observed.value, failure: previous.failure } }
+            : observed;
         const decision = decideWatchGate({
           state: definition.watchGateState ?? null,
           observation,
@@ -3710,7 +3719,7 @@ export const AutomationServiceLive = Layer.effect(
         // wakes through a stored gate.
         const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
         let gateWake: AutomationWatchGateStateWrite | null = null;
-        if (watchGate && !(yield* hasWatchGateAccess)) {
+        if (watchGate && (!evaluateWatchGate || !(yield* hasWatchGateAccess))) {
           yield* advanceScheduledDefinition(definition, nextRunAt, now);
           return Option.none<AutomationRunNowResult>();
         }

@@ -17,7 +17,11 @@ vi.mock("~/appSettings", async (importOriginal) => ({
   useAppSettings: () => ({ settings }),
 }));
 
-import { buildRailItemOrder, RAIL_ORDERABLE_ITEM_IDS } from "~/appRail.logic";
+import {
+  buildRailItemOrder,
+  DEFAULT_HIDDEN_RAIL_ITEMS,
+  RAIL_ORDERABLE_ITEM_IDS,
+} from "~/appRail.logic";
 import { getAppTypographyScale } from "~/lib/appTypography";
 import { CircleQuestionIcon } from "~/lib/icons";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
@@ -63,20 +67,14 @@ function item(id: Parameters<typeof railItemGlyphs>[0]): AppRailItem {
   return {
     id,
     glyphs: railItemGlyphs(id),
-    label: id === "settings" ? "Settings" : id === "home" ? "Home" : id,
+    label: id === "settings" ? "Settings" : id === "home" ? "Threads" : id,
     badge: null,
     active: false,
     onSelect: vi.fn(),
   };
 }
 
-function RailFixture({
-  rail,
-  extraShortcuts = 0,
-}: {
-  rail: "compact" | "full";
-  extraShortcuts?: number;
-}) {
+function RailFixture({ rail }: { rail: "compact" | "full" }) {
   const [showUpdate, setShowUpdate] = useState(false);
   const [client] = useState(() => {
     const queryClient = new QueryClient({
@@ -99,27 +97,17 @@ function RailFixture({
     );
     return queryClient;
   });
-  const ids = buildRailItemOrder({
+  const { pinned: ids } = buildRailItemOrder({
     order: resolveTasksSurfaceSlot([...RAIL_ORDERABLE_ITEM_IDS], rail === "full"),
-    hidden: new Set(),
-    activeItem: "home",
+    hidden: new Set(rail === "compact" ? DEFAULT_HIDDEN_RAIL_ITEMS : []),
     studioAvailable: rail === "full",
     inboxAvailable: rail === "full",
-    matesAvailable: false,
   });
-  // The compact rail has two fewer fixed destinations. Three compact shortcuts and
-  // one full-rail shortcut exercise the same nearly-full real rail before an update.
-  const shortcutCount = (rail === "full" ? 1 : 3) + extraShortcuts;
   return (
     <QueryClientProvider client={client}>
       <div style={{ position: "fixed", top: 44, bottom: 0, left: 0, display: "flex" }}>
         <AppRail
           items={ids.map(item)}
-          shortcuts={Array.from({ length: shortcutCount }, (_, index) => ({
-            ...item("spaces"),
-            id: `space:${index}`,
-            label: `Space ${index + 1}`,
-          }))}
           moreSlot={
             <SidebarIconButton
               icon={RAIL_MORE_GLYPHS.idle}
@@ -162,8 +150,9 @@ describe("desktop update rail control", () => {
       );
       const screen = await render(<RailFixture rail={railLayout} />);
       try {
-        await expect.element(page.getByRole("button", { name: /^Codex usage:/ })).toBeVisible();
-        await expect.element(page.getByRole("button", { name: /^Claude usage:/ })).toBeVisible();
+        await expect
+          .element(page.getByRole("button", { name: /^Codex usage:.*Claude usage:/ }))
+          .toBeVisible();
         const settingsButton = page
           .getByRole("button", { name: "Settings", exact: true })
           .element();
@@ -194,7 +183,7 @@ describe("desktop update rail control", () => {
         expect(help.bottom).toBeLessThanOrEqual(update.top);
         expect(update.bottom).toBeLessThanOrEqual(settingsButton.getBoundingClientRect().top);
         await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-        const home = page.getByRole("button", { name: "Home", exact: true }).element();
+        const home = page.getByRole("button", { name: "Threads", exact: true }).element();
         home.focus();
         expect(home.getBoundingClientRect().top).toBeGreaterThanOrEqual(
           rail.getBoundingClientRect().top,

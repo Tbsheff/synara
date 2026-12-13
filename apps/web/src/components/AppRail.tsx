@@ -11,6 +11,7 @@ import {
   createContext,
   type MouseEvent,
   type ReactNode,
+  type ReactElement,
   useContext,
 } from "react";
 import { createPortal } from "react-dom";
@@ -23,7 +24,7 @@ import {
   ClockIcon,
   CodeReviewIcon,
   FoldersIcon,
-  HomeIcon,
+  ChatBubbleIcon,
   HubIcon,
   InboxIcon,
   TasksIcon,
@@ -36,7 +37,6 @@ import {
   SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME,
 } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
-import { MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { useTranslation } from "~/i18n";
@@ -96,10 +96,9 @@ type SingleGlyphRailItemId =
   | "automations"
   | "tasks"
   | "spaces"
-  | "studio"
-  | "mates";
+  | "studio";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
-  home: sameGlyphs(HomeIcon),
+  home: sameGlyphs(ChatBubbleIcon),
   canvas: sameGlyphs(CanvasIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
@@ -108,8 +107,6 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
   studio: sameGlyphs(HubIcon),
-  // SynMate: the main mascot's outline.
-  mates: sameGlyphs(MatesMarkIcon),
 };
 
 /** Central glyphs matching the Codex rail for the remaining fixed rail items. */
@@ -143,10 +140,8 @@ export type AppRailItem = {
 };
 
 type AppRailProps = {
+  inline?: boolean;
   items: ReadonlyArray<AppRailItem>;
-  /** Spaces and projects the user added from the "…" menu, below the fixed items. */
-  shortcuts: ReadonlyArray<AppRailItem>;
-  /** The "…" menu trigger, after the shortcuts. */
   moreSlot?: ReactNode;
   bottomItems: ReadonlyArray<AppRailItem>;
   /** Rendered above the bottom items (the usage rings, then the Help menu like Codex's rail). */
@@ -164,13 +159,16 @@ export function appRailButtonClassName(active: boolean): string {
   return cn(
     "size-9 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
     active
-      ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
+      ? cn(
+          SIDEBAR_ROW_ACTIVE_CLASS_NAME,
+          "relative before:absolute before:start-[calc((2.25rem-var(--app-rail-width))/2)] before:h-5 before:w-0.5 before:rounded-full before:bg-[var(--color-text-accent)]",
+        )
       : cn(SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
   );
 }
 
 export const APP_RAIL_LABEL_KEYS = {
-  home: "common:home",
+  home: "chat:views_threads",
   spaces: "common:spaces",
   inbox: "workspace:inbox",
   canvas: "workspace:canvasTitle",
@@ -179,14 +177,18 @@ export const APP_RAIL_LABEL_KEYS = {
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
   studio: "common:hubs",
-  mates: "mates:railLabel",
   settings: "workspace:toast_settings",
   "editor:file": "workspace:toolCallDetails_filesSection",
   "editor:diff": "workspace:toolCallDetails_diffSection",
   "editor:search": "workspace:primaryActions_search",
 } as const satisfies Record<RailItemId | `editor:${EditorRailItem["id"]}`, string>;
 
-function AppRailButton({ item }: { item: AppRailItem }) {
+export function AppRailButton({
+  item,
+  trigger,
+}:
+  | { item: AppRailItem; trigger?: never }
+  | { item: Omit<AppRailItem, "onSelect">; trigger: ReactElement }) {
   const { t } = useTranslation();
 
   const labelKey = Object.hasOwn(APP_RAIL_LABEL_KEYS, item.id)
@@ -207,7 +209,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
       tooltipSide="right"
       aria-current={item.active ? "page" : undefined}
       className={appRailButtonClassName(item.active)}
-      onClick={item.onSelect}
+      {...(trigger ? { render: trigger } : { onClick: item.onSelect })}
       {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
       {...(item.onFocus ? { onFocus: item.onFocus } : {})}
     />
@@ -240,8 +242,8 @@ function editorRailItem(item: EditorRailItem): AppRailItem {
 }
 
 export function AppRail({
+  inline,
   items,
-  shortcuts,
   moreSlot,
   bottomItems,
   bottomSlot,
@@ -257,9 +259,19 @@ export function AppRail({
     <nav
       aria-label={t("common:primary")}
       onContextMenu={onContextMenu}
-      className="flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 pt-2.5 pb-2.5 font-system-ui"
+      className={
+        inline
+          ? "flex min-w-0 flex-1 items-center font-system-ui [&_button]:before:hidden"
+          : "flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 pt-2.5 pb-2.5 font-system-ui"
+      }
     >
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]">
+      <div
+        className={
+          inline
+            ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5"
+            : "flex min-h-0 w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]"
+        }
+      >
         {fixedItems.map((item) => (
           <AppRailButton key={item.id} item={item} />
         ))}
@@ -277,17 +289,6 @@ export function AppRail({
               <AppRailButton key={item.id} item={editorRailItem(item)} />
             ))}
           </div>
-        ) : null}
-        {shortcuts.length > 0 ? (
-          <>
-            <div
-              aria-hidden
-              className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
-            />
-            {shortcuts.map((item) => (
-              <AppRailButton key={item.id} item={item} />
-            ))}
-          </>
         ) : null}
         {moreSlot}
       </div>

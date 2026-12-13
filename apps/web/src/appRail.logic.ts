@@ -27,33 +27,28 @@ export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
  * Rail items that navigate to a route. "New thread" stays in the panel, never the rail;
  * Inbox is available in all builds (see INBOX_ON).
  */
-export type RailRouteItemId =
-  | Exclude<SidebarNavItemId, "newThread">
-  | "studio"
-  | "mates"
-  | "settings";
+export type RailRouteItemId = Exclude<SidebarNavItemId, "newThread"> | "studio" | "settings";
 export type RailItemId = RailPanelItemId | RailRouteItemId;
 
-/**
- * Rail items the user orders and hides from Customize. Settings stays pinned at the bottom.
- * Hubs ("studio") is shown by default like the rest; see HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY
- * for settings saved while it started hidden.
- */
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
   "inbox",
   "canvas",
-  "spaces",
+  "pullRequests",
   "kanban",
   "tasks",
-  "pullRequests",
-  "automations",
   "studio",
-  // Mates (Beta), next to Hubs.
-  "mates",
+  "automations",
+  "spaces",
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
-export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [];
+export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [
+  "kanban",
+  "tasks",
+  "studio",
+  "automations",
+  "spaces",
+];
 
 const RAIL_ORDERABLE_ITEM_ID_SET: ReadonlySet<string> = new Set(RAIL_ORDERABLE_ITEM_IDS);
 
@@ -69,9 +64,7 @@ export function railItemCanHide(id: RailOrderableItemId): boolean {
 export function normalizeRailItemOrder(order: readonly string[]): RailOrderableItemId[] {
   const normalized = normalizeIdOrder(order, RAIL_ORDERABLE_ITEM_IDS, isRailOrderableItemId);
   // Inbox shipped after users saved an order: it joins next to Home, as by default.
-  const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
-  // SynMate joins right after Home in orders saved before it existed.
-  return placeNewIdAfter(withInbox, order, "mates", "home");
+  return placeNewIdAfter(normalized, order, "inbox", "home");
 }
 
 export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderableItemId[] {
@@ -83,36 +76,30 @@ export interface RailAvailability {
   readonly studioAvailable: boolean;
   /** Whether this host offers Inbox. */
   readonly inboxAvailable: boolean;
-  /** Whether this host offers Mates (Beta). */
-  readonly matesAvailable: boolean;
 }
 
 /** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
-  if (id === "mates") return availability.matesAvailable;
   // Canvas ships in Stable and Beta; without Synara Pro it stays listed, marked "Pro".
   if (id === "inbox") return availability.inboxAvailable;
   return true;
 }
 
-/**
- * The rail's top items in the user's order. Hidden items drop out unless they are the
- * active item, so hiding a section never strands the user in it.
- */
 export function buildRailItemOrder(
   input: {
     order: readonly RailOrderableItemId[];
     hidden: ReadonlySet<RailOrderableItemId>;
-    activeItem: RailItemId;
   } & RailAvailability,
-): RailOrderableItemId[] {
-  return input.order.filter(
-    (id) => isRailItemAvailable(id, input) && (!input.hidden.has(id) || id === input.activeItem),
-  );
+) {
+  const available = input.order.filter((id) => isRailItemAvailable(id, input));
+  return {
+    available,
+    pinned: available.filter((id) => !input.hidden.has(id)),
+    more: available.filter((id) => input.hidden.has(id)),
+  };
 }
 
-/** A Space or a single project the user added to the rail from its "…" menu. */
 export type RailShortcut =
   | { readonly kind: "space"; readonly key: string; readonly spaceId: SpaceId | null }
   | { readonly kind: "project"; readonly key: string; readonly projectId: ProjectId };
@@ -157,38 +144,8 @@ export function resolveRailShortcuts(input: {
   return shortcuts;
 }
 
-/** Adds a shortcut at the end of the rail, or removes it when it is already there. */
 export function toggleRailShortcutKey(keys: readonly string[], key: string): string[] {
   return keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key];
-}
-
-/**
- * The shortcut that stands for what the panel shows, so exactly one rail item is active:
- * a pinned Space while Home shows that Space, a pinned project while Spaces shows its threads.
- */
-export function resolveActiveRailShortcutKey(input: {
-  activeItem: RailItemId;
-  activeSpaceId: SpaceId | null;
-  spacesProjectId: ProjectId | null;
-  shortcuts: readonly RailShortcut[];
-}): string | null {
-  for (const shortcut of input.shortcuts) {
-    if (
-      shortcut.kind === "space" &&
-      input.activeItem === "home" &&
-      shortcut.spaceId === input.activeSpaceId
-    ) {
-      return shortcut.key;
-    }
-    if (
-      shortcut.kind === "project" &&
-      input.activeItem === "spaces" &&
-      shortcut.projectId === input.spacesProjectId
-    ) {
-      return shortcut.key;
-    }
-  }
-  return null;
 }
 
 /**
@@ -215,7 +172,7 @@ export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/tasks")) return "tasks";
   if (matchesRoute(pathname, "/pull-requests")) return "pullRequests";
   if (matchesRoute(pathname, "/automations")) return "automations";
-  if (matchesRoute(pathname, "/mates")) return "mates";
+  if (matchesRoute(pathname, "/mates")) return "studio";
   // The rail item keeps its stored id "studio"; Hubs live at /hubs with legacy redirects.
   if (
     matchesRoute(pathname, "/hubs") ||

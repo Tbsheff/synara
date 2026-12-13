@@ -17,9 +17,12 @@ export function useOpenMate() {
   const navigate = useNavigate();
   const setOpenMobile = useOptionalSidebar()?.setOpenMobile;
   return useCallback(
-    (mate: Pick<Mate, "id" | "kind">) => {
+    (mate: Pick<Mate, "id" | "kind">, task?: ThreadId) => {
       setOpenMobile?.(false);
-      void navigate({ to: "/mates", search: matesPageSearch(mate) });
+      void navigate({
+        to: "/mates",
+        search: { ...matesPageSearch(mate), ...(task ? { task } : {}) },
+      });
     },
     [navigate, setOpenMobile],
   );

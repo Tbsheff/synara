@@ -28,8 +28,7 @@ interface ActivityThreads {
   readonly displaySidebarThreads: readonly SidebarThreadSummary[];
   readonly groupProjectIdSet: ReturnType<typeof collectGroupProjectIds>;
   readonly groupThreads: readonly SidebarThreadSummary[];
-  /** Activity, its unread bell, and the Inbox read this list, so a badge can never point
-   *  at a row the lists are hiding. */
+  readonly inboxThreads: readonly SidebarThreadSummary[];
   readonly visibleNonGroupThreads: readonly SidebarThreadSummary[];
   /** Activity keeps snoozed rows accessible in its separate section. */
   readonly activityNonGroupThreads: readonly SidebarThreadSummary[];
@@ -91,6 +90,10 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     displaySidebarThreads,
     groupProjectIdSet,
     groupThreads,
+    inboxThreads: sidebarThreads.filter(
+      (thread) =>
+        thread.archivedAt == null && isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+    ),
     visibleNonGroupThreads: nonGroupThreads.filter((thread) =>
       isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
     ),

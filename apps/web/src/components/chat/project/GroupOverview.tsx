@@ -9,7 +9,7 @@
 
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { ReactNode, MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
 import { IconButton } from "~/components/ui/icon-button";
@@ -201,6 +201,12 @@ export function GroupThreadRow({
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
+        ...(!row.task &&
+        agent.overview &&
+        row.thread.projectId !== agent.overview.projectId &&
+        row.thread.creationSource !== "synara_mcp"
+          ? [{ id: "release" as const, label: t("workspace:releaseCrewThread") }]
+          : []),
         row.state === "resolved"
           ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
           : {
@@ -222,6 +228,11 @@ export function GroupThreadRow({
       position,
     );
     if (!source.isConnected || api !== readNativeApi()) return;
+    if (clicked === "release") {
+      const released = await agent.excludeThread(row.thread.id, true, "crew");
+      if (!released)
+        toastManager.add({ type: "error", title: t("workspace:couldNotReleaseCrewThread") });
+    }
     if (clicked === "resolve") markResolved();
     if (clicked === "reopen") reopen();
     if (clicked === "full") (onOpenFullThread ?? onOpenThread)(row.thread.id);
@@ -305,8 +316,10 @@ export function GroupThreadRow({
 
 export function GroupPullRequestsSection({
   rows,
+  renderWatch,
   onOpenThread,
 }: {
+  readonly renderWatch?: (row: GroupPullRequestRow) => ReactNode;
   readonly rows: readonly GroupPullRequestRow[];
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
@@ -345,6 +358,7 @@ export function GroupPullRequestsSection({
                 </span>
               </span>
             </button>
+            {renderWatch?.(row)}
             <IconButton
               type="button"
               label={t("workspace:openOnGitHub2", { value0: row.pullRequest.number })}

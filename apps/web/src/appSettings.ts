@@ -92,32 +92,42 @@ function hasCompletedServerSettingsMigration(): boolean {
   return globalThis.localStorage?.getItem(SERVER_SETTINGS_MIGRATION_STORAGE_KEY) === "1";
 }
 
-// Hubs ("studio") used to start hidden in the rail, and saved settings still carry that
-// default. The first launch after it became a default item shows it once; hiding it again
-// from Customize afterwards sticks.
-const HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY = "synara:hubs-rail-default:v1";
+const COMPACT_RAIL_STORAGE_KEY = "synara:compact-rail:v1";
+const LEGACY_RAIL_ORDERS = new Set(
+  [
+    "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
+    "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio,mates",
+    "home,mates,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
+    "home,mates,inbox,spaces,kanban,tasks,pullRequests,automations,studio,canvas",
+  ].map((order) => JSON.stringify(order.split(","))),
+);
 
-/**
- * Rewrites the stored settings once, before the app renders: every `useAppSettings` mount
- * normalizes its own copy of the stored value, so a reveal applied by one of them would be
- * written back over by the others.
- */
-export function revealHubsRailItemOnce(storage: Storage | undefined = globalThis.localStorage) {
+export function applyCompactRailDefaultsOnce(
+  storage: Storage | undefined = globalThis.localStorage,
+) {
   try {
-    if (!storage || storage.getItem(HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY) === "1") return;
-    storage.setItem(HUBS_RAIL_DEFAULT_MIGRATION_STORAGE_KEY, "1");
+    if (!storage || storage.getItem(COMPACT_RAIL_STORAGE_KEY) === "1") return;
     const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
-    if (!raw) return;
-    const stored: unknown = JSON.parse(raw);
-    if (typeof stored !== "object" || stored === null || !("hiddenRailItems" in stored)) return;
-    const hidden = stored.hiddenRailItems;
-    if (!Array.isArray(hidden) || !hidden.includes("studio")) return;
-    storage.setItem(
-      APP_SETTINGS_STORAGE_KEY,
-      JSON.stringify({ ...stored, hiddenRailItems: hidden.filter((id) => id !== "studio") }),
-    );
+    if (raw) {
+      const stored = JSON.parse(raw);
+      if (
+        Array.isArray(stored?.hiddenRailItems) &&
+        stored.hiddenRailItems.length === 0 &&
+        LEGACY_RAIL_ORDERS.has(JSON.stringify(stored.railItemOrder))
+      ) {
+        storage.setItem(
+          APP_SETTINGS_STORAGE_KEY,
+          JSON.stringify({
+            ...stored,
+            railItemOrder: RAIL_ORDERABLE_ITEM_IDS,
+            hiddenRailItems: DEFAULT_HIDDEN_RAIL_ITEMS,
+          }),
+        );
+      }
+    }
+    storage.setItem(COMPACT_RAIL_STORAGE_KEY, "1");
   } catch {
-    // Unreadable storage keeps the saved rail as it is.
+    return;
   }
 }
 
@@ -509,8 +519,6 @@ export const AppSettingsSchema = Schema.Struct({
   // The view the Tasks entry opens, last picked in its List/Kanban switch.
   // Stable never reads it (Kanban is its only view).
   tasksViewMode: TasksViewMode.pipe(withDefaults(() => DEFAULT_TASKS_VIEW_MODE)),
-  // Rail shortcuts the user added from the rail's "…" menu, in rail order:
-  // "space:<id>" (the Void key for unfiled) or "project:<id>" (see appRail.logic).
   railShortcuts: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).pipe(
     withDefaults(() => []),
   ),

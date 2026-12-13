@@ -33,9 +33,10 @@ decoration pauses while its chat is hidden.
 
 ## The main surfaces
 
-- **Sidebar** — projects, spaces, tasks, and activity requiring attention. The rail
-  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Canvas, Automations, Hubs, and
-  Settings, with the thread panel beside it and the route shown as a card inset from the window.
+- **Sidebar** — Open **Needs you** for decisions from chats and crew threads on this computer.
+  Find **Captains** above projects. Choose a Captain to open its conversation.
+  Use **More** for other tools and shortcuts. Choose **More → Customize** to change the toolbar.
+  Collapse the sidebar to keep only the vertical rail. Switch Spaces above projects.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
   place while you work through them, and read rows stay until **Clear read from Priority** in
@@ -167,7 +168,7 @@ reconnect instead of creating work locally. Window appearance, zoom, and app key
 to the controlling app; project-script shortcuts stay with the project on its computer. Opening
 Keybindings from a remote chat takes you to the controlling app's settings.
 
-Wherever a project appears (sidebar rows, pinned rail shortcuts, hover cards, search, pickers, and the
+Wherever a project appears (sidebar rows, shortcuts in More, hover cards, search, pickers, and the
 Edit project preview), its glyph is the project's local favicon when one is available, with a folder
 as the fallback. An emoji, icon, or folder color chosen in Edit project takes priority over the
 detected favicon. The folder opens and closes with its sidebar row; a pinned row, or a row showing
@@ -680,16 +681,15 @@ PRs. **Link pull request…** links a PR by URL or number, and **Unlink from thi
 link without closing or changing the PR on GitHub. An unlinked PR is not re-added automatically
 by branch discovery or command recognition.
 
-## Hubs
+## Captains
 
-A hub is a coordinated home for related work. You talk to one coordinator conversation, and it
-answers directly or starts threads (tasks) that run in parallel — in the hub's own folder or in
-linked repositories. Every thread in the hub receives the hub's instructions and memory, and
-files the threads deliver collect in a Git-versioned Library. A hub needs no repository, so it
-also suits non-code work. Delegations preserve the original request and attachments, and durable
-task cards show their queue state and progress under the request. New Hubs run up to three workers
-at once by default; the General settings allow one to eight. Read the [Hubs guide](./hubs.md) to set
-one up.
+A Captain owns a goal and a crew of threads. Use **Crew** to check progress or answer a worker,
+**PRs** to open pull requests, **Plan** to check the goal, tasks and automations, and **Files** to
+open the shared Library, memory and linked repositories. Existing Hubs keep their IDs and routes.
+New Captains run up to three workers at once by default. Change the limit in **General**.
+Captains with [handoffs](./mates.md) share a separate limit in **Settings → Captain handoffs**.
+They include existing Mates. Their **Files** tab shows the files and links in their chat.
+Read the [Captains guide](./hubs.md) for setup and ownership rules.
 
 ## Parallel work
 

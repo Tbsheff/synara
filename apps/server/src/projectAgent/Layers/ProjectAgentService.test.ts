@@ -28,7 +28,7 @@ import {
 import { MEMORY_AUTO_DOCUMENT_PATH, memoryThreadDocumentPath } from "@synara/shared/projectAgent";
 import { beforeEach, vi } from "vitest";
 import { PersistenceSqlError } from "../../persistence/Errors.ts";
-import { Cause, Clock, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { AgentGatewayOperationRepository } from "../../agentGateway/Services/AgentGatewayOperationRepository.ts";
@@ -7539,5 +7539,64 @@ it.effect("does not report a settlement after both real monitor CAS writes lose"
     } finally {
       competing.mockRestore();
     }
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("attaches a linked conversation to one Captain and releases the same thread", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const user = { kind: "user" } as const;
+    const change = (projectId: ProjectId, excluded = false) =>
+      service.excludeThread(
+        {
+          projectId,
+          threadId: foreignThreadId,
+          requestId: `membership-${projectId}-${excluded}`,
+          scope: "crew",
+          excluded,
+        },
+        user,
+      );
+    yield* configureTestGroup(service, "captain-one");
+    yield* configureTestGroup(service, "captain-two", { projectId: groupId2 });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(change(groupId))));
+    for (const projectId of [groupId, groupId2]) {
+      yield* service.linkProject(
+        { projectId, linkedProjectId: ordinaryId, requestId: `link-${projectId}` },
+        user,
+      );
+    }
+    yield* change(groupId);
+    yield* change(groupId);
+    assert.deepEqual(yield* service.resolvePrincipalForThread(foreignThreadId), {
+      kind: "group-member",
+      threadId: foreignThreadId,
+      projectId: groupId,
+    });
+    yield* service.excludeThread(
+      {
+        projectId: groupId,
+        threadId: foreignThreadId,
+        requestId: "exclude-from-memory",
+        excluded: true,
+      },
+      user,
+    );
+    assert.equal((yield* service.resolvePrincipalForThread(foreignThreadId)).kind, "group-member");
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(change(groupId2))));
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(change(groupId2, true))));
+    yield* change(groupId, true);
+    assert.deepEqual(yield* service.resolvePrincipalForThread(foreignThreadId), {
+      kind: "unmanaged",
+      projectId: ordinaryId,
+      threadId: foreignThreadId,
+    });
+    yield* change(groupId2);
+    assert.deepEqual(yield* service.resolvePrincipalForThread(foreignThreadId), {
+      kind: "group-member",
+      threadId: foreignThreadId,
+      projectId: groupId2,
+    });
   }).pipe(Effect.provide(harness.layer));
 });
