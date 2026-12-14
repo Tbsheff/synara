@@ -372,6 +372,8 @@
   "hubAttentionCount_one": "Open Hub activity, {{count}} thread needs you",
   "hubAttentionCount_other": "Open Hub activity, {{count}} threads need you",
   "hubOpenFull": "Open full screen",
+  "hubSwitchThread": "Switch Hub thread",
+  "hubCloseThreadPane": "Close thread pane",
   "hubReviewPermission": "Review permission",
   "hubAnswerQuestion": "Answer question",
   "hubReviewThread": "Review thread",

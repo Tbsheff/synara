@@ -11,6 +11,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -137,6 +138,20 @@ import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindin
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { useMateProjectIds } from "~/mates/mateHubs";
+import { useHubWorkItems } from "./project/useHubWorkItems";
+import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
+import {
+  resolveHubCoordinatorContext,
+  resolveHubWorkerFit,
+  type HubWorkerFit,
+} from "./project/hubWorkerPane.logic";
+
+const HubWorkerPane = lazy(() =>
+  import("./project/HubWorkerPane").then((module) => ({
+    default: module.HubWorkerPane,
+  })),
+);
 
 const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -453,6 +468,7 @@ export function SingleChatSurface(props: {
       params: { threadId: props.threadId },
       search: (previous) => ({
         ...stripDiffSearchParams(previous),
+        hubWorker: undefined,
         view: "editor",
         ...(props.search.editorFilePath ? { editorFilePath: props.search.editorFilePath } : {}),
       }),
@@ -889,6 +905,125 @@ export function SingleChatSurface(props: {
   const existingThreadIds = useMemo(
     () => new Set(threadSummaries.map((thread) => thread.id)),
     [threadSummaries],
+  );
+  const { summariesByProjectId, loaded: hubSummariesLoaded } = useProjectAgentSummaries();
+  const mateProjectIds = useMateProjectIds();
+  const baseHubCoordinatorContext = useMemo(
+    () =>
+      resolveHubCoordinatorContext({
+        routeThreadId: props.threadId,
+        projectId: props.projectId,
+        summariesByProjectId,
+        mateProjectIds,
+      }),
+    [mateProjectIds, props.projectId, props.threadId, summariesByProjectId],
+  );
+  const hubWorkItems = useHubWorkItems(baseHubCoordinatorContext?.projectId ?? null);
+  const hubCoordinatorContext = useMemo(
+    () =>
+      baseHubCoordinatorContext
+        ? resolveHubCoordinatorContext({
+            routeThreadId: props.threadId,
+            projectId: baseHubCoordinatorContext.projectId,
+            summariesByProjectId,
+            mateProjectIds,
+            hubWorkItems,
+          })
+        : null,
+    [baseHubCoordinatorContext, hubWorkItems, mateProjectIds, props.threadId, summariesByProjectId],
+  );
+  const requestedHubWorkerId =
+    props.search.view === "editor" ? null : (props.search.hubWorker ?? null);
+  const activeHubWorkerThreadId =
+    hubCoordinatorContext &&
+    requestedHubWorkerId &&
+    requestedHubWorkerId !== props.threadId &&
+    existingThreadIds.has(requestedHubWorkerId)
+      ? requestedHubWorkerId
+      : null;
+
+  useEffect(() => {
+    if (!requestedHubWorkerId || activeHubWorkerThreadId !== null) {
+      return;
+    }
+    if (!threadsHydrated || !hubSummariesLoaded) {
+      return;
+    }
+    void navigate({
+      to: "/$threadId",
+      params: { threadId: props.threadId },
+      replace: true,
+      search: (previous) => ({ ...previous, hubWorker: undefined }),
+    });
+  }, [
+    activeHubWorkerThreadId,
+    hubSummariesLoaded,
+    navigate,
+    props.threadId,
+    requestedHubWorkerId,
+    threadsHydrated,
+  ]);
+
+  const surfaceRootRef = useRef<HTMLDivElement>(null);
+  const [hubWorkerFit, setHubWorkerFit] = useState<HubWorkerFit>("side-by-side");
+  useLayoutEffect(() => {
+    if (!activeHubWorkerThreadId) {
+      return;
+    }
+    const el = surfaceRootRef.current;
+    if (!el) {
+      return;
+    }
+    const update = () => setHubWorkerFit(resolveHubWorkerFit(el.clientWidth));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeHubWorkerThreadId]);
+
+  const [focusedHubPane, setFocusedHubPane] = useState<"coordinator" | "worker">("coordinator");
+  const handleOpenHubWorker = useCallback(
+    (workerThreadId: ThreadId) => {
+      if (dockState.open) {
+        setDockOpen(props.threadId, false);
+      }
+      setFocusedHubPane("worker");
+      startTransition(() => {
+        void navigate({
+          to: "/$threadId",
+          params: { threadId: props.threadId },
+          replace: activeHubWorkerThreadId !== null,
+          search: (previous) => ({
+            ...stripDiffSearchParams(previous),
+            hubWorker: workerThreadId,
+          }),
+        });
+      });
+    },
+    [activeHubWorkerThreadId, dockState.open, navigate, props.threadId, setDockOpen],
+  );
+  const handleCloseHubWorker = useCallback(() => {
+    setFocusedHubPane("coordinator");
+    startTransition(() => {
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: props.threadId },
+        replace: true,
+        search: (previous) => ({ ...previous, hubWorker: undefined }),
+      });
+    });
+    requestComposerFocus(props.threadId);
+  }, [navigate, props.threadId]);
+  const handleOpenFullHubWorker = useCallback(
+    (workerThreadId: ThreadId) => {
+      setFocusedHubPane("coordinator");
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: workerThreadId },
+        search: () => ({}),
+      });
+    },
+    [navigate],
   );
   useSidechatDockPanePruning({
     hostId: props.threadId,
@@ -1339,7 +1474,12 @@ export function SingleChatSurface(props: {
   return (
     <WorkspaceFileOpenerContext.Provider value={dockFileOpener}>
       <div
-        className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}
+        ref={surfaceRootRef}
+        className={cn(
+          "relative",
+          CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
+          CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
+        )}
       >
         {/* Kept alive across the swap with SplitChatSurface: the pane showing this thread
             there takes the same chat over instead of mounting a new one. */}
@@ -1355,6 +1495,9 @@ export function SingleChatSurface(props: {
             inset={{
               className: CHAT_ROUTE_INSET_SHELL_CLASS_NAME,
               surfaceClassName: CHAT_BACKGROUND_CLASS_NAME,
+              ...(activeHubWorkerThreadId
+                ? { onMouseDown: () => setFocusedHubPane("coordinator") }
+                : {}),
             }}
           >
             <DeferredChatView
@@ -1362,7 +1505,7 @@ export function SingleChatSurface(props: {
               paneScopeId={SINGLE_CHAT_PANE_SCOPE_ID}
               deferMount={isDraftThread}
               surfaceMode="single"
-              isFocusedPane
+              isFocusedPane={!activeHubWorkerThreadId || focusedHubPane === "coordinator"}
               panelState={chatPanelState}
               onToggleDiff={handleToggleDiff}
               onToggleRightDock={handleToggleRightDock}
@@ -1372,6 +1515,13 @@ export function SingleChatSurface(props: {
               onOpenTurnDiff={handleOpenTurnDiff}
               {...(hasDeviceSupport ? { onToggleDevice: handleToggleDevice } : {})}
               onSplitSurface={handleSplitSurface}
+              {...(hubCoordinatorContext
+                ? {
+                    onOpenHubWorker: handleOpenHubWorker,
+                    onCloseHubWorker: handleCloseHubWorker,
+                    openHubWorkerThreadId: activeHubWorkerThreadId,
+                  }
+                : {})}
               viewModeAction={{
                 label: t("chat:environment_editorView"),
                 active: false,
@@ -1392,6 +1542,24 @@ export function SingleChatSurface(props: {
             ) : null}
           </ChatPaneBody>
         </KeptChatPane>
+        {hubCoordinatorContext && activeHubWorkerThreadId ? (
+          <Suspense fallback={null}>
+            <HubWorkerPane
+              projectId={hubCoordinatorContext.projectId}
+              projectName={activeProject?.name ?? "Hub"}
+              coordinatorThreadId={hubCoordinatorContext.coordinatorThreadId}
+              workerThreadId={activeHubWorkerThreadId}
+              memberThreadIds={hubCoordinatorContext.memberThreadIds}
+              needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
+              fit={hubWorkerFit}
+              isFocused={focusedHubPane === "worker"}
+              onFocus={() => setFocusedHubPane("worker")}
+              onSelectThread={handleOpenHubWorker}
+              onOpenFullThread={handleOpenFullHubWorker}
+              onClose={handleCloseHubWorker}
+            />
+          </Suspense>
+        ) : null}
         <RightDock
           state={dockState}
           minWidth={SINGLE_PANEL_MIN_WIDTH}

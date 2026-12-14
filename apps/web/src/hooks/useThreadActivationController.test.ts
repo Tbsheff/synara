@@ -376,4 +376,77 @@ describe("activateThreadFromSidebarIntent", () => {
       splitViewId: undefined,
     });
   });
+
+  it("opens a Hub worker side-by-side when clicking it in the sidebar while its coordinator is pinned", () => {
+    const input = makeControllerInput({
+      routeThreadId: THREAD_A,
+      hubCoordinatorContext: {
+        projectId: PROJECT_ID,
+        coordinatorThreadId: THREAD_A,
+        memberThreadIds: new Set([THREAD_B, THREAD_C]),
+        activeWorkerThreadId: null,
+      },
+    });
+
+    activateThreadFromSidebarIntent(input, THREAD_B);
+
+    expect(input.prewarmThreadDetailForIntent).toHaveBeenCalledWith(THREAD_B);
+    expect(input.openChatThreadPage).not.toHaveBeenCalled();
+    const args = getFirstNavigateArgs(input) as ReturnType<typeof getFirstNavigateArgs> & {
+      replace?: boolean;
+    };
+    expect(args.params).toEqual({ threadId: THREAD_A });
+    expect(args.replace).toBe(false);
+    expect(args.search({ keep: true })).toEqual({
+      keep: true,
+      splitViewId: undefined,
+      hubWorker: THREAD_B,
+    });
+  });
+
+  it("switches the side-by-side worker with replace=true and closes it when clicking the coordinator row", () => {
+    const switchInput = makeControllerInput({
+      routeThreadId: THREAD_A,
+      hubCoordinatorContext: {
+        projectId: PROJECT_ID,
+        coordinatorThreadId: THREAD_A,
+        memberThreadIds: new Set([THREAD_B, THREAD_C]),
+        activeWorkerThreadId: THREAD_B,
+      },
+    });
+
+    activateThreadFromSidebarIntent(switchInput, THREAD_C);
+
+    const switchArgs = getFirstNavigateArgs(switchInput) as ReturnType<
+      typeof getFirstNavigateArgs
+    > & { replace?: boolean };
+    expect(switchArgs.params).toEqual({ threadId: THREAD_A });
+    expect(switchArgs.replace).toBe(true);
+    expect(switchArgs.search({})).toEqual({
+      splitViewId: undefined,
+      hubWorker: THREAD_C,
+    });
+
+    const closeInput = makeControllerInput({
+      routeThreadId: THREAD_A,
+      hubCoordinatorContext: {
+        projectId: PROJECT_ID,
+        coordinatorThreadId: THREAD_A,
+        memberThreadIds: new Set([THREAD_B, THREAD_C]),
+        activeWorkerThreadId: THREAD_C,
+      },
+    });
+
+    activateThreadFromSidebarIntent(closeInput, THREAD_A);
+
+    const closeArgs = getFirstNavigateArgs(closeInput) as ReturnType<
+      typeof getFirstNavigateArgs
+    > & { replace?: boolean };
+    expect(closeArgs.params).toEqual({ threadId: THREAD_A });
+    expect(closeArgs.replace).toBe(true);
+    expect(closeArgs.search({})).toEqual({
+      splitViewId: undefined,
+      hubWorker: undefined,
+    });
+  });
 });

@@ -467,6 +467,7 @@ const LibraryPanel = lazy(() =>
 );
 import { useHubWorkItems } from "./chat/project/useHubWorkItems";
 import { hubWorkItemsBySourceMessage } from "./chat/project/hubWorkItems";
+import { isHubWorkerThread } from "./chat/project/hubWorkerPane.logic";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { GroupPausedBanner } from "./chat/group/GroupPausedBanner";
@@ -681,6 +682,8 @@ interface ChatViewProps {
   onCloseThreadPane?: () => void;
   /** Opens a thread linked from the transcript (task cards, notices) in place of navigating. */
   onOpenLinkedThread?: (threadId: ThreadId) => void;
+  onOpenHubWorker?: (threadId: ThreadId) => void;
+  onCloseHubWorker?: () => void;
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
   /**
@@ -754,6 +757,8 @@ export default function ChatView({
   viewModeAction: viewModeActionProp,
   onCloseThreadPane,
   onOpenLinkedThread,
+  onOpenHubWorker,
+  onCloseHubWorker,
   openHubWorkerThreadId,
   renderTranscript,
   renderPendingApproval,
@@ -3526,8 +3531,13 @@ export default function ChatView({
   // Temporary threads are visually identical to regular chats — they use the same
   // Environment panel + header controls. "Temporary" is purely a sidebar badge +
   // auto-delete-on-leave concern, never a stripped-down chat UI.
+  const hubWorkerPaneOpen = Boolean(openHubWorkerThreadId);
   const isConstrainedChatLayout =
-    isTerminalEnvironmentContext || isMobileViewport || rightDockOpen || surfaceMode === "split";
+    isTerminalEnvironmentContext ||
+    isMobileViewport ||
+    rightDockOpen ||
+    surfaceMode === "split" ||
+    hubWorkerPaneOpen;
   // The column-width threshold changes docking without changing the open preference.
   const environmentUsesFloatingOverlay = isConstrainedChatLayout || isNarrowChatColumn;
   const environmentDefaultOpen = resolveDefaultEnvironmentPanelOpen({
@@ -3584,6 +3594,7 @@ export default function ChatView({
     projectId: activeProjectId,
     projectPanelEnabled,
     environmentPanelVisible,
+    hubWorkerOpen: hubWorkerPaneOpen,
   });
   const setEnvironmentFromAuxiliary = useCallback(
     (open: boolean) => {
@@ -5772,8 +5783,8 @@ export default function ChatView({
             params: { threadId: nextThreadId },
             search: (previous) =>
               isEditorRail
-                ? { ...stripDiffSearchParams(previous), view: "editor" }
-                : stripDiffSearchParams(previous),
+                ? { ...stripDiffSearchParams(previous), hubWorker: undefined, view: "editor" }
+                : { ...stripDiffSearchParams(previous), hubWorker: undefined },
           }),
     [isEditorRail, navigate, onOpenLinkedThread],
   );
@@ -5804,17 +5815,45 @@ export default function ChatView({
   });
   const openHubThread = useCallback(
     (id: ThreadId) => {
-      if (!isCoordinatorConversation || isMobileViewport || isMateChat || !hubMembers.has(id))
+      if (!isCoordinatorConversation || isMateChat || !activeThread) {
         return onNavigateToThread(id);
+      }
+      const storeState = useStore.getState();
+      const targetThread =
+        storeState.sidebarThreadSummaryById[id] ?? storeState.threadShellById?.[id] ?? null;
+      const isWorker = isHubWorkerThread({
+        targetThreadId: id,
+        coordinatorThreadId: activeThread.id,
+        hubProjectId: activeThread.projectId,
+        memberThreadIds: hubMembers,
+        targetThread,
+      });
+      if (!isWorker) {
+        return onNavigateToThread(id);
+      }
+      if (onOpenHubWorker) {
+        if (hubWorkerPaneOpen) {
+          chooseAuxiliarySurface(null);
+        }
+        onOpenHubWorker(id);
+        return Promise.resolve();
+      }
+      if (isMobileViewport) {
+        return onNavigateToThread(id);
+      }
       openHubDetail(id);
       return Promise.resolve();
     },
     [
-      isCoordinatorConversation,
-      isMobileViewport,
-      isMateChat,
+      activeThread,
+      chooseAuxiliarySurface,
       hubMembers,
+      hubWorkerPaneOpen,
+      isCoordinatorConversation,
+      isMateChat,
+      isMobileViewport,
       onNavigateToThread,
+      onOpenHubWorker,
       openHubDetail,
     ],
   );
@@ -7853,7 +7892,14 @@ export default function ChatView({
               // active thread happens to run (W14).
               defaultModelSelection={groupPanelDefaultModelSelection}
               importedInstructions={projectInstructions}
-              onOpenCoordinator={(threadId) => onNavigateToThread(threadId)}
+              activeThreadId={openHubWorkerThreadId ?? null}
+              onOpenCoordinator={(targetId) => {
+                if (activeThread && targetId === activeThread.id && onCloseHubWorker) {
+                  onCloseHubWorker();
+                  return;
+                }
+                void onNavigateToThread(targetId);
+              }}
               onOpenThread={openHubThread}
               onOpenFullThread={openFullHubThread}
               onOpenThreadSplit={onOpenThreadSplit}

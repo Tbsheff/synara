@@ -69,6 +69,7 @@ export function GroupThreadsSection({
   sectionIds,
   emptyMessage,
   agent,
+  activeThreadId,
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
@@ -78,6 +79,7 @@ export function GroupThreadsSection({
   readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
+  readonly activeThreadId?: ThreadId | null | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
@@ -116,6 +118,7 @@ export function GroupThreadsSection({
                 key={row.thread.id}
                 row={row}
                 agent={agent}
+                active={activeThreadId === row.thread.id}
                 onOpenThread={onOpenThread}
                 onOpenFullThread={onOpenFullThread}
                 onOpenThreadSplit={onOpenThreadSplit}
@@ -143,12 +146,14 @@ export function GroupThreadsSection({
 export function GroupThreadRow({
   row,
   agent,
+  active,
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
 }: {
   readonly row: GroupThreadRowData;
   readonly agent: ProjectAgent;
+  readonly active?: boolean | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
@@ -253,11 +258,15 @@ export function GroupThreadRow({
   const meta = row.projectName ?? (action ? null : updatedLabel);
   return (
     <div
-      className="group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
+      className={cn(
+        "group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]",
+        active && "bg-[var(--color-background-elevated-secondary)]",
+      )}
       onContextMenu={onContextMenu}
     >
       <button
         type="button"
+        aria-current={active ? "true" : undefined}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
         title={
           row.taskLine

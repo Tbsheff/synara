@@ -1435,9 +1435,17 @@ function EventRouter() {
         : EMPTY_THREAD_IDS,
     [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
   );
+  const visibleHubWorkerThreadId =
+    routeSearch.view !== "editor" &&
+    !routeSearch.splitViewId &&
+    routeSearch.hubWorker &&
+    !hostThreadIds.includes(routeSearch.hubWorker)
+      ? routeSearch.hubWorker
+      : null;
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
+      ...(visibleHubWorkerThreadId ? [visibleHubWorkerThreadId] : []),
       ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
@@ -1456,6 +1464,7 @@ function EventRouter() {
       isGitHubInboxRoute,
       matesPageThreads,
       routeSearch.view,
+      visibleHubWorkerThreadId,
     ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();

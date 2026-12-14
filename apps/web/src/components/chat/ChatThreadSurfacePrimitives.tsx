@@ -154,6 +154,8 @@ export function DeferredChatView(props: {
   } | null;
   onCloseThreadPane?: () => void;
   onOpenLinkedThread?: (threadId: ThreadId) => void;
+  onOpenHubWorker?: (threadId: ThreadId) => void;
+  onCloseHubWorker?: () => void;
   renderTranscript?: ComponentProps<typeof ChatView>["renderTranscript"];
   renderPendingApproval?: ComponentProps<typeof ChatView>["renderPendingApproval"];
   renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
@@ -211,6 +213,8 @@ export function DeferredChatView(props: {
       {...(props.viewModeAction !== undefined ? { viewModeAction: props.viewModeAction } : {})}
       {...(props.onCloseThreadPane ? { onCloseThreadPane: props.onCloseThreadPane } : {})}
       {...(props.onOpenLinkedThread ? { onOpenLinkedThread: props.onOpenLinkedThread } : {})}
+      {...(props.onOpenHubWorker ? { onOpenHubWorker: props.onOpenHubWorker } : {})}
+      {...(props.onCloseHubWorker ? { onCloseHubWorker: props.onCloseHubWorker } : {})}
       openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
       {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
       {...(props.renderPendingApproval

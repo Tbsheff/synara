@@ -2,12 +2,13 @@
 // Purpose: Normalizes URL search state for chat side panels and diff-file deep links.
 // Layer: Route state utility
 
-import { TurnId } from "@synara/contracts";
+import { ThreadId, TurnId } from "@synara/contracts";
 
 export type ChatRightPanel = "browser" | "diff";
 
 export interface DiffRouteSearch {
   splitViewId?: string | undefined;
+  hubWorker?: ThreadId | undefined;
   view?: "editor" | undefined;
   editorFilePath?: string | undefined;
   panel?: ChatRightPanel | undefined;
@@ -19,6 +20,7 @@ export interface DiffRouteSearch {
 export function diffRouteSearchEquals(left: DiffRouteSearch, right: DiffRouteSearch): boolean {
   return (
     left.splitViewId === right.splitViewId &&
+    left.hubWorker === right.hubWorker &&
     left.view === right.view &&
     left.editorFilePath === right.editorFilePath &&
     left.panel === right.panel &&
@@ -57,6 +59,8 @@ export function parseDiffRouteSearch(search: Record<string, unknown>): DiffRoute
   const splitViewId = normalizeSearchString(search.splitViewId);
   const viewRaw = normalizeSearchString(search.view);
   const view = viewRaw === "editor" ? "editor" : undefined;
+  const hubWorkerRaw = !splitViewId && !view ? normalizeSearchString(search.hubWorker) : undefined;
+  const hubWorker = hubWorkerRaw ? ThreadId.makeUnsafe(hubWorkerRaw) : undefined;
   const editorFilePath = view ? normalizeSearchString(search.editorFilePath) : undefined;
   const panelRaw = normalizeSearchString(search.panel);
   const panel: ChatRightPanel | undefined =
@@ -69,6 +73,7 @@ export function parseDiffRouteSearch(search: Record<string, unknown>): DiffRoute
 
   return {
     ...(splitViewId ? { splitViewId } : {}),
+    ...(hubWorker ? { hubWorker } : {}),
     ...(view ? { view } : {}),
     ...(editorFilePath ? { editorFilePath } : {}),
     ...(resolvedPanel ? { panel: resolvedPanel } : {}),

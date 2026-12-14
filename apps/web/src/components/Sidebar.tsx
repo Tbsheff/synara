@@ -346,6 +346,7 @@ import {
 } from "./SidebarGroupsSurface.logic";
 
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
+import { resolveHubCoordinatorContext } from "./chat/project/hubWorkerPane.logic";
 import type { EditProjectValue } from "./EditProjectDialog";
 import { RenameThreadDialog } from "./RenameThreadDialog";
 import { SNOOZE_PRESETS } from "../lib/threadSnooze";
@@ -4529,9 +4530,36 @@ export default function Sidebar() {
       threadListExtraPagesByProjectCwd,
     ],
   );
+  const activeHubCoordinatorBase =
+    !routeSearch.splitViewId && routeSearch.view !== "editor"
+      ? resolveHubCoordinatorContext({
+          routeThreadId,
+          projectId: routeThreadId
+            ? (sidebarThreadSummaryById[routeThreadId]?.projectId ?? null)
+            : null,
+          summariesByProjectId,
+          mateProjectIds,
+        })
+      : null;
+  const activeHubWorkerThreadId =
+    activeHubCoordinatorBase &&
+    routeSearch.hubWorker &&
+    routeSearch.hubWorker !== activeHubCoordinatorBase.coordinatorThreadId &&
+    sidebarThreadSummaryById[routeSearch.hubWorker]
+      ? routeSearch.hubWorker
+      : null;
+  const activeHubCoordinatorContext = activeHubCoordinatorBase
+    ? {
+        projectId: activeHubCoordinatorBase.projectId,
+        coordinatorThreadId: activeHubCoordinatorBase.coordinatorThreadId,
+        memberThreadIds: activeHubCoordinatorBase.memberThreadIds,
+        activeWorkerThreadId: activeHubWorkerThreadId,
+      }
+    : null;
   const { activateThreadFromSidebarIntent } = useThreadActivationController({
     activeSplitView,
     clearSelection,
+    hubCoordinatorContext: activeHubCoordinatorContext,
     navigate,
     openChatThreadPage,
     openSidechatDock: ({ sourceThreadId, sidechatThreadId }) =>
@@ -6558,7 +6586,8 @@ export default function Sidebar() {
       terminalAttentionStatesById: threadTerminalState.terminalAttentionStatesById,
     });
     const terminalCount = threadTerminalState.terminalIds.length;
-    const isActive = visualActiveSidebarThreadId === thread.id;
+    const isActive =
+      visualActiveSidebarThreadId === thread.id || activeHubWorkerThreadId === thread.id;
     const projectLabel = resolvePinnedThreadProjectLabel(thread.projectId);
     const rightMetaChips = resolveThreadRowMetaChips({
       thread,
@@ -6749,7 +6778,8 @@ export default function Sidebar() {
     const nestDepth = nesting?.depth ?? 0;
     const threadTerminalState = selectThreadTerminalState(terminalStateByThreadId, thread.id);
     const threadEntryPoint = threadTerminalState.entryPoint;
-    const isActive = visualActiveSidebarThreadId === thread.id;
+    const isActive =
+      visualActiveSidebarThreadId === thread.id || activeHubWorkerThreadId === thread.id;
     const isPinned = pinnedThreadIdSet.has(thread.id);
     const isSelected = selectedThreadIds.has(thread.id);
     const isHighlighted = isActive || isSelected;

@@ -20,3 +20,7 @@ export function dockSidechatPaneScopeId(paneId: string): string {
 export function splitViewPaneScopeId(splitViewId: string, paneId: string): string {
   return `${splitViewId}:${paneId}`;
 }
+
+export function hubWorkerPaneScopeId(threadId: string): string {
+  return `hub-worker:${threadId}`;
+}

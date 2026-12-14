@@ -75,4 +75,29 @@ describe("resolveAuxiliarySurface", () => {
       }),
     ).toBeNull();
   });
+
+  it("tucks the default project panel while a Hub worker pane is open, yet honors explicit toggles", () => {
+    expect(resolveAuxiliarySurface({ ...base, hubWorkerOpen: true })).toBeNull();
+    expect(
+      resolveAuxiliarySurface({
+        ...base,
+        hubWorkerOpen: true,
+        choice: { projectId: "project-1", surface: "project", hubWorkerOpen: true },
+      }),
+    ).toBe("project");
+    expect(
+      resolveAuxiliarySurface({
+        ...base,
+        hubWorkerOpen: true,
+        choice: { projectId: "project-1", surface: "library", hubWorkerOpen: true },
+      }),
+    ).toBe("library");
+    expect(
+      resolveAuxiliarySurface({
+        ...base,
+        hubWorkerOpen: false,
+        choice: { projectId: "project-1", surface: "library", hubWorkerOpen: true },
+      }),
+    ).toBe("project");
+  });
 });

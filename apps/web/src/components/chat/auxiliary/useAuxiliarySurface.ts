@@ -23,6 +23,7 @@ export function useAuxiliarySurface(input: {
   readonly projectId: ProjectId | null;
   readonly projectPanelEnabled: boolean;
   readonly environmentPanelVisible: boolean;
+  readonly hubWorkerOpen?: boolean | undefined;
 }): {
   readonly auxiliarySurface: ChatAuxiliarySurface | null;
   readonly chooseAuxiliarySurface: (surface: ChatAuxiliarySurface | null) => void;
@@ -31,18 +32,20 @@ export function useAuxiliarySurface(input: {
   const closedProjectIds = useGroupPanelClosedStore((state) => state.closedProjectIds);
   const persistGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
   const [choice, setChoice] = useState<AuxiliarySurfaceChoice | null>(null);
+  const hubWorkerOpen = input.hubWorkerOpen === true;
   const auxiliarySurface = resolveAuxiliarySurface({
     choice,
     projectId: input.projectId,
     projectPanelEnabled: input.projectPanelEnabled,
     environmentPanelVisible: input.environmentPanelVisible,
     groupPanelClosed: input.projectId !== null && closedProjectIds.includes(input.projectId),
+    hubWorkerOpen,
   });
   const chooseAuxiliarySurface = useCallback(
     (surface: ChatAuxiliarySurface | null) => {
-      setChoice({ projectId: input.projectId, surface });
+      setChoice({ projectId: input.projectId, surface, hubWorkerOpen });
     },
-    [input.projectId],
+    [hubWorkerOpen, input.projectId],
   );
   const setGroupPanelClosed = useCallback(
     (closed: boolean) => {

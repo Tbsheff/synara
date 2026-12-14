@@ -3,8 +3,10 @@
 // Exports: useThreadActivationController
 
 import type { useNavigate } from "@tanstack/react-router";
-import type { ThreadId } from "@synara/contracts";
+import type { ProjectId, ThreadId } from "@synara/contracts";
 import type { LastThreadRoute } from "../chatRouteRestore";
+import { isHubWorkerThread } from "../components/chat/project/hubWorkerPane.logic";
+import { stripDiffSearchParams } from "../diffRouteSearch";
 import {
   resolveSplitViewThreadIds,
   type PaneId,
@@ -23,12 +25,25 @@ type Navigate = ReturnType<typeof useNavigate>;
 type ThreadTerminalStateById = Parameters<typeof selectThreadTerminalState>[0];
 type SidebarThreadActivationSummary = Pick<
   SidebarThreadSummary,
-  "id" | "projectId" | "sidechatSourceThreadId" | "sidechatContext"
+  | "id"
+  | "projectId"
+  | "sidechatSourceThreadId"
+  | "sidechatContext"
+  | "parentThreadId"
+  | "sourceThreadId"
 >;
+
+export interface ActiveHubCoordinatorActivationContext {
+  readonly projectId: ProjectId;
+  readonly coordinatorThreadId: ThreadId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly activeWorkerThreadId: ThreadId | null;
+}
 
 export type ThreadActivationControllerInput = {
   activeSplitView: SplitView | null;
   clearSelection: () => void;
+  hubCoordinatorContext?: ActiveHubCoordinatorActivationContext | null | undefined;
   navigate: Navigate;
   openChatThreadPage: (threadId: ThreadId) => void;
   openSidechatDock: (input: { sidechatThreadId: ThreadId; sourceThreadId: ThreadId }) => void;
@@ -74,6 +89,10 @@ export function activateThreadFromSidebarIntent(
   });
   if (sidechatDockActivation) {
     activateSidechatDock(input, sidechatDockActivation);
+    return;
+  }
+
+  if (tryActivateHubCoordinatorThread(input, threadId, targetThread)) {
     return;
   }
 
@@ -133,9 +152,78 @@ export function activateThreadFromSidebarIntent(
     params: { threadId: activation.threadId },
     search: (previous) => ({
       ...previous,
+      hubWorker: undefined,
       splitViewId: activation.splitViewId,
     }),
   });
+}
+
+function tryActivateHubCoordinatorThread(
+  input: ThreadActivationControllerInput,
+  threadId: ThreadId,
+  targetThread: SidebarThreadActivationSummary | undefined,
+): boolean {
+  const hubCoordinatorContext = input.hubCoordinatorContext ?? null;
+  if (!hubCoordinatorContext || input.routeSplitViewId) {
+    return false;
+  }
+
+  if (
+    threadId === hubCoordinatorContext.coordinatorThreadId &&
+    hubCoordinatorContext.activeWorkerThreadId !== null
+  ) {
+    if (input.selectedThreadCount > 0) {
+      input.clearSelection();
+    }
+    input.setSelectionAnchor(threadId);
+    void input.navigate({
+      to: "/$threadId",
+      params: { threadId: hubCoordinatorContext.coordinatorThreadId },
+      replace: true,
+      search: (previous) => ({
+        ...stripDiffSearchParams(previous),
+        splitViewId: undefined,
+        hubWorker: undefined,
+      }),
+    });
+    return true;
+  }
+
+  if (
+    !targetThread ||
+    !isHubWorkerThread({
+      targetThreadId: threadId,
+      coordinatorThreadId: hubCoordinatorContext.coordinatorThreadId,
+      hubProjectId: hubCoordinatorContext.projectId,
+      memberThreadIds: hubCoordinatorContext.memberThreadIds,
+      targetThread,
+    })
+  ) {
+    return false;
+  }
+
+  if (hubCoordinatorContext.activeWorkerThreadId === threadId) {
+    return true;
+  }
+  input.prewarmThreadDetailForIntent(threadId);
+  if (input.selectedThreadCount > 0) {
+    input.clearSelection();
+  }
+  input.setSelectionAnchor(threadId);
+  input.rememberLastThreadRouteNow({
+    threadId: hubCoordinatorContext.coordinatorThreadId,
+  });
+  void input.navigate({
+    to: "/$threadId",
+    params: { threadId: hubCoordinatorContext.coordinatorThreadId },
+    replace: hubCoordinatorContext.activeWorkerThreadId !== null,
+    search: (previous) => ({
+      ...stripDiffSearchParams(previous),
+      splitViewId: undefined,
+      hubWorker: threadId,
+    }),
+  });
+  return true;
 }
 
 function resolveSidechatDockActivation(
@@ -190,6 +278,7 @@ function activateSidechatDock(
     params: { threadId: activation.sourceThreadId },
     search: (previous) => ({
       ...previous,
+      hubWorker: undefined,
       splitViewId: undefined,
     }),
   });
@@ -221,6 +310,7 @@ function activateThreadSingle(input: ThreadActivationControllerInput, threadId: 
     params: { threadId },
     search: (previous) => ({
       ...previous,
+      hubWorker: undefined,
       splitViewId: undefined,
     }),
   });
@@ -232,6 +322,7 @@ export function useThreadActivationController(input: ThreadActivationControllerI
   const {
     activeSplitView,
     clearSelection,
+    hubCoordinatorContext: rawHubCoordinatorContext,
     navigate,
     openChatThreadPage,
     openSidechatDock,
@@ -254,6 +345,7 @@ export function useThreadActivationController(input: ThreadActivationControllerI
       {
         activeSplitView,
         clearSelection,
+        hubCoordinatorContext: rawHubCoordinatorContext,
         navigate,
         openChatThreadPage,
         openSidechatDock,

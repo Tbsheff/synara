@@ -1,0 +1,276 @@
+import "~/index.css";
+
+import { ProjectId, ThreadId } from "@synara/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import { useStore } from "~/store";
+import { makeProject } from "~/storeTestFixtures";
+import type { SidebarThreadSummary } from "~/types";
+
+const HUB_PROJECT_ID = ProjectId.makeUnsafe("project-hub-1");
+const LINKED_REPO_ID = ProjectId.makeUnsafe("project-repo-1");
+const OTHER_PROJECT_ID = ProjectId.makeUnsafe("project-other-1");
+const COORDINATOR_ID = ThreadId.makeUnsafe("thread-coordinator");
+const WORKER_A = ThreadId.makeUnsafe("thread-worker-a");
+const WORKER_B = ThreadId.makeUnsafe("thread-worker-b");
+const EXTERNAL_THREAD = ThreadId.makeUnsafe("thread-external");
+
+const navigateMock = vi.fn();
+
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => navigateMock,
+}));
+
+vi.mock("~/threadDetailSubscriptionRetention", () => ({
+  retainThreadDetailSubscription: () => () => {},
+}));
+
+vi.mock("../ChatThreadSurfacePrimitives", () => ({
+  EMBEDDED_CHAT_PANEL_STATE: {
+    panel: null,
+    diffTurnId: null,
+    diffFilePath: null,
+    hasOpenedPanel: false,
+    lastOpenPanel: "browser",
+  },
+  noopChatSurfaceAction: () => {},
+  DeferredChatView: (props: {
+    threadId: ThreadId;
+    onOpenLinkedThread?: (threadId: ThreadId) => void;
+  }) => (
+    <div data-testid="embedded-worker-chat" data-thread-id={props.threadId}>
+      <span>Worker chat {props.threadId}</span>
+      <button
+        type="button"
+        data-testid="link-to-coordinator"
+        onClick={() => props.onOpenLinkedThread?.(COORDINATOR_ID)}
+      >
+        Link coordinator
+      </button>
+      <button
+        type="button"
+        data-testid="link-to-sibling"
+        onClick={() => props.onOpenLinkedThread?.(WORKER_B)}
+      >
+        Link sibling
+      </button>
+      <button
+        type="button"
+        data-testid="link-to-external"
+        onClick={() => props.onOpenLinkedThread?.(EXTERNAL_THREAD)}
+      >
+        Link external
+      </button>
+    </div>
+  ),
+}));
+
+import { HubWorkerPane } from "./HubWorkerPane";
+
+function makeSidebarThread(
+  overrides: Partial<SidebarThreadSummary> & { id: ThreadId },
+): SidebarThreadSummary {
+  const { id, ...rest } = overrides;
+  return {
+    id,
+    projectId: HUB_PROJECT_ID,
+    title: `Thread ${id}`,
+    modelSelection: { provider: "codex", model: "gpt-5-codex" },
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    session: {
+      provider: "codex",
+      status: "ready",
+      orchestrationStatus: "ready",
+      createdAt: "2026-12-14T10:00:00.000Z",
+      updatedAt: "2026-12-14T10:00:00.000Z",
+    },
+    createdAt: "2026-12-14T10:00:00.000Z",
+    updatedAt: "2026-12-14T10:00:00.000Z",
+    latestTurn: null,
+    latestUserMessageAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    hasActionableProposedPlan: false,
+    hasLiveTailWork: false,
+    pendingBackgroundWorkCount: 0,
+    ...rest,
+  };
+}
+
+describe("HubWorkerPane", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    useStore.setState(useStore.getInitialState(), true);
+    useStore.setState({
+      projects: [
+        makeProject({ id: HUB_PROJECT_ID, name: "Release Hub", cwd: "/tmp/hub" }),
+        makeProject({ id: LINKED_REPO_ID, name: "synara", cwd: "/tmp/synara" }),
+        makeProject({ id: OTHER_PROJECT_ID, name: "other", cwd: "/tmp/other" }),
+      ],
+      threadIds: [COORDINATOR_ID, WORKER_A, WORKER_B, EXTERNAL_THREAD],
+      sidebarThreadSummaryById: {
+        [COORDINATOR_ID]: makeSidebarThread({ id: COORDINATOR_ID, title: "Release Coordinator" }),
+        [WORKER_A]: makeSidebarThread({
+          id: WORKER_A,
+          title: "Audit API contract",
+          hasPendingApprovals: true,
+        }),
+        [WORKER_B]: makeSidebarThread({
+          id: WORKER_B,
+          projectId: LINKED_REPO_ID,
+          title: "Fix sidebar layout",
+          session: {
+            provider: "codex",
+            status: "running",
+            orchestrationStatus: "running",
+            createdAt: "2026-12-14T10:00:00.000Z",
+            updatedAt: "2026-12-14T11:00:00.000Z",
+          },
+        }),
+        [EXTERNAL_THREAD]: makeSidebarThread({
+          id: EXTERNAL_THREAD,
+          projectId: OTHER_PROJECT_ID,
+          title: "Unrelated chat",
+        }),
+      },
+    });
+  });
+
+  afterEach(() => {
+    useStore.setState(useStore.getInitialState(), true);
+    window.localStorage.clear();
+  });
+
+  it("switches Hub threads from the header menu, expands full view, and closes via button or Escape", async () => {
+    const onSelectThread = vi.fn();
+    const onOpenFullThread = vi.fn();
+    const onClose = vi.fn();
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set([WORKER_A])}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={onSelectThread}
+          onOpenFullThread={onOpenFullThread}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    await expect
+      .element(page.getByTestId("embedded-worker-chat"))
+      .toHaveAttribute("data-thread-id", WORKER_A);
+
+    await page.getByRole("button", { name: "Switch Hub thread" }).click();
+    await expect.element(page.getByText("Waiting on you")).toBeVisible();
+    await expect.element(page.getByText("Working")).toBeVisible();
+    await page.getByRole("menuitem", { name: /Fix sidebar layout/ }).click();
+    expect(onSelectThread).toHaveBeenCalledWith(WORKER_B);
+
+    await page.getByRole("button", { name: "Open full screen" }).click();
+    expect(onOpenFullThread).toHaveBeenCalledWith(WORKER_A);
+
+    await page.getByRole("button", { name: "Close thread pane" }).click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders a click-to-close backdrop scrim in overlay fit and full width in full fit", async () => {
+    const onClose = vi.fn();
+
+    const rendered = await render(
+      <div className="relative flex h-[600px] w-[700px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set()}
+          fit="overlay"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    const scrim = rendered.container.querySelector('button[tabindex="-1"]');
+    expect(scrim).not.toBeNull();
+    (scrim as HTMLButtonElement).click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await rendered.rerender(
+      <div className="relative flex h-[600px] w-[420px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set()}
+          fit="full"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    expect(rendered.container.querySelector('button[tabindex="-1"]')).toBeNull();
+    expect(rendered.container.querySelector('[data-hub-worker-fit="full"]')).not.toBeNull();
+  });
+
+  it("routes linked threads inside the worker pane to close, switch, or open full view", async () => {
+    const onSelectThread = vi.fn();
+    const onOpenFullThread = vi.fn();
+    const onClose = vi.fn();
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={onSelectThread}
+          onOpenFullThread={onOpenFullThread}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    await page.getByTestId("link-to-coordinator").click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await page.getByTestId("link-to-sibling").click();
+    expect(onSelectThread).toHaveBeenCalledWith(WORKER_B);
+
+    await page.getByTestId("link-to-external").click();
+    expect(onOpenFullThread).toHaveBeenCalledWith(EXTERNAL_THREAD);
+  });
+});
