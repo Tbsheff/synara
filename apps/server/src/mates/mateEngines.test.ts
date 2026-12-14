@@ -37,4 +37,19 @@ describe("rankMateProviders", () => {
       }),
     ).toEqual([]);
   });
+
+  it("ranks a provider on its best instance when its default instance is disabled", () => {
+    expect(
+      rankMateProviders({
+        isEnabled: allEnabled,
+        statuses: [
+          { provider: "codex", available: false },
+          { provider: "claudeAgent", available: false },
+          { provider: "claudeAgent", available: true, authStatus: "authenticated" },
+          { provider: "codex", available: true, authStatus: "authenticated" },
+          { provider: "grok", available: true },
+        ],
+      }),
+    ).toEqual(["codex", "claudeAgent", "grok"]);
+  });
 });

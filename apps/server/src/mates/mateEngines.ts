@@ -22,8 +22,17 @@ export function rankMateProviders(input: {
     readonly authStatus?: "authenticated" | "unauthenticated" | "unknown" | undefined;
   }>;
 }): ProviderKind[] {
-  const status = (provider: ProviderKind) =>
-    input.statuses.find((entry) => entry.provider === provider);
+  // One provider can have several instances (a disabled default plus an enabled custom one).
+  // Rank on its best instance, not whichever status happens to come first.
+  const status = (provider: ProviderKind) => {
+    const entries = input.statuses.filter((entry) => entry.provider === provider);
+    return (
+      entries.find((entry) => entry.available && entry.authStatus === "authenticated") ??
+      entries.find((entry) => entry.available && entry.authStatus !== "unauthenticated") ??
+      entries.find((entry) => entry.available) ??
+      entries[0]
+    );
+  };
   // A provider known to be signed out can never run a mate turn: ranking it first would
   // saddle a fresh install with an orchestrator that fails on its very first message.
   // Fallbacks never benefit from a missing probe: an unprobed provider is not known to
