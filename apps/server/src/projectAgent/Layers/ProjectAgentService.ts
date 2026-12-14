@@ -55,7 +55,11 @@ import {
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
-import { isServerMatesEnabled } from "../../mates/matesGate.ts";
+import {
+  checkServerAltoAccess,
+  isServerMatesEnabled,
+  requiresServerAlto,
+} from "../../mates/matesGate.ts";
 import { coordinatorCheckinTurnReport } from "@synara/shared/coordinatorCheckin";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
@@ -5649,6 +5653,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const isCoordinator = role === "coordinator";
         // A mate's chat follows the Mates rules, not the coordinator intro, playbook and watch.
         const isMate = isCoordinator && (yield* isMateHub(principal.projectId));
+        // A direct turn can bypass the Mates page. Its Hub records belong to the
+        // same access decision as the Mate instructions and tools.
+        if (isMate && requiresServerAlto() && !(yield* Effect.promise(checkServerAltoAccess))) {
+          return "";
+        }
         const config = yield* repository
           .getConfig(principal.projectId)
           .pipe(Effect.catch(() => Effect.succeed(Option.none())));
@@ -5697,6 +5706,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           workerLines.push(
             formatWorkerWatchLine({
               title: shell?.title ?? "Worker thread",
+              threadId: workerThreadId,
               status: shell?.session?.status ?? "missing",
               lastError: shell?.session?.lastError ?? "thread is gone",
             }),

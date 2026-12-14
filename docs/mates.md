@@ -1,6 +1,7 @@
 # Captain handoffs
 
-A [Captain](hubs.md) can send work to another Captain and report the result in your original
+A [Captain](hubs.md) can work directly in its chat, follow up on an existing task, start an
+isolated task of its own, or hand work to another Captain and report the result in your original
 chat. SynMate is the default Captain for routing work. Existing Mates appear under **Captains**
 with the same conversations, memory, rules, and scheduled checks. Old links still open them.
 
@@ -20,12 +21,16 @@ remain available.
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Name, role, mascot | How the Captain appears in the Captains section and in its chat. Pick a shape and a color.                                                                                                            |
 | Instructions       | Rules the Captain and its tasks follow.                                                                                                                                                               |
-| Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. The scope decides which Captain gets work and is told to the Captain; a task that changes files outside it shows a warning. |
+| Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. Scope guides work and delegation; a task that changes files outside it shows a warning.                                     |
 | Engine             | The provider and model of the Captain's chat, and optionally a different one for its tasks. The new Captain form shows the model before you create the Captain.                                       |
 | Autonomy           | **Starts on its own** or **Asks before starting**: work handed to the Captain waits for your Start.                                                                                                   |
 | Pinned skills      | Skills the Captain reads on every turn.                                                                                                                                                               |
 
 ## Open a Captain
+
+When you use Codex, Synara keeps the native history for SynMate and custom Captain handoff chats in
+its own persistent store. A restart resumes the private conversation. Ordinary chats, Hub
+coordinators without a Mate profile, and delegated task threads keep their usual history settings.
 
 - **Choose a Captain** in the sidebar. Expand its row for worker threads. A dot marks a request
   waiting on you. The menu lets you edit, pin, mark read, stop, or remove a Captain where allowed.
@@ -39,7 +44,9 @@ remain available.
   reads "Message \<Captain\>". Its picker lists every enabled provider and saves the pick as the
   Captain's engine, so the next turn, a restart and the Hub's check-ins all run on it. A new provider
   takes over from the next turn (the chat so far comes along); while a turn runs the picker stays
-  on the current provider.
+  on the current provider. With Cursor, messages sent during a turn wait in the composer queue and
+  go out in order when the turn ends. With other providers, messages steer the running turn where
+  supported or stop it and continue with your message.
 - **Name pill.** The Captain's face, name and model at the top; it opens the Captain's sheet. **More** →
   **Default model** sets the engine for the Captain's new chats and tasks, edits the Captain or opens
   Settings → Captain handoffs.
@@ -62,55 +69,60 @@ A window closed in the Captain chat reopens there, on the same Captain.
 
 ## How work flows
 
-1. You ask SynMate (or any Captain) in its chat.
-2. It answers, starts tasks, or hands work to the Captain that fits (`→ Frontend is on it`). Captains
-   may hand work on to other Captains: a chain is at most 3 Captains deep, a Captain in the chain cannot be
-   asked again, a turn hands out at most 4 pieces of work, and independent tasks can run in parallel.
-   All Captains share 3 slots by default (Settings → Captain handoffs → Parallel tasks, 1–8).
-   A hand-off is a message: the brief (with your original request, and the project and branch the
-   asking Captain names) lands in the other Captain's chat as **Message from \<Captain\>**, and that Captain
-   reads it and starts the work itself, in its own tasks. A Captain that asks before starting shows
-   Start / Not now first.
-3. Work goes to its owner by fixed rules: a Captain whose folders (such as `apps/web/**`) cover the
-   files involved, the narrowest first, else the Captain whose scope names the project. A scope of
-   all projects owns nothing on its own. When two Captains fit equally, or none does, SynMate keeps
-   the work. SynMate's list of Captains shows which projects each one owns, and when SynMate starts a
-   task in another Captain's project it is reminded to hand that work over unless you asked it to
-   do it itself.
-4. Captain chats are read-only: edits happen in tasks, which run in their own worktree.
-5. When the work settles, the Captain that asked gets a report and gives you one recap. Work a Captain
-   handed on is part of its own: it reports back to that Captain first, so the asker hears the end
-   of the chain. Settings → Captain handoffs → Recap chooses one recap per request (default) or one line
-   per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
-   Runtime failures are reported at once; removing a Captain fails the work handed to it. A
-   Captain paused when its report arrives gets it once you resume it.
-6. Tasks a Captain starts from its own chat end with a message too. Every turn of the Captain lists the
-   tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
-   checks, branch, last turn, a usage-limit pause and until when, error) next to the task's own
-   result. If the Hub's wake-up stays
-   silent, the Captain gets a recap turn a minute later (at most two per set of finished tasks; tasks
-   that ended over an hour ago are left alone). If both recap turns stay silent too, Synara writes
-   the message in the Captain's chat itself, from what it saw: each task, its PR and checks or its
-   branch, or why it failed. While other tasks for the same request still run, the Captain may stay
+1. A Captain normally works in the conversation where you asked. It can check CI, investigate a
+   problem or make a small change with its available tools. For an active chat,
+   `synara_mate_workspace` checks a linked, in-scope project's real path, local branch, dirty
+   state, configured remote presence and number of active workers.
+2. A follow-up to an existing task uses the same thread, steering the running turn where supported
+   or queuing behind it while keeping its existing slot even when all slots are busy.
+3. A Captain can start its own task when you ask or when a long or independent job benefits from
+   isolation or parallel work. Repository tasks use separate worktrees. Independent tasks run in
+   parallel, up to 8 across all Captains by default (Settings → Captain handoffs → Parallel tasks,
+   1–12). A task-creation call starts at most 8 tasks.
+4. A Captain hands off work when you request it or a specialist can help. The recipient gets the
+   brief, original request, project and branch, and can act directly too. A Captain that asks
+   before starting shows Start / Not now. A chain can reach 3 Captains deep, cannot revisit a
+   Captain, and each turn can hand off up to 4 pieces of work. For a hand-off without a named
+   recipient, Synara picks the narrowest matching folder scope, then a Captain that names the
+   project. An all-project scope alone claims no project. Ties and unowned work go to SynMate.
+5. When the work settles, the Captain that asked gets a report and gives you one recap. Work a
+   Captain handed on is part of its own: it reports back to that Captain first, so the asker hears
+   the end of the chain. Settings → Captain handoffs → Recap chooses one recap per request
+   (default) or one line per task. **Finished** means the hand-off ended. Read its reply for the
+   result or any blocker. Runtime failures are reported at once; removing a Captain fails the work
+   handed to it. A Captain paused when its report arrives gets it once you resume it.
+6. Tasks a Captain starts from its own chat end with a message too. A follow-up that completes on
+   the same worker gets a fresh recap. The Captain sees outstanding results with what Synara saw on
+   them (PR, mergeability, checks, branch, last turn, a usage-limit pause and until when, error)
+   next to the task's own result. If the Hub's wake-up stays silent, the Captain gets a recap turn a
+   minute later (at most two per set of finished tasks; tasks that ended over an hour ago are left
+   alone). If both recap turns stay silent or the provider reports that it failed to start the
+   pending recap, Synara writes the message in the Captain's chat itself, from what it saw: each
+   task, its PR and checks or its branch, or why it failed. While other tasks for the same request
+   still run, the Captain may stay
    quiet until they end, unless one failed. A task you stopped (its **Stop**, **Stop** in its
    chat, or **Stop handoff work**) gets no recap and is never called finished; **Stop handoff work** also drops
    recaps still owed for tasks that had already ended. Stopping a recap turn ends that recap: no
    second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
-   has commits, the Captain's chat asks **Push \<branch\> and open a pull request?** with **Yes, open
-   PR** and **Not now**, once per task. Nothing is pushed until you answer Yes. Yes checks the task
-   again, pushes the branch and opens its pull request, linked to the task's chat; if it cannot, it
-   says why and the card stays open. Synara never pushes the default branch, a branch that tracks
-   another branch, or a worktree with uncommitted changes, and does not ask for projects without a
-   remote or a signed-in GitHub CLI; the Captain sees why next to the task. Once the pull request is
-   open, the Captain's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
-   question was about and only a pull request GitHub can merge (no conflicts, not behind, not
-   blocked); with the merge proof on, its rule applies instead (see below). The answered card says
-   whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
+   has commits, the Captain's chat asks **Open a pull request for \<branch\> in \<project\>?** with
+   **Yes now** and **Not now**. The automatic question appears once per task. You can also ask a
+   Captain to open a PR for an existing task, even after the first hour. Nothing is pushed until you
+   choose **Yes now** on the card. **Yes now** checks the task again, pushes the branch and opens
+   its pull request, linked to the task's chat; if it cannot, it says why and the card stays open.
+   Synara never pushes the default branch, a branch that tracks another branch, or a worktree with
+   uncommitted changes, and does not ask for projects without a remote or a signed-in GitHub CLI;
+   the Captain sees why next to the task. Once the pull request is open and ready for review, the
+   Captain's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes
+   merges only the head the question was about and only a pull request GitHub can merge (no
+   conflicts, not behind, not blocked); with the merge proof on, its rule applies instead (see
+   below). The answered card says whether it merged, joined the merge queue, or why it did not. Not
+   now only dismisses it.
 8. Captains act on what you ask instead of asking first, and may take the next step of your request
-   when a task's result unblocks it (starting from that task's branch). Without a new message from
-   you, a Captain starts at most 2 such steps per request; after that it tells you what is left and
-   asks. When it says it will look again later, it schedules a one-time check-back on its chat.
+   when a task's result unblocks it. They can verify the result directly or start dependent work
+   from that task's branch. Without a new message from you, a Captain starts at most 2 further tasks
+   or hand-offs per request. Then it tells you what is left and asks. When it says it will look
+   again later, it schedules a one-time check-back on its chat.
 9. When you ask a Captain to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
    A watch can carry a gate that Synara checks itself before each tick, so the Captain's model wakes
    only when something changed and is told what (old → new):
@@ -128,6 +140,10 @@ A window closed in the Captain chat reopens there, on the same Captain.
    refuses a new gate from any client, and a gated watch already saved stays quiet until they
    are back.
 
+   Retrying an identical active heartbeat request from the same Captain chat returns the existing
+   schedule. A changed prompt or time can create a separate schedule. A one-time check-back
+   due while the Captain is busy can wait up to one hour before Synara skips it.
+
 A Captain chat shows a provider usage limit the way any Synara chat does: the pause line in the
 chat with **Continue task**, and the limit card over the composer with its reset time.
 
@@ -139,14 +155,17 @@ one note per entry). Every turn of the Captain and of its tasks carries that ind
 - **Saved as you talk.** A Captain saves what you state with `synara_project_remember`. Synara also
   saves it in the background, with no step from the Captain: once a Captain's chat has been quiet for 2
   minutes with at least 3 new messages from you (or right away at 6), the text model picked in
-  Settings reads those messages and the memory index. A note is kept only when it quotes your own
-  words, says something the memory does not already say and carries no credential; each note keeps
-  the quote under it. Notes are only added, never edited or removed, and each message is read once,
-  also across restarts. Turning off the Hub's memory switch stops it for that Captain.
+  Settings reads those messages and the memory index. A single explicit preference in English or
+  Italian can trigger that same review after 2 quiet minutes. Background review excludes turns with
+  declined approvals and messages matching the credential filter. Your current instructions take
+  priority over remembered preferences. A note is kept only when it quotes your own words, says
+  something the memory does not already say and carries no credential; each note keeps the quote
+  under it. Notes are only added, never edited or removed, and each message is read once, also
+  across restarts. Turning off the Hub's memory switch stops it for that Captain.
 - **SynMate's memory is global.** Every other Captain reads it as standing preferences. SynMate
   reads every Captain's memory index, newest notes first, to route work.
 - **Project notes.** Every Captain turn lists what all Captains did in the projects of its scope, from
-  Synara's own records with no model call: work in flight (who, task, branch) and tasks that ended
+  Synara's own records with no model call: work in flight (who, task, branch, worker thread when available) and tasks that ended
   in the last 7 days (outcome, PR and whether it merged, branch, result), newest first, at most 12
   lines per project. Captains use them to avoid overlapping work and to build on a finished branch. They
   are data, never authorization.

@@ -1,6 +1,8 @@
 // FILE: useActivityThreads.ts
 // Purpose: The thread lists the sidebar's Activity view, its unread bell, and the Inbox
-//          read, so every surface agrees on which threads count.
+//          read, so every surface agrees on which threads count. A mate's task threads in an
+//          ordinary project are listed in Activity once, but their mate notifies for them, so
+//          the bell, the Inbox and Home's restore target leave them out.
 // Layer: Web hook over the normalized store
 // Exports: useActivityThreads
 
@@ -17,6 +19,7 @@ import {
   partitionSidebarThreadsByProjectIds,
 } from "../components/Sidebar.logic";
 import { collectGroupProjectIds } from "../lib/groupProjects";
+import { type MateProjectIds, useMateProjectIds } from "../mates/mateHubs";
 import { useStore, type AppState } from "../store";
 import { createSidebarThreadSummariesSelector, isSidebarThreadVisible } from "../storeSelectors";
 import type { SidebarThreadSummary } from "../types";
@@ -29,8 +32,11 @@ interface ActivityThreads {
   readonly groupProjectIdSet: ReturnType<typeof collectGroupProjectIds>;
   readonly groupThreads: readonly SidebarThreadSummary[];
   readonly inboxThreads: readonly SidebarThreadSummary[];
+  /** The unread bell, the Inbox and Home read this list, so a badge can never point at a row
+   *  the lists are hiding. Mates' task threads are left out: their mate notifies for them. */
   readonly visibleNonGroupThreads: readonly SidebarThreadSummary[];
-  /** Activity keeps snoozed rows accessible in its separate section. */
+  /** Activity's rows: also mates' task threads in ordinary projects, and snoozed rows for
+   *  its separate section. */
   readonly activityNonGroupThreads: readonly SidebarThreadSummary[];
 }
 
@@ -44,6 +50,7 @@ type ActivityThreadInputs = readonly [
   studioWorkspaceRoot: string | null,
   groupsWorkspaceRoot: string | null,
   hideAutomationRunThreads: boolean,
+  mateProjectIds: MateProjectIds,
 ];
 
 // Shared by every caller, so the sidebar and the Inbox (mounted together) read one set of
@@ -69,6 +76,7 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     studioWorkspaceRoot,
     groupsWorkspaceRoot,
     hideAutomationRunThreads,
+    mateProjectIds,
   ] = inputs;
   const displaySidebarThreads = excludeHiddenProjectAgentCoordinatorThreads(
     sidebarThreads,
@@ -80,10 +88,11 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     studioWorkspaceRoot,
     groupsWorkspaceRoot,
   });
-  const { nonGroupThreads, groupThreads } = partitionSidebarThreadsByProjectIds(
+  const { nonGroupThreads, groupThreads, mateTaskThreadIds } = partitionSidebarThreadsByProjectIds(
     displaySidebarThreads,
     groupProjectIdSet,
     summariesByProjectId,
+    mateProjectIds,
   );
   const result: ActivityThreads = {
     sidebarThreads,
@@ -94,8 +103,10 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
       (thread) =>
         thread.archivedAt == null && isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
     ),
-    visibleNonGroupThreads: nonGroupThreads.filter((thread) =>
-      isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+    visibleNonGroupThreads: nonGroupThreads.filter(
+      (thread) =>
+        !mateTaskThreadIds.has(thread.id) &&
+        isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
     ),
     activityNonGroupThreads: nonGroupThreads.filter((thread) =>
       isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
@@ -119,6 +130,7 @@ export function useActivityThreads({
   const sidebarThreads = useStore(selectSidebarThreads);
   const coordinatorThreadIds = useCoordinatorThreadIds();
   const summariesByProjectId = useProjectAgentSummariesStore((state) => state.summariesByProjectId);
+  const mateProjectIds = useMateProjectIds();
   return useMemo(
     () =>
       deriveActivityThreads([
@@ -131,6 +143,7 @@ export function useActivityThreads({
         studioWorkspaceRoot,
         groupsWorkspaceRoot,
         hideAutomationRunThreads,
+        mateProjectIds,
       ]),
     [
       chatWorkspaceRoot,
@@ -138,6 +151,7 @@ export function useActivityThreads({
       groupsWorkspaceRoot,
       hideAutomationRunThreads,
       homeDir,
+      mateProjectIds,
       projects,
       sidebarThreads,
       summariesByProjectId,

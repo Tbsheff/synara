@@ -512,7 +512,9 @@ import {
   type SidebarProjectEntry,
   agentCreatedAncestorIds,
   collectAgentCreatedDescendants,
+  collectNestedChildThreads,
   groupAgentCreatedChildren,
+  orderAgentCreatedChildrenFirst,
   groupSidebarThreadFamilies,
   nestAgentCreatedThreadEntries,
   type SidebarActionBadge,
@@ -2001,8 +2003,9 @@ export default function Sidebar() {
           displaySidebarTreeThreads,
           groupProjectIdSet,
           summariesByProjectId,
+          mateProjectIds,
         ),
-      [displaySidebarTreeThreads, groupProjectIdSet, summariesByProjectId],
+      [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
     );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
@@ -2343,7 +2346,8 @@ export default function Sidebar() {
     );
   }, [pathname, activeWorkspaceSearch, workspaceSessions]);
   // Use the list's validated containers and member index: a hub worker's projectId
-  // points at its execution repo, which must not move its chat out of Hubs.
+  // points at its execution repo, which must not move its chat out of Hubs. A mate's task
+  // is listed in its project (Hubs does not list mates), so it opens on the Chats surface.
   const isOnGroups =
     remoteGroupActive ||
     isOnGroupsRoute ||
@@ -2352,6 +2356,7 @@ export default function Sidebar() {
       projectId: activeRouteProjectId,
       groupProjectIds: groupProjectIdSet,
       summariesByProjectId,
+      mateProjectIds,
     });
   useEffect(() => {
     reconcileRailShell({
@@ -3799,6 +3804,12 @@ export default function Sidebar() {
       );
       const threadSummary = sidebarThreadSummaryById[threadId];
       const isPinned = pinnedThreadIdSet.has(threadId);
+      // Child threads nested under this row, which Delete can take along.
+      const nestedChildThreadIds = nestChildThreads
+        ? collectNestedChildThreads(threadId, sidebarThreads, pinnedThreadIdSet).map(
+            (child) => child.id,
+          )
+        : [];
       const hasPendingApprovals =
         threadSummary?.hasPendingApprovals ??
         derivePendingApprovals(thread.activities, thread.pendingInteractions, {
@@ -4069,13 +4080,36 @@ export default function Sidebar() {
                   separatorBefore: true,
                 },
               ]),
-          {
-            id: "delete",
-            label: t("computer:detail_delete"),
-            icon: THREAD_CONTEXT_MENU_ICONS.delete,
-            destructive: true,
-            ...(thread.parentThreadId ? { separatorBefore: true } : {}),
-          },
+          ...contextMenuGroup(
+            {
+              id: "delete-menu",
+              label: t("computer:detail_delete"),
+              icon: THREAD_CONTEXT_MENU_ICONS.delete,
+              destructive: true,
+              ...(thread.parentThreadId ? { separatorBefore: true } : {}),
+            },
+            [
+              {
+                id: "delete",
+                label: t("workspace:deleteOnlyThisThread"),
+                standaloneLabel: t("computer:detail_delete"),
+                icon: THREAD_CONTEXT_MENU_ICONS.delete,
+                destructive: true,
+              },
+              ...(nestedChildThreadIds.length > 0
+                ? [
+                    {
+                      id: "delete-with-children",
+                      label: t("workspace:deleteWithChildThreads", {
+                        count: nestedChildThreadIds.length,
+                      }),
+                      icon: THREAD_CONTEXT_MENU_ICONS.delete,
+                      destructive: true,
+                    },
+                  ]
+                : []),
+            ],
+          ),
         ],
         position,
       );
@@ -4242,6 +4276,10 @@ export default function Sidebar() {
         await confirmAndArchiveThread(threadId);
         return;
       }
+      if (clicked === "delete-with-children") {
+        await confirmAndDeleteThread(threadId, { childThreadIds: nestedChildThreadIds });
+        return;
+      }
       if (clicked !== "delete") return;
       await confirmAndDeleteThread(threadId);
     },
@@ -4264,6 +4302,7 @@ export default function Sidebar() {
       moveThreadToGroup,
       handleMarkThreadUnread,
       navigate,
+      nestChildThreads,
       openRenameThreadDialog,
       pinnedThreadIdSet,
       projectCwdById,
@@ -4271,6 +4310,7 @@ export default function Sidebar() {
       providerStatuses,
       readRemoteHandoffChoices,
       resolveThreadStatusForSidebar,
+      sidebarThreads,
       sidebarThreadSummaryById,
       setThreadSnoozedUntil,
       snoozeThread,
@@ -4343,7 +4383,8 @@ export default function Sidebar() {
         }
 
         const excludedThreadIds = new Set<ThreadId>(ids);
-        for (const id of archiveIds) {
+        // Children first: a creator's archive takes its idle children along.
+        for (const id of orderAgentCreatedChildrenFirst(archiveIds, sidebarThreads)) {
           await archiveThread(id, { excludedThreadIds });
         }
         removeFromSelection(ids);
@@ -4390,6 +4431,7 @@ export default function Sidebar() {
       handleMarkThreadUnread,
       removeFromSelection,
       selectedThreadIds,
+      sidebarThreads,
       t,
     ],
   );

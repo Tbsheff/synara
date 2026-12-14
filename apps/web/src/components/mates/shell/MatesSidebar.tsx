@@ -3,6 +3,7 @@ import { useLocation, useSearch } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
+import { CentralIcon } from "~/lib/central-icons";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import { EllipsisIcon, GlobeIcon, StopFilledIcon, ChatBubbleIcon } from "~/lib/icons";
 import type { WorkspaceMateNotice } from "~/lib/hosts/workspaceFrame";
