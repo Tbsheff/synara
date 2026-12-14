@@ -481,6 +481,8 @@ import {
   ServerLifecycleStreamEvent,
   ServerGetSettingsResult,
   ServerKeepAwakeUpdatedPayload,
+  ServerPreviewWebsiteInput,
+  ServerPreviewWebsiteResult,
   ServerListLocalServersResult,
   ServerListWorktreesResult,
   ServerProviderUpdateError,
@@ -500,6 +502,10 @@ import {
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
 } from "./server";
+import {
+  ServerListUsageLimitSourcesInput,
+  ServerListUsageLimitSourcesResult,
+} from "./usageLimitSource";
 import {
   TerminalAckOutputInput,
   TerminalClearInput,
@@ -664,6 +670,12 @@ export const WsOrchestrationRepairStateRpc = Rpc.make(ORCHESTRATION_WS_METHODS.r
 export const WsOrchestrationGetTurnDiffRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getTurnDiff, {
   payload: OrchestrationRpcSchemas.getTurnDiff.input,
   success: OrchestrationRpcSchemas.getTurnDiff.output,
+  error: WsRpcError,
+});
+
+export const WsOrchestrationArtifactRpc = Rpc.make(ORCHESTRATION_WS_METHODS.artifact, {
+  payload: OrchestrationRpcSchemas.artifact.input,
+  success: OrchestrationRpcSchemas.artifact.output,
   error: WsRpcError,
 });
 
@@ -1714,6 +1726,12 @@ export const WsServerListWorktreesRpc = Rpc.make(WS_METHODS.serverListWorktrees,
   error: WsRpcError,
 });
 
+export const WsServerPreviewWebsiteRpc = Rpc.make(WS_METHODS.serverPreviewWebsite, {
+  payload: ServerPreviewWebsiteInput,
+  success: ServerPreviewWebsiteResult,
+  error: WsRpcError,
+});
+
 export const WsServerListLocalServersRpc = Rpc.make(WS_METHODS.serverListLocalServers, {
   payload: Schema.Struct({}),
   success: ServerListLocalServersResult,
@@ -1740,6 +1758,15 @@ export const WsServerListProviderUsageRpc = Rpc.make(WS_METHODS.serverListProvid
   success: ServerListProviderUsageResult,
   error: WsRpcError,
 });
+
+export const WsServerListUsageLimitSourcesRpc = Rpc.make(
+  WS_METHODS.serverListUsageLimitSources,
+  {
+    payload: ServerListUsageLimitSourcesInput,
+    success: ServerListUsageLimitSourcesResult,
+    error: WsRpcError,
+  },
+);
 
 export const WsServerConsumeCodexResetCreditRpc = Rpc.make(
   WS_METHODS.serverConsumeCodexResetCredit,
@@ -2652,6 +2679,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSearchThreadsRpc
   | typeof WsOrchestrationRepairStateRpc
   | typeof WsOrchestrationGetTurnDiffRpc
+  | typeof WsOrchestrationArtifactRpc
   | typeof WsOrchestrationGetInlineVisualRpc
   | typeof WsOrchestrationGetFullThreadDiffRpc
   | typeof WsOrchestrationReplayEventsRpc
@@ -2756,10 +2784,12 @@ export type WsFeatureRpc =
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
   | typeof WsServerListWorktreesRpc
+  | typeof WsServerPreviewWebsiteRpc
   | typeof WsServerListLocalServersRpc
   | typeof WsServerStopLocalServerRpc
   | typeof WsServerGetProviderUsageSnapshotRpc
   | typeof WsServerListProviderUsageRpc
+  | typeof WsServerListUsageLimitSourcesRpc
   | typeof WsServerConsumeCodexResetCreditRpc
   | typeof WsStatsGetProfileStatsRpc
   | typeof WsStatsGetProfileTokenStatsRpc
@@ -2891,6 +2921,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationRepairStateRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
+  WsOrchestrationArtifactRpc,
   WsOrchestrationGetInlineVisualRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,
@@ -2997,10 +3028,12 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
   WsServerListWorktreesRpc,
+  WsServerPreviewWebsiteRpc,
   WsServerListLocalServersRpc,
   WsServerStopLocalServerRpc,
   WsServerGetProviderUsageSnapshotRpc,
   WsServerListProviderUsageRpc,
+  WsServerListUsageLimitSourcesRpc,
   WsServerConsumeCodexResetCreditRpc,
   WsStatsGetProfileStatsRpc,
   WsStatsGetProfileTokenStatsRpc,

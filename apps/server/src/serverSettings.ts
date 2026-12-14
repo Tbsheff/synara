@@ -65,6 +65,14 @@ import {
   type ExternalProviderServer,
 } from "./providerCredentials";
 import { isProviderCredentialKey } from "./providerChildEnvironment.ts";
+import {
+  materializeUsageLimitSourceConfig,
+  planUsageLimitSourceSecrets,
+  preserveRedactedUsageLimitSourcePatch,
+  redactUsageLimitSources,
+  usageLimitSourceSecretName,
+  usageLimitSourcesHavePlaintextKey,
+} from "./usageLimitSourceSecrets";
 
 export interface ServerSettingsShape {
   readonly start: Effect.Effect<void, ServerSettingsError>;
@@ -521,7 +529,11 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
       },
     ]),
   );
-  return { ...settings, providerInstances };
+  return {
+    ...settings,
+    providerInstances,
+    usageLimitSources: redactUsageLimitSources(settings.usageLimitSources),
+  };
 }
 
 function toServerSettingsUpdateView(
@@ -584,7 +596,10 @@ function normalizeSettings(
   patch: ServerSettingsPatch,
 ): Effect.Effect<ServerSettings, ServerSettingsError> {
   const preservedPatch = enforceProviderEnvironmentSensitivity(
-    preserveRedactedProviderInstanceEnvironment(current, patch),
+    preserveRedactedProviderInstanceEnvironment(
+      current,
+      preserveRedactedUsageLimitSourcePatch(current, patch),
+    ),
   );
   const next = applyServerSettingsPatch(current, preservedPatch);
   return Schema.decodeUnknownEffect(ServerSettings)({
@@ -831,9 +846,27 @@ const makeServerSettings = Effect.gen(function* () {
         }
         providerInstances[instanceId] = materializedInstance;
       }
+
+      const usageLimitSources: Record<string, ServerSettings["usageLimitSources"][string]> = {
+        ...settings.usageLimitSources,
+      };
+      for (const [id, config] of Object.entries(settings.usageLimitSources)) {
+        if (config.managementKeyRedacted !== true) {
+          usageLimitSources[id] = materializeUsageLimitSourceConfig(config, null);
+          continue;
+        }
+        const secret = yield* secretStore.get(usageLimitSourceSecretName(id)).pipe(
+          Effect.mapError((cause) =>
+            secretStoreError(`failed to read secret for usage limit source '${id}'`, cause),
+          ),
+        );
+        usageLimitSources[id] = materializeUsageLimitSourceConfig(config, secret);
+      }
+
       return {
         ...settings,
         providerInstances: providerInstances as ServerSettings["providerInstances"],
+        usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
       };
     });
 
@@ -1044,7 +1077,25 @@ const makeServerSettings = Effect.gen(function* () {
         }
       }
 
-      const liveSecretNames = new Set([...nextEnvironmentSecretKeys, ...nextConfigSecretKeys]);
+      const usagePlan = planUsageLimitSourceSecrets(
+        current.usageLimitSources,
+        next.usageLimitSources,
+      );
+      for (const write of usagePlan.writes) {
+        yield* writeTrackedProviderSecret(
+          snapshots,
+          write.name,
+          providerEnvironmentTextEncoder.encode(write.value),
+          `secret for usage limit source '${write.name}'`,
+        );
+      }
+      for (const name of usagePlan.obsoleteSecretNames) obsoleteSecretNames.add(name);
+
+      const liveSecretNames = new Set([
+        ...nextEnvironmentSecretKeys,
+        ...nextConfigSecretKeys,
+        ...usagePlan.liveSecretNames,
+      ]);
       for (const name of liveSecretNames) {
         obsoleteSecretNames.delete(name);
       }
@@ -1053,6 +1104,7 @@ const makeServerSettings = Effect.gen(function* () {
         settings: {
           ...next,
           providerInstances: providerInstances as ServerSettings["providerInstances"],
+          usageLimitSources: usagePlan.sources,
         },
         liveSecretNames,
         obsoleteSecretNames,
@@ -1140,7 +1192,7 @@ const makeServerSettings = Effect.gen(function* () {
         }
       }
     }
-    return false;
+    return usageLimitSourcesHavePlaintextKey(settings.usageLimitSources);
   };
 
   const loadSettingsFromDisk = (passwordSnapshots: ProviderPasswordSnapshots) =>

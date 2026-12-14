@@ -9,7 +9,6 @@ import {
   railItemShowsPanel,
   railProjectShortcutKey,
   railSpaceShortcutKey,
-  resolveActiveRailShortcutKey,
   resolveRailShortcuts,
   toggleRailShortcutKey,
   railItemForPathname,
@@ -18,6 +17,7 @@ import {
   normalizeRailItemOrder,
   isRailItemAvailable,
   RAIL_ORDERABLE_ITEM_IDS,
+  DEFAULT_HIDDEN_RAIL_ITEMS,
 } from "./appRail.logic";
 
 describe("rail item order", () => {
@@ -25,14 +25,13 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
       "home",
-      "mates",
       "inbox",
       "canvas",
-      "spaces",
+      "pullRequests",
       "kanban",
       "tasks",
-      "pullRequests",
       "studio",
+      "spaces",
     ]);
   });
 
@@ -40,18 +39,16 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["kanban", "home", "spaces"])).toEqual([
       "kanban",
       "home",
-      "mates",
       "inbox",
       "spaces",
       "canvas",
-      "tasks",
       "pullRequests",
-      "automations",
+      "tasks",
       "studio",
+      "automations",
     ]);
-    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
+    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 3)).toEqual([
       "home",
-      "mates",
       "spaces",
       "inbox",
     ]);
@@ -61,46 +58,43 @@ describe("rail item order", () => {
     expect(normalizeHiddenRailItems(["home", "kanban", "gone", "kanban"])).toEqual(["kanban"]);
   });
 
-  it("drops hidden items unless active, and Studio or Inbox unless available", () => {
-    const order = normalizeRailItemOrder([]);
+  it("keeps the rail stable and lists each unpinned tool exactly once in More", () => {
+    const order = buildRailItemOrder({
+      order: RAIL_ORDERABLE_ITEM_IDS,
+      hidden: new Set(DEFAULT_HIDDEN_RAIL_ITEMS),
+      studioAvailable: true,
+      inboxAvailable: true,
+    });
+    expect(order.pinned).toEqual(["home", "inbox", "canvas", "pullRequests"]);
+    expect(order.more).toEqual(["kanban", "tasks", "studio", "automations", "spaces"]);
+  });
+
+  it("excludes unavailable tools from the rail, More and Customize", () => {
     expect(
       buildRailItemOrder({
-        order,
-        hidden: new Set(["spaces", "automations"]),
-        activeItem: "automations",
+        order: ["home", "inbox", "studio", "canvas"],
+        hidden: new Set(["studio", "canvas"]),
         studioAvailable: false,
         inboxAvailable: false,
-        matesAvailable: false,
       }),
-    ).toEqual(["home", "canvas", "kanban", "tasks", "pullRequests", "automations"]);
-    expect(
-      buildRailItemOrder({
-        order,
-        hidden: new Set(),
-        activeItem: "home",
-        studioAvailable: true,
-        inboxAvailable: true,
-        matesAvailable: false,
-      }),
-    ).toEqual(order.filter((id) => id !== "mates"));
+    ).toEqual({ available: ["home", "canvas"], pinned: ["home"], more: ["canvas"] });
   });
 
   it("offers Inbox and Studio in Customize only where they exist", () => {
-    const stable = { studioAvailable: false, inboxAvailable: false, matesAvailable: false };
+    const stable = { studioAvailable: false, inboxAvailable: false };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
       "canvas",
-      "spaces",
+      "pullRequests",
       "kanban",
       "tasks",
-      "pullRequests",
       "automations",
+      "spaces",
     ]);
     expect(
       isRailItemAvailable("inbox", {
         studioAvailable: false,
         inboxAvailable: true,
-        matesAvailable: false,
       }),
     ).toBe(true);
   });
@@ -112,7 +106,6 @@ describe("rail item order", () => {
           isRailItemAvailable("canvas", {
             studioAvailable,
             inboxAvailable,
-            matesAvailable: false,
           }),
         ).toBe(true);
   });
@@ -145,22 +138,6 @@ describe("rail shortcuts", () => {
     const key = railSpaceShortcutKey(work);
     expect(toggleRailShortcutKey(["a"], key)).toEqual(["a", key]);
     expect(toggleRailShortcutKey(["a", key], key)).toEqual(["a"]);
-  });
-
-  it("marks the shortcut that matches what the panel shows", () => {
-    const shortcuts = resolveRailShortcuts({
-      keys: [railSpaceShortcutKey(work), railProjectShortcutKey(alpha)],
-      spaceIds: new Set([work]),
-      projectIds: new Set([alpha]),
-    });
-    const base = { shortcuts, activeSpaceId: work, spacesProjectId: alpha };
-    expect(resolveActiveRailShortcutKey({ ...base, activeItem: "home" })).toBe(
-      railSpaceShortcutKey(work),
-    );
-    expect(resolveActiveRailShortcutKey({ ...base, activeItem: "spaces" })).toBe(
-      railProjectShortcutKey(alpha),
-    );
-    expect(resolveActiveRailShortcutKey({ ...base, activeItem: "kanban" })).toBeNull();
   });
 });
 
@@ -252,14 +229,10 @@ describe("buildRailSpacesSections", () => {
   });
 });
 
-describe("Mates rail item", () => {
-  it("sits next to Hubs where SynMate ships and owns /mates", () => {
-    const availability = { studioAvailable: true, inboxAvailable: true, matesAvailable: true };
-    expect(isRailItemAvailable("mates", availability)).toBe(true);
-    expect(isRailItemAvailable("studio", availability)).toBe(true);
-    expect(isRailItemAvailable("mates", { ...availability, matesAvailable: false })).toBe(false);
-    expect(railItemForPathname("/mates")).toBe("mates");
-    expect(railItemShowsPanel("mates")).toBe(true);
-    expect(normalizeRailItemOrder(["home", "kanban"]).indexOf("mates")).toBe(1);
-  });
+it("folds legacy Mates navigation into Captains without duplicating saved slots", () => {
+  expect(railItemForPathname("/mates")).toBe("studio");
+  expect(normalizeRailItemOrder(["home", "mates", "studio", "inbox"])).toEqual(
+    normalizeRailItemOrder(["home", "studio", "inbox"]),
+  );
+  expect(normalizeHiddenRailItems(["mates", "studio"])).toEqual(["studio"]);
 });

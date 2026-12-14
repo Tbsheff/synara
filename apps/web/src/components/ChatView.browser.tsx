@@ -74,6 +74,8 @@ import {
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
   getScrollContainerDistanceFromBottom,
 } from "../chat-scroll";
+import { makeMate, makeMateTask } from "../mates/matesTestFixtures";
+import { useMatesStore } from "../mates/matesStore";
 import { useGroupPanelClosedStore } from "../groupPanelClosedStore";
 import { useLatestProjectStore } from "../latestProjectStore";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
@@ -144,6 +146,11 @@ import { getWorkspaceEditorSession } from "../lib/workspaceEditorSession";
 import { resetWsNativeApiForTest } from "../wsNativeApi";
 import { trackWsTurnSettlement } from "../wsTransportEvents";
 import { hasActiveComposerSend, runComposerSendOnce } from "../lib/composerSendOwnership";
+import {
+  DeferredChatView,
+  EMBEDDED_CHAT_PANEL_STATE,
+  noopChatSurfaceAction,
+} from "./chat/ChatThreadSurfacePrimitives";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { useThreadDispatchStore } from "../lib/chatDispatchStore";
 import { hasUnseenSnoozeReturn } from "./Sidebar.logic";
@@ -2428,6 +2435,8 @@ async function mountChatView(options: {
   onRender?: ProfilerOnRenderCallback;
   strictMode?: boolean;
   probe?: React.ReactNode;
+  /** Draws the thread route as this instead (a chat embedded elsewhere, like a mate's). */
+  routeComponent?: () => React.ReactNode;
 }): Promise<MountedChatView> {
   fixture = buildFixture(options.snapshot);
   options.configureFixture?.(fixture);
@@ -2452,18 +2461,20 @@ async function mountChatView(options: {
   const host = createFullscreenTestHost();
   const probeRoute = router.routesById["/_chat/$threadId"];
   const OriginalComponent = probeRoute.options.component;
-  if (options.probe && OriginalComponent) {
+  const RouteComponent = options.routeComponent ?? OriginalComponent;
+  const replacesRoute = Boolean(options.probe || options.routeComponent);
+  if (replacesRoute && RouteComponent) {
     probeRoute.update({
       component: () => (
         <>
-          <OriginalComponent />
+          <RouteComponent />
           {options.probe}
         </>
       ),
     });
   }
   const restoreProbe = () => {
-    if (options.probe && OriginalComponent) probeRoute.update({ component: OriginalComponent });
+    if (replacesRoute && OriginalComponent) probeRoute.update({ component: OriginalComponent });
   };
   const content = options.onRender ? (
     <Profiler id="issue-550-root" onRender={options.onRender}>
@@ -4447,6 +4458,46 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("opens unpinned tools from More without duplicating or moving rail buttons", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("compact-rail"),
+        targetText: "Compact rail",
+      }),
+    });
+    try {
+      await waitForLayout();
+      const rail = page.getByRole("navigation", { name: "Primary" });
+      const more = rail.getByRole("button", { name: /^More/ });
+      const ids = () =>
+        Array.from(rail.element().querySelectorAll("[data-app-tour]"), (el) =>
+          el.getAttribute("data-app-tour"),
+        );
+      await expect
+        .element(page.getByRole("button", { name: "New Captain", exact: true }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Needs you", exact: true }))
+        .toBeVisible();
+      const original = ids();
+      expect(original).toEqual(["home", "canvas", "pullRequests", "more"]);
+      await more.click();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Captains" }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("menuitem", { name: "Inbox" })).not.toBeInTheDocument();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
+      await expect.element(more).toHaveAttribute("aria-current", "page");
+      expect(ids()).toEqual(original);
+      await rail.getByRole("button", { name: "Threads", exact: true }).click();
+      await expect.element(more).not.toHaveAttribute("aria-current");
+    } finally {
+      await mounted.cleanup();
+      useRailShellStore.getState().selectPanelItem("home");
+    }
+  });
+
   it("preserves the hidden board slot when Tasks replaces Kanban in the rail", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ hiddenRailItems: ["kanban"] }));
     const mounted = await mountChatView({
@@ -4493,14 +4544,16 @@ describe("ChatView transcript geometry (full app)", () => {
         .not.toBeInTheDocument();
       await page.getByRole("button", { name: "Toggle thread sidebar", exact: true }).click();
       const rail = page.getByRole("navigation", { name: "Primary" });
-      await expect.element(rail.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+      await expect
+        .element(rail.getByRole("button", { name: "Threads", exact: true }))
+        .toBeVisible();
       // Customize has no shell slot to anchor to on phones; it opens beside the sheet's rail.
       await rail.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
       await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       // Settings remains available from the account menu while using the local-only mode.
-      await rail.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Settings\b/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe("/settings");
     } finally {
@@ -4527,6 +4580,7 @@ describe("ChatView transcript geometry (full app)", () => {
         .getByRole("navigation", { name: "Primary" })
         .getByRole("button", { name: "More", exact: true })
         .click();
+      await page.getByRole("menuitem", { name: "Shortcuts", exact: true }).click();
       await page.getByRole("menuitemcheckbox", { name: "Void", exact: true }).click();
       await expect
         .poll(
@@ -4620,7 +4674,7 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it.each([
-    { destination: "Home", keepsActivity: true },
+    { destination: "Threads", keepsActivity: true },
     { destination: "Spaces", keepsActivity: false },
     { destination: "Project", keepsActivity: false },
     { destination: "Void", keepsActivity: false },
@@ -4641,10 +4695,13 @@ describe("ChatView transcript geometry (full app)", () => {
       try {
         await page.getByRole("button", { name: "Switch to activity view", exact: true }).click();
         await expect.element(page.getByRole("button", { name: "Activity options" })).toBeVisible();
-        await page
-          .getByRole("navigation", { name: "Primary" })
-          .getByRole("button", { name: destination, exact: true })
-          .click();
+        const rail = page.getByRole("navigation", { name: "Primary" });
+        if (destination !== "Threads") {
+          await rail.getByRole("button", { name: /^More/ }).click();
+          await page.getByRole("menuitem", { name: destination, exact: true }).click();
+        } else {
+          await rail.getByRole("button", { name: destination, exact: true }).click();
+        }
         if (keepsActivity) {
           await expect
             .element(page.getByRole("button", { name: "Switch to classic view", exact: true }))
@@ -4695,8 +4752,9 @@ describe("ChatView transcript geometry (full app)", () => {
     try {
       await page
         .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
+        .getByRole("button", { name: /^More/ })
         .click();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       const header = await waitForElement(
         () =>
           Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(
@@ -4844,8 +4902,9 @@ describe("ChatView transcript geometry (full app)", () => {
       });
       await page
         .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
+        .getByRole("button", { name: /^More/ })
         .click();
+      await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       const header = await waitForElement(
         () =>
           Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(
@@ -10710,6 +10769,260 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  describe("a Cursor mate's chat", () => {
+    const cursorSelection = { provider: "cursor", model: "auto" } as const;
+    const mateSnapshot = (): OrchestrationReadModel => {
+      const snapshot = createSnapshotForTargetUser({
+        targetMessageId: "msg-user-cursor-mate-target" as MessageId,
+        targetText: "cursor mate target",
+        sessionStatus: "running",
+        modelSelection: cursorSelection,
+      });
+      return {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID && thread.session
+            ? {
+                ...thread,
+                modelSelection: cursorSelection,
+                session: { ...thread.session, providerName: "cursor" },
+              }
+            : thread,
+        ),
+      };
+    };
+    const withCursorProvider = (nextFixture: TestFixture) => {
+      const providers: ServerConfig["providers"] = [
+        ...nextFixture.serverConfig.providers,
+        {
+          provider: "cursor",
+          instanceId: "cursor",
+          driver: "cursor",
+          status: "ready",
+          available: true,
+          authStatus: "authenticated",
+          checkedAt: NOW_ISO,
+        },
+      ];
+      nextFixture.serverConfig = { ...nextFixture.serverConfig, providers };
+      nextFixture.providerStatusesSnapshot = providers;
+    };
+    // The Mates page's pane: Synara's ChatView with the mate's rows in its transcript's place.
+    const MateChat = () => (
+      <DeferredChatView
+        threadId={THREAD_ID}
+        hideHeader
+        paneScopeId="mates:cursor-mate"
+        deferMount={false}
+        surfaceMode="single"
+        isFocusedPane
+        panelState={EMBEDDED_CHAT_PANEL_STATE}
+        onToggleDiff={noopChatSurfaceAction}
+        onToggleBrowser={noopChatSurfaceAction}
+        onOpenBrowserUrl={noopChatSurfaceAction}
+        onOpenTurnDiff={noopChatSurfaceAction}
+        renderTranscript={() => <div data-testid="mate-rows" />}
+      />
+    );
+    const mountMateChat = () =>
+      mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: mateSnapshot(),
+        configureFixture: withCursorProvider,
+        routeComponent: MateChat,
+      });
+    const queuedRowTexts = () =>
+      [...document.querySelectorAll('[data-testid="queued-follow-up-row"]')].map(
+        (row) => row.textContent ?? "",
+      );
+    const commands = () =>
+      wsRequests.map(readDispatchedCommand).filter((command) => command !== null);
+    const turnStarts = () => commands().filter((command) => command.type === "thread.turn.start");
+    const startedTexts = () =>
+      wsRequests.map(turnStartText).filter((text): text is string => text !== null);
+    const expectNoSteerOrInterrupt = () => {
+      expect(turnStarts().filter((command) => command.dispatchMode === "steer")).toHaveLength(0);
+      expect(commands().filter((command) => command.type === "thread.turn.interrupt")).toHaveLength(
+        0,
+      );
+    };
+    const submit = async (form: HTMLFormElement, editor: HTMLElement, prompt: string) => {
+      useComposerDraftStore.getState().setPrompt(THREAD_ID, prompt);
+      await vi.waitFor(() => expect(editor.textContent ?? "").toContain(prompt), {
+        timeout: 8_000,
+        interval: 16,
+      });
+      form.requestSubmit();
+    };
+    const endTurn = (sync: ReturnType<typeof createActiveThreadSync>, turnId: string, at: number) =>
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? { ...thread.session, status: "ready", activeTurnId: null, updatedAt: isoAt(at) }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(turnId),
+          state: "completed",
+          requestedAt: isoAt(at - 100),
+          startedAt: isoAt(at - 100),
+          completedAt: isoAt(at),
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(at),
+      }));
+    const startTurn = (
+      sync: ReturnType<typeof createActiveThreadSync>,
+      turnId: string,
+      at: number,
+    ) =>
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? {
+              ...thread.session,
+              status: "running",
+              activeTurnId: TurnId.makeUnsafe(turnId),
+              updatedAt: isoAt(at),
+            }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(turnId),
+          state: "running",
+          requestedAt: isoAt(at),
+          startedAt: isoAt(at),
+          completedAt: null,
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(at),
+      }));
+
+    it("queues messages sent back to back while it works and sends them in order after each turn", async () => {
+      // Even with Steer as the follow-up setting, a Cursor mate's turn is never restarted.
+      localStorage.setItem("synara:app-settings:v1", JSON.stringify({ followUpBehavior: "steer" }));
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await submit(form, editor, "first cursor follow-up");
+        await vi.waitFor(() => expect(queuedRowTexts()).toHaveLength(1), {
+          timeout: 8_000,
+          interval: 16,
+        });
+        await submit(form, editor, "second cursor follow-up");
+        await vi.waitFor(
+          () => {
+            const rows = queuedRowTexts();
+            expect(rows).toHaveLength(2);
+            expect(rows[0]).toContain("first cursor follow-up");
+            expect(rows[1]).toContain("second cursor follow-up");
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        // The running turn keeps going: nothing sent, nothing stopped, Stop still there.
+        expect(turnStarts()).toHaveLength(0);
+        expectNoSteerOrInterrupt();
+        expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
+
+        // The turn ends: only the first message goes out, as a plain turn.
+        endTurn(sync, "turn-cursor-running", 1_200);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("first cursor follow-up");
+            expect(queuedRowTexts()).toHaveLength(1);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+
+        // Its turn runs and ends: then the second.
+        startTurn(sync, "turn-cursor-first", 1_300);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
+        expect(startedTexts()).toHaveLength(1);
+        endTurn(sync, "turn-cursor-first", 1_400);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(2);
+            expect(startedTexts()[1]).toContain("second cursor follow-up");
+            expect(queuedRowTexts()).toHaveLength(0);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(turnStarts().map((command) => command.dispatchMode)).toEqual(["queue", "queue"]);
+        expectNoSteerOrInterrupt();
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+
+    it("sends a message once when the turn ends while it is being sent", async () => {
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await submit(form, editor, "cursor follow-up at turn end");
+        endTurn(sync, "turn-cursor-running", 1_200);
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("cursor follow-up at turn end");
+            expect(queuedRowTexts()).toHaveLength(0);
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+        expect(startedTexts()).toHaveLength(1);
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+        expectNoSteerOrInterrupt();
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+
+    it("sends right away while it is idle", async () => {
+      const restoreNativeApi = installDeterministicSendNativeApi();
+      const mounted = await mountMateChat();
+      const sync = createActiveThreadSync(fixture.snapshot);
+      try {
+        endTurn(sync, "turn-cursor-running", 1_200);
+        const form = await waitForElement(
+          () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+          "Unable to find composer form.",
+        );
+        const editor = await waitForComposerEditor();
+        await vi.waitFor(
+          () => expect(document.querySelector('button[aria-label="Stop generation"]')).toBeNull(),
+          { timeout: 8_000, interval: 16 },
+        );
+        await submit(form, editor, "idle cursor message");
+        await vi.waitFor(
+          () => {
+            expect(startedTexts()).toHaveLength(1);
+            expect(startedTexts()[0]).toContain("idle cursor message");
+          },
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(queuedRowTexts()).toHaveLength(0);
+        expect(turnStarts()[0]?.dispatchMode).toBe("queue");
+      } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+  });
+
   it("keeps the composer's Stop control through a steer's interrupt gap", async () => {
     localStorage.setItem("synara:app-settings:v1", JSON.stringify({ followUpBehavior: "steer" }));
     const prompt = "steer mid-turn prompt";
@@ -12722,6 +13035,45 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
+  it("opens a handoff worker from the shared rail under its Captain", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("captain-rail"),
+        targetText: "Captains",
+      }),
+    });
+    try {
+      const frontend = makeMate({ status: "working" });
+      const task = makeMateTask({
+        title: "Check contrast",
+        workerThreadId: ThreadId.makeUnsafe("crew-handoff"),
+      });
+      useMatesStore.setState({
+        status: "ready",
+        data: {
+          ...useMatesStore.getInitialState().data,
+          mates: [frontend],
+          tasks: [{ mateId: frontend.id, task }],
+        },
+      });
+      await expect
+        .element(page.getByRole("button", { name: "Open Frontend", exact: true }))
+        .toBeVisible();
+      await page.getByRole("button", { name: /Show threads.*Frontend/i }).click();
+      await expect.element(page.getByText("Check contrast", { exact: true })).toBeVisible();
+      await page.getByText("Check contrast", { exact: true }).click();
+      await expect.poll(() => mounted.router.state.location.pathname).toBe("/mates");
+      expect(mounted.router.state.location.search).toMatchObject({
+        mate: frontend.id,
+        task: task.workerThreadId,
+      });
+    } finally {
+      await mounted.cleanup();
+      useMatesStore.setState(useMatesStore.getInitialState(), true);
+    }
+  });
+
   it("keeps hub suggestions above the composer as image attachments change", async () => {
     const previousSummaries = useProjectAgentSummariesStore.getState();
     const previousClosedPanels = useGroupPanelClosedStore.getState();
@@ -12767,7 +13119,7 @@ describe("ChatView transcript geometry (full app)", () => {
       useProjectAgentSummariesStore
         .getState()
         .applyOverview(fixture.projectAgentOverviews[STUDIO_PROJECT_ID] as ProjectAgentOverview);
-      await page.getByRole("button", { name: "Close hub panel", exact: true }).click();
+      await page.getByRole("button", { name: "Close Captain panel", exact: true }).click();
       for (const viewport of [DEFAULT_VIEWPORT, { name: "narrow", width: 480, height: 640 }]) {
         await mounted.setViewport(viewport);
         for (const count of [0, 4]) {

@@ -41,7 +41,8 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": ["SYNARA_DESIGN_CANVAS"]
     },
     "typecheck": {
       "dependsOn": ["^typecheck"],

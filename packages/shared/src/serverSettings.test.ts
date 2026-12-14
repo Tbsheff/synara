@@ -229,6 +229,42 @@ describe("applyServerSettingsPatch newThreadDefaults", () => {
   });
 });
 
+describe("applyServerSettingsPatch usageLimitSources", () => {
+  const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+  const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+  const hub = {
+    kind: "cliproxy" as const,
+    url: "http://127.0.0.1:8317",
+    managementKey: "hub-key",
+    enabled: true,
+  };
+
+  it("adds a source and removes another without keeping nulls", () => {
+    const current = decodeSettings({
+      usageLimitSources: {
+        "cliproxy-old": { ...hub, label: "Old" },
+        "cliproxy-keep": { ...hub, url: "https://hub.example.com", label: "Keep" },
+      },
+    });
+
+    const next = applyServerSettingsPatch(
+      current,
+      decodePatch({
+        usageLimitSources: {
+          "cliproxy-old": null,
+          "cliproxy-new": { ...hub, label: "New" },
+          "cliproxy-keep": { ...hub, url: "https://hub.example.com", label: "Renamed" },
+        },
+      }),
+    );
+
+    expect(next.usageLimitSources["cliproxy-old"]).toBeUndefined();
+    expect(next.usageLimitSources["cliproxy-new"]?.label).toBe("New");
+    expect(next.usageLimitSources["cliproxy-keep"]?.label).toBe("Renamed");
+    expect(Object.values(next.usageLimitSources).every((source) => source !== null)).toBe(true);
+  });
+});
+
 describe("settingsChangedBeyondNewThreadDefaults", () => {
   it("ignores a change to the shared new-chat defaults alone", () => {
     const picked = {

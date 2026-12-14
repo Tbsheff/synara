@@ -100,7 +100,8 @@ export default function InboxChat() {
   const status = useChatRecapsStore((store) => store.status);
   // A Stable host that asks for Synara Alto has no Inbox chat: the Inbox page instead.
   useEffect(() => {
-    if (status === "subscription_required") void navigate({ to: "/inbox", replace: true });
+    if (status === "subscription_required" || status === "sign_in_required")
+      void navigate({ to: "/inbox", replace: true });
   }, [navigate, status]);
   const error = useChatRecapsStore((store) => store.error);
   const data = useChatRecapsStore((store) => store.data);
@@ -112,13 +113,10 @@ export default function InboxChat() {
 
   // This computer's live chats: the same lists and rules as the Inbox page's.
   const dismissed = useDismissedThreadStatusKeys();
-  const { visibleNonGroupThreads } = useActivityThreads({
+  const { inboxThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
   });
-  const live = useMemo(
-    () => groupInboxThreads(visibleNonGroupThreads, dismissed),
-    [dismissed, visibleNonGroupThreads],
-  );
+  const live = useMemo(() => groupInboxThreads(inboxThreads, dismissed), [dismissed, inboxThreads]);
 
   const remote = useMemo(
     () =>

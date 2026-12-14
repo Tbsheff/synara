@@ -33,9 +33,10 @@ decoration pauses while its chat is hidden.
 
 ## The main surfaces
 
-- **Sidebar** — projects, spaces, tasks, and activity requiring attention. The rail
-  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Canvas, Automations, Hubs, and
-  Settings, with the thread panel beside it and the route shown as a card inset from the window.
+- **Sidebar** — Open **Needs you** for decisions from chats and crew threads on this computer.
+  Find **Captains** above projects. Choose a Captain to open its conversation.
+  Use **More** for other tools and shortcuts. Choose **More → Customize** to change the toolbar.
+  Collapse the sidebar to keep only the vertical rail. Switch Spaces above projects.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
   place while you work through them, and read rows stay until **Clear read from Priority** in
@@ -167,7 +168,7 @@ reconnect instead of creating work locally. Window appearance, zoom, and app key
 to the controlling app; project-script shortcuts stay with the project on its computer. Opening
 Keybindings from a remote chat takes you to the controlling app's settings.
 
-Wherever a project appears (sidebar rows, pinned rail shortcuts, hover cards, search, pickers, and the
+Wherever a project appears (sidebar rows, shortcuts in More, hover cards, search, pickers, and the
 Edit project preview), its glyph is the project's local favicon when one is available, with a folder
 as the fallback. An emoji, icon, or folder color chosen in Edit project takes priority over the
 detected favicon. The folder opens and closes with its sidebar row; a pinned row, or a row showing
@@ -299,6 +300,70 @@ the microphone, or both. The desktop IPC handler refuses other platforms,
 and the web hides the selector on hosts without a supported desktop bridge.
 Only loudness levels are sent to the trail, and the reader stops when the
 visible trail no longer subscribes. First use can request macOS audio access.
+
+### Artifacts
+
+Ask a provider with Synara thread tools to “make a local website from this
+report, with tabs for results and methods.” A local HTML website is available
+without Alto. **Open** on the chat card previews the page in the right dock on
+desktop. Ask for changes in chat or use **Export HTML** to save a file. The
+agent can show a self-contained HTML page with `synara_show_visual` and
+`website=local`, then retrieve that copy with `synara_read_website`. Ordinary
+inline charts and workspace files keep their normal behavior.
+
+**Make public** opens a sharing confirmation for Alto subscribers. Synara
+creates a private Artifact from the selected local page. Only **Publish page**
+uploads it. Closing the confirmation leaves the draft private. You can also
+ask “Turn this website into an artifact so I can publish it.” A provider can
+pass the local page’s ID to `synara_write_artifact` as
+`localVisualId`. Conversion preserves the original and never publishes. Without
+Alto, **Make public** opens a dialog with **Keep local** and **Upgrade to Alto**.
+Neither action converts the page or uploads its contents. An explicit
+request to share without Alto can show the same local-only explanation with
+`website=share`.
+
+For a new Artifact, ask for a shareable report directly. The page opens in
+the desktop chat’s right dock. **Open** brings back its latest revision.
+Select **Comment on an element**, click the part you want to change, and choose
+**Add to chat**. The comment appears in the composer for you to review and send.
+
+The agent creates a private draft using `synara_write_artifact`. It can read the
+current revision with `synara_read_artifact` and supply that revision when editing.
+Drafts belong to the chat, account, workspace and execution host. Use a single
+self-contained HTML file with inline CSS and scripts, or JSX defining `App` with
+the supplied React runtime. External assets, packages and network requests are
+blocked. The draft limit is 256 KiB including JSON escaping.
+
+**Share → Publish page** uploads the displayed revision to the
+[account service](../apps/api/README.md#artifact-publications). Hosted links use
+`https://artifacts.trysynara.com/a/<uuid>`. Anyone with the link can view its content, inspect the embedded data and interact with controls
+without signing in. Each visit starts with fresh state. Only the creator can
+publish changes. Review all embedded data before publishing. The chat and
+element comments stay private unless you include them in the page itself.
+
+Edits stay private until you choose **Update public page**, which keeps the link.
+**Revoke link** disables future visits. Publishing again creates a fresh link.
+Revoke before deleting the chat, since deleting a local draft leaves the public
+snapshot online and removes the chat’s sharing controls.
+
+On a paired iPhone, **Open** shows the local website full screen. A local
+pairing can preview websites without Alto. Managing private Artifacts and
+links requires a verified Remote connection for the creator’s account.
+The computer checks the current account and subscription before publishing.
+**Comment** adds a proposed edit to the composer for review.
+
+For development, choose **Preview website** in the chat menu or tap an HTTP
+localhost link with an explicit port. The paired computer must be online and
+the listener must run inside the chat’s project or worktree. This preview
+supports read-only HTTP requests for the selected server, up to 3 MiB per
+resource. Use **Reload** after edits. Redirects, cookies, external assets,
+WebSockets and form submissions are unavailable. A live server is never
+published. To share a result, ask for a self-contained website in chat.
+
+If Alto expires, signed-in creators can still open and export their local copy
+and revoke a link. Editing an Artifact, commenting and publishing require Alto.
+Public hosting pauses after the renewal grace period and resumes when the
+account regains access, unless the creator revoked the link.
 
 ### Inline visuals
 
@@ -680,16 +745,15 @@ PRs. **Link pull request…** links a PR by URL or number, and **Unlink from thi
 link without closing or changing the PR on GitHub. An unlinked PR is not re-added automatically
 by branch discovery or command recognition.
 
-## Hubs
+## Captains
 
-A hub is a coordinated home for related work. You talk to one coordinator conversation, and it
-answers directly or starts threads (tasks) that run in parallel — in the hub's own folder or in
-linked repositories. Every thread in the hub receives the hub's instructions and memory, and
-files the threads deliver collect in a Git-versioned Library. A hub needs no repository, so it
-also suits non-code work. Delegations preserve the original request and attachments, and durable
-task cards show their queue state and progress under the request. New Hubs run up to three workers
-at once by default; the General settings allow one to eight. Read the [Hubs guide](./hubs.md) to set
-one up.
+A Captain owns a goal and a crew of threads. Use **Crew** to check progress or answer a worker,
+**PRs** to open pull requests, **Plan** to check the goal, tasks and automations, and **Files** to
+open the shared Library, memory and linked repositories. Existing Hubs keep their IDs and routes.
+New Captains run up to three workers at once by default. Change the limit in **General**.
+Captains with [handoffs](./mates.md) share a separate limit in **Settings → Captain handoffs**.
+They include existing Mates. Their **Files** tab shows the files and links in their chat.
+Read the [Captains guide](./hubs.md) for setup and ownership rules.
 
 ## Parallel work
 

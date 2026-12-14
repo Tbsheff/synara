@@ -10,6 +10,7 @@ import { type ReactNode, useState } from "react";
 import { SegmentedPicker } from "../SegmentedPicker";
 import { BillingSettingsPanel, SYNARA_PLAN_SECTION_ID } from "./BillingSettingsPanel";
 import { ProviderUsageSettingsPanel } from "./ProviderUsageSettingsPanel";
+import { UsageProviderSettings } from "./UsageProviderSettings";
 import { UsageAnalyticsPanel } from "./UsageAnalyticsPanel";
 
 type UsageTab = "overview" | "analytics" | "billing";
@@ -51,6 +52,7 @@ export function UsageSettingsPanel({
           <BillingSettingsPanel />
         ) : (
           <div className="space-y-6">
+            <UsageProviderSettings />
             <ProviderUsageSettingsPanel />
             {overviewExtra}
           </div>
