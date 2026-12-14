@@ -63,6 +63,11 @@ import { coordinatorCheckinTurnReport } from "@synara/shared/coordinatorCheckin"
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
 import {
+  deriveProviderInstances,
+  resolveProviderInstance,
+  resolveProviderStatusInstanceId,
+} from "@synara/shared/providerInstances";
+import {
   coordinatorWelcomeDisplayName,
   coordinatorWelcomeMessageId,
   coordinatorWelcomeText,
@@ -3392,14 +3397,50 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const providerSettings = yield* serverSettingsService.getSettings.pipe(
             Effect.mapError(toServiceError("Failed to read provider settings.")),
           );
-          if (!providerSettings.providers[requestedProvider].enabled) {
+          const requestedInstanceId = input.coordinatorModelSelection.instanceId;
+          const defaultInstance = resolveProviderInstance(providerSettings, {
+            provider: requestedProvider,
+            instanceId: requestedInstanceId,
+          });
+          // The engine menu picks a driver, not an instance. When the driver's
+          // default instance is off, run on the first enabled instance of it.
+          const requestedInstance =
+            requestedInstanceId === undefined &&
+            defaultInstance !== null &&
+            !defaultInstance.enabled
+              ? (deriveProviderInstances(providerSettings).find(
+                  (instance) => instance.driver === requestedProvider && instance.enabled,
+                ) ?? defaultInstance)
+              : defaultInstance;
+          const coordinatorModelSelection =
+            requestedInstance !== null &&
+            requestedInstanceId === undefined &&
+            requestedInstance !== defaultInstance
+              ? ({
+                  ...input.coordinatorModelSelection,
+                  instanceId: requestedInstance.instanceId,
+                } as typeof input.coordinatorModelSelection)
+              : input.coordinatorModelSelection;
+          if (
+            !providerSettings.providers[requestedProvider].enabled ||
+            (requestedInstance !== null && !requestedInstance.enabled)
+          ) {
             return yield* Effect.fail(
               fail(providerDisabledSettingsMessage(requestedProvider), "invalid"),
             );
           }
+          const statusInstanceId =
+            requestedInstance?.instanceId ??
+            resolveProviderStatusInstanceId({
+              provider: requestedProvider,
+              instanceId: requestedInstanceId,
+            });
           const providerStatus = (yield* providerHealth.getStatuses.pipe(
             Effect.mapError(toServiceError("Failed to read provider status.")),
-          )).find((entry) => entry.provider === requestedProvider);
+          )).find(
+            (entry) =>
+              entry.provider === requestedProvider && entry.instanceId === statusInstanceId,
+          );
           if (providerStatus !== undefined && !providerStatus.available) {
             return yield* Effect.fail(
               fail(
@@ -3444,7 +3485,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               (yield* createCoordinatorThread({
                 projectId: input.projectId,
                 title: coordinatorName,
-                modelSelection: input.coordinatorModelSelection,
+                modelSelection: coordinatorModelSelection,
               }));
           }
           if (!automationId) {
@@ -3469,7 +3510,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             projectId: input.projectId,
             coordinatorThreadId,
             coordinatorName,
-            coordinatorModelSelection: input.coordinatorModelSelection,
+            coordinatorModelSelection,
             // Omitted fields keep their stored values; `null` clears (handled
             // per-field below for the clearable ones).
             ...(input.coordinatorProviderOptions
@@ -3667,7 +3708,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 prompt: PROJECT_BOT_HEARTBEAT_PROMPT,
                 schedule: { type: "project-event", projectId: input.projectId },
                 enabled: true,
-                modelSelection: input.coordinatorModelSelection,
+                modelSelection: coordinatorModelSelection,
                 mode: "heartbeat",
                 targetThreadId: coordinatorThreadId,
                 stopOnError: true,
@@ -3687,10 +3728,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const latestConfig = yield* requireConfig(input.projectId);
           const coordinatorModelChanged =
             Option.isSome(existing) &&
-            !Equal.equals(
-              existing.value.coordinatorModelSelection,
-              input.coordinatorModelSelection,
-            );
+            !Equal.equals(existing.value.coordinatorModelSelection, coordinatorModelSelection);
           if (coordinatorModelChanged) {
             // Apply the new model to the live coordinator thread. The stored
             // selection diverging from the bound session is the rebind signal
@@ -3706,7 +3744,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 type: "thread.meta.update",
                 commandId: branded.command(),
                 threadId: coordinatorThreadId,
-                modelSelection: input.coordinatorModelSelection,
+                modelSelection: coordinatorModelSelection,
                 createdAt: now,
               } as OrchestrationCommand)
               .pipe(Effect.catch(() => Effect.void));
@@ -3714,7 +3752,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               yield* automationService
                 .update({
                   id: latestConfig.automationId,
-                  modelSelection: input.coordinatorModelSelection,
+                  modelSelection: coordinatorModelSelection,
                 })
                 .pipe(Effect.catch(() => Effect.void));
             }
@@ -3740,7 +3778,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               followers,
               (definition) =>
                 automationService
-                  .update({ id: definition.id, modelSelection: input.coordinatorModelSelection })
+                  .update({ id: definition.id, modelSelection: coordinatorModelSelection })
                   .pipe(Effect.catch(() => Effect.void)),
               { discard: true },
             );
