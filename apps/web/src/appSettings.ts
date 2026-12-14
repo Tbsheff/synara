@@ -2922,8 +2922,12 @@ function resolveAppSettings(
   return settings;
 }
 
-let lastNormalizedLocalSettingsRef: AppSettings | null = null;
-let lastNormalizedMigrationCompleted: boolean | null = null;
+// Subscribers share a decoded input, but normalization always creates a new object.
+// Coalesce only this mount batch so a later mount can retry a failed storage write.
+const normalizingSettings = new WeakMap<
+  AppSettings,
+  { migrated: boolean; patch: ServerUpdateSettingsInput | null }
+>();
 // Shared seed for every hook's mutation queue, so the ref initializer does not allocate
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
@@ -2963,10 +2967,10 @@ export function useAppSettings() {
     }
     normalizedStoredSettingsRef.current = true;
     const migrationCompleted = hasCompletedServerSettingsMigration();
-    if (
-      lastNormalizedLocalSettingsRef === localSettings &&
-      lastNormalizedMigrationCompleted === migrationCompleted
-    ) {
+    const pending = normalizingSettings.get(localSettings);
+    if (pending && pending.migrated === migrationCompleted) {
+      // Any subscriber can receive the server settings first.
+      pendingServerSettingsMigrationPatchRef.current = pending.patch;
       return;
     }
 
@@ -2982,8 +2986,11 @@ export function useAppSettings() {
         previous,
         currentMigrationCompleted,
       );
-      lastNormalizedLocalSettingsRef = next;
-      lastNormalizedMigrationCompleted = currentMigrationCompleted;
+      normalizingSettings.set(previous, {
+        migrated: currentMigrationCompleted,
+        patch: pendingServerSettingsMigrationPatchRef.current,
+      });
+      queueMicrotask(() => normalizingSettings.delete(previous));
       return next;
     });
   }, [localSettings, setSettings]);

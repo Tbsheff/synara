@@ -34,6 +34,11 @@ export type RailRouteItemId =
   | "settings";
 export type RailItemId = RailPanelItemId | RailRouteItemId;
 
+/**
+ * Rail items the user orders and hides from Customize. Settings stays pinned at the bottom.
+ * Secondary workspaces start hidden in Customize (`DEFAULT_HIDDEN_RAIL_ITEMS`) so the default
+ * rail stays focused on primary surfaces.
+ */
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
   "inbox",
