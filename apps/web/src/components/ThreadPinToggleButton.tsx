@@ -42,7 +42,7 @@ export function ThreadPinToggleButton({
       size="icon-xs"
       variant="ghost"
       className={cn(
-        "sidebar-icon-button pointer-events-auto size-5 rounded-sm border-transparent bg-transparent shadow-none transition-all hover:text-muted-foreground sm:size-5",
+        "sidebar-icon-button pointer-events-auto size-6 rounded-sm border-transparent bg-transparent shadow-none transition-all hover:text-muted-foreground sm:size-6",
         toneClassName ?? "text-[var(--color-text-foreground-tertiary)]",
         presentation === "overlay"
           ? cn(

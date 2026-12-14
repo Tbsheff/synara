@@ -171,7 +171,7 @@ export function TreeRow({
               type="button"
               tabIndex={-1}
               aria-hidden
-              className="flex size-4 items-center justify-center"
+              className="-m-1 flex size-6 items-center justify-center"
               onClick={(event) => {
                 event.stopPropagation();
                 disclosure.onToggle(event.altKey);

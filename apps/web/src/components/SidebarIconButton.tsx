@@ -22,7 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const SLOT_SIZE = {
   sm: "size-[18px]",
-  md: "size-5",
+  md: "size-6",
   /**
    * Sidebar header-bar chrome (Search, Activity bell): a roomier hit target with a
    * softer radius than row actions. Single source of truth so every header control

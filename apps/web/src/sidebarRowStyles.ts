@@ -51,7 +51,7 @@ export const SIDEBAR_PROJECT_NAME_CLASS_NAME = [
  * the resting glyph so the two swap in place.
  */
 export const SIDEBAR_HEADER_LEADING_ACTION_CLASS_NAME =
-  "sidebar-icon-button absolute left-2 top-1/2 z-20 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm transition-opacity hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
+  "sidebar-icon-button absolute left-1 top-1/2 z-20 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm transition-opacity hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
 
 /** Keeps a leading-slot action hidden until its `group/project-header` row is hovered or focused. */
 export const SIDEBAR_HEADER_LEADING_ACTION_REVEAL_CLASS_NAME =

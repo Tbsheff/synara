@@ -49,7 +49,7 @@ function LocalServersRefreshButton({
       onClick={onRefresh}
       aria-label={t("computer:panel_refreshLocalServers")}
       title={t("chat:list_refreshAriaLabel")}
-      className="inline-flex size-5 items-center justify-center rounded-md p-0 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)] data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]"
+      className="inline-flex size-6 items-center justify-center rounded-md p-0 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)] data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]"
     >
       <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
     </MenuItem>
