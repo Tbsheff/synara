@@ -203,10 +203,6 @@ export interface ProjectAgentRepositoryShape {
   readonly saveDigest: (
     digest: ProjectDigest,
   ) => Effect.Effect<ProjectDigest, ProjectAgentRepositoryError>;
-  readonly setLinkedThreadMembership: (
-    entry: ProjectThreadIndexEntry,
-    sourceProjectId: ProjectId,
-  ) => Effect.Effect<boolean, ProjectAgentRepositoryError>;
   readonly upsertThreadIndex: (
     entry: ProjectThreadIndexEntry,
   ) => Effect.Effect<void, ProjectAgentRepositoryError>;

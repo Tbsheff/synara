@@ -34,7 +34,7 @@ vi.mock("~/tasksSurface", async (importOriginal) => ({
 }));
 vi.mock("~/hooks/useNowMs", () => ({ useNowMs: () => fixture.now }));
 vi.mock("~/hooks/useActivityThreads", () => ({
-  useActivityThreads: () => ({ inboxThreads: [] }),
+  useActivityThreads: () => ({ visibleNonGroupThreads: [] }),
 }));
 vi.mock("~/nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/nativeApi")>()),

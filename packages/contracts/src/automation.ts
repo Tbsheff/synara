@@ -237,9 +237,6 @@ export const AUTOMATION_WATCH_GATE_WAKES_PER_DAY = 4;
 export const AutomationWatchGate = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("pr-checks"),
-    crew: Schema.optional(
-      Schema.Struct({ captainId: ProjectId, threadId: ThreadId, branch: TrimmedNonEmptyString }),
-    ),
     /** "owner/name" on GitHub. */
     repository: TrimmedNonEmptyString.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/)),
     number: PositiveInt,

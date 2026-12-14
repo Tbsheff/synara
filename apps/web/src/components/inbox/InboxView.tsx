@@ -589,12 +589,12 @@ export default function InboxView() {
     [projects],
   );
   const dismissedStatusKeys = useDismissedThreadStatusKeys();
-  const { inboxThreads } = useActivityThreads({
+  const { visibleNonGroupThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
   });
   const groups = useMemo(
-    () => groupInboxThreads(inboxThreads, dismissedStatusKeys),
-    [dismissedStatusKeys, inboxThreads],
+    () => groupInboxThreads(visibleNonGroupThreads, dismissedStatusKeys),
+    [dismissedStatusKeys, visibleNonGroupThreads],
   );
 
   // The recap windows only move when the working day does (keyed by its start).
@@ -612,12 +612,12 @@ export default function InboxView() {
   // Completions that land close together share one refresh.
   const latestCompletionAt = useMemo(() => {
     let latest = "";
-    for (const thread of inboxThreads) {
+    for (const thread of visibleNonGroupThreads) {
       const completedAt = thread.latestTurn?.completedAt ?? "";
       if (completedAt > latest) latest = completedAt;
     }
     return latest;
-  }, [inboxThreads]);
+  }, [visibleNonGroupThreads]);
   const refetchRecap = recapQuery.refetch;
   const seenCompletionAtRef = useRef(latestCompletionAt);
   const lastCompletionRefetchAtRef = useRef(0);
@@ -685,7 +685,10 @@ export default function InboxView() {
     void navigate({ to: "/$threadId", params: { threadId } });
   };
   // Same set as the Activity view's "Mark all as read": finished and failed alike.
-  const unreadThreads = useMemo(() => collectUnreadActivityThreads(inboxThreads), [inboxThreads]);
+  const unreadThreads = useMemo(
+    () => collectUnreadActivityThreads(visibleNonGroupThreads),
+    [visibleNonGroupThreads],
+  );
   const markAllRead = () => {
     for (const thread of unreadThreads) {
       markThreadVisited(thread.id, resolveActivityThreadReadAt(thread));

@@ -74,8 +74,6 @@ import {
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX,
   getScrollContainerDistanceFromBottom,
 } from "../chat-scroll";
-import { makeMate, makeMateTask } from "../mates/matesTestFixtures";
-import { useMatesStore } from "../mates/matesStore";
 import { useGroupPanelClosedStore } from "../groupPanelClosedStore";
 import { useLatestProjectStore } from "../latestProjectStore";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
@@ -4474,18 +4472,10 @@ describe("ChatView transcript geometry (full app)", () => {
         Array.from(rail.element().querySelectorAll("[data-app-tour]"), (el) =>
           el.getAttribute("data-app-tour"),
         );
-      await expect
-        .element(page.getByRole("button", { name: "New Captain", exact: true }))
-        .toBeVisible();
-      await expect
-        .element(page.getByRole("button", { name: "Needs you", exact: true }))
-        .toBeVisible();
       const original = ids();
-      expect(original).toEqual(["home", "canvas", "pullRequests", "more"]);
+      expect(original).toEqual(["home", "inbox", "mates", "canvas", "pullRequests", "more"]);
       await more.click();
-      await expect
-        .element(page.getByRole("menuitem", { name: "Captains" }))
-        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("menuitem", { name: "Hubs" })).toBeVisible();
       await expect.element(page.getByRole("menuitem", { name: "Inbox" })).not.toBeInTheDocument();
       await page.getByRole("menuitem", { name: "Spaces", exact: true }).click();
       await expect.element(more).toHaveAttribute("aria-current", "page");
@@ -4553,7 +4543,7 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       // Settings remains available from the account menu while using the local-only mode.
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await rail.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Settings\b/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe("/settings");
     } finally {
@@ -13035,45 +13025,6 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("opens a handoff worker from the shared rail under its Captain", async () => {
-    const mounted = await mountChatView({
-      viewport: DEFAULT_VIEWPORT,
-      snapshot: createSnapshotForTargetUser({
-        targetMessageId: MessageId.makeUnsafe("captain-rail"),
-        targetText: "Captains",
-      }),
-    });
-    try {
-      const frontend = makeMate({ status: "working" });
-      const task = makeMateTask({
-        title: "Check contrast",
-        workerThreadId: ThreadId.makeUnsafe("crew-handoff"),
-      });
-      useMatesStore.setState({
-        status: "ready",
-        data: {
-          ...useMatesStore.getInitialState().data,
-          mates: [frontend],
-          tasks: [{ mateId: frontend.id, task }],
-        },
-      });
-      await expect
-        .element(page.getByRole("button", { name: "Open Frontend", exact: true }))
-        .toBeVisible();
-      await page.getByRole("button", { name: /Show threads.*Frontend/i }).click();
-      await expect.element(page.getByText("Check contrast", { exact: true })).toBeVisible();
-      await page.getByText("Check contrast", { exact: true }).click();
-      await expect.poll(() => mounted.router.state.location.pathname).toBe("/mates");
-      expect(mounted.router.state.location.search).toMatchObject({
-        mate: frontend.id,
-        task: task.workerThreadId,
-      });
-    } finally {
-      await mounted.cleanup();
-      useMatesStore.setState(useMatesStore.getInitialState(), true);
-    }
-  });
-
   it("keeps hub suggestions above the composer as image attachments change", async () => {
     const previousSummaries = useProjectAgentSummariesStore.getState();
     const previousClosedPanels = useGroupPanelClosedStore.getState();
@@ -13119,7 +13070,7 @@ describe("ChatView transcript geometry (full app)", () => {
       useProjectAgentSummariesStore
         .getState()
         .applyOverview(fixture.projectAgentOverviews[STUDIO_PROJECT_ID] as ProjectAgentOverview);
-      await page.getByRole("button", { name: "Close Captain panel", exact: true }).click();
+      await page.getByRole("button", { name: "Close hub panel", exact: true }).click();
       for (const viewport of [DEFAULT_VIEWPORT, { name: "narrow", width: 480, height: 640 }]) {
         await mounted.setViewport(viewport);
         for (const count of [0, 4]) {

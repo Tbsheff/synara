@@ -25,6 +25,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["automations", "gone", "home", "automations"])).toEqual([
       "automations",
       "home",
+      "mates",
       "inbox",
       "canvas",
       "pullRequests",
@@ -39,6 +40,7 @@ describe("rail item order", () => {
     expect(normalizeRailItemOrder(["kanban", "home", "spaces"])).toEqual([
       "kanban",
       "home",
+      "mates",
       "inbox",
       "spaces",
       "canvas",
@@ -47,8 +49,9 @@ describe("rail item order", () => {
       "studio",
       "automations",
     ]);
-    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 3)).toEqual([
+    expect(normalizeRailItemOrder(["home", "spaces", "inbox"]).slice(0, 4)).toEqual([
       "home",
+      "mates",
       "spaces",
       "inbox",
     ]);
@@ -64,24 +67,26 @@ describe("rail item order", () => {
       hidden: new Set(DEFAULT_HIDDEN_RAIL_ITEMS),
       studioAvailable: true,
       inboxAvailable: true,
+      matesAvailable: true,
     });
-    expect(order.pinned).toEqual(["home", "inbox", "canvas", "pullRequests"]);
+    expect(order.pinned).toEqual(["home", "inbox", "mates", "canvas", "pullRequests"]);
     expect(order.more).toEqual(["kanban", "tasks", "studio", "automations", "spaces"]);
   });
 
   it("excludes unavailable tools from the rail, More and Customize", () => {
     expect(
       buildRailItemOrder({
-        order: ["home", "inbox", "studio", "canvas"],
-        hidden: new Set(["studio", "canvas"]),
+        order: ["home", "inbox", "mates", "studio", "canvas"],
+        hidden: new Set(["mates", "studio", "canvas"]),
         studioAvailable: false,
         inboxAvailable: false,
+        matesAvailable: false,
       }),
     ).toEqual({ available: ["home", "canvas"], pinned: ["home"], more: ["canvas"] });
   });
 
   it("offers Inbox and Studio in Customize only where they exist", () => {
-    const stable = { studioAvailable: false, inboxAvailable: false };
+    const stable = { studioAvailable: false, inboxAvailable: false, matesAvailable: false };
     expect(RAIL_ORDERABLE_ITEM_IDS.filter((id) => isRailItemAvailable(id, stable))).toEqual([
       "home",
       "canvas",
@@ -95,6 +100,7 @@ describe("rail item order", () => {
       isRailItemAvailable("inbox", {
         studioAvailable: false,
         inboxAvailable: true,
+        matesAvailable: false,
       }),
     ).toBe(true);
   });
@@ -106,6 +112,7 @@ describe("rail item order", () => {
           isRailItemAvailable("canvas", {
             studioAvailable,
             inboxAvailable,
+            matesAvailable: false,
           }),
         ).toBe(true);
   });
@@ -229,10 +236,14 @@ describe("buildRailSpacesSections", () => {
   });
 });
 
-it("folds legacy Mates navigation into Captains without duplicating saved slots", () => {
-  expect(railItemForPathname("/mates")).toBe("studio");
-  expect(normalizeRailItemOrder(["home", "mates", "studio", "inbox"])).toEqual(
-    normalizeRailItemOrder(["home", "studio", "inbox"]),
-  );
-  expect(normalizeHiddenRailItems(["mates", "studio"])).toEqual(["studio"]);
+describe("Mates rail item", () => {
+  it("sits next to Hubs where SynMate ships and owns /mates", () => {
+    const availability = { studioAvailable: true, inboxAvailable: true, matesAvailable: true };
+    expect(isRailItemAvailable("mates", availability)).toBe(true);
+    expect(isRailItemAvailable("studio", availability)).toBe(true);
+    expect(isRailItemAvailable("mates", { ...availability, matesAvailable: false })).toBe(false);
+    expect(railItemForPathname("/mates")).toBe("mates");
+    expect(railItemShowsPanel("mates")).toBe(true);
+    expect(normalizeRailItemOrder(["home", "kanban"]).indexOf("mates")).toBe(1);
+  });
 });

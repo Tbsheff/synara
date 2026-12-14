@@ -88,7 +88,7 @@ it("offers Tasks in the Stable Inbox", async () => {
   fixture.navigate.mockReset();
   fixture.listTodos.mockReset();
   fixture.listTodos.mockResolvedValue({ todos: [] });
-  fixture.activity.mockReturnValue({ inboxThreads: [] });
+  fixture.activity.mockReturnValue({ visibleNonGroupThreads: [] });
   fixture.getRecap.mockRejectedValue({ code: "FEATURE_UNAVAILABLE" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await render(
@@ -124,7 +124,7 @@ it("reads a chat back from snooze at its reminder with Mark all read", async () 
     snoozeReminderAt: "2026-08-02T12:00:00.000Z",
   } as unknown as SidebarThreadSummary;
   const markThreadVisited = vi.spyOn(useStore.getState(), "markThreadVisited");
-  fixture.activity.mockReturnValue({ inboxThreads: [returned] });
+  fixture.activity.mockReturnValue({ visibleNonGroupThreads: [returned] });
   fixture.getRecap.mockRejectedValue({ code: "FEATURE_UNAVAILABLE" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await render(

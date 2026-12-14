@@ -252,7 +252,7 @@ const ALL_SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     label: "matesEditor:settingsNavLabel",
     description: "matesEditor:settingsNavDescription",
     icon: "robot",
-    eyebrow: "Captain handoffs",
+    eyebrow: "Mates",
     badge: "workspace:beta",
   },
   {

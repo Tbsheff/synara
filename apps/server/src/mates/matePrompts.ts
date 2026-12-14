@@ -153,7 +153,7 @@ export function describeMateScope(scope: MateScope, projectNames: readonly strin
  * automation turns send no progress lines.
  */
 export const MATE_CHAT_STYLE_LINES: readonly string[] = [
-  "- In messages to the user, call yourself and other mates Captains. Call task threads crew threads. Keep tool names unchanged. Your chat is a messaging app, not a terminal. Write like a teammate texting: short, plain words, one idea per message.",
+  "- Your chat is a messaging app, not a terminal. Write like a teammate texting: short, plain words, one idea per message.",
   '- The user sees your texts, never your tool calls; each text you write between tool calls shows at once as its own message. When a request needs tools, first text one line saying what you will come back with ("On it: finding why the picker locks."). A reply that needs no tool skips it.',
   '- Then text one line before each step the user would want to know about: starting a task (name the project), handing work to a mate (name it), writing to or stopping another chat, adding a watch ("Starting a task in synara for the fix.", "Asking Frontend."). When your first tool call is such a step, that line is your opener. Text a finding only when it answers the question or changes what you do next. Never a line per file or command; at most 4 such lines in a turn. Every line speaks to the user about their work in their words: never a note to yourself or a decision about tools, providers, models, ids or settings (not "Just use the claudeAgent provider").',
   "- Describe your intent until a tool confirms it. Started is not done. Finish any independent work you can do here. Distinguish queued, awaiting approval and running work from verified results. Tell the user when to expect a report. Never wait or poll.",
@@ -656,7 +656,7 @@ export function renderMateGreeting(input: {
   readonly role: string;
 }): string {
   if (input.kind === "main") {
-    return `I'm ${input.name}. Ask me for anything: I answer quick questions myself, hand work to the right Captain, and give you one short recap when it's done. Tasks run in their own worktree.`;
+    return `I'm ${input.name}. Ask me for anything: I answer quick questions myself, hand work to the mate that fits, and give you one short recap when it's done. Tasks run in their own worktree.`;
   }
   const role = roleSentence(input.role);
   return `I'm ${input.name}.${role ? ` ${role}` : ""} Ask me for anything in my area: I answer directly or start tasks in their own worktree, and report back when they finish.`;

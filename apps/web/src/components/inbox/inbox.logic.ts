@@ -189,17 +189,6 @@ export type DismissedThreadStatusKeys = Readonly<Record<string, string>>;
 
 const NO_DISMISSALS: DismissedThreadStatusKeys = {};
 
-function isInboxThread(thread: SidebarThreadSummary) {
-  return (
-    isActivityThread(thread) ||
-    (thread.archivedAt == null &&
-      !thread.parentThreadId &&
-      (thread.hasPendingApprovals ||
-        thread.hasPendingUserInput ||
-        thread.hasActionableProposedPlan))
-  );
-}
-
 function needsYouKind(
   thread: SidebarThreadSummary,
   dismissed: DismissedThreadStatusKeys,
@@ -229,7 +218,7 @@ export function collectNeedsYouItems(
 ): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
   for (const thread of threads) {
-    if (thread.snoozedUntil != null || !isInboxThread(thread)) continue;
+    if (thread.snoozedUntil != null || !isActivityThread(thread)) continue;
     const kind = needsYouKind(thread, dismissed);
     if (kind) items.push({ kind, thread });
   }
@@ -253,7 +242,7 @@ export function countNeedsYouActions(
 ): number {
   let count = 0;
   for (const thread of threads) {
-    if (thread.snoozedUntil != null || thread.id === activeThreadId || !isInboxThread(thread))
+    if (thread.snoozedUntil != null || thread.id === activeThreadId || !isActivityThread(thread))
       continue;
     const kind = needsYouKind(thread, dismissed);
     if (kind && NEEDS_YOU_ACTION_KINDS.has(kind)) count += 1;

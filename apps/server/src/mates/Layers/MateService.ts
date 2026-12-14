@@ -186,7 +186,7 @@ import {
 import { makeMateMemory } from "./mateMemory.ts";
 
 const USER = { kind: "user" } as const;
-const MAIN_ROLE = "Routes work to the right Captain";
+const MAIN_ROLE = "Routes work to the right mate";
 const MAIN_MASCOT: MateMascot = { shape: "synara", color: "#1a80fa" };
 const RECENT_DELEGATIONS = 60;
 const TASKS_PER_MATE = 40;
@@ -906,7 +906,6 @@ const make = Effect.gen(function* () {
   const createMate = (spec: {
     readonly requestId: string;
     readonly kind: "main" | "mate";
-    readonly goal?: string | undefined;
     readonly name: string;
     readonly role: string;
     readonly mascot: MateMascot;
@@ -966,7 +965,6 @@ const make = Effect.gen(function* () {
               requestId: `mates-configure:${projectId}`,
               projectId,
               coordinatorName: spec.name,
-              ...(spec.goal ? { goal: spec.goal } : {}),
               coordinatorModelSelection: spec.modelSelection,
               // Tasks edit in their own worktree; the chat itself stays approval-required.
               workerRouting: {
@@ -1042,7 +1040,6 @@ const make = Effect.gen(function* () {
       return yield* createMate({
         requestId: input.requestId,
         kind: "mate",
-        goal: input.goal,
         name: input.name,
         role: input.role,
         mascot: nonMainMascot(input.mascot),
@@ -3955,15 +3952,15 @@ const make = Effect.gen(function* () {
       );
       yield* postCard({
         threadId: input.caller.mate.threadId,
-        summary: `Save "${input.draft.name}" as a Captain?`,
+        summary: `Save "${input.draft.name}" as a mate?`,
         card: {
           id: cardId,
           kind: "mate-proposal",
           mateId: input.caller.mate.id,
-          title: `Save "${input.draft.name}" as a Captain?`,
+          title: `Save "${input.draft.name}" as a mate?`,
           ...(input.reason ? { body: input.reason.slice(0, MATE_CARD_BODY_MAX_LENGTH) } : {}),
           options: [
-            { id: "create:0", label: "Create Captain", tone: "primary" },
+            { id: "create:0", label: "Create mate", tone: "primary" },
             { id: "dismiss", label: "Not now", tone: "dismiss" },
           ],
           drafts: [input.draft],

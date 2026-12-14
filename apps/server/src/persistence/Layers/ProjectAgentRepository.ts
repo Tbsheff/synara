@@ -1348,31 +1348,6 @@ const makeProjectAgentRepository = Effect.gen(function* () {
         Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.saveDigest")),
         Effect.as(digest),
       ),
-    setLinkedThreadMembership: (entry, sourceProjectId) => {
-      const unmanaged = sql`NOT EXISTS (SELECT 1 FROM project_agent_managed_workers WHERE thread_id = ${entry.threadId})
-        AND NOT EXISTS (SELECT 1 FROM project_agent_tasks WHERE assigned_thread_id = ${entry.threadId})
-        AND NOT EXISTS (SELECT 1 FROM project_agent_configs WHERE coordinator_thread_id = ${entry.threadId})
-        AND NOT EXISTS (SELECT 1 FROM project_agent_work_items WHERE worker_thread_id = ${entry.threadId})`;
-      const mutation = entry.excluded
-        ? sql`DELETE FROM project_agent_thread_index
-            WHERE project_id = ${entry.projectId} AND thread_id = ${entry.threadId} AND ${unmanaged}
-            RETURNING thread_id`
-        : sql`INSERT INTO project_agent_thread_index (
-            project_id, thread_id, excluded, archived, summary_status, last_updated_at, last_summarized_at
-          ) SELECT ${entry.projectId}, ${entry.threadId}, 0, 0, 'pending', ${entry.lastUpdatedAt}, NULL
-          WHERE ${unmanaged}
-            AND EXISTS (SELECT 1 FROM project_agent_linked_projects
-              WHERE project_id = ${entry.projectId} AND linked_project_id = ${sourceProjectId})
-            AND EXISTS (SELECT 1 FROM project_agent_configs WHERE project_id = ${entry.projectId}
-              AND enabled = 1 AND archived_at IS NULL AND paused_at IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM mate_profiles WHERE project_id = ${entry.projectId})
-            AND NOT EXISTS (SELECT 1 FROM project_agent_thread_index WHERE thread_id = ${entry.threadId})
-          RETURNING thread_id`;
-      return mutation.pipe(
-        Effect.map((rows) => rows.length === 1),
-        Effect.mapError(toPersistenceSqlError("ProjectAgentRepository.setLinkedThreadMembership")),
-      );
-    },
     upsertThreadIndex: (entry) =>
       sql`
         INSERT INTO project_agent_thread_index (

@@ -33,10 +33,11 @@ decoration pauses while its chat is hidden.
 
 ## The main surfaces
 
-- **Sidebar** — Open **Needs you** for decisions from chats and crew threads on this computer.
-  Find **Captains** above projects. Choose a Captain to open its conversation.
-  Use **More** for other tools and shortcuts. Choose **More → Customize** to change the toolbar.
-  Collapse the sidebar to keep only the vertical rail. Switch Spaces above projects.
+- **Sidebar** — the compact rail opens Threads, Inbox, Mates, Canvas, and Code review where
+  available. Switch Spaces in Threads. **More** opens Tasks, Hubs, Automations, the Spaces
+  browser, and saved project and Space shortcuts. Choose **More → Shortcuts** to add or remove
+  shortcuts. Use **More → Customize** to reorder tools or move them between the rail and More.
+  Threads stays on the rail. Opening a tool in More highlights More and keeps the icons in place.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
   place while you work through them, and read rows stay until **Clear read from Priority** in
@@ -745,15 +746,16 @@ PRs. **Link pull request…** links a PR by URL or number, and **Unlink from thi
 link without closing or changing the PR on GitHub. An unlinked PR is not re-added automatically
 by branch discovery or command recognition.
 
-## Captains
+## Hubs
 
-A Captain owns a goal and a crew of threads. Use **Crew** to check progress or answer a worker,
-**PRs** to open pull requests, **Plan** to check the goal, tasks and automations, and **Files** to
-open the shared Library, memory and linked repositories. Existing Hubs keep their IDs and routes.
-New Captains run up to three workers at once by default. Change the limit in **General**.
-Captains with [handoffs](./mates.md) share a separate limit in **Settings → Captain handoffs**.
-They include existing Mates. Their **Files** tab shows the files and links in their chat.
-Read the [Captains guide](./hubs.md) for setup and ownership rules.
+A hub is a coordinated home for related work. You talk to one coordinator conversation, and it
+answers directly or starts threads (tasks) that run in parallel — in the hub's own folder or in
+linked repositories. Every thread in the hub receives the hub's instructions and memory, and
+files the threads deliver collect in a Git-versioned Library. A hub needs no repository, so it
+also suits non-code work. Delegations preserve the original request and attachments, and durable
+task cards show their queue state and progress under the request. New Hubs run up to three workers
+at once by default; the General settings allow one to eight. Read the [Hubs guide](./hubs.md) to set
+one up.
 
 ## Parallel work
 

@@ -113,7 +113,6 @@ describe("useActivityThreads snooze visibility", () => {
     const result = useActivityThreads({ hideAutomationRunThreads: true });
     expect(result.activityNonGroupThreads.map((thread) => thread.id)).toEqual(["returned"]);
     expect(result.visibleNonGroupThreads.map((thread) => thread.id)).toEqual(["returned"]);
-    expect(result.inboxThreads.map((thread) => thread.id)).toEqual(["returned"]);
   });
 });
 
@@ -130,7 +129,6 @@ it("updates Home candidates when a repository thread becomes a hub member", () =
   expect(after.visibleNonGroupThreads).toEqual([ordinary]);
   expect(after.activityNonGroupThreads).toEqual([ordinary]);
   expect(after.groupThreads).toEqual([worker]);
-  expect(after.inboxThreads).toEqual([worker, ordinary]);
 });
 
 it("lists a mate's task in Activity but leaves it out of the bell, Inbox and Home", () => {

@@ -1,3 +1,17 @@
+// FILE: MateInfoPanel.tsx
+// Purpose: A mate's info panel, docked on the right of its chat (the name pill in the chat's top
+//          strip opens and closes it): a gear that opens the mate's settings sheet (MateSheet via
+//          useMateEditor), Close, the mate's face and name, then Activity | Library (the app's
+//          SegmentedPicker). Activity: the mate's watches, then what it did (tasks, hand-offs,
+//          its watches' runs), each row opening its task, the other mate's chat or the watch.
+//          Library: the images, links and files of its chat, searchable (SearchInput), filtered
+//          by kind (FilterPillGroup) and sorted, in "This week" and "Older" cards with Show
+//          more. The rules are mateInfo.logic.ts's.
+//          It slides open with the disclosure width motion (disclosureMotion.ts) and keeps its
+//          content through the closing slide only.
+// Layer: SynMate info UI
+// Exports: MateInfoPanel
+
 import type { AutomationDefinition, Mate, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -18,16 +32,17 @@ import { mateByThreadId, tasksForMate } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
 import { FilterPillGroup } from "../../FilterPillGroup";
-import { ProjectPanel } from "../../chat/project/ProjectPanel";
+import { SegmentedPicker } from "../../SegmentedPicker";
 import { SiteFavicon } from "../../SiteFavicon";
 import { SearchInput } from "../../ui/search-input";
-import { MateFace } from "../MateFace";
+import { MateFace, mateMood } from "../MateFace";
 import { mateWatches } from "../editor/mateEditor.logic";
 import { useMateEditor } from "../editor/mateEditorStore";
 import { IconButton } from "../kit/controls";
 import { useOpenTask } from "../matesNav";
 import { useOpenThreadLink } from "../thread/chatLinks";
 import { delegationStateKey, taskStateKey } from "../thread/stateWords";
+import { useMateAnswering } from "../thread/useMateThread";
 import {
   mateActivity,
   filterLibrary,
@@ -42,12 +57,19 @@ import {
 } from "./mateInfo.logic";
 import "./mateInfo.css";
 
+type View = "activity" | "library";
+const VIEWS: readonly View[] = ["activity", "library"];
+
 /** Rows a card shows before Show more, and how many more each press adds. */
 const CARD_PAGE = 5;
 const MORE_PAGE = 10;
 /** Relative times ("2h ago") refresh this often. */
 const TIME_TICK_MS = 60_000;
 
+const VIEW_LABEL: Record<View, string> = {
+  activity: "mates:infoActivity",
+  library: "mates:infoLibrary",
+};
 const FILTER_LABEL: Record<LibraryFilter, string> = {
   all: "mates:infoFilterAll",
   media: "mates:infoFilterMedia",
@@ -84,16 +106,10 @@ export function MateInfoPanel({
 }
 
 function MateInfoBody({ mate, onClose }: { readonly mate: Mate; readonly onClose: () => void }) {
-  const navigate = useNavigate();
+  const { t } = useTranslation();
   const openEdit = useMateEditor((store) => store.openEdit);
-  const openTask = useOpenTask();
-  const workspacePath = useStore(
-    (state) => state.projects.find((project) => project.id === mate.id)?.cwd ?? "",
-  );
-  const openWorker = (threadId: ThreadId) => {
-    onClose();
-    openTask(threadId);
-  };
+  const answering = useMateAnswering(mate.threadId);
+  const [view, setView] = useState<View>("activity");
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
@@ -101,29 +117,27 @@ function MateInfoBody({ mate, onClose }: { readonly mate: Mate; readonly onClose
   };
   return (
     <div className="mate-info__inner" onKeyDown={keyDown}>
-      <ProjectPanel
-        open
-        variant="docked"
-        projectId={mate.id}
-        projectName={mate.name}
-        workspacePath={workspacePath}
-        defaultModelSelection={mate.modelSelection}
-        onOpenCoordinator={() => {
-          onClose();
-          openTask(null);
-        }}
-        onOpenThread={openWorker}
-        onOpenThreadSplit={openWorker}
-        onOpenAutomation={(automationId) =>
-          void navigate({ to: "/automations/$automationId", params: { automationId } })
-        }
-        onClose={onClose}
-        handoffs={{
-          onEdit: () => openEdit(mate.id),
-          activity: <ActivityView mate={mate} />,
-          library: <LibraryView mate={mate} />,
-        }}
-      />
+      <div className="mate-info__bar">
+        <IconButton
+          icon="settings"
+          label={t("mates:infoSettings")}
+          onClick={() => openEdit(mate.id)}
+        />
+        <IconButton icon="close" label={t("mates:infoClose")} onClick={onClose} />
+      </div>
+      <div className="mate-info__scroll">
+        <div className="mate-info__head">
+          <MateFace mate={mate} size={88} mood={answering ? "working" : mateMood(mate.status)} />
+          <h2 className="mate-info__name">{mate.name}</h2>
+          <SegmentedPicker
+            ariaLabel={t("mates:infoView")}
+            options={VIEWS.map((value) => ({ value, label: t(VIEW_LABEL[value]) }))}
+            value={view}
+            onValueChange={setView}
+          />
+        </div>
+        {view === "library" ? <LibraryView mate={mate} /> : <ActivityView mate={mate} />}
+      </div>
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { useAnnouncementSheetSlotStore } from "../../announcementSheetSlot";
 import { useMateEditor } from "../editor/mateEditorStore";
 import { MATES_INTRO_STORAGE_KEY, MatesIntro } from "./MatesIntro";
 
-const TITLE = "Hand work to another Captain";
+const TITLE = "Say hi to your mates";
 type Mates = ReturnType<typeof useMatesStore.getState>["data"]["mates"];
 const seen = () => JSON.parse(localStorage.getItem(MATES_INTRO_STORAGE_KEY) ?? "null");
 
@@ -53,7 +53,7 @@ describe("MatesIntro", () => {
     expect(hero?.querySelectorAll('.hb-mate[data-mood="idle"]')).toHaveLength(6);
     expect(hero?.querySelectorAll(".hb-mate__smile")).toHaveLength(2);
 
-    await sheet.getByRole("button", { name: "Set up handoffs" }).click();
+    await sheet.getByRole("button", { name: "Create your first mate" }).click();
     expect(useMateEditor.getState().open).toBe(true);
     expect(seen()).toEqual({ seen: true });
     await expect.element(sheet).not.toBeInTheDocument();

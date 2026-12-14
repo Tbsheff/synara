@@ -36,12 +36,7 @@ export interface WatchGateProject {
   readonly workspaceRoot: string;
 }
 
-type Crew = NonNullable<Extract<AutomationWatchGate, { type: "pr-checks" }>["crew"]>;
 export interface WatchGateProbeDependencies {
-  readonly crewCheckout?: (
-    crew: Crew,
-    projectId: ProjectId,
-  ) => Effect.Effect<string | null, unknown>;
   /** The automation's project first, then the projects linked to it (a Hub's repositories). */
   readonly projectsFor: (
     projectId: ProjectId,
@@ -59,8 +54,7 @@ export interface WatchGateProbeDependencies {
 }
 
 export type WatchGateEvaluator = (
-  definition: Pick<AutomationDefinition, "id" | "projectId"> &
-    Partial<Pick<AutomationDefinition, "targetThreadId">>,
+  definition: Pick<AutomationDefinition, "id" | "projectId">,
   gate: AutomationWatchGate,
 ) => Effect.Effect<WatchGateObservation>;
 
@@ -103,51 +97,13 @@ export function makeWatchGateEvaluator(deps: WatchGateProbeDependencies): WatchG
       env: { GIT_TERMINAL_PROMPT: "0" },
     });
 
-  const crewChange = (detail: PullRequestDetail, crew: Crew, checkout: string) =>
-    Effect.gen(function* () {
-      const head = detail.commits.at(-1)?.oid;
-      if (detail.state !== "open" || detail.headBranch !== crew.branch || !head || !SHA.test(head))
-        return fail("The PR no longer matches the crew branch.");
-      const branch = yield* git(checkout, ["symbolic-ref", "--short", "HEAD"]);
-      const local = yield* git(checkout, ["rev-parse", "--verify", "HEAD"]);
-      if (
-        branch.code !== 0 ||
-        branch.stdout.trim() !== crew.branch ||
-        local.code !== 0 ||
-        local.stdout.trim() !== head
-      )
-        return fail("The crew checkout no longer matches the PR head.");
-      if (detail.commentsIncomplete || detail.commentsTruncated)
-        return fail("The PR review history is incomplete.");
-      const reviews = detail.comments
-        .filter(
-          (comment) =>
-            comment.kind === "review-comment" ||
-            (comment.kind === "review" && comment.reviewState !== "APPROVED"),
-        )
-        .map((comment) => [comment.id, comment.updatedAt ?? comment.createdAt])
-        .toSorted();
-      const review = createHash("sha256")
-        .update(JSON.stringify(reviews))
-        .digest("hex")
-        .slice(0, 20);
-      const failure = prChecksGateValue(detail).checks?.startsWith("failing") ? head : "";
-      return { ok: true, value: { review, failure } } as const;
-    });
-
   const prChecks = (
-    definition: Parameters<WatchGateEvaluator>[0],
+    definition: Pick<AutomationDefinition, "projectId">,
     gate: Extract<AutomationWatchGate, { type: "pr-checks" }>,
   ) =>
     Effect.gen(function* () {
       const readPullRequest = deps.readPullRequest;
       if (!readPullRequest) return fail("Pull requests are unavailable.");
-      const crew = gate.crew;
-      const checkout =
-        crew && definition.targetThreadId === crew.threadId && deps.crewCheckout
-          ? yield* deps.crewCheckout(crew, definition.projectId)
-          : null;
-      if (crew && !checkout) return fail("The crew thread is not available for follow-up.");
       const projects = yield* deps.projectsFor(definition.projectId);
       let lastError = "No project of this automation owns that repository.";
       // The first project whose repositories include it; the service checks ownership.
@@ -160,7 +116,6 @@ export function makeWatchGateEvaluator(deps: WatchGateProbeDependencies): WatchG
           Effect.map((value) => ({ ok: true as const, value })),
           Effect.catch((error) => Effect.succeed({ ok: false as const, error: errorText(error) })),
         );
-        if (detail.ok && crew && checkout) return yield* crewChange(detail.value, crew, checkout);
         if (detail.ok) return { ok: true, value: prChecksGateValue(detail.value) } as const;
         lastError = detail.error;
       }

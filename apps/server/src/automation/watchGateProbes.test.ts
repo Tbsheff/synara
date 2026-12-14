@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import {
   AutomationId,
-  ThreadId,
   ProjectId,
   type AutomationWatchGate,
   type PullRequestDetail,
@@ -163,52 +162,4 @@ describe("url probe", () => {
     const result = await harness().evaluate({ type: "url", url: "https://127.0.0.1/" });
     expect(result.ok).toBe(false);
   });
-});
-
-it("limits a crew watch to a matching worker, branch and commit and detects a changed review", async () => {
-  const threadId = ThreadId.makeUnsafe("worker");
-  const gate = {
-    type: "pr-checks" as const,
-    repository: "acme/app",
-    number: 7,
-    crew: { captainId: hubId, threadId, branch: "fix" },
-  };
-  const target = { ...definition, projectId: appId, targetThreadId: threadId };
-  let head = SHA;
-  let comment = "one";
-  let checkout: string | null = "/worktree";
-  const probe = makeWatchGateEvaluator({
-    projectsFor: () => Effect.succeed(projects.slice(1)),
-    crewCheckout: () => Effect.succeed(checkout),
-    execGit: ({ args }) =>
-      Effect.succeed({ code: 0, stdout: args[0] === "symbolic-ref" ? "fix" : SHA, stderr: "" }),
-    readPullRequest: () =>
-      Effect.succeed({
-        state: "open",
-        headBranch: "fix",
-        commits: [{ oid: head }],
-        checks: [{ name: "lint", status: "failure" }],
-        comments: [
-          {
-            id: comment,
-            kind: "review-comment",
-            createdAt: "2026-11-02T00:00:00.000Z",
-            body: "untrusted",
-          },
-        ],
-      } as unknown as PullRequestDetail),
-  });
-  const run = () => Effect.runPromise(probe(target, gate));
-  const first = await run();
-  expect(first).toMatchObject({ ok: true, value: { failure: SHA } });
-  expect(JSON.stringify(first)).not.toContain("untrusted");
-  expect(await run()).toEqual(first);
-  comment = "two";
-  expect(await run()).not.toEqual(first);
-  head = "b".repeat(40);
-  expect((await run()).ok).toBe(false);
-  head = SHA;
-  expect((await Effect.runPromise(probe(definition, gate))).ok).toBe(false);
-  checkout = null;
-  expect((await run()).ok).toBe(false);
 });

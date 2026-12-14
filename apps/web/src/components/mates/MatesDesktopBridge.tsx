@@ -14,6 +14,7 @@ import { rememberMatesRoute } from "~/mates/matesRouteMemory";
 import { matesNeedsYouCount } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 
+import { useMateEditor } from "./editor/mateEditorStore";
 import { MatesConfirmDialog } from "./MatesConfirmDialog";
 
 export function MatesDesktopBridge() {
@@ -41,12 +42,16 @@ export function MatesDesktopBridge() {
     if (typeof onMenuAction !== "function") return;
     const openPage = () => {
       // Already there: keep the mate that is open.
-      if (pathname === "/mates" || pathname === "/hubs") return;
-      void navigate({ to: "/hubs" });
+      if (pathname === "/mates") return;
+      void navigate({ to: "/mates", search: {} });
     };
     const unsubscribe = onMenuAction((action) => {
       switch (action) {
         case "mates-open":
+          openPage();
+          return;
+        case "mates-new-mate":
+          useMateEditor.getState().openCreate();
           openPage();
           return;
         case "mates-stop-all":

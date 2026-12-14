@@ -102,6 +102,7 @@ function RailFixture({ rail }: { rail: "compact" | "full" }) {
     hidden: new Set(rail === "compact" ? DEFAULT_HIDDEN_RAIL_ITEMS : []),
     studioAvailable: rail === "full",
     inboxAvailable: rail === "full",
+    matesAvailable: true,
   });
   return (
     <QueryClientProvider client={client}>

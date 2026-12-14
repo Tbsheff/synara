@@ -1,3 +1,12 @@
+/* FILE: mateInfo.css
+   Purpose: A mate's info panel (MateInfoPanel.tsx), docked on the right of its chat: round grey
+            icon buttons at its top corners, the mate's face and name centered over the app's
+            SegmentedPicker (Activity | Library); the Library's SearchInput and FilterPillGroup
+            bring their own styles. Then rounded grey cards of one-line rows. Beside the chat it
+            pushes it; on a narrow window it lies over the chat's right edge. Its width slides
+            with the disclosure width motion (disclosureMotion.ts); the content keeps its own
+            width so nothing reflows while it slides. Kit tokens only (kit/holobot.css). */
+
 .hb .mate-info {
   --mate-info-width: 340px;
   position: relative;
@@ -32,6 +41,36 @@
     background: var(--background);
     box-shadow: var(--hb-shadow-dialog);
   }
+}
+
+.hb .mate-info__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--hb-gap) var(--hb-gap) 0;
+}
+.hb .mate-info__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--hb-gutter) var(--hb-gutter-lg);
+}
+.hb .mate-info__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--hb-gap);
+  padding: var(--hb-gap) 0 var(--hb-gutter);
+}
+.hb .mate-info__name {
+  margin: 0;
+  max-width: 100%;
+  font-size: calc(var(--app-font-size-ui-lg) * 1.3);
+  font-weight: var(--hb-weight-semibold);
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Library: the kinds and the sort button, under the search. */

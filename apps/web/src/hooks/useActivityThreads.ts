@@ -31,7 +31,6 @@ interface ActivityThreads {
   readonly displaySidebarThreads: readonly SidebarThreadSummary[];
   readonly groupProjectIdSet: ReturnType<typeof collectGroupProjectIds>;
   readonly groupThreads: readonly SidebarThreadSummary[];
-  readonly inboxThreads: readonly SidebarThreadSummary[];
   /** The unread bell, the Inbox and Home read this list, so a badge can never point at a row
    *  the lists are hiding. Mates' task threads are left out: their mate notifies for them. */
   readonly visibleNonGroupThreads: readonly SidebarThreadSummary[];
@@ -99,10 +98,6 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     displaySidebarThreads,
     groupProjectIdSet,
     groupThreads,
-    inboxThreads: sidebarThreads.filter(
-      (thread) =>
-        thread.archivedAt == null && isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
-    ),
     visibleNonGroupThreads: nonGroupThreads.filter(
       (thread) =>
         !mateTaskThreadIds.has(thread.id) &&

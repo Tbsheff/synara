@@ -1,6 +1,4 @@
-# Captains
-
-Synara calls a Hub a **Captain** in the sidebar. This guide uses Hub for the underlying workspace.
+# Hubs
 
 A hub is a shared home for related work. It has **one coordinator conversation** that you talk
 to, and **many threads** that do the work in parallel. Every thread in the hub starts from the
@@ -12,16 +10,16 @@ other non-code work.
 > **Stable.** Hubs are available in Synara 1.0.2 Stable and later.
 > Each app keeps its own Hubs, chats, settings, and data home; no data is copied between apps.
 
-> **Handoffs (Beta).** With Synara Alto, turn on **Allow handoffs** in **New Captain** to
-> let Captains send work to one another. [Existing Mates](mates.md) appear here too.
-> Their chats, permissions, history and links stay intact.
+> **Mates:** [Mates](mates.md) run next to Hubs with Synara Alto in Stable.
+> Mates are built on Hubs and appear on the Mates page.
 
 > **Compatibility:** Existing hubs keep their files and saved settings. The on-disk parent folder
 > remains `~/Documents/Synara/Groups/`; the stored feature key and API identifiers retain `groups`.
 > The canonical navigation route is `/hubs`; existing `/groups` and `/studio` links redirect there.
 
-Find **Captains** above projects in the sidebar. To restore a hidden section, open
-**Settings → Sidebar sections → Captains**.
+> **Before you begin:** Hubs appear under the **Hubs** tab of the sidebar switcher. If you do
+> not see the tab, open Settings → **Sidebar sections** and turn on **Hubs** ("Show the Hubs
+> tab in the sidebar switcher.").
 
 ## Hub or ordinary thread?
 
@@ -34,13 +32,13 @@ Find **Captains** above projects in the sidebar. To restore a hidden section, op
 
 ## Create a hub
 
-1. Choose **+** beside **Captains** in the sidebar.
+1. Open the **Hubs** tab in the sidebar and choose **New hub**.
 2. Enter a name. Add a goal or shared instructions if you already know them. Check the coordinator model shown below the form.
-3. Choose **Create Captain** once. Synara creates the folder under `~/Documents/Synara/Groups/` and opens the coordinator chat. Send your first request when you're ready to start work.
+3. Choose **Create hub** once. Synara creates the folder under `~/Documents/Synara/Groups/` and opens the coordinator chat. Send your first request when you're ready to start work.
 
 If the folder already belongs to a hub, open it from the sidebar or choose another name.
 If setup is interrupted, retry from the form or choose **Set up** on the unfinished hub.
-Use **Captain settings** to change models, choose an icon or link repositories.
+Use **Hub settings** to change models, choose an icon or link repositories.
 
 ![New hub with optional goal and instructions](./screenshots/hubs-create.png)
 
@@ -48,7 +46,7 @@ The coordinator conversation opens with a welcome message. Until you send your f
 **Suggestions** row offers three shortcuts: **Connect repositories**, **Add a goal**, and **Write
 instructions**. Each one opens the matching settings section, and hides once that setting is filled.
 
-## Captains in the sidebar
+## Hubs in the sidebar
 
 Each hub is a single row: its coordinator. There is no separate folder row.
 
@@ -62,7 +60,7 @@ Each hub is a single row: its coordinator. There is no separate folder row.
   top of the sidebar.
 - **Right-click** the row for **Edit coordinator** (opens hub settings), **Edit name**, **Open
   in Finder**, and the other folder actions.
-- Archived hubs are listed under **Archived Captains**, each with an **Unarchive** button.
+- Archived hubs are listed under **Archived hubs**, each with an **Unarchive** button.
 
 To change the hub's icon or its color, use hub settings → **General** → **Icon**. The same icon
 marks the hub in the sidebar and in the chat header.
@@ -237,16 +235,16 @@ remembering to check.
   concluded goes to the hub's activity log.
 - **Paused or archived hubs** keep tracking thread state but post no status lines.
 
-## The Captain panel
+## The Hubs panel
 
-Open the Captain panel with the panel button in the chat header. It opens by default in a
+Open the **Hubs** panel with the **Hub** button in the chat header. It opens by default in a
 hub's chats, including a new hub's first visit, until you close it; Synara remembers the close
 for that hub.
 
 The header names the hub. Use the gear for settings. When a thread needs attention,
-the count in the chat header opens **Crew**.
+the count in the chat header opens **Activity**.
 
-- **Crew** shows the coordinator and threads by state.
+- **Activity** shows the coordinator, threads by state, pull requests and automations.
   Start with **Waiting on you**. Open the thread to answer a question or review a permission.
   You can also open a worker from the task beneath your original message. Expand the task for individual steps.
 - On a wide screen, opening a hub worker from the coordinator can keep both chats visible.
@@ -254,19 +252,11 @@ the count in the chat header opens **Crew**.
   The thread menu also offers **Open full screen** and split view. On a narrow screen, open the thread in the normal chat view.
 - **Mark task complete** applies to assigned work. **Archive chat** hides the conversation.
   Archiving alone does not certify that the work is finished.
-- **Files** opens the Library, memory and linked repositories. Read Decisions and Playbook
+- **Context** opens the Library, memory and linked repositories. Read Decisions and Playbook
   here or edit Instructions directly.
 
-- **Plan** shows the goal, acceptance criteria, tasks, queued work and automations. Select a task
-  with a worker to open its thread.
-- **PRs** opens each pull request or its worker. On hosts with handoff access, use the bell on an
-  open PR with one matching worktree worker. Confirm to check every five minutes. The first
-  successful check sets the baseline. A new failing commit or a changed review can start one
-  approval-required turn in that worker. Use **Plan** to stop the watch. The watch does not merge.
-  The host must stay awake. A paused Captain, stopped worker, mismatched branch or commit, or
-  incomplete review history blocks scheduled follow-up.
-
-![Captain with three crew threads](./pr-screenshots/captains/workspace.png)
+![Activity showing a worker waiting for permission](./screenshots/hubs-activity.png)
+![Context with links and shared instructions](./screenshots/hubs-context.png)
 
 | State                | Meaning                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
@@ -301,7 +291,7 @@ playbook are kept as written — Synara only refreshes a playbook it authored it
 
 Edit these in hub settings → **Memory**:
 
-- **Captain instructions**: like a `CLAUDE.md`, rules every new thread reads and follows (up to
+- **Hub instructions**: like a `CLAUDE.md`, rules every new thread reads and follows (up to
   16,000 characters). Changes apply immediately.
 - **Include extra thread notes** adds per-thread notes to the context packet. Turning this off keeps the shared `MEMORY.md` index available and does not disable writing notes.
 - **MEMORY.md**: choose **View** to read the coordinator's running memory.
@@ -317,7 +307,7 @@ can remember or forget notes the same way. Ask the coordinator to forget a note 
 ## The Library
 
 The Library is a folder of files for the hub, versioned as a Git repository. Every change is a
-commit. Open it from **Files** or the **Library** button in the chat header.
+commit. Open it from **Context** or the **Library** button in the chat header.
 
 Search matches paths, including files inside unopened folders. It returns up to 50 matches per
 page and scans up to 5,000 entries and 24 folder levels per request. A notice identifies
@@ -369,7 +359,7 @@ zone**.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Pause hub**           | Interrupts running threads and stops new coordinator wakes and hub automations. **Resume** restores them     |
 | **Restart coordinator** | Stops and restarts the coordinator's session. The transcript is kept. Not available while paused or archived |
-| **Archive hub**         | Archives every thread and hides the hub. Find it under **Archived Captains** → **Unarchive**                 |
+| **Archive hub**         | Archives every thread and hides the hub. Find it under **Archived hubs** → **Unarchive**                     |
 | **Delete hub**          | Type the hub name to confirm. Deletes the hub, its coordinator, context, and automations                     |
 
 Unarchiving restores chats archived with the hub. Chats you archived separately stay archived.
@@ -390,14 +380,9 @@ When you delete a hub:
 that provider is turned off or not installed, the save is refused and the coordinator keeps running
 on its old model.
 
-**Promote a conversation.** Right-click an ordinary thread. Choose **Promote to Captain**
-or **Continue in** an existing Captain. Confirm the repository link. Finishing setup adds the
-original thread to the crew and sends the coordinator a pickup request. The thread keeps its
-history, provider and checkout. The coordinator runs in its own conversation. The Captain can
-read the linked conversation and its repository. Archiving the Captain also archives crew threads.
-
-**Release a conversation.** In **Crew**, open the thread menu and select **Return to project**.
-The thread leaves the crew. The repository stays linked until you unlink it in settings.
+**Continue in a hub.** From an ordinary thread, choose **Continue as a hub** for a new hub
+or **Continue in** an existing hub. Confirmation explains which repository will be linked
+and which coordinator will receive a request. The original conversation stays in place.
 If delivery is uncertain, use **Check and retry** to check for the original request before resending.
 
 **Hand off.** Hub threads can hand off to another provider, and the new thread stays in the
@@ -406,7 +391,7 @@ coordinator cannot be handed off.
 
 ## Settings reference
 
-Open settings from the gear in the Hubs panel (**Captain settings**), or right-click the hub in
+Open settings from the gear in the Hubs panel (**Hub settings**), or right-click the hub in
 the sidebar and choose **Edit coordinator**. The model pickers list every provider's models, just
 like the composer.
 
@@ -437,7 +422,7 @@ set `SYNARA_HOME`.
 - A single Library add is limited to 256 MB. The MEMORY.md index keeps the newest 256 entries.
 - Hub name: 160 characters. Goal: 8,000. Instructions: 16,000.
 - Library remotes must be `https://`, `ssh://`, or `git@host:path`.
-- **Missing Captains** — Turn on Settings → **Sidebar sections** → **Captains**.
+- **No Hubs tab**: turn on Settings → **Sidebar sections** → **Hubs**.
 - **Restart is greyed out**: resume or unarchive the hub first.
 - **Push failed**: hover the pill to see the error; failed pushes retry with a growing delay up to
   10 minutes.

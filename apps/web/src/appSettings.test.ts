@@ -1835,6 +1835,7 @@ describe("applyCompactRailDefaultsOnce", () => {
       railItemOrder: [
         "home",
         "inbox",
+        "mates",
         "canvas",
         "pullRequests",
         "kanban",

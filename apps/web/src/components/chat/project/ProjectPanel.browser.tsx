@@ -19,7 +19,6 @@ import { page } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-import { useMatesStore } from "~/mates/matesStore";
 import type { SidebarThreadSummary } from "~/types";
 
 const PROJECT_ID = ProjectId.makeUnsafe("project-group-1");
@@ -28,7 +27,6 @@ const harness = vi.hoisted(() => {
   const projectAgentListeners = new Set<(event: unknown) => void>();
   const automationListeners = new Set<(event: unknown) => void>();
   const api = {
-    dialogs: { confirm: vi.fn(async () => true) },
     projectAgent: {
       getOverview: vi.fn(),
       listSummaries: vi.fn(async () => ({ summaries: [] as ProjectAgentSummary[] })),
@@ -67,7 +65,6 @@ const harness = vi.hoisted(() => {
       unlinkProject: vi.fn(),
     },
     automation: {
-      create: vi.fn(),
       list: vi.fn(async () => ({ definitions: [], runs: [] })),
       onEvent: vi.fn((listener: (event: unknown) => void) => {
         automationListeners.add(listener);
@@ -143,16 +140,11 @@ function emitProjectAgentEvent(event: ProjectAgentStreamEvent) {
   harness.projectAgentListeners.forEach((listener) => listener(event));
 }
 
-function renderPanel(handoffs?: {
-  onEdit: () => void;
-  activity: React.ReactNode;
-  library: React.ReactNode;
-}) {
+function renderPanel() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <ProjectPanel
-        {...(handoffs ? { handoffs } : {})}
         open
         variant="docked"
         projectId={PROJECT_ID}
@@ -188,21 +180,6 @@ describe("ProjectPanel configured state", () => {
     });
   });
 
-  it("uses the Captain tabs and keeps handoff settings and files in their own profile", async () => {
-    const onEdit = vi.fn();
-    await renderPanel({
-      onEdit,
-      activity: <div>Review the layout</div>,
-      library: <div>Sidebar guide</div>,
-    });
-    await expect.element(page.getByText("Review the layout")).toBeVisible();
-    for (const name of ["Crew", "PRs", "Plan", "Files"])
-      await page.getByRole("radio", { name, exact: true }).click();
-    await expect.element(page.getByText("Sidebar guide")).toBeVisible();
-    await page.getByRole("button", { name: "Captain settings", exact: true }).click();
-    expect(onEdit).toHaveBeenCalledOnce();
-    expect(harness.api.projectAgent.configure).not.toHaveBeenCalled();
-  });
   it("shows the configured state after the dialog saves while the panel is open", async () => {
     const saved = overview();
     harness.api.projectAgent.configure.mockImplementation(async () => {
@@ -219,9 +196,9 @@ describe("ProjectPanel configured state", () => {
       .toBeInTheDocument();
 
     await page.getByRole("button", { name: "Set up coordinator" }).click();
-    await expect.element(page.getByText("Set up your Captain")).toBeInTheDocument();
+    await expect.element(page.getByText("Set up your hub")).toBeInTheDocument();
 
-    await page.getByRole("button", { name: "Create Captain" }).click();
+    await page.getByRole("button", { name: "Create hub" }).click();
     await vi.waitFor(() => expect(harness.api.projectAgent.configure).toHaveBeenCalledOnce());
 
     // The panel flips into the configured layout and loads the lists behind it.
@@ -234,10 +211,8 @@ describe("ProjectPanel configured state", () => {
     // coordinator name resolves to it) opens the coordinator thread.
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
     // The settings dialog closed on save; the edit-mode affordance is up.
-    await expect.element(page.getByText("Set up your Captain")).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "Captain settings" }))
-      .toBeInTheDocument();
+    await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Hub settings" })).toBeInTheDocument();
 
     // The panel's stream outlives the dialog's subscription — a later task
     // upsert still reaches it and re-lists the thread index.
@@ -266,10 +241,10 @@ describe("ProjectPanel configured state", () => {
     );
 
     // Reopening settings is edit mode — the title is the group name, not onboarding.
-    await page.getByRole("button", { name: "Captain settings" }).click();
+    await page.getByRole("button", { name: "Hub settings" }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("General"));
     expect(document.body.textContent).toContain("alpha");
-    expect(document.body.textContent).not.toContain("Set up your Captain");
+    expect(document.body.textContent).not.toContain("Set up your hub");
   });
 });
 
@@ -359,66 +334,14 @@ describe("ProjectPanel polished sections", () => {
     });
   });
 
-  it("requires confirmation and ties a one-turn watch to the PR worker", async () => {
-    const worker = makeThreadSummary(ThreadId.makeUnsafe("watch-worker"), {
-      title: "Fix the sidebar",
-      branch: "fix",
-      worktreePath: "/tmp/work/fix",
-      creationSource: "synara_mcp",
-      modelSelection: { provider: "codex", model: "gpt-5" },
-      lastKnownPr: {
-        url: "https://github.com/example/app/pull/7",
-        number: 7,
-        headBranch: "fix",
-        baseBranch: "main",
-        title: "Sidebar fix",
-        state: "open",
-      },
-    });
-    harness.api.projectAgent.listThreadIndex.mockResolvedValue(threadIndexEntries([worker.id]));
-    setSidebarSummaries([worker]);
-    try {
-      await renderPanel();
-      await page.getByRole("radio", { name: "PRs" }).click();
-      const watch = page.getByRole("button", { name: /Watch next failure/ });
-      await expect.element(watch).not.toBeInTheDocument();
-      useMatesStore.setState({ status: "ready" });
-      harness.api.dialogs.confirm.mockResolvedValueOnce(false);
-      await watch.click();
-      expect(harness.api.automation.create).not.toHaveBeenCalled();
-      await watch.click();
-      await vi.waitFor(() =>
-        expect(harness.api.automation.create).toHaveBeenCalledWith(
-          expect.objectContaining({
-            targetThreadId: worker.id,
-            mode: "heartbeat",
-            runtimeMode: "approval-required",
-            maxIterations: 1,
-            watchGate: {
-              type: "pr-checks",
-              repository: "example/app",
-              number: 7,
-              crew: { threadId: worker.id, captainId: PROJECT_ID, branch: "fix" },
-            },
-          }),
-        ),
-      );
-    } finally {
-      useMatesStore.setState(useMatesStore.getInitialState(), true);
-    }
-  });
-
   it("keeps memory and linked repositories together, separate from activity", async () => {
     await renderPanel();
-    await page.getByRole("radio", { name: "Files" }).click();
-    await expect.element(page.getByRole("region", { name: "Files" })).toBeInTheDocument();
+    await page.getByRole("radio", { name: "Context" }).click();
+    await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Library" })).toBeInTheDocument();
-    await page.getByRole("radio", { name: "Crew" }).click();
-    await page.getByRole("radio", { name: "PRs" }).click();
-    await expect.element(page.getByRole("region", { name: "PRs" })).toBeInTheDocument();
-    await page.getByRole("radio", { name: "Plan" }).click();
-    await expect.element(page.getByText("Captain goal")).toBeInTheDocument();
+    await page.getByRole("radio", { name: "Activity" }).click();
+    await page.getByRole("button", { name: /^Automations/ }).click();
     await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
   });
 
@@ -448,7 +371,7 @@ describe("ProjectPanel polished sections", () => {
     });
     expect(document.body.textContent).not.toContain("No threads in progress or waiting on you.");
     expect(document.body.textContent).not.toContain("Other threads");
-    await page.getByRole("radio", { name: "Files" }).click();
+    await page.getByRole("radio", { name: "Context" }).click();
   });
 
   it("always shows Threads by state, with live threads under Working and no activity chart", async () => {

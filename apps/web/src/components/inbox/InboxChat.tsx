@@ -113,10 +113,13 @@ export default function InboxChat() {
 
   // This computer's live chats: the same lists and rules as the Inbox page's.
   const dismissed = useDismissedThreadStatusKeys();
-  const { inboxThreads } = useActivityThreads({
+  const { visibleNonGroupThreads } = useActivityThreads({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
   });
-  const live = useMemo(() => groupInboxThreads(inboxThreads, dismissed), [dismissed, inboxThreads]);
+  const live = useMemo(
+    () => groupInboxThreads(visibleNonGroupThreads, dismissed),
+    [dismissed, visibleNonGroupThreads],
+  );
 
   const remote = useMemo(
     () =>
