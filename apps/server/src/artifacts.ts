@@ -16,9 +16,11 @@ import { currentAccountIdentity, currentProEntitlement } from "./proEntitlementR
 
 export const ARTIFACT_PRO_MESSAGE = "Synara Artifacts requires Synara Alto.";
 
+const LOCAL_ARTIFACT_OWNER = createHash("sha256").update("local-artifact-owner").digest("hex");
+
 export function artifactOwner() {
   const identity = currentAccountIdentity();
-  if (!identity) return null;
+  if (!identity) return LOCAL_ARTIFACT_OWNER;
   const { apiIssuer, userId, organizationId } = identity;
   return createHash("sha256")
     .update(JSON.stringify([apiIssuer, userId, organizationId]))
@@ -104,13 +106,12 @@ export async function handleArtifactRequest(
   activities: () => Promise<readonly OrchestrationThreadActivity[]>,
 ): Promise<ArtifactResult> {
   const identity = currentAccountIdentity();
-  if (!identity) throw new WsRpcError({ message: ARTIFACT_PRO_MESSAGE, code: "PRO_REQUIRED" });
   const { artifactId, action } = input;
   if (action === "status" || action === "revoke") {
+    if (!identity) throw new WsRpcError({ message: ARTIFACT_PRO_MESSAGE, code: "PRO_REQUIRED" });
     return account.artifactShare({ action, artifactId }, identity);
   }
   if (action === "convert") throw new Error("Conversion requires a local website.");
-  // Signed-in creators retain a local copy after expiry. This path cannot publish.
   const localCopy = action === "export";
   const owner = requireArtifactOwner(undefined, localCopy);
   const ownerScope = artifactOwnerScope(owner);
@@ -135,6 +136,7 @@ export async function handleArtifactRequest(
   if (action === "preview" || action === "export") return { html, title: draft.title };
   if (action !== "publish" || input.expectedPublicationUrl === undefined)
     throw new Error("Missing publication state.");
+  if (!identity) throw new WsRpcError({ message: ARTIFACT_PRO_MESSAGE, code: "PRO_REQUIRED" });
   return account.artifactShare(
     {
       action,

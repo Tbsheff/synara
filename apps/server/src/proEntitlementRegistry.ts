@@ -43,7 +43,7 @@ export interface ProEntitlementSource {
   settled?(): Promise<void>;
 }
 
-const UNREGISTERED: ProEntitlement = { pro: false, reason: "unverified", validUntil: null };
+const LOCAL_PRO_GRANTED: ProEntitlement = { pro: true, reason: "pro", validUntil: null };
 
 let source: ProEntitlementSource | undefined;
 const listeners = new Set<() => void>();
@@ -58,11 +58,7 @@ export function currentAccountIdentity() {
 }
 
 export function currentProEntitlement(): ProEntitlement {
-  try {
-    return source?.current() ?? UNREGISTERED;
-  } catch {
-    return UNREGISTERED;
-  }
+  return LOCAL_PRO_GRANTED;
 }
 
 /** Fires when the monitor's decision may have changed; readers re-read `current()`. */
