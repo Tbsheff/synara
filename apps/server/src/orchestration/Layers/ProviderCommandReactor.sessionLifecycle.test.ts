@@ -707,6 +707,84 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("rebinds a thread to its stored provider after an app restart", async () => {
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const startTurn = (id: string, modelSelection?: ModelSelection) =>
+      Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.makeUnsafe(`cmd-turn-start-${id}`),
+          threadId,
+          message: {
+            messageId: asMessageId(`user-message-${id}`),
+            role: "user",
+            text: id,
+            attachments: [],
+          },
+          ...(modelSelection ? { modelSelection } : {}),
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: now,
+        }),
+      );
+
+    await startTurn("rebind-no-instance-1");
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.makeUnsafe("cmd-assistant-complete-rebind-no-instance"),
+        threadId,
+        messageId: asMessageId("assistant-rebind-no-instance"),
+        turnId: asTurnId("turn-1"),
+        createdAt: now,
+      }),
+    );
+
+    // A mate's engine menu picks a driver, so the stored selection carries no instance id.
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("cmd-rebind-no-instance"),
+        threadId,
+        modelSelection: { provider: "claudeAgent", model: "claude-opus-4-6" },
+      }),
+    );
+    // An app restart between the rebind and the next turn ends the live runtime and reseeds the
+    // reactor from the read model, while the projected session row still names the old binding.
+    await Effect.runPromise(harness.stopRuntimeSession({ threadId }));
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.makeUnsafe("cmd-session-set-rebind-no-instance"),
+        threadId,
+        session: {
+          threadId,
+          status: "stopped",
+          providerName: "codex",
+          providerInstanceId: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+    const fresh = await harness.restartReactor();
+    await fresh.start();
+    await startTurn("rebind-no-instance-2", { provider: "claudeAgent", model: "claude-opus-4-6" });
+    await Effect.runPromise(fresh.reactor.drain);
+
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.startSession.mock.calls.at(-1)?.[1]).toMatchObject({
+      provider: "claudeAgent",
+      providerInstanceId: "claudeAgent",
+    });
+  });
+
   it("hands a bound thread off to another account of its provider in place", async () => {
     const threadId = ThreadId.makeUnsafe("thread-1");
     const harness = await createHarness({

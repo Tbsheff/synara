@@ -1325,6 +1325,17 @@ const make = Effect.gen(function* () {
   const seedThreadModelSelections = orchestrationEngine.getReadModel().pipe(
     Effect.map((snapshot) => {
       for (const thread of snapshot.threads) {
+        // A stored rebind (the selection names another provider than the session row)
+        // has not spawned yet. Seeding the new selection would read as the session's
+        // binding and block the rebind on the next turn.
+        const sessionProvider = thread.session?.providerName;
+        if (
+          sessionProvider !== undefined &&
+          sessionProvider !== null &&
+          sessionProvider !== thread.modelSelection.provider
+        ) {
+          continue;
+        }
         threadSessionModelSelections.set(thread.id, thread.modelSelection);
       }
     }),
