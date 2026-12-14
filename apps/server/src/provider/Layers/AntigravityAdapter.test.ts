@@ -169,7 +169,7 @@ function makeControllableRuntime(
       }),
     cancel: Effect.sync(() => {
       cancels += 1;
-      for (const prompt of pendingPrompts)
+      for (const prompt of pendingPrompts.slice())
         Effect.runSync(Deferred.succeed(prompt, { stopReason: "cancelled" }));
     }),
     request: (method: string, payload: unknown) =>
@@ -1535,6 +1535,58 @@ describe("Antigravity ACP adapter", () => {
         });
       }),
     );
+  });
+
+  it("asks a pending ask_question itself when agy sends no elicitation, then sends the answer", async () => {
+    const fake = makeControllableRuntime();
+    const events = await runWithAdapter(
+      { makeRuntime: fake.makeRuntime, askQuestionElicitationGraceMs: 20 },
+      (adapter) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.makeUnsafe("thread-agy-stuck-question");
+          yield* adapter.startSession(startInput(threadId));
+          const requested =
+            yield* Deferred.make<Extract<ProviderRuntimeEvent, { type: "user-input.requested" }>>();
+          yield* adapter.streamEvents.pipe(
+            Stream.runForEach((event) =>
+              event.type === "user-input.requested"
+                ? Deferred.succeed(requested, event)
+                : Effect.void,
+            ),
+            Effect.forkChild,
+          );
+          const collector = yield* collectTurn(adapter);
+          yield* adapter.sendTurn({ threadId, input: "plan it", attachments: [] });
+          const question = {
+            _toolName: "ask_question",
+            questions: [
+              { question: "Which color?", options: ["Red", "Blue"], is_multi_select: false },
+            ],
+          };
+          fake.emit(toolCall("call-ask", "inProgress", question, "other"));
+          fake.emit(toolCall("call-ask", "pending", question, "other"));
+          const event = yield* Deferred.await(requested).pipe(Effect.timeout("2 seconds"));
+          expect(event.payload.questions).toMatchObject([
+            { id: "q1", question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] },
+          ]);
+          yield* adapter.respondToUserInput(
+            threadId,
+            ApprovalRequestId.makeUnsafe(event.requestId!),
+            { q1: "Blue" },
+          );
+          while (fake.prompts.length < 2) yield* Effect.sleep("10 millis");
+          fake.emit(toolCall("call-ask", "failed", question, "other"));
+          fake.emit(assistantText("Blue it is."));
+          fake.finishPrompt("end_turn");
+          return yield* Fiber.join(collector).pipe(Effect.timeout("2 seconds"));
+        }),
+    );
+    expect(fake.cancels()).toBe(1);
+    const answerPrompt = JSON.stringify(fake.prompts[1]);
+    expect(answerPrompt).toContain("Which color?");
+    expect(answerPrompt).toContain("Answer: Blue");
+    const completion = events.at(-1) as Extract<ProviderRuntimeEvent, { type: "turn.completed" }>;
+    expect(completion.payload.state).toBe("completed");
   });
 
   it("cancels a turn that is waiting on background commands", async () => {

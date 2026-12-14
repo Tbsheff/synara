@@ -136,7 +136,9 @@ import {
   readAntigravityAcpModels,
   readAntigravityConfigModels,
   resolveAntigravityAcpModelId,
+  antigravityAskQuestionQuestions,
   antigravityUpdateStepsPlan,
+  formatAntigravityAskQuestionAnswersPrompt,
   isAntigravityUpdateStepsCall,
   presentAntigravityToolCall,
   setAntigravityAcpModel,
@@ -195,6 +197,7 @@ const ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
 const ANTIGRAVITY_BACKGROUND_QUIET_MS = 2_500;
 const ANTIGRAVITY_BACKGROUND_POLL_MS = 250;
 const ANTIGRAVITY_BACKGROUND_MAX_WAIT_MS = 30 * 60_000;
+const ANTIGRAVITY_ASK_QUESTION_ELICITATION_GRACE_MS = 3_000;
 
 export const takeAntigravitySynaraHarnessPolicyTextPart = (
   state: SynaraHarnessPolicyDeliveryState,
@@ -211,6 +214,7 @@ export interface AntigravityAdapterDependencies extends TurnIdlePolicy {
   readonly nativeEventLogger?: EventNdjsonLogger;
   /** Quiet period before a turn waiting on background commands settles. */
   readonly backgroundQuietMs?: number;
+  readonly askQuestionElicitationGraceMs?: number;
 }
 
 interface PendingApproval {
@@ -269,6 +273,9 @@ interface AntigravitySessionContext {
   subagentChildren: ReadonlyMap<string, ReadonlyArray<AntigravityChildWork>>;
   /** Set while a turn whose prompt returned waits for background commands. */
   backgroundWaitTurnId: TurnId | undefined;
+  readonly elicitedToolCallIds: Set<string>;
+  readonly askQuestionFallbackToolCallIds: Set<string>;
+  askQuestionFallbackAnswer: { readonly turnId: TurnId; readonly prompt: string } | undefined;
   /** Resolves once the requested model is applied; turns wait on it. */
   sessionConfigReady: Deferred.Deferred<void> | undefined;
   readonly teardownComplete: Deferred.Deferred<void>;
@@ -368,6 +375,8 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
     const makeRuntime = dependencies.makeRuntime ?? makeAntigravityAcpRuntime;
     const runHelper = dependencies.runHelper ?? runAntigravityHelperProcess;
     const backgroundQuietMs = dependencies.backgroundQuietMs ?? ANTIGRAVITY_BACKGROUND_QUIET_MS;
+    const askQuestionElicitationGraceMs =
+      dependencies.askQuestionElicitationGraceMs ?? ANTIGRAVITY_ASK_QUESTION_ELICITATION_GRACE_MS;
     const nativeEventLogger = dependencies.nativeEventLogger;
 
     const sessions = new Map<ThreadId, AntigravitySessionContext>();
@@ -1083,9 +1092,43 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             }),
           );
 
+          const askPendingQuestionWithoutElicitation = (
+            toolCall: AcpToolCallState,
+            turnId: TurnId,
+          ) =>
+            Effect.gen(function* () {
+              const questions = antigravityAskQuestionQuestions(toolCall);
+              const toolCallId = toolCall.toolCallId;
+              if (!questions || ctx.askQuestionFallbackToolCallIds.has(toolCallId)) return;
+              ctx.askQuestionFallbackToolCallIds.add(toolCallId);
+              yield* Effect.sleep(askQuestionElicitationGraceMs);
+              const turnStillWaiting = () =>
+                ctx.activeTurnId === turnId && !ctx.pendingTurnInterrupted && !ctx.stopped;
+              if (ctx.elicitedToolCallIds.has(toolCallId) || !turnStillWaiting()) return;
+              yield* Effect.logWarning("antigravity.ask_question.elicitation_missing", {
+                threadId: ctx.threadId,
+                turnId,
+              });
+              const answers = yield* requestUserInput(
+                questions,
+                "ask_question",
+                toolCall.data.rawInput,
+              );
+              if (!turnStillWaiting()) return;
+              ctx.askQuestionFallbackAnswer = {
+                turnId,
+                prompt: formatAntigravityAskQuestionAnswersPrompt(questions, answers),
+              };
+              yield* ctx.acp.cancel.pipe(Effect.ignore);
+            }).pipe(Effect.forkIn(ctx.scope), Effect.asVoid);
+
           yield* acp.handleElicitation((params) =>
             Effect.gen(function* () {
               yield* logNative(input.threadId, "session/elicitation", params);
+              const elicitedToolCallId = (params as { readonly toolCallId?: unknown }).toolCallId;
+              if (typeof elicitedToolCallId === "string") {
+                ctx?.elicitedToolCallIds.add(elicitedToolCallId);
+              }
               if (!isFormElicitationRequest(params)) {
                 return { action: "decline" as const };
               }
@@ -1195,6 +1238,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             subagentCalls: new Map(),
             subagentChildren: new Map(),
             backgroundWaitTurnId: undefined,
+            elicitedToolCallIds: new Set(),
+            askQuestionFallbackToolCallIds: new Set(),
+            askQuestionFallbackAnswer: undefined,
             sessionConfigReady,
             teardownComplete,
             latestSessionCostUsd: undefined,
@@ -1319,6 +1365,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
                     ctx.activeTurnFailedToolDetail = failedToolDetail;
                   }
                   yield* emitToolCall(ctx, toolCall, turnId, event.rawPayload);
+                  if (toolCall.status === "pending") {
+                    yield* askPendingQuestionWithoutElicitation(toolCall, turnId);
+                  }
                   return;
                 }
                 case "ContentDelta": {
@@ -1543,6 +1592,24 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         return parts;
       });
 
+    const promptAnsweringStuckQuestions = (
+      ctx: AntigravitySessionContext,
+      turnId: TurnId,
+      prompt: Parameters<AntigravitySessionContext["acp"]["prompt"]>[0]["prompt"],
+    ) =>
+      Effect.gen(function* () {
+        let result = yield* ctx.acp.prompt({ prompt });
+        while (result.stopReason === "cancelled") {
+          const answer = ctx.askQuestionFallbackAnswer;
+          if (answer?.turnId !== turnId || ctx.pendingTurnInterrupted || ctx.stopped) break;
+          ctx.askQuestionFallbackAnswer = undefined;
+          ctx.activeTurnFailedToolDetail = undefined;
+          ctx.lastTurnActivityAt = Date.now();
+          result = yield* ctx.acp.prompt({ prompt: [{ type: "text", text: answer.prompt }] });
+        }
+        return result;
+      });
+
     const startTurn = (
       ctx: AntigravitySessionContext,
       input: Parameters<AntigravityAdapterShape["sendTurn"]>[0],
@@ -1657,6 +1724,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         ctx.subagentChildren = new Map();
         ctx.lastPlanFingerprint = undefined;
         ctx.lastTurnActivityAt = Date.now();
+        ctx.elicitedToolCallIds.clear();
+        ctx.askQuestionFallbackToolCallIds.clear();
+        ctx.askQuestionFallbackAnswer = undefined;
         const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
         ctx.session = {
           ...sessionWithoutLastError,
@@ -1682,7 +1752,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         ctx.activePromptFiber = yield* Effect.suspend(() =>
           ctx.pendingTurnInterrupted || ctx.stopped
             ? Effect.interrupt
-            : ctx.acp.prompt({ prompt: promptParts }),
+            : promptAnsweringStuckQuestions(ctx, turnId, promptParts),
         ).pipe(
           Effect.tapError((error) =>
             error._tag !== "AcpTransportError" || ctx.pendingTurnInterrupted

@@ -9,7 +9,7 @@
  * @module AntigravityAcpSupport
  */
 import { Effect, Layer, Scope, ServiceMap } from "effect";
-import type { UserInputQuestion } from "@synara/contracts";
+import type { ProviderUserInputAnswers, UserInputQuestion } from "@synara/contracts";
 import type * as Acp from "@agentclientprotocol/sdk";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { resolveExecutionWorkspacePath } from "@synara/shared/wslBridge";
@@ -328,6 +328,50 @@ export function presentAntigravityToolCall<T extends AcpToolCallState>(toolCall:
 /** agy tracks its checklist with `update_steps` tool calls and never sends ACP `plan` updates. */
 export function isAntigravityUpdateStepsCall(toolCall: AcpToolCallState): boolean {
   return antigravityToolName(toolCall) === "update_steps";
+}
+
+export function antigravityAskQuestionQuestions(
+  toolCall: AcpToolCallState,
+): ReadonlyArray<UserInputQuestion> | undefined {
+  if (antigravityToolName(toolCall) !== "ask_question") return undefined;
+  const rawInput = toolCall.data.rawInput;
+  const entries = isRecord(rawInput) && Array.isArray(rawInput.questions) ? rawInput.questions : [];
+  const questions: UserInputQuestion[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const question = stringField(entry, "question");
+    if (!question) continue;
+    const options = (Array.isArray(entry.options) ? entry.options : [])
+      .filter((option): option is string => typeof option === "string" && option.trim() !== "")
+      .map((option) => {
+        const label = option.trim().slice(0, 512);
+        return { label, description: label };
+      });
+    questions.push({
+      id: `q${questions.length + 1}`,
+      header: "Question",
+      question: question.slice(0, 4_000),
+      options,
+      multiSelect: entry.is_multi_select === true,
+      allowCustomAnswer: true,
+    });
+  }
+  return questions.length > 0 ? questions : undefined;
+}
+
+export function formatAntigravityAskQuestionAnswersPrompt(
+  questions: ReadonlyArray<UserInputQuestion>,
+  answers: ProviderUserInputAnswers,
+): string {
+  const lines = questions.map((question) => {
+    const answer = answers[question.id];
+    const text = (typeof answer === "string" ? answer : (answer ?? []).join(", ")).trim();
+    return `- ${question.question}\n  Answer: ${text || "(no answer; use your best judgment)"}`;
+  });
+  return [
+    "Your ask_question call could not return my answers, so here they are. Continue the task with them:",
+    ...lines,
+  ].join("\n");
 }
 
 function recordField(record: Record<string, unknown>, ...keys: string[]): unknown {
