@@ -1,6 +1,6 @@
 import type { GenerativeUiMode } from "@synara/contracts";
 
-export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
+export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (diagram/flowchart, stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
 
 \`\`\`synara-ui JSON schema:
 { "title"?: string, "subtitle"?: string, "footnote"?: string, "blocks": Block[] }
@@ -16,6 +16,7 @@ Block types (discriminated by "type"):
 - { "type": "compare", "options": [{ "title": string, "subtitle"?: string, "highlight"?: boolean, "points": [{ "label": string, "value": string }] }] }
 - { "type": "calculator", "title"?: string, "inputs": [{ "id": string, "label": string, "value": number, "min"?: number, "max"?: number, "step"?: number, "unit"?: string }], "outputs": [{ "id"?: string, "label": string, "formula": string, "prefix"?: string, "unit"?: string }] }
 - { "type": "choices", "prompt"?: string, "options": [{ "label": string, "description"?: string, "message"?: string }] }
+- { "type": "diagram", "title"?: string, "direction"?: "LR"|"TD", "nodes": [{ "id": string, "label": string, "detail"?: string, "shape"?: "box"|"pill"|"diamond", "tone"?: Tone }], "edges": [{ "from": string, "to": string, "label"?: string, "style"?: "solid"|"dashed" }] }
 - { "type": "tabs", "tabs": [{ "label": string, "blocks": LeafBlock[] }] }
 Tone = "neutral" | "accent" | "success" | "warning" | "danger". Emit strict valid JSON (no trailing commas or comments).`;
 

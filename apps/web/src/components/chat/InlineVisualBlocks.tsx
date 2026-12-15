@@ -43,6 +43,7 @@ import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
+import { InlineVisualDiagram } from "./InlineVisualDiagram";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualTable } from "./InlineVisualTable";
 import {
@@ -395,6 +396,8 @@ function LeafBlock({
       return <InlineVisualCalculator block={block} stateKey={stateKey} />;
     case "choices":
       return <ChoicesBlock block={block} stateKey={stateKey} onSendChoice={actions.onSendChoice} />;
+    case "diagram":
+      return <InlineVisualDiagram block={block} />;
   }
 }
 

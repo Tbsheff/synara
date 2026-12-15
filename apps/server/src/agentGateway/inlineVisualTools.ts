@@ -316,6 +316,8 @@ function estimateSpecHeight(
         return titled + 32 + block.inputs.length * 52 + block.outputs.length * 32;
       case "choices":
         return (block.prompt ? 28 : 0) + block.options.length * 36;
+      case "diagram":
+        return titled + Math.min(480, Math.max(180, block.nodes.length * 44));
       case "tabs":
         return (
           44 +
