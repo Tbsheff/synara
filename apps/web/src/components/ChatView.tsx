@@ -686,6 +686,7 @@ interface ChatViewProps {
   onCloseHubWorker?: () => void;
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
+  requestedHubPanelTab?: { readonly tab: "activity" | "context"; readonly seq: number } | null;
   /**
    * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -760,6 +761,7 @@ export default function ChatView({
   onOpenHubWorker,
   onCloseHubWorker,
   openHubWorkerThreadId,
+  requestedHubPanelTab,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
@@ -7512,12 +7514,14 @@ export default function ChatView({
                 <div className="relative flex min-h-0 flex-1 items-center justify-center">
                   {/* Pinned to the top so the heading stays optically centered; hidden on
                       short panes where it would crowd the heading. */}
-                  <div
-                    data-empty-chat-backdrop-quiet=""
-                    className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
-                  >
-                    <SponsorLandingBanner className="w-full max-w-[520px]" />
-                  </div>
+                  {surfaceMode !== "split" ? (
+                    <div
+                      data-empty-chat-backdrop-quiet=""
+                      className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
+                    >
+                      <SponsorLandingBanner className="w-full max-w-[520px]" />
+                    </div>
+                  ) : null}
                   <div
                     // The dithered backdrop keeps a clear zone behind the heading for contrast.
                     data-empty-chat-backdrop-quiet=""
@@ -7905,6 +7909,7 @@ export default function ChatView({
               onOpenThreadSplit={onOpenThreadSplit}
               onOpenAutomation={onOpenAutomation}
               onClose={() => setProjectFromAuxiliary(false)}
+              requestedTab={requestedHubPanelTab ?? undefined}
               settingsDialogOpen={coordinatorSettingsOpen}
               settingsInitialSection={coordinatorSettingsSection}
               onSettingsDialogOpenChange={(open) => {

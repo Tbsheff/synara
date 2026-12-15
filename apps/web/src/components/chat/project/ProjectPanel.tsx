@@ -133,6 +133,7 @@ export interface ProjectPanelProps {
   onOpenAutomation: (automationId: string) => void;
   onOpenLibrary?: () => void;
   onClose: () => void;
+  requestedTab?: { readonly tab: "activity" | "context"; readonly seq: number } | undefined;
   settingsDialogOpen?: boolean;
   settingsInitialSection?: GroupSettingsSection | undefined;
   onSettingsDialogOpenChange?: (open: boolean) => void;
@@ -154,6 +155,7 @@ export function ProjectPanel({
   onOpenAutomation,
   onOpenLibrary,
   onClose,
+  requestedTab,
   settingsDialogOpen,
   settingsInitialSection,
   onSettingsDialogOpenChange,
@@ -161,6 +163,12 @@ export function ProjectPanel({
   const { t } = useTranslation();
 
   const [tab, setTab] = useState<"activity" | "context">("activity");
+  const lastRequestedTabSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!requestedTab || lastRequestedTabSeqRef.current === requestedTab.seq) return;
+    lastRequestedTabSeqRef.current = requestedTab.seq;
+    setTab(requestedTab.tab);
+  }, [requestedTab]);
   const [contextSettings, setContextSettings] = useState<GroupSettingsSection>();
   const [internalDialogOpen, setInternalDialogOpen] = useState(false);
   const agentDialogOpen = settingsDialogOpen ?? internalDialogOpen;
@@ -437,7 +445,10 @@ export function ProjectPanel({
             value={tab}
             onValueChange={setTab}
             options={[
-              { value: "activity", label: t("workspace:hubActivity") },
+              {
+                value: "activity",
+                label: threadRows.length > 0 ? `Threads (${threadRows.length})` : "Threads",
+              },
               { value: "context", label: t("workspace:hubContext") },
             ]}
             ariaLabel={projectName}

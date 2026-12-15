@@ -339,6 +339,7 @@ import {
 } from "./SidebarThreadRowContent";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
 import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
+import { SidebarOrchestratorsSection } from "./SidebarOrchestratorsSection";
 import {
   activateThreadWhenHydrated,
   isGroupThreadRoute,
@@ -8877,6 +8878,26 @@ export default function Sidebar() {
                         jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
                       />
                       {renderPinnedThreadsSection()}
+                      <SidebarOrchestratorsSection
+                        groupProjects={groupProjects}
+                        activeThreadId={visualActiveSidebarThreadId}
+                        onOpenHubCoordinator={(projectId, coordinatorThreadId) => {
+                          if (coordinatorThreadId) {
+                            activateThreadFromSidebarIntent(coordinatorThreadId);
+                          } else {
+                            setProjectAgentDialogState({ projectId, mode: "onboarding" });
+                          }
+                        }}
+                        onOpenMate={(mateId) => {
+                          void navigate({
+                            to: "/mates",
+                            search: () => ({ mate: mateId }),
+                          });
+                        }}
+                        onCreateHub={() => {
+                          void navigate({ to: "/hubs" });
+                        }}
+                      />
                       {renderListSectionHeader(
                         t("workspace:sections_projects"),
                         <>

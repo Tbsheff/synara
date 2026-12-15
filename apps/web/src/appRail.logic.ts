@@ -53,6 +53,9 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
 ] as const;
 export type RailOrderableItemId = (typeof RAIL_ORDERABLE_ITEM_IDS)[number];
 export const DEFAULT_HIDDEN_RAIL_ITEMS: readonly RailOrderableItemId[] = [
+  "mates",
+  "canvas",
+  "pullRequests",
   "kanban",
   "tasks",
   "studio",

@@ -14,7 +14,15 @@ import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorag
 import { useTranslation } from "~/i18n";
 import { hubWorkerPaneScopeId, SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
-import { CheckIcon, ChevronsUpDownIcon, OpenFullSizeIcon, XIcon } from "~/lib/icons";
+import {
+  BookOpenIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronsUpDownIcon,
+  OpenFullSizeIcon,
+  PlusIcon,
+  XIcon,
+} from "~/lib/icons";
 import {
   attachPanelPointerOverlaySession,
   canComposerHandlePanelWidth,
@@ -74,6 +82,8 @@ export interface HubWorkerPaneProps {
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onBackToThreads?: (() => void) | undefined;
+  readonly onOpenContext?: (() => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -89,6 +99,8 @@ export function HubWorkerPane({
   onFocus,
   onSelectThread,
   onOpenFullThread,
+  onBackToThreads,
+  onOpenContext,
   onClose,
 }: HubWorkerPaneProps) {
   const { t } = useTranslation();
@@ -340,6 +352,8 @@ export function HubWorkerPane({
           totalSwitchableThreads={totalSwitchableThreads}
           onSelectThread={onSelectThread}
           onOpenFullThread={onOpenFullThread}
+          onBackToThreads={onBackToThreads ?? onClose}
+          onOpenContext={onOpenContext ?? onClose}
           onClose={onClose}
         />
 
@@ -374,6 +388,8 @@ function HubWorkerPaneHeader({
   totalSwitchableThreads,
   onSelectThread,
   onOpenFullThread,
+  onBackToThreads,
+  onOpenContext,
   onClose,
 }: {
   readonly workerThreadId: ThreadId;
@@ -384,6 +400,8 @@ function HubWorkerPaneHeader({
   readonly totalSwitchableThreads: number;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onBackToThreads: () => void;
+  readonly onOpenContext: () => void;
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -400,16 +418,149 @@ function HubWorkerPaneHeader({
   );
 
   return (
-    <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-3")}>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        {totalSwitchableThreads > 1 ? (
-          <Menu>
-            <MenuTrigger
-              aria-label={t("workspace:hubSwitchThread")}
-              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-            >
+    <div className="flex shrink-0 flex-col">
+      <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-2.5")}>
+        <div className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            data-testid="hub-worker-tab-threads"
+            onClick={onBackToThreads}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--sidebar-selected)] px-2.5 text-ui font-medium text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <span>Threads</span>
+            {totalSwitchableThreads > 0 ? (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1 text-[10px] font-semibold tabular-nums text-white">
+                {totalSwitchableThreads}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            data-testid="hub-worker-tab-context"
+            onClick={onOpenContext}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <BookOpenIcon className="size-3.5 shrink-0" />
+            <span>{t("workspace:hubContext")}</span>
+          </button>
+          <IconButton
+            type="button"
+            size="icon-xs"
+            variant="chrome"
+            label="New thread"
+            tooltip="New thread"
+            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            onClick={onClose}
+          >
+            <PlusIcon className="size-3.5" />
+          </IconButton>
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <IconButton
+            type="button"
+            size="icon-xs"
+            variant="chrome"
+            label={t("workspace:hubOpenFull")}
+            tooltip={t("workspace:hubOpenFull")}
+            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            onClick={() => onOpenFullThread(workerThreadId)}
+          >
+            <OpenFullSizeIcon className="size-3.5" />
+          </IconButton>
+          <IconButton
+            type="button"
+            size="icon-xs"
+            variant="chrome"
+            label={t("workspace:hubCloseThreadPane")}
+            tooltip={t("common:app_close")}
+            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            onClick={onClose}
+          >
+            <XIcon className="size-3.5" />
+          </IconButton>
+        </div>
+      </header>
+
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--app-surface-divider)] px-2">
+        <IconButton
+          type="button"
+          size="icon-xs"
+          variant="chrome"
+          label="Back to threads"
+          tooltip="Back to threads"
+          className={DOCK_HEADER_ICON_BUTTON_CLASS}
+          onClick={onBackToThreads}
+        >
+          <ChevronLeftIcon className="size-3.5" />
+        </IconButton>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {totalSwitchableThreads > 1 ? (
+            <Menu>
+              <MenuTrigger
+                aria-label={t("workspace:hubSwitchThread")}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {statusDot}
+                <span className="min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-foreground">
+                  {workerTitle}
+                </span>
+                {activeProjectName ? (
+                  <span className="hidden max-w-28 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-ui-xs text-muted-foreground sm:inline-block">
+                    {activeProjectName}
+                  </span>
+                ) : null}
+                <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              </MenuTrigger>
+              <ComposerPickerMenuPopup
+                align="start"
+                side="bottom"
+                className="max-h-80 w-72 overflow-y-auto"
+              >
+                {switchGroups.map((group, groupIndex) => (
+                  <div key={group.section.id}>
+                    {groupIndex > 0 ? <MenuSeparator /> : null}
+                    <MenuGroup>
+                      <MenuGroupLabel>{group.section.label}</MenuGroupLabel>
+                      {group.rows.map((row) => {
+                        const selected = row.thread.id === workerThreadId;
+                        const rowTitle =
+                          row.thread.title.trim() || t("workspace:searchPalette_untitledThread");
+                        return (
+                          <MenuItem
+                            key={row.thread.id}
+                            onClick={() => onSelectThread(row.thread.id)}
+                            className="flex items-center gap-2"
+                          >
+                            <span
+                              className={cn(
+                                "block size-1.5 shrink-0 rounded-full",
+                                group.section.dotClass,
+                                group.section.pulse && "animate-pulse",
+                              )}
+                              aria-hidden
+                            />
+                            <span className="min-w-0 flex-1 truncate text-ui">{rowTitle}</span>
+                            {row.projectName ? (
+                              <span className="max-w-20 shrink-0 truncate text-ui-xs text-muted-foreground">
+                                {row.projectName}
+                              </span>
+                            ) : null}
+                            {selected ? (
+                              <CheckIcon className="size-3.5 shrink-0 text-foreground" />
+                            ) : null}
+                          </MenuItem>
+                        );
+                      })}
+                    </MenuGroup>
+                  </div>
+                ))}
+              </ComposerPickerMenuPopup>
+            </Menu>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2 px-1">
               {statusDot}
-              <span className="min-w-0 truncate text-ui-lg font-medium tracking-[-0.01em] text-foreground">
+              <span className="min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-foreground">
                 {workerTitle}
               </span>
               {activeProjectName ? (
@@ -417,92 +568,10 @@ function HubWorkerPaneHeader({
                   {activeProjectName}
                 </span>
               ) : null}
-              <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            </MenuTrigger>
-            <ComposerPickerMenuPopup
-              align="start"
-              side="bottom"
-              className="max-h-80 w-72 overflow-y-auto"
-            >
-              {switchGroups.map((group, groupIndex) => (
-                <div key={group.section.id}>
-                  {groupIndex > 0 ? <MenuSeparator /> : null}
-                  <MenuGroup>
-                    <MenuGroupLabel>{group.section.label}</MenuGroupLabel>
-                    {group.rows.map((row) => {
-                      const selected = row.thread.id === workerThreadId;
-                      const rowTitle =
-                        row.thread.title.trim() || t("workspace:searchPalette_untitledThread");
-                      return (
-                        <MenuItem
-                          key={row.thread.id}
-                          onClick={() => onSelectThread(row.thread.id)}
-                          className="flex items-center gap-2"
-                        >
-                          <span
-                            className={cn(
-                              "block size-1.5 shrink-0 rounded-full",
-                              group.section.dotClass,
-                              group.section.pulse && "animate-pulse",
-                            )}
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1 truncate text-ui">{rowTitle}</span>
-                          {row.projectName ? (
-                            <span className="max-w-20 shrink-0 truncate text-ui-xs text-muted-foreground">
-                              {row.projectName}
-                            </span>
-                          ) : null}
-                          {selected ? (
-                            <CheckIcon className="size-3.5 shrink-0 text-foreground" />
-                          ) : null}
-                        </MenuItem>
-                      );
-                    })}
-                  </MenuGroup>
-                </div>
-              ))}
-            </ComposerPickerMenuPopup>
-          </Menu>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2 px-1">
-            {statusDot}
-            <span className="min-w-0 truncate text-ui-lg font-medium tracking-[-0.01em] text-foreground">
-              {workerTitle}
-            </span>
-            {activeProjectName ? (
-              <span className="hidden max-w-28 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-ui-xs text-muted-foreground sm:inline-block">
-                {activeProjectName}
-              </span>
-            ) : null}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
-
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        <IconButton
-          type="button"
-          size="icon-xs"
-          variant="chrome"
-          label={t("workspace:hubOpenFull")}
-          tooltip={t("workspace:hubOpenFull")}
-          className={DOCK_HEADER_ICON_BUTTON_CLASS}
-          onClick={() => onOpenFullThread(workerThreadId)}
-        >
-          <OpenFullSizeIcon className="size-3.5" />
-        </IconButton>
-        <IconButton
-          type="button"
-          size="icon-xs"
-          variant="chrome"
-          label={t("workspace:hubCloseThreadPane")}
-          tooltip={t("common:app_close")}
-          className={DOCK_HEADER_ICON_BUTTON_CLASS}
-          onClick={onClose}
-        >
-          <XIcon className="size-3.5" />
-        </IconButton>
-      </div>
-    </header>
+    </div>
   );
 }

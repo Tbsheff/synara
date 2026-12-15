@@ -69,8 +69,17 @@ describe("rail item order", () => {
       inboxAvailable: true,
       matesAvailable: true,
     });
-    expect(order.pinned).toEqual(["home", "inbox", "mates", "canvas", "pullRequests"]);
-    expect(order.more).toEqual(["kanban", "tasks", "studio", "automations", "spaces"]);
+    expect(order.pinned).toEqual(["home", "inbox"]);
+    expect(order.more).toEqual([
+      "mates",
+      "canvas",
+      "pullRequests",
+      "kanban",
+      "tasks",
+      "studio",
+      "automations",
+      "spaces",
+    ]);
   });
 
   it("excludes unavailable tools from the rail, More and Customize", () => {

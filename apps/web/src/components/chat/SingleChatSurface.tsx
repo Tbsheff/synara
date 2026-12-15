@@ -1002,6 +1002,25 @@ export function SingleChatSurface(props: {
     },
     [activeHubWorkerThreadId, dockState.open, navigate, props.threadId, setDockOpen],
   );
+  const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<{
+    readonly tab: "activity" | "context";
+    readonly seq: number;
+  } | null>(null);
+  const handleCloseHubWorkerToTab = useCallback(
+    (tab: "activity" | "context") => {
+      setRequestedHubPanelTab((previous) => ({ tab, seq: (previous?.seq ?? 0) + 1 }));
+      setFocusedHubPane("coordinator");
+      startTransition(() => {
+        void navigate({
+          to: "/$threadId",
+          params: { threadId: props.threadId },
+          replace: true,
+          search: (previous) => ({ ...previous, hubWorker: undefined }),
+        });
+      });
+    },
+    [navigate, props.threadId],
+  );
   const handleCloseHubWorker = useCallback(() => {
     setFocusedHubPane("coordinator");
     startTransition(() => {
@@ -1520,6 +1539,7 @@ export function SingleChatSurface(props: {
                     onOpenHubWorker: handleOpenHubWorker,
                     onCloseHubWorker: handleCloseHubWorker,
                     openHubWorkerThreadId: activeHubWorkerThreadId,
+                    requestedHubPanelTab,
                   }
                 : {})}
               viewModeAction={{
@@ -1556,6 +1576,8 @@ export function SingleChatSurface(props: {
               onFocus={() => setFocusedHubPane("worker")}
               onSelectThread={handleOpenHubWorker}
               onOpenFullThread={handleOpenFullHubWorker}
+              onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
+              onOpenContext={() => handleCloseHubWorkerToTab("context")}
               onClose={handleCloseHubWorker}
             />
           </Suspense>
