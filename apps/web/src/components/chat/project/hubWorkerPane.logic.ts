@@ -32,13 +32,19 @@ export type HubRightPaneTab = "activity" | "context";
 export interface HubRightPaneTabRequest {
   readonly tab: HubRightPaneTab;
   readonly seq: number;
+  readonly threadId?: ThreadId | undefined;
 }
 
 export function nextHubRightPaneTabRequest(
   previous: HubRightPaneTabRequest | null | undefined,
   tab: HubRightPaneTab,
+  threadId?: ThreadId | undefined,
 ): HubRightPaneTabRequest {
-  return { tab, seq: (previous?.seq ?? 0) + 1 };
+  return {
+    tab,
+    seq: (previous?.seq ?? 0) + 1,
+    ...(threadId !== undefined ? { threadId } : {}),
+  };
 }
 
 export type HubRightPaneNavAction =

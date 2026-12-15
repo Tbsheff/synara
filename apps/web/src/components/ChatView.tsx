@@ -6446,10 +6446,8 @@ export default function ChatView({
       <div
         aria-hidden={showEmptyLandingBranchToolbar ? undefined : true}
         className={cn(
-          "flex min-w-0 flex-1 items-center transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
-          showEmptyLandingBranchToolbar
-            ? "translate-y-0 opacity-100"
-            : "pointer-events-none opacity-0",
+          "flex min-w-0 flex-1 items-center transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          showEmptyLandingBranchToolbar ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       >
         {showEmptyLandingBranchToolbar ? (
@@ -7855,10 +7853,10 @@ export default function ChatView({
             <div
               inert={!terminalWorkspaceTerminalTabActive}
               className={cn(
-                "absolute inset-0 min-h-0 min-w-0 transition-all duration-200 ease-out",
+                "absolute inset-0 min-h-0 min-w-0 transition-opacity duration-150 ease-out motion-safe:transition-[opacity,translate] motion-reduce:transition-none",
                 terminalWorkspaceTerminalTabActive
                   ? "translate-y-0 opacity-100"
-                  : "pointer-events-none translate-y-1 opacity-0",
+                  : "pointer-events-none motion-safe:translate-y-1 opacity-0",
               )}
             >
               <Suspense fallback={null}>
@@ -7908,6 +7906,11 @@ export default function ChatView({
               defaultModelSelection={groupPanelDefaultModelSelection}
               importedInstructions={projectInstructions}
               activeThreadId={openHubWorkerThreadId ?? null}
+              isCoordinatorThreadActive={
+                openHubWorkerThreadId == null && activeThread?.id !== undefined
+                  ? coordinatorThreadIds.has(activeThread.id)
+                  : false
+              }
               onOpenCoordinator={(targetId) => {
                 if (activeThread && targetId === activeThread.id && onCloseHubWorker) {
                   onCloseHubWorker();

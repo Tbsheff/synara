@@ -1004,9 +1004,13 @@ export function SingleChatSurface(props: {
   const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<HubRightPaneTabRequest | null>(
     null,
   );
+  const scopedRequestedHubPanelTab =
+    requestedHubPanelTab?.threadId === props.threadId ? requestedHubPanelTab : null;
   const handleCloseHubWorkerToTab = useCallback(
     (tab: HubRightPaneTab) => {
-      setRequestedHubPanelTab((previous) => nextHubRightPaneTabRequest(previous, tab));
+      setRequestedHubPanelTab((previous) =>
+        nextHubRightPaneTabRequest(previous, tab, props.threadId),
+      );
       setFocusedHubPane("coordinator");
       startTransition(() => {
         void navigate({
@@ -1031,6 +1035,22 @@ export function SingleChatSurface(props: {
     });
     requestComposerFocus(props.threadId);
   }, [navigate, props.threadId]);
+  const prevDockOpenRef = useRef(dockState.open);
+  useEffect(() => {
+    const openedNow = dockState.open && !prevDockOpenRef.current;
+    prevDockOpenRef.current = dockState.open;
+    if (openedNow && activeHubWorkerThreadId) {
+      setFocusedHubPane("coordinator");
+      startTransition(() => {
+        void navigate({
+          to: "/$threadId",
+          params: { threadId: props.threadId },
+          replace: true,
+          search: (previous) => ({ ...previous, hubWorker: undefined }),
+        });
+      });
+    }
+  }, [activeHubWorkerThreadId, dockState.open, navigate, props.threadId]);
   const handleOpenFullHubWorker = useCallback(
     (workerThreadId: ThreadId) => {
       setFocusedHubPane("coordinator");
@@ -1537,7 +1557,7 @@ export function SingleChatSurface(props: {
                     onOpenHubWorker: handleOpenHubWorker,
                     onCloseHubWorker: handleCloseHubWorker,
                     openHubWorkerThreadId: activeHubWorkerThreadId,
-                    requestedHubPanelTab,
+                    requestedHubPanelTab: scopedRequestedHubPanelTab,
                   }
                 : {})}
               viewModeAction={{

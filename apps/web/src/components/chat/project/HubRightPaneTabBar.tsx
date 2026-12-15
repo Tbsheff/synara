@@ -1,15 +1,29 @@
+import { useRadioGroupKeyboardNav } from "~/hooks/useRadioGroupKeyboardNav";
 import { useTranslation } from "~/i18n";
 import { PlusIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 
-import { DOCK_HEADER_ICON_BUTTON_CLASS } from "../chatHeaderControls";
+import {
+  CHAT_HEADER_CONTROL_CLASS_NAME,
+  CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
+  CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME,
+  CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME,
+  DOCK_HEADER_ICON_BUTTON_CLASS,
+} from "../chatHeaderControls";
+import { CountBadge } from "../../ui/count-badge";
 import { IconButton } from "../../ui/icon-button";
 import type { HubRightPaneTab } from "./hubWorkerPane.logic";
+
+const HUB_RIGHT_PANE_TABS: readonly HubRightPaneTab[] = ["activity", "context"];
 
 export interface HubRightPaneTabBarProps {
   readonly ariaLabel: string;
   readonly activeTab: HubRightPaneTab;
   readonly threadCount: number;
+  readonly threadsTabId?: string | undefined;
+  readonly contextTabId?: string | undefined;
+  readonly threadsPanelId?: string | undefined;
+  readonly contextPanelId?: string | undefined;
   readonly threadsTestId?: string | undefined;
   readonly contextTestId?: string | undefined;
   readonly newThreadTestId?: string | undefined;
@@ -22,6 +36,10 @@ export function HubRightPaneTabBar({
   ariaLabel,
   activeTab,
   threadCount,
+  threadsTabId,
+  contextTabId,
+  threadsPanelId,
+  contextPanelId,
   threadsTestId,
   contextTestId,
   newThreadTestId,
@@ -30,41 +48,80 @@ export function HubRightPaneTabBar({
   onNewThread,
 }: HubRightPaneTabBarProps) {
   const { t } = useTranslation();
+  const tabItemProps = useRadioGroupKeyboardNav<HubRightPaneTab>({
+    values: HUB_RIGHT_PANE_TABS,
+    value: activeTab,
+    onValueChange: (next) => {
+      if (next === "context") {
+        onSelectContext();
+      } else {
+        onSelectThreads();
+      }
+    },
+  });
+  const threadsNav = tabItemProps("activity");
+  const contextNav = tabItemProps("context");
+  const hasCountBadge = threadCount > 0;
 
   return (
-    <div className="flex min-w-0 items-center gap-1">
-      <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label={ariaLabel}>
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div
+        className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        aria-label={ariaLabel}
+      >
         <button
+          ref={threadsNav.ref}
+          id={threadsTabId}
           type="button"
           role="tab"
+          tabIndex={threadsNav.tabIndex}
           aria-selected={activeTab === "activity"}
+          aria-controls={threadsPanelId}
           data-testid={threadsTestId}
+          onKeyDown={threadsNav.onKeyDown}
           onClick={onSelectThreads}
           className={cn(
-            "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            CHAT_HEADER_CONTROL_CLASS_NAME,
+            "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-ui transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            hasCountBadge ? "ps-2.5 pe-1.5" : "px-2.5",
             activeTab === "activity"
-              ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
-              : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+              ? cn(CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME, "font-medium")
+              : cn(
+                  CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME,
+                  CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME,
+                ),
           )}
         >
-          <span>Threads</span>
-          {threadCount > 0 ? (
-            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1.5 text-ui-xs font-semibold tabular-nums text-white">
-              {threadCount}
-            </span>
-          ) : null}
+          <span>{t("chat:views_threads")}</span>
+          <CountBadge
+            count={threadCount}
+            className={cn(
+              "inline-flex h-4 min-w-4 items-center justify-center leading-none",
+              activeTab === "activity" && "text-foreground",
+            )}
+          />
         </button>
         <button
+          ref={contextNav.ref}
+          id={contextTabId}
           type="button"
           role="tab"
+          tabIndex={contextNav.tabIndex}
           aria-selected={activeTab === "context"}
+          aria-controls={contextPanelId}
           data-testid={contextTestId}
+          onKeyDown={contextNav.onKeyDown}
           onClick={onSelectContext}
           className={cn(
-            "inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            CHAT_HEADER_CONTROL_CLASS_NAME,
+            "inline-flex cursor-pointer items-center whitespace-nowrap px-2.5 text-ui transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
             activeTab === "context"
-              ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
-              : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+              ? cn(CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME, "font-medium")
+              : cn(
+                  CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME,
+                  CHAT_SURFACE_CONTROL_HOVER_CLASS_NAME,
+                ),
           )}
         >
           <span>{t("workspace:hubContext")}</span>
@@ -76,12 +133,12 @@ export function HubRightPaneTabBar({
           size="icon-xs"
           variant="chrome"
           data-testid={newThreadTestId}
-          label={t("workspace:primaryActions_newThread")}
-          tooltip={t("workspace:primaryActions_newThread")}
+          label={t("chat:sections_newThread")}
+          tooltip={t("chat:sections_newThread")}
           className={DOCK_HEADER_ICON_BUTTON_CLASS}
           onClick={onNewThread}
         >
-          <PlusIcon className="size-3.5" />
+          <PlusIcon className="size-3.5" aria-hidden />
         </IconButton>
       ) : null}
     </div>

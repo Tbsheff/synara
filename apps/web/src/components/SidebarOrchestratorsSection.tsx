@@ -1,5 +1,5 @@
 import type { ProjectId, ThreadId } from "@synara/contracts";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useTranslation } from "~/i18n";
 import { AddPlusIcon, BotIcon, HubIcon, SettingsIcon } from "../lib/icons";
@@ -9,13 +9,16 @@ import {
   SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
+  SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
 import type { Project } from "../types";
+import { MENU_ICON_CLASS_NAME } from "./chat/composerPickerStyles";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { MateFace, mateMood } from "./mates/MateFace";
 import { SidebarIconButton } from "./SidebarIconButton";
+import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
 import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import {
   buildSidebarOrchestratorRows,
@@ -48,6 +51,7 @@ export function SidebarOrchestratorsSection({
   onCreateHub,
 }: SidebarOrchestratorsSectionProps) {
   const { t } = useTranslation();
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const mates = useMatesStore((state) => state.data.mates);
   const { summariesByProjectId } = useProjectAgentSummaries();
 
@@ -71,13 +75,17 @@ export function SidebarOrchestratorsSection({
       <div className="group/project-header relative my-1">
         <div
           className={cn(
-            "flex h-7 w-full min-w-0 items-center px-2 py-0.5 pr-[3.5rem]",
+            "flex h-7 w-full min-w-0 items-center px-2 py-0.5 pe-16",
             SIDEBAR_SECTION_LABEL_CLASS_NAME,
           )}
         >
           <span className="truncate">Orchestrators</span>
         </div>
-        <SidebarSectionToolbar placement="overlay" revealOnHover>
+        <SidebarSectionToolbar
+          placement="overlay"
+          revealOnHover={rows.length > 0}
+          forceVisible={createMenuOpen}
+        >
           {onManageMates ? (
             <SidebarIconButton
               icon={SettingsIcon}
@@ -88,25 +96,22 @@ export function SidebarOrchestratorsSection({
             />
           ) : null}
           {onCreateMate ? (
-            <Menu>
-              <MenuTrigger
-                render={
-                  <SidebarIconButton
-                    icon={AddPlusIcon}
-                    label="New orchestrator"
-                    tooltip="New orchestrator"
-                    tooltipSide="bottom"
-                  />
-                }
+            <Menu open={createMenuOpen} onOpenChange={setCreateMenuOpen}>
+              <SidebarIconButton
+                render={<MenuTrigger />}
+                icon={AddPlusIcon}
+                label="New orchestrator"
+                tooltip="New orchestrator"
+                tooltipSide="bottom"
               />
               <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
-                <MenuItem onClick={onCreateMate} className="flex items-center gap-2">
-                  <BotIcon className="size-3.5 text-muted-foreground" />
-                  <span className="text-ui">{t("mates:newMate")}</span>
+                <MenuItem onClick={onCreateMate}>
+                  <BotIcon className={MENU_ICON_CLASS_NAME} aria-hidden />
+                  <span>{t("mates:newMate")}</span>
                 </MenuItem>
-                <MenuItem onClick={onCreateHub} className="flex items-center gap-2">
-                  <HubIcon className="size-3.5 text-muted-foreground" />
-                  <span className="text-ui">{t("workspace:newHub")}</span>
+                <MenuItem onClick={onCreateHub}>
+                  <HubIcon className={MENU_ICON_CLASS_NAME} aria-hidden />
+                  <span>{t("workspace:newHub")}</span>
                 </MenuItem>
               </ComposerPickerMenuPopup>
             </Menu>
@@ -139,7 +144,24 @@ export function SidebarOrchestratorsSection({
             />
           ))}
         </div>
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          onClick={onCreateMate ?? onCreateHub}
+          className={cn(
+            SIDEBAR_HEADER_ROW_CLASS_NAME,
+            SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+            SIDEBAR_ROW_HOVER_CLASS_NAME,
+          )}
+        >
+          <SidebarLeadingIcon size="sm" tone="text-inherit">
+            <AddPlusIcon className="size-3.5" aria-hidden />
+          </SidebarLeadingIcon>
+          <span className="min-w-0 flex-1 truncate text-ui">
+            {onCreateMate ? t("mates:newMate") : t("workspace:newHub")}
+          </span>
+        </button>
+      )}
     </div>
   );
 }
@@ -151,31 +173,44 @@ function OrchestratorRow({
   readonly row: SidebarOrchestratorRow;
   readonly onClick: () => void;
 }) {
+  const { t } = useTranslation();
+  const needsYouLabel = t("workspace:needsYou");
+
   return (
     <button
       type="button"
       data-testid={`sidebar-orchestrator-${row.id}`}
+      aria-current={row.active ? "page" : undefined}
+      title={row.name}
       onClick={onClick}
       className={cn(
         SIDEBAR_HEADER_ROW_CLASS_NAME,
-        row.active ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
+        row.active
+          ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
+          : cn(SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
       )}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center">
+      <SidebarLeadingIcon size="sm" tone="text-inherit">
         {row.kind === "mate" && row.mate ? (
           <MateFace mate={row.mate} size={16} mood={mateMood(row.mate.status)} still />
         ) : (
-          <HubIcon className="size-3.5 text-muted-foreground" />
+          <HubIcon className="size-4" aria-hidden />
         )}
-      </span>
+      </SidebarLeadingIcon>
       <span className="min-w-0 flex-1 truncate text-ui text-foreground">{row.name}</span>
       {row.needsYou ? (
         <span
-          className="size-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-300/90"
-          aria-label="Needs you"
-        />
+          className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center"
+          title={needsYouLabel}
+        >
+          <span className="size-1.5 rounded-full bg-warning" aria-hidden />
+          <span className="sr-only">{needsYouLabel}</span>
+        </span>
       ) : row.threadCount > 0 ? (
-        <span className="shrink-0 text-ui-xs tabular-nums text-muted-foreground">
+        <span
+          className="inline-flex h-4 min-w-4 shrink-0 items-center justify-end text-ui-xs tabular-nums leading-none text-muted-foreground"
+          aria-label={t("chat:delegatedThreads_count", { count: row.threadCount })}
+        >
           {row.threadCount}
         </span>
       ) : null}

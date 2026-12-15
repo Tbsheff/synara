@@ -367,6 +367,9 @@ describe("unified Hub right-pane tab navigation", () => {
 
     const third = nextHubRightPaneTabRequest(second, "activity");
     expect(third).toEqual({ tab: "activity", seq: 3 });
+
+    const scoped = nextHubRightPaneTabRequest(third, "context", COORDINATOR_ID);
+    expect(scoped).toEqual({ tab: "context", seq: 4, threadId: COORDINATOR_ID });
   });
 
   it("switches tabs inside ProjectPanel and closes back to the requested tab from HubWorkerPane", () => {
