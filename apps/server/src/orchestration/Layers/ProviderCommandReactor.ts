@@ -26,6 +26,7 @@ import {
   type CheckpointRef,
   CommandId,
   EventId,
+  type GenerativeUiMode,
   type ModelSelection,
   MessageId,
   type OrchestrationEvent,
@@ -152,6 +153,10 @@ import {
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "../../provider/goalMode.ts";
+import {
+  providerUserSystemPromptOverheadChars,
+  withProviderUserSystemPrompt,
+} from "../../provider/userSystemPrompt.ts";
 import {
   appendThreadMentionContextBlocks,
   resolveThreadMentionPromptProjection,
@@ -934,12 +939,18 @@ function withProviderThreadStatePrompts(input: {
   readonly text: string;
   readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly goal?: string | undefined;
+  readonly globalSystemPrompt?: string | undefined;
+  readonly generativeUiMode?: GenerativeUiMode | undefined;
 }): string {
-  return withProviderGoalPrompt({
-    goal: input.goal,
-    text: withProviderDebugModePrompt({
-      interactionMode: input.interactionMode,
-      text: input.text,
+  return withProviderUserSystemPrompt({
+    globalSystemPrompt: input.globalSystemPrompt,
+    generativeUiMode: input.generativeUiMode,
+    text: withProviderGoalPrompt({
+      goal: input.goal,
+      text: withProviderDebugModePrompt({
+        interactionMode: input.interactionMode,
+        text: input.text,
+      }),
     }),
   });
 }
@@ -3927,9 +3938,17 @@ const make = Effect.gen(function* () {
     const projectContext = [projectContextPacket, projectFoldersPreamble ?? "", canvasContext]
       .filter((block) => block.trim().length > 0)
       .join("\n\n");
+    const turnPromptSettings = yield* serverSettings.getSettings;
+    const turnGlobalSystemPrompt = turnPromptSettings.globalSystemPrompt;
+    const turnGenerativeUiMode = turnPromptSettings.generativeUiMode;
     const debugPromptOverheadChars = debugModePromptOverheadChars(input.interactionMode);
     const goalPromptOverheadChars = providerGoalPromptOverheadChars(activeThreadGoal(thread));
-    const providerPromptOverheadChars = debugPromptOverheadChars + goalPromptOverheadChars;
+    const userSystemPromptOverheadChars = providerUserSystemPromptOverheadChars({
+      globalSystemPrompt: turnGlobalSystemPrompt,
+      generativeUiMode: turnGenerativeUiMode,
+    });
+    const providerPromptOverheadChars =
+      debugPromptOverheadChars + goalPromptOverheadChars + userSystemPromptOverheadChars;
     const computerInvocation =
       input.dispatchOrigin === "user" ? parseComputerInvocation(input.messageText) : null;
     // Synara owns this command. Keep it in durable user text for provenance,
@@ -4038,6 +4057,8 @@ const make = Effect.gen(function* () {
       const composedSteerInput = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
         goal: activeThreadGoal(thread),
+        globalSystemPrompt: turnGlobalSystemPrompt,
+        generativeUiMode: turnGenerativeUiMode,
         text: normalizeSkillMentionTextForProvider({
           provider: steerProvider,
           messageText: appendAppSnapPromptContext(
@@ -4362,6 +4383,8 @@ const make = Effect.gen(function* () {
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
         goal: activeThreadGoal(thread),
+        globalSystemPrompt: turnGlobalSystemPrompt,
+        generativeUiMode: turnGenerativeUiMode,
         text: bootstrapBudgetMessageText,
       }).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ) {
@@ -4569,6 +4592,8 @@ const make = Effect.gen(function* () {
       const promptWithoutSkills = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
         goal: activeThreadGoal(thread),
+        globalSystemPrompt: turnGlobalSystemPrompt,
+        generativeUiMode: turnGenerativeUiMode,
         text: withMentionContext,
       });
       const skillInlineText =
@@ -4598,6 +4623,8 @@ const make = Effect.gen(function* () {
         withProviderThreadStatePrompts({
           interactionMode: input.interactionMode,
           goal: activeThreadGoal(thread),
+          globalSystemPrompt: turnGlobalSystemPrompt,
+          generativeUiMode: turnGenerativeUiMode,
           text: normalizeSkillMentionTextForProvider({
             provider: selectedProvider as ProviderKind,
             messageText: appendAppSnapPromptContext(

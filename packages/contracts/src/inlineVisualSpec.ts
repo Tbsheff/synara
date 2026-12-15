@@ -219,6 +219,29 @@ const ChoicesBlock = Schema.Struct({
   ),
 });
 
+const DiagramNode = Schema.Struct({
+  id: Text(48),
+  label: Text(80),
+  detail: OptionalText(160),
+  shape: Schema.optional(Schema.Literals(["box", "pill", "diamond"])),
+  tone: Schema.optional(InlineVisualTone),
+});
+
+const DiagramEdge = Schema.Struct({
+  from: Text(48),
+  to: Text(48),
+  label: OptionalText(80),
+  style: Schema.optional(Schema.Literals(["solid", "dashed"])),
+});
+
+const DiagramBlock = Schema.Struct({
+  type: Schema.Literal("diagram"),
+  title: OptionalText(120),
+  direction: Schema.optional(Schema.Literals(["LR", "TD"])),
+  nodes: List(DiagramNode, 1, 20),
+  edges: List(DiagramEdge, 0, 40),
+});
+
 export const InlineVisualLeafBlock = Schema.Union([
   MarkdownBlock,
   StatsBlock,
@@ -230,6 +253,7 @@ export const InlineVisualLeafBlock = Schema.Union([
   CompareBlock,
   CalculatorBlock,
   ChoicesBlock,
+  DiagramBlock,
 ]);
 export type InlineVisualLeafBlock = typeof InlineVisualLeafBlock.Type;
 
@@ -269,6 +293,7 @@ export const INLINE_VISUAL_BLOCK_TYPES = [
   "compare",
   "calculator",
   "choices",
+  "diagram",
   "tabs",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;
 
@@ -280,4 +305,8 @@ export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "markdown",
   "callout",
   "choices",
+  "diagram",
+  "bar-chart",
+  "line-chart",
+  "compare",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

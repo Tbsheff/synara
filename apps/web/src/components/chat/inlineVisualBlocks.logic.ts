@@ -342,6 +342,21 @@ function blockMarkdown(block: InlineVisualBlock, labels: InlineVisualExportLabel
       );
     case "choices":
       return "";
+    case "diagram": {
+      const dir = block.direction ?? "LR";
+      const lines = [
+        `\`\`\`mermaid`,
+        `flowchart ${dir}`,
+        ...block.nodes.map((node) => `  ${node.id}["${node.label}"]`),
+        ...block.edges.map((edge) =>
+          edge.label
+            ? `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"}|${edge.label}| ${edge.to}`
+            : `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"} ${edge.to}`,
+        ),
+        `\`\`\``,
+      ];
+      return titled(block.title, lines.join("\n"));
+    }
     case "tabs":
       return block.tabs
         .map((tab) =>

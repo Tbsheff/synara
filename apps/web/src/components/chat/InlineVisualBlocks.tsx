@@ -43,6 +43,7 @@ import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
+import { InlineVisualDiagram } from "./InlineVisualDiagram";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualTable } from "./InlineVisualTable";
 import {
@@ -50,7 +51,7 @@ import {
   inlineVisualToMarkdown,
   useInlineVisualState,
 } from "./inlineVisualBlocks.logic";
-import { InlineVisualEmbedContext } from "./inlineVisualEmbedContext";
+import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
 import { useTranslation } from "~/i18n";
 
 export interface InlineVisualBlocksActions {
@@ -58,6 +59,47 @@ export interface InlineVisualBlocksActions {
   readonly cwd: string | undefined;
   /** Sends a follow-up choice as the reader's next message; absent where sending is not possible. */
   readonly onSendChoice?: ((message: string) => void) | undefined;
+}
+
+export function InlineVisualSpecView({
+  visualId,
+  title,
+  spec,
+  actions,
+}: {
+  readonly visualId: string;
+  readonly title: string;
+  readonly spec: InlineVisualSpec;
+  readonly actions: InlineVisualBlocksActions;
+}) {
+  const { resolvedTheme } = useTheme();
+  const seriesStyle = useMemo(
+    () =>
+      Object.fromEntries(
+        INLINE_VISUAL_SERIES_COLORS[resolvedTheme].map((color, index) => [
+          `--series-${index + 2}`,
+          color,
+        ]),
+      ) as CSSProperties,
+    [resolvedTheme],
+  );
+  return (
+    <VisualFigure title={title} style={seriesStyle}>
+      {spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type)) ? (
+        <PanelledVisual
+          visualId={visualId}
+          title={title}
+          spec={spec}
+          actions={actions}
+          seriesStyle={seriesStyle}
+        />
+      ) : (
+        spec.blocks.map((block, index) => (
+          <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+        ))
+      )}
+    </VisualFigure>
+  );
 }
 
 export function InlineVisualBlocks({
@@ -71,21 +113,10 @@ export function InlineVisualBlocks({
 }) {
   const { t } = useTranslation();
 
-  const { resolvedTheme } = useTheme();
   const source = useQuery(inlineVisualQueryOptions({ threadId, visualId: visual.visualId }));
   const spec = useMemo(
     () => (source.data === undefined ? undefined : decodeInlineVisualSpec(source.data)),
     [source.data],
-  );
-  const seriesStyle = useMemo(
-    () =>
-      Object.fromEntries(
-        INLINE_VISUAL_SERIES_COLORS[resolvedTheme].map((color, index) => [
-          `--series-${index + 2}`,
-          color,
-        ]),
-      ) as CSSProperties,
-    [resolvedTheme],
   );
 
   if (spec === undefined) {
@@ -110,20 +141,12 @@ export function InlineVisualBlocks({
     return <BlocksNotice title={visual.title} message={t("chat:thisVisualNeedsANewerSynara")} />;
   }
   return (
-    <VisualFigure title={visual.title} style={seriesStyle}>
-      {spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type)) ? (
-        <PanelledVisual visual={visual} spec={spec} actions={actions} seriesStyle={seriesStyle} />
-      ) : (
-        spec.blocks.map((block, index) => (
-          <Block
-            key={index}
-            block={block}
-            stateKey={`${visual.visualId}:${index}`}
-            actions={actions}
-          />
-        ))
-      )}
-    </VisualFigure>
+    <InlineVisualSpecView
+      visualId={visual.visualId}
+      title={visual.title}
+      spec={spec}
+      actions={actions}
+    />
   );
 }
 
@@ -148,7 +171,11 @@ function VisualFigure({
       data-inline-visual-blocks=""
     >
       {/* A visual never embeds another one; a fence in its prose stays code. */}
-      <InlineVisualEmbedContext.Provider value={null}>{children}</InlineVisualEmbedContext.Provider>
+      <InsideInlineVisualContext.Provider value={true}>
+        <InlineVisualEmbedContext.Provider value={null}>
+          {children}
+        </InlineVisualEmbedContext.Provider>
+      </InsideInlineVisualContext.Provider>
     </figure>
   );
 }
@@ -159,12 +186,14 @@ function VisualFigure({
  * step rather than part of the figure, so they follow the panel.
  */
 function PanelledVisual({
-  visual,
+  visualId,
+  title,
   spec,
   actions,
   seriesStyle,
 }: {
-  readonly visual: InlineVisualActivityPayload;
+  readonly visualId: string;
+  readonly title: string;
   readonly spec: InlineVisualSpec;
   readonly actions: InlineVisualBlocksActions;
   readonly seriesStyle: CSSProperties;
@@ -176,7 +205,7 @@ function PanelledVisual({
   const sections = indexed.filter((entry) => entry.block.type !== "choices");
   const panel = (inDialog: boolean) => (
     <VisualPanel
-      title={visual.title}
+      title={title}
       spec={spec}
       inDialog={inDialog}
       onExpand={inDialog ? undefined : () => setExpanded(true)}
@@ -185,7 +214,7 @@ function PanelledVisual({
         <PanelSection
           key={index}
           block={block}
-          stateKey={`${visual.visualId}:${index}`}
+          stateKey={`${visualId}:${index}`}
           actions={actions}
         />
       ))}
@@ -197,12 +226,7 @@ function PanelledVisual({
       {indexed
         .filter((entry) => entry.block.type === "choices")
         .map(({ block, index }) => (
-          <Block
-            key={index}
-            block={block}
-            stateKey={`${visual.visualId}:${index}`}
-            actions={actions}
-          />
+          <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
         ))}
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
@@ -211,7 +235,7 @@ function PanelledVisual({
           aria-label={t("chat:expandVisual")}
         >
           <DialogPanel className="p-0" scrollFade={false}>
-            <VisualFigure title={visual.title} style={seriesStyle}>
+            <VisualFigure title={title} style={seriesStyle}>
               {panel(true)}
             </VisualFigure>
           </DialogPanel>
@@ -372,6 +396,8 @@ function LeafBlock({
       return <InlineVisualCalculator block={block} stateKey={stateKey} />;
     case "choices":
       return <ChoicesBlock block={block} stateKey={stateKey} onSendChoice={actions.onSendChoice} />;
+    case "diagram":
+      return <InlineVisualDiagram block={block} />;
   }
 }
 

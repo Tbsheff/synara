@@ -25,6 +25,12 @@ export const MAX_SOURCE_CONTROL_CUSTOM_INSTRUCTIONS_LENGTH = 4096;
 export const SourceControlCustomInstructions = Schema.String.check(
   Schema.isMaxLength(MAX_SOURCE_CONTROL_CUSTOM_INSTRUCTIONS_LENGTH),
 );
+export const MAX_GLOBAL_SYSTEM_PROMPT_LENGTH = 8192;
+export const GlobalSystemPrompt = Schema.String.check(
+  Schema.isMaxLength(MAX_GLOBAL_SYSTEM_PROMPT_LENGTH),
+);
+export const GenerativeUiMode = Schema.Literals(["visual-first", "auto", "off"]);
+export type GenerativeUiMode = typeof GenerativeUiMode.Type;
 
 export const CodexAccountId = TrimmedString.check(Schema.isMaxLength(64));
 export type CodexAccountId = typeof CodexAccountId.Type;
@@ -203,6 +209,8 @@ export const ServerSettings = Schema.Struct({
   sourceControlCustomInstructions: SourceControlCustomInstructions.pipe(
     Schema.withDecodingDefault(() => ""),
   ),
+  globalSystemPrompt: GlobalSystemPrompt.pipe(Schema.withDecodingDefault(() => "")),
+  generativeUiMode: GenerativeUiMode.pipe(Schema.withDecodingDefault(() => "visual-first")),
   // Ends the description of a pull request Synara creates with a "Created with Synara" link.
   gitAttributionEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   textGenerationModelSelection: ModelSelection.pipe(
@@ -272,6 +280,8 @@ export const ServerSettingsPatch = Schema.Struct({
   threadTitleMaxWords: Schema.optionalKey(ThreadTitleMaxWords),
   sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyle),
   sourceControlCustomInstructions: Schema.optionalKey(SourceControlCustomInstructions),
+  globalSystemPrompt: Schema.optionalKey(GlobalSystemPrompt),
+  generativeUiMode: Schema.optionalKey(GenerativeUiMode),
   gitAttributionEnabled: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   providers: Schema.optionalKey(

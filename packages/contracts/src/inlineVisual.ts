@@ -68,3 +68,4 @@ export type OrchestrationGetInlineVisualResult = typeof OrchestrationGetInlineVi
  * the visual id as its only line. Clients draw the visual in its place.
  */
 export const INLINE_VISUAL_EMBED_FENCE = "synara-visual";
+export const STREAMING_INLINE_VISUAL_EMBED_FENCE = "synara-ui";

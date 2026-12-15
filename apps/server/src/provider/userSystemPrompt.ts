@@ -1,0 +1,65 @@
+import type { GenerativeUiMode } from "@synara/contracts";
+
+export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (diagram/flowchart, stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
+
+Visual quality rules:
+- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, trend -> line-chart, before/after -> bar-chart, math -> calculator). Do not stack stats + table + callout on every reply.
+- Lead with a 1-sentence takeaway and never repeat the visual's facts verbatim in prose.
+- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); put deeper explanation in prose below. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
+- One-accent discipline: leave most nodes/items neutral and highlight only the 1-2 focal steps or outcomes. Never invent fake metrics.
+
+\`\`\`synara-ui JSON schema:
+{ "title"?: string, "subtitle"?: string, "footnote"?: string, "blocks": Block[] }
+Put "title" and "blocks" in reading order so the UI streams progressively. You may place multiple \`\`\`synara-ui fences separated by prose.
+Block types (discriminated by "type"):
+- { "type": "markdown", "text": string }
+- { "type": "stats", "items": [{ "label": string, "value": string|number, "detail"?: string, "trend"?: "up"|"down"|"flat", "tone"?: Tone, "lead"?: boolean }] }
+- { "type": "bar-chart", "title"?: string, "unit"?: string, "better"?: "lower"|"higher", "items": [{ "label": string, "value": number, "baseline"?: number, "highlight"?: boolean, "detail"?: string }] }
+- { "type": "line-chart", "title"?: string, "unit"?: string, "labels": string[], "series": [{ "name": string, "values": (number|null)[] }] }
+- { "type": "table", "title"?: string, "columns": (string | { "label": string, "format"?: "text"|"number"|"percent", "tones"?: Record<string, Tone> })[], "rows": (string|number|null)[][] }
+- { "type": "list", "title"?: string, "style"?: "bullets"|"numbered"|"checklist"|"steps", "items": [{ "title": string, "detail"?: string, "status"?: "done"|"current"|"pending"|"failed", "tone"?: Tone }] }
+- { "type": "callout", "tone"?: "info"|"success"|"warning"|"danger", "title"?: string, "text": string }
+- { "type": "compare", "options": [{ "title": string, "subtitle"?: string, "highlight"?: boolean, "points": [{ "label": string, "value": string }] }] }
+- { "type": "calculator", "title"?: string, "inputs": [{ "id": string, "label": string, "value": number, "min"?: number, "max"?: number, "step"?: number, "unit"?: string }], "outputs": [{ "id"?: string, "label": string, "formula": string, "prefix"?: string, "unit"?: string }] }
+- { "type": "choices", "prompt"?: string, "options": [{ "label": string, "description"?: string, "message"?: string }] }
+- { "type": "diagram", "title"?: string, "direction"?: "LR"|"TD", "nodes": [{ "id": string, "label": string, "detail"?: string, "shape"?: "box"|"pill"|"diamond", "tone"?: Tone }], "edges": [{ "from": string, "to": string, "label"?: string, "style"?: "solid"|"dashed" }] }
+- { "type": "tabs", "tabs": [{ "label": string, "blocks": LeafBlock[] }] }
+Tone = "neutral" | "accent" | "success" | "warning" | "danger". Emit strict valid JSON (no trailing commas or comments).`;
+
+const GENERATIVE_UI_OFF_PROMPT =
+  "Do not emit ```synara-ui blocks or call synara_show_visual unless the user explicitly asks for a visual.";
+
+export function buildUserSystemPromptPrefix(input: {
+  readonly globalSystemPrompt?: string | undefined;
+  readonly generativeUiMode?: GenerativeUiMode | undefined;
+}): string {
+  const sections: string[] = [];
+  const trimmedPrompt = input.globalSystemPrompt?.trim() ?? "";
+  if (trimmedPrompt.length > 0) {
+    sections.push(`<user_system_instructions>\n${trimmedPrompt}\n</user_system_instructions>`);
+  }
+  if (input.generativeUiMode === "visual-first") {
+    sections.push(`<synara_generative_ui>\n${STREAMING_SYNARA_UI_PROMPT}\n</synara_generative_ui>`);
+  } else if (input.generativeUiMode === "off") {
+    sections.push(`<synara_generative_ui>\n${GENERATIVE_UI_OFF_PROMPT}\n</synara_generative_ui>`);
+  }
+  return sections.join("\n\n");
+}
+
+export function providerUserSystemPromptOverheadChars(input: {
+  readonly globalSystemPrompt?: string | undefined;
+  readonly generativeUiMode?: GenerativeUiMode | undefined;
+}): number {
+  const prefix = buildUserSystemPromptPrefix(input);
+  return prefix.length > 0 ? prefix.length + 2 : 0;
+}
+
+export function withProviderUserSystemPrompt(input: {
+  readonly text: string;
+  readonly globalSystemPrompt?: string | undefined;
+  readonly generativeUiMode?: GenerativeUiMode | undefined;
+}): string {
+  const prefix = buildUserSystemPromptPrefix(input);
+  if (prefix.length === 0) return input.text;
+  return input.text.length > 0 ? `${prefix}\n\n${input.text}` : prefix;
+}

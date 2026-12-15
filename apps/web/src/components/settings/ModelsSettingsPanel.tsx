@@ -6,7 +6,9 @@ import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   GIT_TEXT_GENERATION_PROVIDERS,
   PROVIDER_DISPLAY_NAMES,
+  MAX_GLOBAL_SYSTEM_PROMPT_LENGTH,
   MAX_SOURCE_CONTROL_CUSTOM_INSTRUCTIONS_LENGTH,
+  type GenerativeUiMode,
   type GitTextGenerationProvider,
   type ProviderKind,
   type SourceControlWritingStyle,
@@ -312,9 +314,109 @@ export function ModelsSettingsPanel({
   const isWritingStyleDirty =
     settings.sourceControlWritingStyle !== defaults.sourceControlWritingStyle ||
     settings.sourceControlCustomInstructions !== defaults.sourceControlCustomInstructions;
+  const generativeUiOptions: ReadonlyArray<{
+    readonly value: GenerativeUiMode;
+    readonly label: string;
+    readonly description: string;
+  }> = [
+    {
+      value: "visual-first",
+      label: "Visual-first (Streaming)",
+      description:
+        "Stream inline stats, charts, tables, comparisons, and checklists directly in chat responses.",
+    },
+    {
+      value: "auto",
+      label: "Auto (Tool-based)",
+      description: "Use Synara's default visual tool behavior when models decide a visual helps.",
+    },
+    {
+      value: "off",
+      label: "Off",
+      description: "Plain markdown only unless you explicitly ask for a visual.",
+    },
+  ];
+  const activeGenerativeUiOption =
+    generativeUiOptions.find((option) => option.value === settings.generativeUiMode) ??
+    generativeUiOptions[0]!;
+  const isGlobalPromptDirty =
+    settings.globalSystemPrompt !== defaults.globalSystemPrompt ||
+    settings.generativeUiMode !== defaults.generativeUiMode;
+  const estimatedPromptTokens = Math.ceil(settings.globalSystemPrompt.trim().length / 4);
 
   return (
     <div className="space-y-6">
+      <div className="space-y-3">
+        <h3 className="text-ui font-medium text-foreground">System prompts &amp; generative UI</h3>
+        <div className="divide-y divide-border/60 rounded-xl border border-border/60 bg-card/40 px-4">
+          <div className="py-3.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-ui font-medium text-foreground">Generative UI responses</div>
+                <div className="text-ui-xs text-muted-foreground">
+                  {activeGenerativeUiOption.description}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {settings.generativeUiMode !== defaults.generativeUiMode ? (
+                  <SettingResetButton
+                    label="Generative UI mode"
+                    onClick={() => updateSettings({ generativeUiMode: defaults.generativeUiMode })}
+                  />
+                ) : null}
+                <SettingsSelectControl
+                  value={settings.generativeUiMode}
+                  onValueChange={(value) => {
+                    const option = generativeUiOptions.find((entry) => entry.value === value);
+                    if (option) updateSettings({ generativeUiMode: option.value });
+                  }}
+                  ariaLabel="Generative UI responses"
+                  triggerClassName="w-full sm:w-60"
+                  valueContent={activeGenerativeUiOption.label}
+                >
+                  {generativeUiOptions.map((option) => (
+                    <SelectItem hideIndicator key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SettingsSelectControl>
+              </div>
+            </div>
+          </div>
+          <div className="py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-ui font-medium text-foreground">Global system prompt</div>
+                <div className="text-ui-xs text-muted-foreground">
+                  Appended to every chat across all providers (Claude, Codex, Antigravity, and
+                  others).
+                  {estimatedPromptTokens > 0 ? ` ~${estimatedPromptTokens} tokens.` : ""}
+                </div>
+              </div>
+              {isGlobalPromptDirty ? (
+                <SettingResetButton
+                  label="Global system prompt"
+                  onClick={() =>
+                    updateSettings({
+                      globalSystemPrompt: defaults.globalSystemPrompt,
+                      generativeUiMode: defaults.generativeUiMode,
+                    })
+                  }
+                />
+              ) : null}
+            </div>
+            <DebouncedSettingTextarea
+              key={`global-system-prompt-${resetEpoch}`}
+              className="mt-3 [&_textarea]:min-h-28 [&_textarea]:resize-y"
+              aria-label="Global system prompt"
+              placeholder="e.g. Lead with the answer, use inline visuals for comparisons and metrics, keep prose brief and direct."
+              maxLength={MAX_GLOBAL_SYSTEM_PROMPT_LENGTH}
+              value={settings.globalSystemPrompt}
+              onCommit={(value) => updateSettings({ globalSystemPrompt: value })}
+            />
+          </div>
+        </div>
+      </div>
       <SettingsSection title="settings:models_generationDefaults">
         <SettingsRow
           id="setting-source-control-writing-style"
