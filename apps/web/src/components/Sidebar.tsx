@@ -272,6 +272,7 @@ import {
   groupAutomationsByContinuedThread,
 } from "../routes/-automations.shared";
 import { useIsMobile } from "../hooks/useMediaQuery";
+import { ScrollArea } from "~/components/ui/scroll-area";
 import { shouldRenderTerminalWorkspace } from "./ChatView.logic";
 import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.logic";
 import {
@@ -5480,12 +5481,19 @@ export default function Sidebar() {
   );
   const activityThreads = useMemo(
     () => [
-      ...activityNonGroupSidebarThreads,
+      ...(mateTaskThreadIds.size === 0
+        ? activityNonGroupSidebarThreads
+        : activityNonGroupSidebarThreads.filter((thread) => !mateTaskThreadIds.has(thread.id))),
       ...workspaceActivity.threads.filter((thread) =>
         isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
       ),
     ],
-    [activityNonGroupSidebarThreads, workspaceActivity, hideAutomationRunThreads],
+    [
+      activityNonGroupSidebarThreads,
+      mateTaskThreadIds,
+      workspaceActivity,
+      hideAutomationRunThreads,
+    ],
   );
   const activityProjectById = useMemo(
     () => new Map([...projectById, ...workspaceActivity.projectById]),
@@ -8710,6 +8718,13 @@ export default function Sidebar() {
     />
   );
 
+  const pinActivityChrome =
+    !isOnSettings &&
+    !showRailAutomationsPanel &&
+    !showRailMatesPanel &&
+    !isOnGroups &&
+    activityViewEnabled;
+
   return (
     <>
       {railCustomizeAnchor ? (
@@ -8762,7 +8777,10 @@ export default function Sidebar() {
             ref={setSidebarContentElement}
             // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
+            className={cn(
+              "gap-0 font-system-ui",
+              (showRailMatesPanel || pinActivityChrome) && "h-full",
+            )}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
@@ -8854,10 +8872,16 @@ export default function Sidebar() {
               </div>
             ) : (
               <>
-                <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
+                <div
+                  key={sidebarSurfaceKey}
+                  className={cn(
+                    "sidebar-surface-enter",
+                    pinActivityChrome && "flex min-h-0 flex-1 flex-col",
+                  )}
+                >
                   {!isOnGroups ? (
                     <SidebarGroup
-                      className="px-1.5 pt-1.5 pb-1"
+                      className="shrink-0 px-1.5 pt-1.5 pb-1"
                       onContextMenu={isMobile ? handleNavContextMenu : undefined}
                     >
                       <div className="flex items-center gap-1">
@@ -8967,50 +8991,59 @@ export default function Sidebar() {
                       />
                     </>
                   ) : activityViewEnabled ? (
-                    <SidebarGroup className="px-1.5 py-1.5">
-                      {orchestratorsSection}
-                      <SidebarActivityView
-                        threads={activityThreads}
-                        projectById={activityProjectById}
-                        externalRows={externalActivityRows}
-                        activeThreadId={activityActiveThreadId}
-                        pinnedThreadIdSet={activityPinnedThreadIdSet}
-                        visualActiveThreadId={activityVisualActiveThreadId}
-                        settledOverrideByThreadId={activitySettledOverrideByThreadId}
-                        childThreadNesting={activityChildThreadNesting}
-                        threadsHydrated={threadsHydrated}
-                        scopeSelection={activityScope}
-                        onScopeSelectionChange={setActivityScope}
-                        groupMode={activityGroupMode}
-                        onChangeGroupMode={setActivityGroupMode}
-                        resolveThreadStatus={resolveThreadStatusForSidebar}
-                        onOpenThread={activateThreadFromSidebarIntent}
-                        onOpenThreadPullRequest={openThreadPullRequest}
-                        onSetThreadSettled={setThreadSettledWithToast}
-                        onReturnSnoozedThread={(threadId) => setThreadSnoozedUntil(threadId, null)}
-                        onToggleThreadPinned={toggleThreadPinned}
-                        onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
-                        onMarkThreadRead={markThreadVisited}
-                        onRenameThread={openRenameThreadDialog}
-                        onThreadRenamePointerUp={handleThreadRenamePointerUp}
-                        onThreadContextMenu={(threadId, position) => {
-                          void handleThreadContextMenu(threadId, position);
-                        }}
-                        onProjectContextMenu={handleProjectContextMenu}
-                        prByThreadId={prByThreadId}
-                        threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
-                        onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
-                        renderThreadHoverCard={(thread, anchorId) =>
-                          renderThreadHoverCardPopup(
-                            thread,
-                            anchorId,
-                            activityActiveThreadId === thread.id,
-                          )
-                        }
-                        onCreateChat={handlePrimaryNewThread}
-                        onAddProject={handleStartAddProject}
-                      />
-                    </SidebarGroup>
+                    <>
+                      <SidebarGroup className="max-h-[38vh] shrink-0 overflow-y-auto px-1.5 pt-0.5 pb-1.5">
+                        {orchestratorsSection}
+                      </SidebarGroup>
+                      <div className="mx-2 shrink-0 border-t border-border/50" />
+                      <ScrollArea hideScrollbars scrollFade className="h-auto min-h-0 flex-1">
+                        <SidebarGroup className="px-1.5 py-1.5">
+                          <SidebarActivityView
+                            threads={activityThreads}
+                            projectById={activityProjectById}
+                            externalRows={externalActivityRows}
+                            activeThreadId={activityActiveThreadId}
+                            pinnedThreadIdSet={activityPinnedThreadIdSet}
+                            visualActiveThreadId={activityVisualActiveThreadId}
+                            settledOverrideByThreadId={activitySettledOverrideByThreadId}
+                            childThreadNesting={activityChildThreadNesting}
+                            threadsHydrated={threadsHydrated}
+                            scopeSelection={activityScope}
+                            onScopeSelectionChange={setActivityScope}
+                            groupMode={activityGroupMode}
+                            onChangeGroupMode={setActivityGroupMode}
+                            resolveThreadStatus={resolveThreadStatusForSidebar}
+                            onOpenThread={activateThreadFromSidebarIntent}
+                            onOpenThreadPullRequest={openThreadPullRequest}
+                            onSetThreadSettled={setThreadSettledWithToast}
+                            onReturnSnoozedThread={(threadId) =>
+                              setThreadSnoozedUntil(threadId, null)
+                            }
+                            onToggleThreadPinned={toggleThreadPinned}
+                            onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
+                            onMarkThreadRead={markThreadVisited}
+                            onRenameThread={openRenameThreadDialog}
+                            onThreadRenamePointerUp={handleThreadRenamePointerUp}
+                            onThreadContextMenu={(threadId, position) => {
+                              void handleThreadContextMenu(threadId, position);
+                            }}
+                            onProjectContextMenu={handleProjectContextMenu}
+                            prByThreadId={prByThreadId}
+                            threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
+                            onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
+                            renderThreadHoverCard={(thread, anchorId) =>
+                              renderThreadHoverCardPopup(
+                                thread,
+                                anchorId,
+                                activityActiveThreadId === thread.id,
+                              )
+                            }
+                            onCreateChat={handlePrimaryNewThread}
+                            onAddProject={handleStartAddProject}
+                          />
+                        </SidebarGroup>
+                      </ScrollArea>
+                    </>
                   ) : showRailSpacesPanel ? (
                     renderRailSpacesPanel()
                   ) : (

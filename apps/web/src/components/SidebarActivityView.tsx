@@ -450,7 +450,7 @@ export function ActivityThreadRow({
           // The fold chip sits over the leading slot, under the provider glyph, and the
           // family's stem drops from it beside the lines below while unfolded.
           <span className="flex min-h-[18px] min-w-0 gap-1.5">
-            <span aria-hidden="true" className="w-[18px] shrink-0" />
+            <span aria-hidden="true" className="w-6 shrink-0" />
             <span className="flex min-w-0 flex-1 flex-col gap-1">
               {reply}
               {footer}
@@ -1278,7 +1278,12 @@ export function SidebarActivityView({
   const familyChildRowsByRootId = useMemo(() => {
     const rows = new Map<
       ThreadId,
-      { collapsed: boolean; visible: SidebarThreadSummary[]; quietCount: number }
+      {
+        collapsed: boolean;
+        visible: SidebarThreadSummary[];
+        overflowCount: number;
+        quietCount: number;
+      }
     >();
     if (!childFamilies || !childThreadNesting) return rows;
     for (const [rootId, children] of childFamilies.childrenByRootId) {
@@ -1286,7 +1291,7 @@ export function SidebarActivityView({
       rows.set(rootId, {
         collapsed,
         ...(collapsed
-          ? { visible: [], quietCount: 0 }
+          ? { visible: [], overflowCount: 0, quietCount: 0 }
           : splitActivityFamilyChildren(children, {
               resolveTier: resolveOwnTier,
               activeThreadId: visualActiveThreadId,
@@ -1429,13 +1434,20 @@ export function SidebarActivityView({
   const renderChildRows = (rootId: ThreadId) => {
     const rows = familyChildRowsByRootId.get(rootId);
     if (!rows || rows.collapsed) return null;
+    const hasHiddenRows = rows.overflowCount > 0 || rows.quietCount > 0;
+    const hiddenLabel =
+      rows.overflowCount > 0 && rows.quietCount > 0
+        ? `+${rows.overflowCount} more · ${rows.quietCount} done`
+        : rows.overflowCount > 0
+          ? `+${rows.overflowCount} more`
+          : t("workspace:childThreadsDoneCount", { count: rows.quietCount });
     return (
       <div className="flex flex-col">
         {rows.visible.map((child, index) => (
           <ActivityChildThreadRow
             key={child.id}
             thread={child}
-            isLast={index === rows.visible.length - 1 && rows.quietCount === 0}
+            isLast={index === rows.visible.length - 1 && !hasHiddenRows}
             {...(visualActiveThreadId === child.id ? { rowRef: activeRowRef } : {})}
             isActive={visualActiveThreadId === child.id}
             isOpen={activeThreadId === child.id}
@@ -1449,7 +1461,7 @@ export function SidebarActivityView({
             renderHoverCard={(anchorId) => renderThreadHoverCard(child, anchorId)}
           />
         ))}
-        {rows.quietCount > 0 ? (
+        {hasHiddenRows ? (
           <div className="relative">
             <span
               aria-hidden="true"
@@ -1468,7 +1480,7 @@ export function SidebarActivityView({
                 setQuietChildrenShownRootIds((current) => new Set(current).add(rootId))
               }
             >
-              {t("workspace:childThreadsDoneCount", { count: rows.quietCount })}
+              {hiddenLabel}
             </button>
           </div>
         ) : null}

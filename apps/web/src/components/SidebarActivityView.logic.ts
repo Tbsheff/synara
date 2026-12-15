@@ -523,25 +523,48 @@ export function groupActivityChildFamilies(
  * An unfolded family's rows: children with news (waiting, unread, working) always show, as
  * does the open one; quiet children wait behind a "+N done" row until `showQuiet`.
  */
+export const ACTIVITY_FAMILY_INLINE_CHILD_CAP = 3;
+
 export function splitActivityFamilyChildren(
   children: readonly SidebarThreadSummary[],
   input: {
     resolveTier: ActivityPriorityTierResolver;
     activeThreadId: ThreadId | null;
     showQuiet: boolean;
+    maxVisible?: number | null;
   },
-): { visible: SidebarThreadSummary[]; quietCount: number } {
-  if (input.showQuiet) return { visible: [...children], quietCount: 0 };
-  const visible: SidebarThreadSummary[] = [];
+): { visible: SidebarThreadSummary[]; overflowCount: number; quietCount: number } {
+  if (input.showQuiet) return { visible: [...children], overflowCount: 0, quietCount: 0 };
+  const attention: SidebarThreadSummary[] = [];
   let quietCount = 0;
   for (const child of children) {
     if (input.resolveTier(child) !== null || child.id === input.activeThreadId) {
-      visible.push(child);
+      attention.push(child);
     } else {
       quietCount += 1;
     }
   }
-  return { visible, quietCount };
+  const cap = input.maxVisible === undefined ? ACTIVITY_FAMILY_INLINE_CHILD_CAP : input.maxVisible;
+  if (cap === null || attention.length <= cap) {
+    return { visible: attention, overflowCount: 0, quietCount };
+  }
+  const rankedIndices = attention
+    .map((child, index) => {
+      const tier = input.resolveTier(child);
+      const rank =
+        child.id === input.activeThreadId
+          ? -1
+          : tier === null
+            ? 3
+            : ACTIVITY_PRIORITY_TIER_RANK[tier];
+      return { index, rank };
+    })
+    .toSorted((left, right) => left.rank - right.rank || left.index - right.index)
+    .slice(0, cap)
+    .map((entry) => entry.index)
+    .toSorted((left, right) => left - right);
+  const visible = rankedIndices.map((index) => attention[index]!);
+  return { visible, overflowCount: attention.length - visible.length, quietCount };
 }
 
 /** Feed order for keyboard jumps: each root followed by its visible children. */
