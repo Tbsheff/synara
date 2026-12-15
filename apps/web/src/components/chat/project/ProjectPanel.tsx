@@ -162,8 +162,8 @@ export function ProjectPanel({
 }: ProjectPanelProps) {
   const { t } = useTranslation();
 
-  const [tab, setTab] = useState<"activity" | "context">("activity");
-  const lastRequestedTabSeqRef = useRef<number | null>(null);
+  const [tab, setTab] = useState<"activity" | "context">(requestedTab?.tab ?? "activity");
+  const lastRequestedTabSeqRef = useRef<number | null>(requestedTab?.seq ?? null);
   useEffect(() => {
     if (!requestedTab || lastRequestedTabSeqRef.current === requestedTab.seq) return;
     lastRequestedTabSeqRef.current = requestedTab.seq;
