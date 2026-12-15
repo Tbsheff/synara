@@ -5,6 +5,7 @@ import {
   RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX,
   resolveActiveSingleChatRightSurface,
   resolveEffectiveChatAuxiliarySurface,
+  resolveResponsiveSidebarWidthPx,
   resolveRightDockWidthPx,
 } from "./rightSurfaceCoordination.logic";
 
@@ -231,7 +232,7 @@ describe("resolveRightDockWidthPx", () => {
         openWidthFraction: 0.5,
         acceptedStoredWidthPx: 700,
       }),
-    ).toBe(344);
+    ).toBe(644 - RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX);
 
     expect(
       resolveRightDockWidthPx({
@@ -260,7 +261,7 @@ describe("resolveRightDockWidthPx", () => {
         openWidthFraction: 0.5,
         preferredWidthPx: 608,
       }),
-    ).toBe(344);
+    ).toBe(644 - RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX);
   });
 
   it("handles zero or tiny shells without returning negative or overflowing widths", () => {
@@ -279,5 +280,40 @@ describe("resolveRightDockWidthPx", () => {
         openWidthFraction: 0.5,
       }),
     ).toBe(130);
+  });
+});
+
+describe("resolveResponsiveSidebarWidthPx", () => {
+  it("keeps stored width when main content retains its minimum width", () => {
+    expect(
+      resolveResponsiveSidebarWidthPx({
+        targetWidthPx: 420,
+        minWidthPx: 208,
+        maxWidthPx: Number.POSITIVE_INFINITY,
+        acceptsWidth: (candidate) => 1440 - candidate >= 640,
+      }),
+    ).toBe(420);
+  });
+
+  it("clamps resized width down on window shrink to preserve 640px main content", () => {
+    expect(
+      resolveResponsiveSidebarWidthPx({
+        targetWidthPx: 420,
+        minWidthPx: 208,
+        maxWidthPx: Number.POSITIVE_INFINITY,
+        acceptsWidth: (candidate) => 900 - candidate >= 640,
+      }),
+    ).toBe(260);
+  });
+
+  it("falls back to minWidthPx when even minWidthPx cannot fit the full main floor", () => {
+    expect(
+      resolveResponsiveSidebarWidthPx({
+        targetWidthPx: 420,
+        minWidthPx: 208,
+        maxWidthPx: Number.POSITIVE_INFINITY,
+        acceptsWidth: (candidate) => 800 - candidate >= 640,
+      }),
+    ).toBe(208);
   });
 });

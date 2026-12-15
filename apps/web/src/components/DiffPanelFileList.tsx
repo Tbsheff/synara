@@ -253,7 +253,7 @@ export const DiffPanelFileList = function DiffPanelFileList(props: {
 
   if (props.renderableFiles.length === 0) {
     return (
-      <FileDiffSurface className="h-full min-h-0 overflow-auto px-2 pb-2">
+      <FileDiffSurface className="h-full min-h-0 overflow-auto overscroll-contain px-2 pb-2">
         <PanelStateMessage density="compact" fill="flex">
           <p>{t("common:editor_noFilesInDiff")}</p>
         </PanelStateMessage>
@@ -262,7 +262,7 @@ export const DiffPanelFileList = function DiffPanelFileList(props: {
   }
 
   return (
-    <FileDiffSurface className="h-full min-h-0 overflow-auto px-2 pb-2">
+    <FileDiffSurface className="h-full min-h-0 overflow-auto overscroll-contain px-2 pb-2">
       {props.renderableFiles.map((fileDiff) => {
         const fileKey = buildFileDiffRenderKey(fileDiff);
         // Include render mode so @pierre/diffs remounts when stacked ↔ split changes

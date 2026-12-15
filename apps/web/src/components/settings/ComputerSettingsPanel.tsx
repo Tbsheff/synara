@@ -369,7 +369,7 @@ function LocalComputerSettingsPanel({
     nativePermissionSetupError !== null ||
     availabilityView.kind === "ready" ||
     availabilityView.kind === "blocked" ||
-    (availabilityView.kind === "checking" && (needsSetup || health?.status === "reconnecting"));
+    availabilityView.kind === "checking";
   const attentionTitle = nativePermissionSetupError
     ? t("settings:computerPermissionSetupNeedsAttention")
     : captureBlocked

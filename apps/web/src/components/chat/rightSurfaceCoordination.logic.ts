@@ -10,7 +10,8 @@ export type SingleChatRightSurface =
   | "library"
   | null;
 
-export const RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX = 300;
+export const RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX = 380;
+export const RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX = 860;
 
 export function resolveActiveSingleChatRightSurface(input: {
   readonly rightDockOpen: boolean;
@@ -90,4 +91,34 @@ export function resolveRightDockWidthPx(input: {
         ? Math.round(input.preferredWidthPx)
         : Math.round(shellWidth * input.openWidthFraction);
   return Math.max(effectiveMinWidth, Math.min(maxWidth, desiredWidth));
+}
+
+export function resolveResponsiveSidebarWidthPx(input: {
+  readonly targetWidthPx: number;
+  readonly minWidthPx: number;
+  readonly maxWidthPx: number;
+  readonly acceptsWidth: (candidateWidthPx: number) => boolean;
+}): number {
+  const min = Math.max(0, Math.round(input.minWidthPx));
+  const boundedMax = Number.isFinite(input.maxWidthPx)
+    ? Math.min(input.targetWidthPx, input.maxWidthPx)
+    : input.targetWidthPx;
+  const max = Math.max(min, Math.round(boundedMax));
+  if (input.acceptsWidth(max)) {
+    return max;
+  }
+  if (!input.acceptsWidth(min)) {
+    return min;
+  }
+  let lo = min;
+  let hi = max;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (input.acceptsWidth(mid)) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
 }

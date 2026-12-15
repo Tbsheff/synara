@@ -2,6 +2,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { LayoutAlignLeftIcon, LayoutLeftIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
@@ -19,11 +20,12 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
+import { resolveResponsiveSidebarWidthPx } from "~/components/chat/rightSurfaceCoordination.logic";
 import { Schema } from "effect";
 import { useTranslation } from "~/i18n";
 
 const SIDEBAR_WIDTH = "16rem";
-const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing(3)))";
+const SIDEBAR_WIDTH_MOBILE = "calc(100vw - 0.75rem)";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 
@@ -111,6 +113,9 @@ function SidebarProvider({
   defaultOpen: defaultOpenProp,
   open: openProp,
   onOpenChange: setOpenProp,
+  openMobile: openMobileProp,
+  onOpenMobileChange: setOpenMobileProp,
+  forceMobile: forceMobileProp,
   controls,
   className,
   style,
@@ -120,12 +125,27 @@ function SidebarProvider({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Embedded workspace panes share their controller's sidebar, including mobile controls. */
+  openMobile?: boolean;
+  onOpenMobileChange?: (open: boolean) => void;
+  forceMobile?: boolean;
   controls?: SidebarContextProps | null;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
-  const isMobile = useIsMobile();
-  const [openMobile, setOpenMobile] = React.useState(false);
+  const mediaIsMobile = useIsMobile();
+  const isMobile = forceMobileProp ? true : mediaIsMobile;
+  const [_openMobile, _setOpenMobile] = React.useState(false);
+  const openMobile = openMobileProp ?? _openMobile;
+  const setOpenMobile = React.useCallback(
+    (value: boolean | ((value: boolean) => boolean)) => {
+      const nextOpen = typeof value === "function" ? value(openMobile) : value;
+      if (setOpenMobileProp) {
+        setOpenMobileProp(nextOpen);
+      } else {
+        _setOpenMobile(nextOpen);
+      }
+    },
+    [openMobile, setOpenMobileProp],
+  );
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -146,7 +166,7 @@ function SidebarProvider({
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-  }, [isMobile, setOpen]);
+  }, [isMobile, setOpen, setOpenMobile]);
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
@@ -247,6 +267,7 @@ function Sidebar({
   className,
   gapClassName,
   innerClassName,
+  mobileWidth,
   transparentSurface: transparentSurfaceProp,
   rail,
   children,
@@ -258,8 +279,8 @@ function Sidebar({
   resizable?: boolean | SidebarResizableOptions;
   gapClassName?: string;
   innerClassName?: string;
+  mobileWidth?: string | undefined;
   transparentSurface?: boolean;
-  /** Desktop rail belongs to the outer shell, outside the clipped content surface. */
   rail?: React.ReactNode;
 }) {
   const { t } = useTranslation();
@@ -277,6 +298,26 @@ function Sidebar({
   const instanceContextValue = React.useMemo<SidebarInstanceContextProps>(
     () => ({ side, resizable: resolvedResizable }),
     [resolvedResizable, side],
+  );
+  const [portalHost] = React.useState<HTMLDivElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    const element = document.createElement("div");
+    element.className = "contents";
+    return element;
+  });
+  const attachPortalHost = React.useCallback(
+    (slot: HTMLDivElement | null) => {
+      if (!portalHost || !slot) return;
+      if (portalHost.parentNode !== slot) {
+        slot.appendChild(portalHost);
+      }
+      return () => {
+        if (portalHost.parentNode === slot) {
+          portalHost.remove();
+        }
+      };
+    },
+    [portalHost],
   );
 
   if (collapsible === "none") {
@@ -297,9 +338,9 @@ function Sidebar({
     );
   }
 
-  if (isMobile) {
-    return (
-      <SidebarInstanceContext.Provider value={instanceContextValue}>
+  return (
+    <SidebarInstanceContext.Provider value={instanceContextValue}>
+      {isMobile ? (
         <Sheet onOpenChange={setOpenMobile} open={openMobile} {...props}>
           <SheetPopup
             className={cn(
@@ -313,7 +354,7 @@ function Sidebar({
             side={side}
             style={
               {
-                "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+                "--sidebar-width": mobileWidth ?? SIDEBAR_WIDTH_MOBILE,
               } as React.CSSProperties
             }
           >
@@ -321,83 +362,71 @@ function Sidebar({
               <SheetTitle>{t("workspace:sidebar")}</SheetTitle>
               <SheetDescription>{t("workspace:displaysTheMobileSidebar")}</SheetDescription>
             </SheetHeader>
-            <div className={cn("flex h-full w-full flex-col", innerClassName)}>{children}</div>
+            <div
+              ref={attachPortalHost}
+              className={cn("flex h-full w-full flex-col", innerClassName)}
+            >
+              {portalHost ? null : children}
+            </div>
           </SheetPopup>
         </Sheet>
-      </SidebarInstanceContext.Provider>
-    );
-  }
-
-  // The mobile branch already follows the controller viewport. CSS breakpoints here
-  // would hide a desktop dock when its embedded workspace is narrower than the window.
-  return (
-    <SidebarInstanceContext.Provider value={instanceContextValue}>
-      <div
-        className="group peer text-sidebar-foreground"
-        data-collapsible={state === "collapsed" ? collapsible : ""}
-        data-side={side}
-        data-slot="sidebar"
-        data-state={state}
-        data-variant={variant}
-      >
-        {/* This is what handles the sidebar gap on desktop */}
+      ) : (
         <div
-          className={cn(
-            "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear motion-reduce:transition-none",
-            "group-data-[collapsible=offcanvas]:w-0",
-            "group-data-[side=right]:rotate-180",
-            variant === "floating" || variant === "inset"
-              ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
-              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
-            gapClassName,
-          )}
-          data-slot="sidebar-gap"
-        />
-        <div
-          className={cn(
-            // The offcanvas slide animates translate (compositor; the property Tailwind's
-            // translate-x utilities set, which `transform` does not cover) instead of left/right
-            // (layout): a fixed panel relayouts its whole subtree per frame otherwise,
-            // which read as a janky close on heavy sidebar content. The gap still
-            // animates width — reserving layout is its job — but its subtree is empty.
-            "fixed inset-y-0 z-0 flex h-svh w-(--sidebar-width) transition-[left,right,width,translate] duration-200 ease-linear motion-reduce:transition-none",
-            side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
-              : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
-            // Adjust the padding for floating and inset variants.
-            variant === "floating" || variant === "inset"
-              ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-              : cn(
-                  "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
-                  // Skip container border when innerClassName provides its own
-                  !transparentSurface &&
-                    "group-data-[side=left]:border-r group-data-[side=right]:border-l",
-                ),
-            className,
-          )}
-          data-slot="sidebar-container"
-          {...props}
+          className="group peer text-sidebar-foreground"
+          data-collapsible={state === "collapsed" ? collapsible : ""}
+          data-side={side}
+          data-slot="sidebar"
+          data-state={state}
+          data-variant={variant}
         >
-          {/* The inner surface is the safe place for visual skinning. The outer shell owns
-              fixed positioning, width transitions, and the resize rail hit area. */}
           <div
             className={cn(
-              "relative z-0 flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
-              // Slid off-screen, the panel stays mounted: hiding it takes its controls out of
-              // the tab order and the accessibility tree. Visibility flips after the slide
-              // when closing and at once when opening; the rail outside stays reachable.
-              "transition-[visibility] duration-200 group-data-[collapsible=offcanvas]:invisible motion-reduce:transition-none",
-              !transparentSurface && "bg-sidebar",
-              innerClassName,
+              "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear motion-reduce:transition-none",
+              "group-data-[collapsible=offcanvas]:w-0",
+              "group-data-[side=right]:rotate-180",
+              variant === "floating" || variant === "inset"
+                ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
+                : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+              gapClassName,
             )}
-            data-sidebar="sidebar"
-            data-slot="sidebar-inner"
+            data-slot="sidebar-gap"
+          />
+          <div
+            className={cn(
+              "fixed inset-y-0 z-0 flex h-svh w-(--sidebar-width) transition-[left,right,width,translate] duration-200 ease-linear motion-reduce:transition-none",
+              side === "left"
+                ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
+                : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
+              variant === "floating" || variant === "inset"
+                ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
+                : cn(
+                    "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+                    !transparentSurface &&
+                      "group-data-[side=left]:border-r group-data-[side=right]:border-l",
+                  ),
+              className,
+            )}
+            data-slot="sidebar-container"
+            {...props}
           >
-            {children}
+            <div
+              ref={attachPortalHost}
+              className={cn(
+                "relative z-0 flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
+                "transition-[visibility] duration-200 group-data-[collapsible=offcanvas]:invisible motion-reduce:transition-none",
+                !transparentSurface && "bg-sidebar",
+                innerClassName,
+              )}
+              data-sidebar="sidebar"
+              data-slot="sidebar-inner"
+            >
+              {portalHost ? null : children}
+            </div>
+            {rail}
           </div>
-          {rail}
         </div>
-      </div>
+      )}
+      {portalHost ? createPortal(children, portalHost) : null}
     </SidebarInstanceContext.Provider>
   );
 }
@@ -678,42 +707,66 @@ function SidebarRail({
     toggleSidebar();
   };
 
-  React.useEffect(() => {
-    if (!resolvedResizable?.storageKey || typeof window === "undefined") return;
+  React.useLayoutEffect(() => {
+    if (!resolvedResizable || typeof window === "undefined") return;
     const rail = railRef.current;
     if (!rail) return;
     const wrapper = rail.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
     if (!wrapper) return;
 
-    const storedWidth = getLocalStorageItem(resolvedResizable.storageKey, Schema.Finite);
-    if (storedWidth === null) return;
-    const clampedWidth = clampSidebarWidth(storedWidth, resolvedResizable);
-    const sidebarRoot =
-      rail.closest<HTMLElement>("[data-slot='sidebar']") ??
-      wrapper.querySelector<HTMLElement>("[data-slot='sidebar']");
-    if (!sidebarRoot) return;
-    const currentWidth =
-      sidebarRoot
-        .querySelector<HTMLElement>("[data-slot='sidebar-container']")
-        ?.getBoundingClientRect().width ?? clampedWidth;
-    // Restoring a persisted resize obeys the same host bounds as dragging it.
-    if (
-      !probeSidebarWidth(
-        wrapper,
-        () =>
-          resolvedResizable.shouldAcceptWidth?.({
-            currentWidth,
-            nextWidth: clampedWidth,
-            rail,
-            side,
-            sidebarRoot,
-            wrapper,
-          }) ?? true,
-      )
-    )
-      return;
-    wrapper.style.setProperty("--sidebar-width", `${clampedWidth}px`);
-    resolvedResizable.onResize?.(clampedWidth);
+    const syncWidth = () => {
+      if (resizeStateRef.current !== null) return;
+      const storedWidth = resolvedResizable.storageKey
+        ? getLocalStorageItem(resolvedResizable.storageKey, Schema.Finite)
+        : null;
+      const inlineWidthRaw = wrapper.style.getPropertyValue("--sidebar-width").trim();
+      const inlineWidth = inlineWidthRaw.endsWith("px")
+        ? Number.parseFloat(inlineWidthRaw)
+        : Number.NaN;
+      const targetWidth =
+        storedWidth !== null
+          ? clampSidebarWidth(storedWidth, resolvedResizable)
+          : Number.isFinite(inlineWidth)
+            ? clampSidebarWidth(inlineWidth, resolvedResizable)
+            : null;
+      if (targetWidth === null) return;
+      const sidebarRoot =
+        rail.closest<HTMLElement>("[data-slot='sidebar']") ??
+        wrapper.querySelector<HTMLElement>("[data-slot='sidebar']");
+      if (!sidebarRoot) return;
+      const currentWidth =
+        sidebarRoot
+          .querySelector<HTMLElement>("[data-slot='sidebar-container']")
+          ?.getBoundingClientRect().width ?? targetWidth;
+      const nextWidth = resolvedResizable.shouldAcceptWidth
+        ? resolveResponsiveSidebarWidthPx({
+            targetWidthPx: targetWidth,
+            minWidthPx: resolvedResizable.minWidth,
+            maxWidthPx: resolvedResizable.maxWidth,
+            acceptsWidth: (candidateWidth) =>
+              probeSidebarWidth(
+                wrapper,
+                () =>
+                  resolvedResizable.shouldAcceptWidth?.({
+                    currentWidth,
+                    nextWidth: candidateWidth,
+                    rail,
+                    side,
+                    sidebarRoot,
+                    wrapper,
+                  }) ?? true,
+              ),
+          })
+        : targetWidth;
+      wrapper.style.setProperty("--sidebar-width", `${nextWidth}px`);
+      resolvedResizable.onResize?.(nextWidth);
+    };
+
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
   }, [resolvedResizable, side]);
 
   React.useEffect(() => {

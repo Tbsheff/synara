@@ -1176,7 +1176,7 @@ body,
   overflow-y: hidden;
   overflow-x: hidden;
   overflow-x: clip;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
 }
 
 /* Preserve inset variant rounding (inherits from the main element) */
@@ -1678,6 +1678,7 @@ label:has(> select#reasoning-effort) select {
 .chat-markdown pre {
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border-radius: 1rem;
   background: var(--app-chat-code-surface);
   padding: 0.5rem 0.6rem;

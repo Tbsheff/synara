@@ -546,7 +546,7 @@ export function LibraryPanel({
               </span>
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-1">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
             {historyCommits === null ? (
               <PanelStateMessage density="compact" fill="flex">
                 <p>{t("workspace:loadingHistory")}</p>
@@ -640,7 +640,10 @@ export function LibraryPanel({
               ))}
             </div>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-y-auto p-1" data-library-view={viewMode}>
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+            data-library-view={viewMode}
+          >
             {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
               <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
                 {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
@@ -708,16 +711,8 @@ export function LibraryPanel({
       <SidePanelOverlay
         open={open}
         variant={variant}
-        // Expanded, the overlay spans the whole chat column so the card's
-        // max width is measured against the column, never the window.
-        className={fullHeight ? "left-0 items-end" : undefined}
-        cardClassName={cn(
-          "transition-[width] duration-200 ease-out motion-reduce:transition-none",
-          // Collapsed is a narrow card capped below the overlay; expanded grows
-          // both ways — full height and a reading width for documents — but
-          // never wider than the chat column it sits in.
-          fullHeight ? "h-full w-[48rem] max-w-full" : "w-72 max-h-[70%]",
-        )}
+        className="left-0 items-end"
+        cardClassName={cn(fullHeight ? "h-full w-[48rem] max-w-full" : "w-72 max-h-[70%]")}
       >
         {content}
       </SidePanelOverlay>

@@ -56,7 +56,10 @@ import {
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
 import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
-import { resolveRightDockWidthPx } from "./rightSurfaceCoordination.logic";
+import {
+  RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX,
+  resolveRightDockWidthPx,
+} from "./rightSurfaceCoordination.logic";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -129,7 +132,7 @@ function RightDockLauncher(props: {
   return (
     <nav
       aria-label={t("chat:openAPanel")}
-      className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-6"
+      className="flex h-full min-h-0 items-center justify-center overflow-y-auto overscroll-contain p-6"
     >
       <div className="flex w-full max-w-sm flex-col gap-1.5">
         {props.items.map(({ kind, Icon, label }) => (
@@ -202,11 +205,14 @@ export function RightDock(props: RightDockProps) {
   const keepMountedPaneIds = useKeepMountedPaneIds(props.state.panes, activePane);
   // Measure the shell for the initial width; a saved resize takes precedence on
   // reopen and thread changes. CSS alone cannot observe the resizable left sidebar.
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const expansionKey = props.motionKey ?? "dock";
   const isMobile = useIsMobile();
-  const maximized = !isMobile && props.state.open && expandedKey === expansionKey;
+  const [shellTooNarrowForSplit, setShellTooNarrowForSplit] = useState(false);
+  const useOverlaySheet = isMobile || shellTooNarrowForSplit;
+  const maximized = !useOverlaySheet && props.state.open && expandedKey === expansionKey;
   const [expandedWidth, setExpandedWidth] = useState(0);
   const onCollapse = props.onCollapse;
   useLayoutEffect(() => {
@@ -217,7 +223,7 @@ export function RightDock(props: RightDockProps) {
   }, [maximized, props.state.panes.length, onCollapse]);
   useLayoutEffect(() => {
     if (!maximized) return;
-    const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+    const wrapper = wrapperRef.current;
     const shell = wrapper?.parentElement;
     if (!shell || !wrapper) return;
     const update = () => setExpandedWidth(shell.getBoundingClientRect().width);
@@ -267,10 +273,7 @@ export function RightDock(props: RightDockProps) {
     [minWidth, shouldAcceptWidth, widthStorageKey],
   );
   useLayoutEffect(() => {
-    if (!props.state.open) {
-      return;
-    }
-    const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+    const wrapper = wrapperRef.current;
     const shell = wrapper?.parentElement;
     if (!wrapper || !shell) {
       return;
@@ -280,6 +283,11 @@ export function RightDock(props: RightDockProps) {
       widthStorageKey ? getLocalStorageItem(widthStorageKey, Schema.Finite) : null;
     const updateWidth = (storedWidth: number | null) => {
       const shellWidth = shell.getBoundingClientRect().width;
+      const nextTooNarrow = shellWidth > 0 && shellWidth < RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX;
+      setShellTooNarrowForSplit((current) => (current === nextTooNarrow ? current : nextTooNarrow));
+      if (!props.state.open || isMobile || nextTooNarrow) {
+        return;
+      }
       const savedWidth = storedWidth === null ? null : Math.max(minWidth, storedWidth);
       const acceptedStoredWidth =
         savedWidth !== null &&
@@ -304,6 +312,7 @@ export function RightDock(props: RightDockProps) {
     observer.observe(shell);
     return () => observer.disconnect();
   }, [
+    isMobile,
     props.state.open,
     minWidth,
     openWidthFraction,
@@ -320,10 +329,17 @@ export function RightDock(props: RightDockProps) {
   // remount) derives straight back to "suppressed" in that same render, and the
   // rAF below re-enables motion once the suppressed frame has painted. Mounting
   // with the dock open starts suppressed for the same reason.
+  const [seenMaximized, setSeenMaximized] = useState(maximized);
   const [motionState, setMotionState] = useState<{
     key: RightDockProps["motionKey"];
     allow: boolean;
   }>(() => ({ key: props.motionKey, allow: !props.state.open && !props.suppressMotion }));
+  if (maximized !== seenMaximized) {
+    setSeenMaximized(maximized);
+    if (motionState.allow) {
+      setMotionState({ key: props.motionKey, allow: false });
+    }
+  }
   if (props.suppressMotion && (motionState.key !== props.motionKey || motionState.allow)) {
     setMotionState({ key: props.motionKey, allow: false });
   }
@@ -350,15 +366,20 @@ export function RightDock(props: RightDockProps) {
 
   return (
     <SidebarProvider
+      ref={wrapperRef}
       defaultOpen={false}
       open={props.state.open}
       onOpenChange={props.onOpenChange}
+      openMobile={props.state.open}
+      onOpenMobileChange={props.onOpenChange}
+      forceMobile={useOverlaySheet}
       className="w-auto min-h-0 flex-none bg-transparent"
       style={{ "--sidebar-width": props.defaultWidth } as CSSProperties}
     >
       <Sidebar
         side="right"
         collapsible="offcanvas"
+        mobileWidth={isMobile ? undefined : "min(36rem, calc(100vw - 2rem))"}
         className={cn(
           "border-l border-[var(--app-surface-divider)] text-foreground",
           chromeMotionClass,
@@ -449,7 +470,7 @@ export function RightDock(props: RightDockProps) {
                 ) : null
               }
             />
-            {!isMobile && (maximized || activePane !== null) ? (
+            {!useOverlaySheet && (maximized || activePane !== null) ? (
               <IconButton
                 variant="chrome"
                 size="icon-xs"
@@ -458,7 +479,14 @@ export function RightDock(props: RightDockProps) {
                 tooltipSide="bottom"
                 aria-pressed={maximized}
                 className={DOCK_HEADER_ICON_BUTTON_CLASS}
-                onClick={() => setExpandedKey(maximized ? null : expansionKey)}
+                onClick={() => {
+                  if (!maximized) {
+                    const shellWidth =
+                      wrapperRef.current?.parentElement?.getBoundingClientRect().width ?? 0;
+                    if (shellWidth > 0) setExpandedWidth(shellWidth);
+                  }
+                  setExpandedKey(maximized ? null : expansionKey);
+                }}
               >
                 {maximized ? (
                   <PanelCollapseIcon className="size-4" />

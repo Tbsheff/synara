@@ -657,11 +657,11 @@ export function EnvironmentPanel({
     <SidePanelOverlay
       open={open}
       variant={variant}
-      className="items-end gap-3 overflow-y-auto"
+      className="items-end gap-3"
       cardClassName="max-h-full w-72"
       trailing={railBottom}
     >
-      <div className="min-h-0 overflow-y-auto">{content}</div>
+      <div className="min-h-0 overflow-y-auto overscroll-contain">{content}</div>
     </SidePanelOverlay>
   );
 }

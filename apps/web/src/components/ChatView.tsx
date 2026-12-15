@@ -3557,7 +3557,8 @@ export default function ChatView({
     isMobileViewport ||
     rightDockOpen ||
     surfaceMode === "split" ||
-    hubWorkerPaneOpen;
+    hubWorkerPaneOpen ||
+    externalProjectPanelOpen;
   // The column-width threshold changes docking without changing the open preference.
   const environmentUsesFloatingOverlay = isConstrainedChatLayout || isNarrowChatColumn;
   const environmentDefaultOpen = resolveDefaultEnvironmentPanelOpen({
@@ -6688,8 +6689,8 @@ export default function ChatView({
   const previewInsetPx = previewReservesInset
     ? Math.min(previewLayout?.width ?? previewBudgetPx, previewBudgetPx) + 24
     : 0;
-  const contentInsetRightPx =
-    environmentInsetPx + previewInsetPx > 0 ? environmentInsetPx + previewInsetPx : undefined;
+  const maxRightInsetPx = Math.max(environmentInsetPx, previewInsetPx);
+  const contentInsetRightPx = maxRightInsetPx > 0 ? maxRightInsetPx : undefined;
   const environmentHeaderState = environmentEnabled
     ? {
         open: environmentPanelVisibleEffective,
@@ -8049,6 +8050,7 @@ export default function ChatView({
         {planSidebarOpen ? (
           <Suspense fallback={null}>
             <PlanSidebar
+              overlay={environmentUsesFloatingOverlay}
               activeTaskList={activeTaskList}
               activeProposedPlan={sidebarProposedPlan}
               markdownCwd={threadWorkspaceCwd ?? undefined}

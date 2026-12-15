@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -82,6 +83,8 @@ const dialogPanelFieldClassName =
 const dialogFullScreenPopupClassName =
   "row-start-1 h-full max-h-none w-full max-w-none rounded-none border-0 shadow-none dark:shadow-none";
 
+const DialogCloseButtonContext = React.createContext(false);
+
 function DialogPopup({
   className,
   children,
@@ -122,7 +125,9 @@ function DialogPopup({
           data-slot="dialog-popup"
           {...props}
         >
-          {children}
+          <DialogCloseButtonContext.Provider value={showCloseButton}>
+            {children}
+          </DialogCloseButtonContext.Provider>
           {showCloseButton && (
             <DialogPrimitive.Close
               aria-label={t("common:app_close")}
@@ -139,10 +144,12 @@ function DialogPopup({
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+  const hasCloseButton = React.useContext(DialogCloseButtonContext);
   return (
     <div
       className={cn(
         "flex flex-col gap-1.5 px-4 pt-4 pb-2 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-1",
+        hasCloseButton && "pe-11",
         className,
       )}
       data-slot="dialog-header"
@@ -196,19 +203,50 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
   );
 }
 
+function partitionDialogPanelHeightClasses(className: string | undefined): {
+  readonly scrollAreaHeightClassName: string | undefined;
+  readonly innerClassName: string | undefined;
+} {
+  if (!className) {
+    return { scrollAreaHeightClassName: undefined, innerClassName: undefined };
+  }
+  const heightTokens: string[] = [];
+  const innerTokens: string[] = [];
+  for (const token of className.trim().split(/\s+/)) {
+    if (/^(?:[a-z0-9-]+:)*(?:max-h-|h-)/.test(token)) {
+      heightTokens.push(token);
+    } else {
+      innerTokens.push(token);
+    }
+  }
+  return {
+    scrollAreaHeightClassName: heightTokens.length > 0 ? heightTokens.join(" ") : undefined,
+    innerClassName: innerTokens.length > 0 ? innerTokens.join(" ") : undefined,
+  };
+}
+
 function DialogPanel({
   className,
+  scrollAreaClassName,
   scrollFade: scrollFadeProp,
   ...props
-}: React.ComponentProps<"div"> & { scrollFade?: boolean }) {
+}: React.ComponentProps<"div"> & {
+  scrollFade?: boolean;
+  scrollAreaClassName?: string;
+}) {
   const scrollFade = scrollFadeProp ?? true;
+  const { scrollAreaHeightClassName, innerClassName } =
+    partitionDialogPanelHeightClasses(className);
   return (
-    <ScrollArea scrollFade={scrollFade}>
+    <ScrollArea
+      scrollFade={scrollFade}
+      className={cn(scrollAreaHeightClassName, scrollAreaClassName)}
+    >
       <div
         className={cn(
           "px-4 pb-4 pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-0 in-[[data-slot=dialog-popup]:has(>[data-slot=dialog-footer])]:pb-3",
           dialogPanelFieldClassName,
-          className,
+          innerClassName,
         )}
         data-slot="dialog-panel"
         {...props}

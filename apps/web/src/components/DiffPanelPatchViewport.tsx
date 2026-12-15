@@ -114,7 +114,7 @@ export const DiffPanelPatchViewport = memo(
     }
 
     return (
-      <div className={cn(viewportClassName, "overflow-auto p-2")}>
+      <div className={cn(viewportClassName, "overflow-auto overscroll-contain p-2")}>
         {refreshStatus}
         <div className="space-y-2">
           <p className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
@@ -122,7 +122,7 @@ export const DiffPanelPatchViewport = memo(
           </p>
           <pre
             className={cn(
-              "max-h-[72vh] rounded-md border border-border bg-background/70 p-3 font-mono text-ui-sm leading-relaxed text-muted-foreground",
+              "max-h-[72vh] overscroll-contain rounded-md border border-border bg-background/70 p-3 font-mono text-ui-sm leading-relaxed text-muted-foreground",
               props.diffWordWrap
                 ? "overflow-auto whitespace-pre-wrap wrap-break-word"
                 : "overflow-auto",

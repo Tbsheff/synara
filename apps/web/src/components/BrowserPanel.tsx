@@ -601,7 +601,7 @@ function BrowserLocalServersHome({
             )}
           </div>
         ) : (
-          <div className="mt-4 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pb-6">
+          <div className="mt-4 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-6">
             {servers.map((server) => {
               const url = browserLocalServerUrl(server);
 
@@ -1916,7 +1916,7 @@ export function BrowserPanel({
         </form>
         {showBrowserAddressSuggestions ? (
           <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-lg border border-border bg-popover shadow-lg [-webkit-app-region:no-drag]">
-            <div className="max-h-64 overflow-auto p-1">
+            <div className="max-h-64 overflow-auto overscroll-contain p-1">
               {browserAddressSuggestions.map((suggestion) => (
                 <button
                   key={suggestion.id}

@@ -715,21 +715,21 @@ function ChatRouteLayout() {
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
         <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
-          {isMobile ? (
-            // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
-            // so the shell keeps no left column.
-            sidebarElement
-          ) : (
-            <div className="flex min-h-0 shrink-0 flex-col">
-              <AppShellTopStrip />
-              <div className="flex min-h-0 flex-1">
-                <div ref={setRailSlot} className="flex shrink-0" />
-                <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
-                  {sidebarElement}
-                </div>
+          <div className={isMobile ? "contents" : "flex min-h-0 shrink-0 flex-col"}>
+            {isMobile ? null : <AppShellTopStrip />}
+            <div className={isMobile ? "contents" : "flex min-h-0 flex-1"}>
+              {isMobile ? null : <div ref={setRailSlot} className="flex shrink-0" />}
+              <div
+                className={
+                  isMobile
+                    ? "contents"
+                    : "app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]"
+                }
+              >
+                {sidebarElement}
               </div>
             </div>
-          )}
+          </div>
           {mainContentShell}
         </SidebarLeadingControlsDock>
       </AppRailSlotProvider>

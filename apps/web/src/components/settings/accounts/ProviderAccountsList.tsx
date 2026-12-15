@@ -236,7 +236,7 @@ export function ProviderAccountsList(props: {
             </button>
           }
           description={
-            <span className="flex min-w-0 flex-col gap-0.5 text-ui-sm">
+            <span className="flex min-h-10 min-w-0 flex-col justify-center gap-0.5 text-ui-sm">
               <ProviderInstanceStatusLine status={status} />
               {identity || planName ? (
                 <span className="truncate">{[identity, planName].filter(Boolean).join(" · ")}</span>

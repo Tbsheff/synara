@@ -159,7 +159,7 @@ export function HubPendingApprovals(props: HubPendingApprovalsProps) {
   return (
     <section
       aria-label={t("workspace:threadApprovals")}
-      className="mb-2 max-h-[45vh] space-y-3 overflow-y-auto"
+      className="mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain"
     >
       {pendingThreadIds.map((id) => (
         <HubThreadApprovals key={id} threadId={id} onOpenThread={props.onOpenThread} />

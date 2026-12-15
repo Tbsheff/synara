@@ -204,7 +204,20 @@ function LocalKeyboardShortcutsSettingsPanel() {
       </div>
 
       {isLoading ? (
-        <SettingsEmptyState layout="status">{t("settings:loadingShortcuts")}</SettingsEmptyState>
+        <SettingsCard>
+          <div
+            role="status"
+            aria-label={t("settings:loadingShortcuts")}
+            className="min-h-[60vh] space-y-3 px-4 py-4"
+          >
+            <div className="h-8 w-full animate-pulse rounded-md bg-muted/50" />
+            <div className="h-8 w-full animate-pulse rounded-md bg-muted/45" />
+            <div className="h-8 w-full animate-pulse rounded-md bg-muted/40" />
+            <div className="h-8 w-full animate-pulse rounded-md bg-muted/35" />
+            <div className="h-8 w-5/6 animate-pulse rounded-md bg-muted/30" />
+            <div className="h-8 w-4/5 animate-pulse rounded-md bg-muted/25" />
+          </div>
+        </SettingsCard>
       ) : filteredRows.length > 0 ? (
         <SettingsCard>
           {filteredRows.map((row) => (

@@ -57,7 +57,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
   return (
     <div
       className={cn(
-        "flex items-center gap-1.5 border-b border-border px-2 py-1",
+        "flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2",
         props.dragRegion && "drag-region",
       )}
     >
@@ -131,7 +131,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
               type="button"
               variant="ghost"
               size="icon-chip"
-              className="text-muted-foreground hover:text-foreground"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
               aria-label={t("computer:panel_newTab")}
               onClick={onCreateTab}
             />
@@ -144,7 +144,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
       {props.status ? (
         <div
           className={cn(
-            "ml-auto max-w-[13rem] shrink-0 truncate rounded-full border px-2.5 py-1 text-ui-sm leading-none sm:max-w-[16rem]",
+            "ml-auto min-w-0 max-w-[10rem] shrink truncate rounded-full border px-2.5 py-1 text-ui-sm leading-none sm:max-w-[16rem]",
             props.status.tone === "error"
               ? "border-destructive/25 bg-destructive/8 text-destructive"
               : "border-border bg-background/80 text-muted-foreground",

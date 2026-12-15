@@ -13,13 +13,15 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
   const [expanded, setExpanded] = useState(false);
   const layout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
 
+  const minReadableWidth = Math.round(layout.width * 0.78);
+
   const renderSvg = (suffix: string) => {
     const markerId = `synara-arrow-${baseMarkerId}-${suffix}`;
     return (
       <svg
         viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="block h-auto max-w-full"
-        style={{ width: layout.width }}
+        className="mx-auto block h-auto max-w-full shrink-0"
+        style={{ width: layout.width, minWidth: minReadableWidth }}
         role="img"
         aria-label={block.title ?? "Diagram"}
       >
@@ -142,7 +144,7 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
           <span>Expand</span>
         </Button>
       </div>
-      <div className="flex justify-center overflow-x-auto py-1">{renderSvg("inline")}</div>
+      <div className="overflow-x-auto overscroll-x-contain py-1">{renderSvg("inline")}</div>
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
           className="max-w-[min(72rem,calc(100vw-2rem))] gap-0 overflow-hidden p-4"
@@ -155,7 +157,7 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
             </DialogTitle>
           ) : null}
           <DialogPanel className="p-0" scrollFade={false}>
-            <div className="flex justify-center overflow-x-auto py-2">{renderSvg("dialog")}</div>
+            <div className="overflow-x-auto overscroll-x-contain py-2">{renderSvg("dialog")}</div>
           </DialogPanel>
         </DialogPopup>
       </Dialog>

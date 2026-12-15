@@ -421,17 +421,71 @@ function AutomationDetailView() {
     });
   };
 
+  const actionButtons = (
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {!pendingProposal && canPauseAutomation(definition) ? (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={definition.enabled ? t("workspace:detail_pause") : t("chat:detail_resume")}
+          title={definition.enabled ? t("workspace:detail_pause") : t("chat:detail_resume")}
+          onClick={togglePause}
+        >
+          <CentralIcon name={definition.enabled ? "pause" : "play"} className="size-4" />
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        aria-label={t("computer:detail_delete")}
+        title={t("computer:detail_delete")}
+        onClick={() => void deleteDefinition()}
+      >
+        <CentralIcon name="trash-can-simple" className="size-4" />
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        className="ml-1.5"
+        disabled={
+          runNowMutation.isPending ||
+          pendingProposal ||
+          stoppedAfterFailures ||
+          updateMutation.isPending ||
+          approvalGaps.runBlockingWarnings.length > 0
+        }
+        title={
+          pendingProposal
+            ? t("automation:acceptTheAutomationProposalFirst")
+            : stoppedAfterFailures
+              ? t("automation:reEnableTheAutomationFirst")
+              : approvalGaps.runBlockingWarnings.length > 0
+                ? t("automation:detail_approveFirst")
+                : undefined
+        }
+        onClick={() => runNowMutation.mutate(definition)}
+      >
+        <CentralIcon name="play" className="size-4" />
+        {t("automation:detail_runNow")}
+      </Button>
+    </div>
+  );
+
   return (
     <RouteInsetSurface>
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden",
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:flex-row lg:overflow-hidden",
           CHAT_BACKGROUND_CLASS_NAME,
         )}
       >
-        {/* Left column: breadcrumb header + the prompt. */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <RouteSurfaceHeader windowControlsGutter={false}>
+        <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+          <RouteSurfaceHeader
+            windowControlsGutter={false}
+            className={cn("sticky top-0 z-10 lg:static", CHAT_BACKGROUND_CLASS_NAME)}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-ui-lg [-webkit-app-region:no-drag]">
               <button
                 type="button"
@@ -446,9 +500,12 @@ function AutomationDetailView() {
               />
               <span className="truncate font-heading font-medium">{definition.name}</span>
             </div>
+            <div className={cn("shrink-0 lg:hidden", desktopTopBarWindowControlsGutterClassName)}>
+              {actionButtons}
+            </div>
           </RouteSurfaceHeader>
 
-          <main className="min-h-0 flex-1 overflow-y-auto px-6 pt-12 pb-8 sm:px-8">
+          <main className="px-6 pt-8 pb-8 sm:px-8 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pt-12">
             <div className="max-w-3xl space-y-4">
               <AutomationNameField
                 value={definition.name}
@@ -494,13 +551,10 @@ function AutomationDetailView() {
           </main>
         </div>
 
-        {/* Right column: action header + details panel. The header carries the shared bottom
-            hairline (horizontal), and the body below carries the vertical seam — so the vertical
-            line starts at the header's bottom edge instead of running up through it. Both use the
-            same --app-surface-divider token and meet cleanly at the corner. */}
-        <div className="flex min-h-0 w-80 shrink-0 flex-col overflow-hidden">
+        <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:w-80 lg:overflow-hidden">
           <header
             className={cn(
+              "hidden lg:block",
               CHAT_SURFACE_HEADER_PADDING_X_CLASS,
               CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
               "drag-region",
@@ -513,66 +567,11 @@ function AutomationDetailView() {
                 CHAT_SURFACE_HEADER_HEIGHT_CLASS,
               )}
             >
-              <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
-                {!pendingProposal && canPauseAutomation(definition) ? (
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={
-                      definition.enabled ? t("workspace:detail_pause") : t("chat:detail_resume")
-                    }
-                    title={
-                      definition.enabled ? t("workspace:detail_pause") : t("chat:detail_resume")
-                    }
-                    onClick={togglePause}
-                  >
-                    <CentralIcon name={definition.enabled ? "pause" : "play"} className="size-4" />
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={t("computer:detail_delete")}
-                  title={t("computer:detail_delete")}
-                  onClick={() => void deleteDefinition()}
-                >
-                  <CentralIcon name="trash-can-simple" className="size-4" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="ml-1.5"
-                  disabled={
-                    runNowMutation.isPending ||
-                    pendingProposal ||
-                    stoppedAfterFailures ||
-                    // Stay disabled while an approval update is in flight: the cache merges
-                    // acknowledgedRisks optimistically, so warnings clears before the server
-                    // persists and a run dispatched in that window hits the old definition.
-                    updateMutation.isPending ||
-                    approvalGaps.runBlockingWarnings.length > 0
-                  }
-                  title={
-                    pendingProposal
-                      ? t("automation:acceptTheAutomationProposalFirst")
-                      : stoppedAfterFailures
-                        ? t("automation:reEnableTheAutomationFirst")
-                        : approvalGaps.runBlockingWarnings.length > 0
-                          ? t("automation:detail_approveFirst")
-                          : undefined
-                  }
-                  onClick={() => runNowMutation.mutate(definition)}
-                >
-                  <CentralIcon name="play" className="size-4" />
-                  {t("automation:detail_runNow")}
-                </Button>
-              </div>
+              {actionButtons}
             </div>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-y-auto border-l border-[var(--app-surface-divider)]">
+          <div className="border-t border-[var(--app-surface-divider)] lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:border-t-0 lg:border-l">
             <div className="flex flex-col gap-6 px-4 py-8">
               <AutomationApprovalBanner
                 warnings={approvalGaps.warnings}

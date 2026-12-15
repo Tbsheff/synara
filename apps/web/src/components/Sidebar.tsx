@@ -467,6 +467,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useOptionalSidebar,
 } from "./ui/sidebar";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import {
@@ -1614,11 +1615,31 @@ export default function Sidebar() {
   const chatWorkspaceRoot = useWorkspacePathsStore((store) => store.chatWorkspaceRoot);
   const studioWorkspaceRoot = useWorkspacePathsStore((store) => store.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((store) => store.groupsWorkspaceRoot);
-  const navigate = useNavigate();
+  const rawNavigate = useNavigate();
+  const sidebarContext = useOptionalSidebar();
+  const navigate = useCallback(
+    ((options: Parameters<typeof rawNavigate>[0]) => {
+      if (sidebarContext?.isMobile && sidebarContext.openMobile) {
+        sidebarContext.setOpenMobile(false);
+      }
+      return rawNavigate(options);
+    }) as typeof rawNavigate,
+    [rawNavigate, sidebarContext],
+  );
   const queryClient = useQueryClient();
   const pathname = useCommittedPathname();
   const isOnGroupsRoute = pathname.startsWith("/hubs") || pathname.startsWith("/groups");
   const activeWorkspaceSearch = useLocation({ select: (location) => location.searchStr });
+  const previousNavigationKeyRef = useRef(`${pathname}${activeWorkspaceSearch}`);
+  useEffect(() => {
+    const nextNavigationKey = `${pathname}${activeWorkspaceSearch}`;
+    if (previousNavigationKeyRef.current !== nextNavigationKey) {
+      previousNavigationKeyRef.current = nextNavigationKey;
+      if (sidebarContext?.isMobile && sidebarContext.openMobile) {
+        sidebarContext.setOpenMobile(false);
+      }
+    }
+  }, [activeWorkspaceSearch, pathname, sidebarContext]);
   const workspaceSurfaceHref =
     pathname === "/remote" ? (new URLSearchParams(activeWorkspaceSearch).get("path") ?? "") : null;
   const workspaceSurfacePath =

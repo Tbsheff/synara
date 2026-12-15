@@ -276,7 +276,10 @@ export function ActivityThreadRow({
     thread.pullRequests,
   );
   const footer = (
-    <span data-slot="activity-thread-footer" className="flex min-w-0 items-center gap-1.5">
+    <span
+      data-slot="activity-thread-footer"
+      className="flex min-w-0 items-center gap-1.5 overflow-hidden"
+    >
       <span className="inline-flex shrink-0">
         {project?.cwd && !external ? (
           <ProjectSidebarIcon
@@ -298,7 +301,7 @@ export function ActivityThreadRow({
       <span
         className={cn(
           "min-w-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]",
-          !childThreads?.summary && "mr-auto",
+          !childThreads?.summary && "flex-1",
         )}
       >
         {resolveThreadProjectLabel(project)}
@@ -315,27 +318,29 @@ export function ActivityThreadRow({
           {childThreads.summary}
         </span>
       ) : null}
-      <span className="flex min-w-0 shrink-[100] items-center gap-1.5">
-        {rowPullRequest && otherPullRequests.length > 0 ? (
-          <PrStateCountChip
-            pullRequests={[rowPullRequest, ...otherPullRequests]}
-            className={ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME}
-            onOpen={onOpenPullRequest}
-          />
-        ) : rowPullRequest ? (
-          <PrStateChip
-            pr={rowPullRequest}
-            className={ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME}
-            onOpen={(event) => onOpenPullRequest(event, rowPullRequest)}
-          />
-        ) : null}
-        {branch ? (
-          <span className="flex min-w-0 items-center gap-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            <GitBranchIcon className={sidebarGlyphClass("meta")} aria-hidden />
-            <span className="max-w-36 truncate">{branch}</span>
-          </span>
-        ) : null}
-      </span>
+      {rowPullRequest || branch ? (
+        <span className="flex min-w-0 max-w-[60%] shrink items-center justify-end gap-1.5 overflow-hidden">
+          {rowPullRequest && otherPullRequests.length > 0 ? (
+            <PrStateCountChip
+              pullRequests={[rowPullRequest, ...otherPullRequests]}
+              className={cn("shrink-0", ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME)}
+              onOpen={onOpenPullRequest}
+            />
+          ) : rowPullRequest ? (
+            <PrStateChip
+              pr={rowPullRequest}
+              className={cn("shrink-0", ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME)}
+              onOpen={(event) => onOpenPullRequest(event, rowPullRequest)}
+            />
+          ) : null}
+          {branch ? (
+            <span className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+              <GitBranchIcon className={cn("shrink-0", sidebarGlyphClass("meta"))} aria-hidden />
+              <span className="min-w-0 truncate">{branch}</span>
+            </span>
+          ) : null}
+        </span>
+      ) : null}
     </span>
   );
 
@@ -374,7 +379,7 @@ export function ActivityThreadRow({
       />
       <div
         className={cn(
-          "pointer-events-none relative flex min-w-0 flex-col gap-1 px-2.5 py-2 select-none",
+          "pointer-events-none relative flex min-w-0 flex-col gap-1 overflow-hidden px-2.5 py-2 select-none",
           settledClassName,
         )}
       >

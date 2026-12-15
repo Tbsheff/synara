@@ -1046,9 +1046,6 @@ export function SingleChatSurface(props: {
     ),
   );
   useLayoutEffect(() => {
-    if (!hubRightPaneOpen) {
-      return;
-    }
     const el = surfaceRootRef.current;
     if (!el) {
       return;
@@ -1058,7 +1055,7 @@ export function SingleChatSurface(props: {
     const observer = new ResizeObserver(update);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hubRightPaneOpen]);
+  }, []);
 
   const [focusedHubPane, setFocusedHubPane] = useState<"coordinator" | "worker">("coordinator");
   const handleOpenHubWorker = useCallback(

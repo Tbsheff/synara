@@ -85,6 +85,7 @@ it("opens a Stable Inbox deep link", async () => {
 });
 
 it("offers Tasks in the Stable Inbox", async () => {
+  useStore.setState({ threadsHydrated: true });
   fixture.navigate.mockReset();
   fixture.listTodos.mockReset();
   fixture.listTodos.mockResolvedValue({ todos: [] });
@@ -109,10 +110,12 @@ it("offers Tasks in the Stable Inbox", async () => {
   } finally {
     await view.unmount();
     client.clear();
+    useStore.setState(useStore.getInitialState(), true);
   }
 });
 
 it("reads a chat back from snooze at its reminder with Mark all read", async () => {
+  useStore.setState({ threadsHydrated: true });
   const returned = {
     id: "inbox-returned",
     projectId: "inbox-project",
@@ -142,5 +145,6 @@ it("reads a chat back from snooze at its reminder with Mark all read", async () 
     await view.unmount();
     client.clear();
     markThreadVisited.mockRestore();
+    useStore.setState(useStore.getInitialState(), true);
   }
 });

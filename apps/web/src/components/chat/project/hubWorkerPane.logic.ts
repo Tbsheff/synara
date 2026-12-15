@@ -171,7 +171,7 @@ export function resolveHubWorkerFit(
   },
 ): HubWorkerFit {
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
-    return "side-by-side";
+    return "overlay";
   }
   const fullWidthPx = options?.fullWidthPx ?? HUB_WORKER_FULL_WIDTH_PX;
   const sideBySideMinWidthPx =

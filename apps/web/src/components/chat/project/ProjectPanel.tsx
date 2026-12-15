@@ -826,7 +826,7 @@ const GROUP_PANEL_TILE_CLASS_NAME = cn(
 );
 
 const CONTEXT_TEXTAREA_CLASS_NAME =
-  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";
+  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:h-48 [&_[data-slot=textarea]]:max-h-64 [&_[data-slot=textarea]]:min-h-24 [&_[data-slot=textarea]]:resize-y [&_[data-slot=textarea]]:overflow-y-auto [&_[data-slot=textarea]]:overscroll-contain [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2 [&_[data-slot=textarea]]:[field-sizing:fixed]";
 
 function ProjectFocusLink({
   row,
@@ -983,12 +983,14 @@ function ProjectContextFile({
           }}
         />
       ) : body.trim().length > 0 ? (
-        <ChatMarkdown
-          text={body}
-          cwd={undefined}
-          isStreaming={false}
-          className={cn(ENVIRONMENT_PANEL_RECAP_MARKDOWN_CLASS_NAME, "pull-request-prose")}
-        />
+        <div className="max-h-64 overflow-y-auto overscroll-contain">
+          <ChatMarkdown
+            text={body}
+            cwd={undefined}
+            isStreaming={false}
+            className={cn(ENVIRONMENT_PANEL_RECAP_MARKDOWN_CLASS_NAME, "pull-request-prose")}
+          />
+        </div>
       ) : (
         <p className="text-ui text-muted-foreground">{t("workspace:nothingHereYet")}</p>
       )}
