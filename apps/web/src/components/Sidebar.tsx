@@ -8663,6 +8663,53 @@ export default function Sidebar() {
     handleSidebarViewChange("threads");
   };
 
+  const orchestratorsSection = (
+    <SidebarOrchestratorsSection
+      groupProjects={groupProjects}
+      activeThreadId={visualActiveSidebarThreadId}
+      showWhenEmpty={MATES_ON || groupsSectionVisible}
+      onOpenHubCoordinator={(projectId, coordinatorThreadId) => {
+        if (coordinatorThreadId) {
+          activateThreadFromSidebarIntent(coordinatorThreadId);
+        } else {
+          setProjectAgentDialogState({ projectId, mode: "onboarding" });
+        }
+      }}
+      onOpenMate={(mateId) => {
+        void navigate({
+          to: "/mates",
+          search: () => ({ mate: mateId }),
+        });
+      }}
+      onManageMates={
+        MATES_ON
+          ? () => {
+              selectRailRouteItem("settings");
+              void navigate({
+                to: "/settings",
+                search: { section: "mates" },
+              });
+            }
+          : undefined
+      }
+      onCreateMate={
+        MATES_ON
+          ? () => {
+              selectRailRouteItem("settings");
+              void navigate({
+                to: "/settings",
+                search: { section: "mates" },
+              });
+              openMateCreate();
+            }
+          : undefined
+      }
+      onCreateHub={() => {
+        void navigate({ to: "/hubs" });
+      }}
+    />
+  );
+
   return (
     <>
       {railCustomizeAnchor ? (
@@ -8921,16 +8968,7 @@ export default function Sidebar() {
                     </>
                   ) : activityViewEnabled ? (
                     <SidebarGroup className="px-1.5 py-1.5">
-                      <SidebarMenu className="pb-1">
-                        <SidebarPrimaryAction
-                          icon={BackArrowIcon}
-                          iconClassName="rtl:-scale-x-100"
-                          label={backToThreadsLabel}
-                          active={false}
-                          badge={null}
-                          onClick={() => setActivityViewEnabledSmoothly(false)}
-                        />
-                      </SidebarMenu>
+                      {orchestratorsSection}
                       <SidebarActivityView
                         threads={activityThreads}
                         projectById={activityProjectById}
@@ -8997,50 +9035,7 @@ export default function Sidebar() {
                         jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
                       />
                       {renderPinnedThreadsSection()}
-                      <SidebarOrchestratorsSection
-                        groupProjects={groupProjects}
-                        activeThreadId={visualActiveSidebarThreadId}
-                        showWhenEmpty={MATES_ON || groupsSectionVisible}
-                        onOpenHubCoordinator={(projectId, coordinatorThreadId) => {
-                          if (coordinatorThreadId) {
-                            activateThreadFromSidebarIntent(coordinatorThreadId);
-                          } else {
-                            setProjectAgentDialogState({ projectId, mode: "onboarding" });
-                          }
-                        }}
-                        onOpenMate={(mateId) => {
-                          void navigate({
-                            to: "/mates",
-                            search: () => ({ mate: mateId }),
-                          });
-                        }}
-                        onManageMates={
-                          MATES_ON
-                            ? () => {
-                                selectRailRouteItem("settings");
-                                void navigate({
-                                  to: "/settings",
-                                  search: { section: "mates" },
-                                });
-                              }
-                            : undefined
-                        }
-                        onCreateMate={
-                          MATES_ON
-                            ? () => {
-                                selectRailRouteItem("settings");
-                                void navigate({
-                                  to: "/settings",
-                                  search: { section: "mates" },
-                                });
-                                openMateCreate();
-                              }
-                            : undefined
-                        }
-                        onCreateHub={() => {
-                          void navigate({ to: "/hubs" });
-                        }}
-                      />
+                      {orchestratorsSection}
                       {renderListSectionHeader(
                         t("workspace:sections_projects"),
                         <>
