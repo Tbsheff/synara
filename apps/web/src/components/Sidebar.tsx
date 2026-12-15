@@ -309,6 +309,7 @@ import {
   type ActivityScopeSelection,
   buildActivityViewModel,
   findNextThreadNeedingAttention,
+  hasActivityNeedingAttention,
   resolveActivityPriorityTier,
   resolveChildThreadsTier,
   resolveChildThreadsTone,
@@ -1315,11 +1316,13 @@ export function SidebarActivityBellButton({
   active,
   showUnreadDot,
   shortcutLabel,
+  className,
   onClick,
 }: {
   active: boolean;
   showUnreadDot: boolean;
   shortcutLabel: string | null;
+  className?: string;
   onClick: () => void;
 }) {
   const { t } = useTranslation();
@@ -1343,6 +1346,7 @@ export function SidebarActivityBellButton({
               active
                 ? "bg-[color-mix(in_srgb,var(--color-text-accent)_15%,transparent)] text-[var(--color-text-accent)]"
                 : "sidebar-icon-button text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
+              className,
             )}
           >
             <BellIcon className={sidebarGlyphClass("leading")} />
@@ -2212,6 +2216,15 @@ export default function Sidebar() {
     (thread: SidebarThreadSummary) =>
       resolveActivityPriorityTier(resolveThreadStatusForSidebar(thread)),
     [resolveThreadStatusForSidebar],
+  );
+  const hasUnreadActivity = useMemo(
+    () =>
+      hasActivityNeedingAttention(
+        visibleNonGroupSidebarThreads,
+        activeSidebarThreadId,
+        resolveActivityPriorityTierForSidebar,
+      ),
+    [activeSidebarThreadId, resolveActivityPriorityTierForSidebar, visibleNonGroupSidebarThreads],
   );
 
   useEffect(() => {
@@ -8631,6 +8644,7 @@ export default function Sidebar() {
   const searchShortcutLabel =
     shortcutLabelForCommand(keybindings, "sidebar.search") ??
     (isMacNavigatorPlatform() ? t("workspace:k") : t("workspace:ctrlK"));
+  const activityShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.activity");
   const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
 
   const returnHomeFromSubPanel = () => {
@@ -8830,6 +8844,13 @@ export default function Sidebar() {
                           tooltip={t("workspace:search", { value0: searchShortcutLabel })}
                           tooltipSide="bottom"
                           onClick={() => setSearchPaletteOpen(true)}
+                        />
+                        <SidebarActivityBellButton
+                          active={activityViewEnabled}
+                          showUnreadDot={hasUnreadActivity}
+                          shortcutLabel={activityShortcutLabel}
+                          className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
+                          onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
                         />
                       </div>
                       {isMobile ? null : (
