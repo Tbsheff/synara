@@ -124,7 +124,7 @@ describe("resolveGroupThreadState", () => {
     ).toBe("waiting");
   });
 
-  it("marks a running session with live work as working", () => {
+  it("marks a running session with live work or queued work as working", () => {
     expect(
       resolveGroupThreadState(
         baseInput({
@@ -137,9 +137,10 @@ describe("resolveGroupThreadState", () => {
       "working",
     );
     expect(resolveGroupThreadState(baseInput({ hasLiveTailWork: true }))).toBe("working");
+    expect(resolveGroupThreadState(baseInput({ isQueued: true }))).toBe("working");
   });
 
-  it("puts an open non-draft PR in review once the thread is not working", () => {
+  it("puts an open non-draft PR or unvisited completed turn in review once not working", () => {
     expect(
       resolveGroupThreadState({
         ...baseInput({ session: { status: "ready" } }),
@@ -152,6 +153,40 @@ describe("resolveGroupThreadState", () => {
         pullRequest: { state: "open", isDraft: true },
       }),
     ).toBe("idle");
+    expect(
+      resolveGroupThreadState(
+        baseInput({
+          session: { status: "ready" },
+          latestTurn: {
+            state: "completed",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            completedAt: "2026-01-01T00:05:00.000Z",
+          },
+          lastVisitedAt: "2026-01-01T00:01:00.000Z",
+        }),
+      ),
+    ).toBe("review");
+    expect(
+      resolveGroupThreadState(
+        baseInput({
+          session: { status: "ready" },
+          latestTurn: {
+            state: "completed",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            completedAt: "2026-01-01T00:05:00.000Z",
+          },
+          lastVisitedAt: "2026-01-01T00:06:00.000Z",
+        }),
+      ),
+    ).toBe("idle");
+    expect(
+      resolveGroupThreadState(
+        baseInput({
+          session: { status: "ready" },
+          hasActionableProposedPlan: true,
+        }),
+      ),
+    ).toBe("review");
   });
 
   it("resolves merged or closed pull requests", () => {

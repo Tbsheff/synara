@@ -1661,6 +1661,92 @@ export function groupSidebarThreadsByProjectId(
   return byProjectId;
 }
 
+function collectOrchestratorSeedSets(input: {
+  readonly groupProjectIds: ReadonlySet<ProjectId>;
+  readonly summariesByProjectId: ReadonlyMap<
+    ProjectId,
+    Pick<ProjectAgentSummary, "memberThreadIds"> & {
+      readonly configured?: boolean | undefined;
+      readonly coordinatorThreadId?: ThreadId | null | undefined;
+    }
+  >;
+  readonly coordinatorThreadIds?: ReadonlySet<string> | undefined;
+  readonly mateProjectIds?: ReadonlySet<ProjectId> | null | undefined;
+}) {
+  const orchestratorProjectIds = new Set<ProjectId>(input.groupProjectIds);
+  for (const mateProjectId of input.mateProjectIds ?? []) {
+    orchestratorProjectIds.add(mateProjectId);
+  }
+  const knownCoordinatorIds = new Set<string>(input.coordinatorThreadIds ?? []);
+  const indexedMemberIds = new Set<ThreadId>();
+  for (const [projectId, summary] of input.summariesByProjectId) {
+    if (!orchestratorProjectIds.has(projectId) && summary.configured !== true) continue;
+    orchestratorProjectIds.add(projectId);
+    if (summary.coordinatorThreadId) knownCoordinatorIds.add(summary.coordinatorThreadId);
+    for (const memberId of summary.memberThreadIds ?? []) {
+      indexedMemberIds.add(memberId);
+    }
+  }
+  return { orchestratorProjectIds, knownCoordinatorIds, indexedMemberIds };
+}
+
+function hasParentInSet(
+  thread: {
+    readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly parentThreadId?: ThreadId | null | undefined;
+  },
+  ids: ReadonlySet<string>,
+): boolean {
+  return (
+    (thread.sourceThreadId != null && ids.has(thread.sourceThreadId)) ||
+    (thread.parentThreadId != null && ids.has(thread.parentThreadId))
+  );
+}
+
+export function collectOrchestratorOwnedThreadIds<
+  T extends Pick<SidebarThreadSummary, "id" | "projectId"> & {
+    readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly parentThreadId?: ThreadId | null | undefined;
+  },
+>(input: {
+  readonly threads: readonly T[];
+  readonly groupProjectIds: ReadonlySet<ProjectId>;
+  readonly summariesByProjectId: ReadonlyMap<
+    ProjectId,
+    Pick<ProjectAgentSummary, "memberThreadIds"> & {
+      readonly configured?: boolean | undefined;
+      readonly coordinatorThreadId?: ThreadId | null | undefined;
+    }
+  >;
+  readonly coordinatorThreadIds?: ReadonlySet<string> | undefined;
+  readonly mateProjectIds?: ReadonlySet<ProjectId> | null | undefined;
+}): ReadonlySet<ThreadId> {
+  const { orchestratorProjectIds, knownCoordinatorIds, indexedMemberIds } =
+    collectOrchestratorSeedSets(input);
+  const ownedIds = new Set<ThreadId>();
+  for (const thread of input.threads) {
+    if (
+      orchestratorProjectIds.has(thread.projectId) ||
+      knownCoordinatorIds.has(thread.id) ||
+      indexedMemberIds.has(thread.id) ||
+      hasParentInSet(thread, knownCoordinatorIds)
+    ) {
+      ownedIds.add(thread.id);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const thread of input.threads) {
+      if (!ownedIds.has(thread.id) && hasParentInSet(thread, ownedIds)) {
+        ownedIds.add(thread.id);
+        changed = true;
+      }
+    }
+  }
+  return ownedIds;
+}
+
 /**
  * Splits threads into Hub threads and the ones the Chats lists show. A mate's task running in an
  * ordinary project (`mateProjectIds`: the mates' Hubs, null while unknown) is listed there, as

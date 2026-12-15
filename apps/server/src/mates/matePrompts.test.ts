@@ -92,15 +92,24 @@ describe("renderMateContextSection", () => {
     });
     expect(text).toContain("- mate-front · Frontend · Web UI · synara, site · owns synara, site");
     expect(text).toContain("- mate-docs · Docs · Docs · every project · busy (new work queues)");
-    expect(text).toContain("Ownership never overrides doing the work here");
+    expect(text).toContain("Ownership never overrides the user's explicit choice");
     expect(text).toContain("Omit mateId and pass projectId to route by owner");
-    expect(text).toContain("Act in this chat by default");
+    expect(text).toContain("You are an orchestrator. Delegate repository work");
+    expect(text).not.toContain("Act in this chat by default");
     expect(text).not.toContain("only when no mate fits");
   });
 
-  it("keeps simple actions and follow-ups in the current chat for specialists too", () => {
+  it("delegates repository work to worker threads while keeping quick Q&A inline and preserving safety rules", () => {
     const text = section();
-    expect(text).toContain("Act in this chat by default");
+    expect(text).toContain("You are an orchestrator. Delegate repository work");
+    expect(text).toContain("dedicated worker threads by default via synara_create_threads");
+    expect(text).toContain(
+      "Handle inline in this chat: quick Q&A and explanations, status and portfolio rollups, routing or steering existing threads, spawning named worker threads, and surfacing decisions",
+    );
+    expect(text).toContain("Honor an explicit user request to do something directly in this chat");
+    expect(text).toContain("Done / Needs you / Still working");
+    expect(text).toContain("[title](thread://<id>)");
+    expect(text).not.toContain("Act in this chat by default");
     expect(text).not.toContain("Your chat is read-only");
     expect(text).toContain("synara_mate_workspace {projectId}");
     expect(text).toContain("Use absolute paths");
@@ -213,7 +222,7 @@ describe("renderMateContextSection", () => {
       /You have not told the user yet: reply once with the outcome in at most 3 lines \(this overrides any instruction to answer SILENT\)\./u,
     );
     expect(text).toMatch(
-      /handle it here first\. Only for a separate task use synara_create_threads with contextMessageIds \["message-fix"\], a new taskKey and the finished task's branch as baseRef; 2 of 2 steps you may start on your own are left/u,
+      /send a follow-up to the owning worker thread with synara_send_message or start a new worker thread with synara_create_threads with contextMessageIds \["message-fix"\], a new taskKey and the finished task's branch as baseRef; 2 of 2 steps you may start on your own are left/u,
     );
     expect(text).toMatch(/Call done only what the observed part supports\./u);
   });
@@ -362,7 +371,9 @@ describe("renderOwnTaskReport", () => {
       /^Mates report: tasks you started have ended and you have not told the user yet\./u,
     );
     expect(report).toContain('  - Task "Fix the picker": finished.');
-    expect(report).toMatch(/Give the user one short recap now \(at most 3 lines, with PR links\)/u);
+    expect(report).toMatch(
+      /Give the user one short recap now \(at most 3 lines; group Done \/ Needs you \/ Still working when multiple threads apply, with clickable \[title\]\(thread:\/\/<id>\) links and PR status\)/u,
+    );
     expect(report).toMatch(/2 of 2 steps you may start on your own are left/u);
     expect(report).not.toMatch(/SILENT/u);
   });
@@ -552,7 +563,7 @@ describe("renderDelegationReport", () => {
     expect(report).toMatch(/^Mates report for work you delegated:/u);
     expect(report).toMatch(/Give the user one short recap of the outcome/u);
     expect(report).toMatch(
-      /If the user's request needs a next step, do it here when possible and report the result/u,
+      /If the user's request needs a next step, route a follow-up to the owning worker thread or start a new worker thread/u,
     );
   });
 
@@ -698,10 +709,12 @@ describe("renderDelegationMessage", () => {
     ],
   } as unknown as Parameters<typeof renderDelegationMessage>[0];
 
-  it("asks the target to decide on a chat hand-off", () => {
+  it("asks the target to delegate repo work to a worker thread by default", () => {
     const text = renderDelegationMessage(base);
-    expect(text).toContain("Do the work directly here when possible");
-    expect(text).toContain("Only if a separate task is warranted, use synara_create_threads");
+    expect(text).toContain(
+      "Delegate repository, implementation, investigation, build, or PR work to a dedicated worker thread with synara_create_threads by default",
+    );
+    expect(text).toContain("Answer quick Q&A or status checks directly here.");
     expect(text).toContain('"text":"Fix it"');
   });
 });

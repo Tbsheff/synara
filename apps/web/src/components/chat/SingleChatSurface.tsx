@@ -138,6 +138,8 @@ import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindin
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
+import { collectGroupThreadSummaries } from "./project/groupOverview.logic";
 import { useHubWorkItems } from "./project/useHubWorkItems";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
 import {
@@ -940,6 +942,43 @@ export function SingleChatSurface(props: {
     existingThreadIds.has(requestedHubWorkerId)
       ? requestedHubWorkerId
       : null;
+  const projectCwdById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project.cwd] as const)),
+    [projects],
+  );
+  const hubWorkerQueuedThreadIds = useMemo(
+    () =>
+      new Set(
+        hubWorkItems
+          .filter(
+            (item) =>
+              item.workerThreadId !== null &&
+              (item.state === "queued" || item.state === "starting"),
+          )
+          .map((item) => item.workerThreadId!),
+      ),
+    [hubWorkItems],
+  );
+  const hubWorkerPrThreads = useMemo(() => {
+    if (!hubCoordinatorContext || !activeHubWorkerThreadId) {
+      return [];
+    }
+    const collected = collectGroupThreadSummaries({
+      threads: threadSummaries,
+      groupProjectId: hubCoordinatorContext.projectId,
+      memberThreadIds: hubCoordinatorContext.memberThreadIds,
+      coordinatorThreadId: hubCoordinatorContext.coordinatorThreadId,
+    });
+    if (collected.some((thread) => thread.id === activeHubWorkerThreadId)) {
+      return collected;
+    }
+    const activeWorker = threadSummaries.find((thread) => thread.id === activeHubWorkerThreadId);
+    return activeWorker ? [...collected, activeWorker] : collected;
+  }, [activeHubWorkerThreadId, hubCoordinatorContext, threadSummaries]);
+  const hubWorkerPullRequestsByThreadId = useThreadPullRequests({
+    threads: hubWorkerPrThreads,
+    projectCwdById,
+  });
 
   useEffect(() => {
     if (!requestedHubWorkerId || activeHubWorkerThreadId !== null) {
@@ -1589,6 +1628,8 @@ export function SingleChatSurface(props: {
               workerThreadId={activeHubWorkerThreadId}
               memberThreadIds={hubCoordinatorContext.memberThreadIds}
               needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
+              queuedThreadIds={hubWorkerQueuedThreadIds}
+              pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
               fit={hubWorkerFit}
               isFocused={focusedHubPane === "worker"}
               onFocus={() => setFocusedHubPane("worker")}

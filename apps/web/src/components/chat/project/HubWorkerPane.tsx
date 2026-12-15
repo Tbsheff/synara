@@ -1,4 +1,9 @@
-import type { ProjectId, ThreadId, TurnId } from "@synara/contracts";
+import type {
+  OrchestrationThreadPullRequest,
+  ProjectId,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Schema } from "effect";
 import {
@@ -15,6 +20,10 @@ import {
 import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
+import {
+  resolveThreadPullRequestFallback,
+  type ThreadPullRequest,
+} from "~/hooks/useThreadPullRequests";
 import { useTranslation } from "~/i18n";
 import { hubWorkerPaneScopeId, SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
@@ -23,6 +32,7 @@ import {
   ChevronLeftIcon,
   ChevronsUpDownIcon,
   OpenFullSizeIcon,
+  RotateCcwIcon,
   XIcon,
 } from "~/lib/icons";
 import {
@@ -32,11 +42,19 @@ import {
   removePanelResizeOverlay,
 } from "~/lib/panelResize";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import { unarchiveThreadFromClient } from "~/lib/threadArchive";
 import { cn } from "~/lib/utils";
+import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
 
+import { PrStateChip } from "../../pullRequest/PrStateChip";
+import {
+  PR_STATE_LABEL_KEYS,
+  resolvePrStatePresentation,
+} from "../../pullRequest/pullRequestStatePresentation";
+import { resolveActivityRowPullRequests } from "../../SidebarActivityView.logic";
 import {
   CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
   DOCK_HEADER_ICON_BUTTON_CLASS,
@@ -57,8 +75,10 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { GROUP_THREAD_SECTIONS, type GroupThreadSectionSpec } from "./groupOverview.logic";
+import { toastManager } from "../../ui/toast";
+import { resolveGroupThreadState, type GroupThreadSectionId } from "./groupOverview.logic";
 import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
+import { resolveHubThreadStatusBadge, type HubThreadStatusBadgeSpec } from "./hubThreads.logic";
 import {
   clampHubWorkerPaneWidth,
   HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
@@ -80,6 +100,8 @@ export interface HubWorkerPaneProps {
   readonly workerThreadId: ThreadId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly needsYouThreadIds: ReadonlySet<ThreadId>;
+  readonly queuedThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly pullRequestsByThreadId?: ReadonlyMap<ThreadId, ThreadPullRequest> | undefined;
   readonly fit: HubWorkerFit;
   readonly isFocused: boolean;
   readonly onFocus: () => void;
@@ -97,6 +119,8 @@ export function HubWorkerPane({
   workerThreadId,
   memberThreadIds,
   needsYouThreadIds,
+  queuedThreadIds,
+  pullRequestsByThreadId,
   fit,
   isFocused,
   onFocus,
@@ -152,6 +176,27 @@ export function HubWorkerPane({
     (state) => state.threadShellById?.[workerThreadId]?.title ?? null,
   );
 
+  const resolvedPullRequestsByThreadId = useMemo(() => {
+    const map = new Map<ThreadId, ThreadPullRequest>();
+    for (const thread of sidebarThreads) {
+      const live = pullRequestsByThreadId?.get(thread.id);
+      if (live !== undefined) {
+        map.set(thread.id, live);
+        continue;
+      }
+      const fallback = resolveThreadPullRequestFallback({
+        branch: thread.branch,
+        hasDedicatedWorktree: thread.worktreePath !== null,
+        lastKnownPr: thread.lastKnownPr,
+        pullRequests: thread.pullRequests,
+      });
+      if (fallback) {
+        map.set(thread.id, fallback);
+      }
+    }
+    return map;
+  }, [pullRequestsByThreadId, sidebarThreads]);
+
   const switchGroups = useMemo(
     () =>
       resolveHubWorkerSwitchGroups({
@@ -161,6 +206,8 @@ export function HubWorkerPane({
         coordinatorThreadId,
         memberThreadIds,
         needsYouThreadIds,
+        ...(queuedThreadIds ? { queuedThreadIds } : {}),
+        pullRequests: resolvedPullRequestsByThreadId,
         projectNameById,
       }),
     [
@@ -170,6 +217,8 @@ export function HubWorkerPane({
       projectId,
       projectName,
       projectNameById,
+      queuedThreadIds,
+      resolvedPullRequestsByThreadId,
       sidebarThreads,
     ],
   );
@@ -182,14 +231,49 @@ export function HubWorkerPane({
     return null;
   }, [switchGroups, workerThreadId]);
 
-  const activeSection = activeRow
-    ? GROUP_THREAD_SECTIONS.find((section) => section.id === activeRow.state)
-    : undefined;
+  const activeWorkerPullRequest =
+    activeRow?.pullRequest ?? resolvedPullRequestsByThreadId.get(workerThreadId) ?? null;
+  const activeState: GroupThreadSectionId =
+    activeRow?.state ??
+    (activeWorkerSummary
+      ? resolveGroupThreadState({
+          thread: {
+            ...activeWorkerSummary,
+            needsYou: needsYouThreadIds.has(workerThreadId),
+            isQueued: queuedThreadIds?.has(workerThreadId) === true,
+          },
+          task: null,
+          indexArchived: false,
+          pullRequest: activeWorkerPullRequest,
+        })
+      : "idle");
+  const activeStatusBadge = resolveHubThreadStatusBadge(activeState);
+  const linkedPullRequests = useMemo<readonly OrchestrationThreadPullRequest[]>(
+    () =>
+      resolveActivityRowPullRequests(activeWorkerPullRequest, activeWorkerSummary?.pullRequests),
+    [activeWorkerPullRequest, activeWorkerSummary?.pullRequests],
+  );
+  const waitingThreadCount = useMemo(
+    () => switchGroups.find((group) => group.section.id === "waiting")?.rows.length ?? 0,
+    [switchGroups],
+  );
   const workerTitle =
     activeWorkerSummary?.title.trim() ||
     activeWorkerShellTitle?.trim() ||
     t("workspace:searchPalette_untitledThread");
   const totalSwitchableThreads = switchGroups.reduce((sum, group) => sum + group.rows.length, 0);
+
+  const handleReopenWorker = () => {
+    const api = readNativeApi();
+    if (!api) return;
+    void unarchiveThreadFromClient(api.orchestration, workerThreadId).catch((cause: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: t("workspace:couldNotReopenTheThread"),
+        description: cause instanceof Error ? cause.message : undefined,
+      });
+    });
+  };
 
   const tabIdPrefix = useId();
   const threadsTabId = `${tabIdPrefix}-threads-tab`;
@@ -411,12 +495,14 @@ export function HubWorkerPane({
           threadsTabId={threadsTabId}
           contextTabId={contextTabId}
           threadsPanelId={threadsPanelId}
-          activeSection={activeSection}
+          statusBadge={activeStatusBadge}
+          waitingThreadCount={waitingThreadCount}
           activeProjectName={activeRow?.projectName ?? null}
           switchGroups={switchGroups}
           totalSwitchableThreads={totalSwitchableThreads}
           onSelectThread={onSelectThread}
           onOpenFullThread={onOpenFullThread}
+          onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
           onBackToThreads={onBackToThreads ?? onClose}
           onOpenContext={onOpenContext ?? onClose}
           onClose={onClose}
@@ -436,6 +522,11 @@ export function HubWorkerPane({
             deferMount={false}
             surfaceMode="split"
             isFocusedPane={isFocused}
+            composerPlaceholder={
+              activeState === "resolved"
+                ? t("workspace:hubReplyToReopenThread")
+                : t("workspace:hubReplyInThread")
+            }
             panelState={EMBEDDED_CHAT_PANEL_STATE}
             onToggleDiff={noopChatSurfaceAction}
             onToggleBrowser={noopChatSurfaceAction}
@@ -443,9 +534,54 @@ export function HubWorkerPane({
             onOpenTurnDiff={openWorkerTurnDiff}
             onOpenLinkedThread={handleWorkerLinkedThread}
           />
+          {linkedPullRequests.length > 0 ? (
+            <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
+          ) : null}
         </div>
       </aside>
     </>
+  );
+}
+
+function HubWorkerPullRequestFooter({
+  pullRequests,
+}: {
+  readonly pullRequests: readonly OrchestrationThreadPullRequest[];
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <footer
+      data-testid="hub-worker-pr-footer"
+      className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--app-surface-divider)] px-3 py-1.5"
+    >
+      {pullRequests.map((pr) => {
+        const presentation = resolvePrStatePresentation(pr);
+        return (
+          <div
+            key={pr.url}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 text-ui-xs"
+          >
+            <PrStateChip
+              pr={pr}
+              onOpen={() => {
+                void readNativeApi()?.shell.openExternal(pr.url);
+              }}
+            />
+            <button
+              type="button"
+              title={pr.title}
+              onClick={() => {
+                void readNativeApi()?.shell.openExternal(pr.url);
+              }}
+              className="min-w-0 max-w-44 cursor-pointer truncate text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {t(PR_STATE_LABEL_KEYS[presentation.label])}
+            </button>
+          </div>
+        );
+      })}
+    </footer>
   );
 }
 
@@ -457,12 +593,14 @@ function HubWorkerPaneHeader({
   threadsTabId,
   contextTabId,
   threadsPanelId,
-  activeSection,
+  statusBadge,
+  waitingThreadCount,
   activeProjectName,
   switchGroups,
   totalSwitchableThreads,
   onSelectThread,
   onOpenFullThread,
+  onReopen,
   onBackToThreads,
   onOpenContext,
   onClose,
@@ -474,34 +612,31 @@ function HubWorkerPaneHeader({
   readonly threadsTabId: string;
   readonly contextTabId: string;
   readonly threadsPanelId: string;
-  readonly activeSection: GroupThreadSectionSpec | undefined;
+  readonly statusBadge: HubThreadStatusBadgeSpec;
+  readonly waitingThreadCount: number;
   readonly activeProjectName: string | null;
   readonly switchGroups: readonly HubWorkerSwitchGroup[];
   readonly totalSwitchableThreads: number;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onReopen?: (() => void) | undefined;
   readonly onBackToThreads: () => void;
   readonly onOpenContext: () => void;
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
-  const statusLabel = activeSection?.label ?? null;
   const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
 
   const statusDot = (
-    <>
-      <span
-        className={cn(
-          "block size-1.5 shrink-0 rounded-full",
-          activeSection?.dotClass ?? "bg-muted-foreground",
-          activeSection?.pulse && "motion-safe:animate-pulse",
-        )}
-        title={statusLabel ?? undefined}
-        aria-hidden
-      />
-      {statusLabel ? <span className="sr-only">{statusLabel}</span> : null}
-    </>
+    <span
+      className={cn(
+        "block size-1.5 shrink-0 rounded-full",
+        statusBadge.dotClass,
+        statusBadge.pulse && "motion-safe:animate-pulse",
+      )}
+      aria-hidden
+    />
   );
 
   return (
@@ -517,6 +652,7 @@ function HubWorkerPaneHeader({
           ariaLabel={projectName}
           activeTab="activity"
           threadCount={totalSwitchableThreads}
+          waitingCount={waitingThreadCount}
           threadsTabId={threadsTabId}
           contextTabId={contextTabId}
           threadsPanelId={threadsPanelId}
@@ -557,7 +693,7 @@ function HubWorkerPaneHeader({
         </div>
       </header>
 
-      <div className="flex min-h-9 shrink-0 items-center gap-1 border-b border-[var(--app-surface-divider)] px-2.5 py-1">
+      <div className="flex min-h-9 shrink-0 items-center gap-1.5 border-b border-[var(--app-surface-divider)] px-2.5 py-1">
         <IconButton
           type="button"
           size="icon-xs"
@@ -642,6 +778,33 @@ function HubWorkerPaneHeader({
               ) : null}
             </div>
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <span
+            data-testid="hub-worker-status-pill"
+            data-hub-worker-status={statusBadge.id}
+            className={cn(
+              "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-ui-xs font-medium whitespace-nowrap",
+              statusBadge.pillClassName,
+            )}
+          >
+            {statusDot}
+            <span>{statusBadge.label}</span>
+          </span>
+          {onReopen ? (
+            <IconButton
+              type="button"
+              size="icon-xs"
+              variant="chrome"
+              label={t("git:reopen")}
+              tooltip={t("git:reopen")}
+              data-testid="hub-worker-reopen"
+              className={DOCK_HEADER_ICON_BUTTON_CLASS}
+              onClick={onReopen}
+            >
+              <RotateCcwIcon className="size-3.5" aria-hidden />
+            </IconButton>
+          ) : null}
         </div>
       </div>
     </div>

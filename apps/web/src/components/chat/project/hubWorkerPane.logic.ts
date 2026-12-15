@@ -231,6 +231,7 @@ export function resolveHubWorkerSwitchGroups(input: {
   readonly coordinatorThreadId: ThreadId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly queuedThreadIds?: ReadonlySet<ThreadId>;
   readonly taskByThreadId?: ReadonlyMap<ThreadId, ProjectTask>;
   readonly indexArchivedThreadIds?: ReadonlySet<ThreadId>;
   readonly pullRequests?: ReadonlyMap<ThreadId, ThreadPullRequest>;
@@ -251,6 +252,7 @@ export function resolveHubWorkerSwitchGroups(input: {
     groupProjectId: input.groupProjectId,
     groupProjectName: input.groupProjectName,
     ...(input.needsYouThreadIds ? { needsYouThreadIds: input.needsYouThreadIds } : {}),
+    ...(input.queuedThreadIds ? { queuedThreadIds: input.queuedThreadIds } : {}),
   });
   const partitioned = partitionGroupThreadRows(rows);
   const groups: HubWorkerSwitchGroup[] = [];

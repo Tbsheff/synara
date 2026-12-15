@@ -451,4 +451,44 @@ describe("ProjectPanel polished sections", () => {
       harness.api.projectAgent.listSummaries.mockResolvedValue({ summaries: [] });
     }
   });
+
+  it("shows waiting badge on Threads tab, filters via search, and collapses Resolved with Reopen", async () => {
+    const waiting = makeThreadSummary(ThreadId.makeUnsafe("thread-waiting-1"), {
+      title: "Approve migration",
+      hasPendingApprovals: true,
+    });
+    const review = makeThreadSummary(ThreadId.makeUnsafe("thread-review-1"), {
+      title: "Polish dark mode",
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-review"),
+        state: "completed",
+        requestedAt: minutesAgo(12),
+        startedAt: minutesAgo(12),
+        completedAt: minutesAgo(2),
+        assistantMessageId: null,
+      },
+      lastVisitedAt: minutesAgo(10),
+    });
+    const resolved = makeThreadSummary(ThreadId.makeUnsafe("thread-resolved-1"), {
+      title: "Old finished task",
+      archivedAt: minutesAgo(20),
+    });
+    harness.api.projectAgent.listThreadIndex.mockResolvedValue(
+      threadIndexEntries([waiting.id, review.id, resolved.id]),
+    );
+    setSidebarSummaries([waiting, review, resolved]);
+    await renderPanel();
+
+    await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
+    await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Polish dark mode")).toBeVisible();
+
+    await page.getByRole("button", { name: /Resolved/ }).click();
+    await expect.element(page.getByText("Old finished task")).toBeVisible();
+    await expect.element(page.getByTestId("hub-thread-reopen")).toBeInTheDocument();
+
+    await page.getByTestId("hub-threads-search").fill("dark mode");
+    await expect.element(page.getByText("Polish dark mode")).toBeVisible();
+    await expect.element(page.getByText("Approve migration")).not.toBeInTheDocument();
+  });
 });

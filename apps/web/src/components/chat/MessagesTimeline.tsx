@@ -1704,6 +1704,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             shareParse
             onImageExpand={onImageExpand}
             knownAbsoluteFilePaths={knownAbsoluteFilePaths}
+            {...(onOpenThread ? { onOpenThread } : {})}
             {...threadFindMarkdownProps(findHighlight, item.message.id)}
           />
         </div>
@@ -2146,6 +2147,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   style={chatTypographyStyle}
                   shareParse
                   onImageExpand={onImageExpand}
+                  {...(onOpenThread ? { onOpenThread } : {})}
                   {...threadFindMarkdownProps(findHighlight, row.message.id, row.segmentIndex)}
                 />
               </InlineVisualEmbedContext.Provider>
@@ -2856,7 +2858,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         style={chatTypographyStyle}
                         onImageExpand={onImageExpand}
                         knownAbsoluteFilePaths={knownAbsoluteFilePaths}
-                        {...(conversationOnly && onOpenThread ? { onOpenThread } : {})}
+                        {...(onOpenThread ? { onOpenThread } : {})}
                         {...threadFindMarkdownProps(findHighlight, row.message.id)}
                       />
                     </InlineVisualEmbedContext.Provider>

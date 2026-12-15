@@ -72,6 +72,7 @@ import {
   type GroupPullRequestRow,
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
+import { countWaitingHubThreadRows } from "./hubThreads.logic";
 import {
   projectDigestFocusRows,
   sanitizeProjectDigestSummary,
@@ -340,6 +341,20 @@ export function ProjectPanel({
     [agent.overview?.workers, summaryNeedsYouThreadIds],
   );
 
+  const queuedThreadIds = useMemo(
+    () =>
+      new Set(
+        (agent.overview?.hubWorkItems ?? [])
+          .filter(
+            (item) =>
+              item.workerThreadId !== null &&
+              (item.state === "queued" || item.state === "starting"),
+          )
+          .map((item) => item.workerThreadId!),
+      ),
+    [agent.overview?.hubWorkItems],
+  );
+
   const threadRows = useMemo(
     () =>
       projectId === null
@@ -353,6 +368,7 @@ export function ProjectPanel({
             groupProjectId: projectId,
             groupProjectName: projectName,
             needsYouThreadIds,
+            queuedThreadIds,
           }),
     [
       projectId,
@@ -363,9 +379,11 @@ export function ProjectPanel({
       projectNameById,
       projectName,
       needsYouThreadIds,
+      queuedThreadIds,
     ],
   );
   const threadSections = useMemo(() => partitionGroupThreadRows(threadRows), [threadRows]);
+  const waitingThreadCount = useMemo(() => countWaitingHubThreadRows(threadRows), [threadRows]);
   const pullRequestRows = useMemo(
     () =>
       projectId === null
@@ -419,6 +437,7 @@ export function ProjectPanel({
             ariaLabel={projectName}
             activeTab={tab}
             threadCount={threadRows.length}
+            waitingCount={waitingThreadCount}
             threadsTabId={threadsTabId}
             contextTabId={contextTabId}
             threadsPanelId={threadsPanelId}
@@ -671,6 +690,7 @@ export function ProjectPanel({
                 ) : null}
 
                 <GroupThreadsSection
+                  rows={threadRows}
                   sections={threadSections}
                   agent={agent}
                   activeThreadId={activeThreadId}

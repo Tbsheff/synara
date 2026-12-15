@@ -5831,9 +5831,22 @@ export default function ChatView({
       if (!isCoordinatorConversation || isMateChat || !activeThread) {
         return onNavigateToThread(id);
       }
+      if (id === activeThread.id) {
+        return Promise.resolve();
+      }
       const storeState = useStore.getState();
       const targetThread =
         storeState.sidebarThreadSummaryById[id] ?? storeState.threadShellById?.[id] ?? null;
+      if (targetThread && isSidechatThread(targetThread)) {
+        return onNavigateToThread(id);
+      }
+      if (onOpenHubWorker) {
+        if (hubWorkerPaneOpen) {
+          chooseAuxiliarySurface(null);
+        }
+        onOpenHubWorker(id);
+        return Promise.resolve();
+      }
       const isWorker = isHubWorkerThread({
         targetThreadId: id,
         coordinatorThreadId: activeThread.id,
@@ -5843,13 +5856,6 @@ export default function ChatView({
       });
       if (!isWorker) {
         return onNavigateToThread(id);
-      }
-      if (onOpenHubWorker) {
-        if (hubWorkerPaneOpen) {
-          chooseAuxiliarySurface(null);
-        }
-        onOpenHubWorker(id);
-        return Promise.resolve();
       }
       if (isMobileViewport) {
         return onNavigateToThread(id);

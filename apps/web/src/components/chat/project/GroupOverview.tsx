@@ -9,12 +9,22 @@
 
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
+import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
+import {
+  Menu,
+  MenuItem,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
+import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { PrStateChip } from "~/components/pullRequest/PrStateChip";
 import {
@@ -25,7 +35,16 @@ import {
   EnvironmentCollapsibleSection,
   EnvironmentSectionLabel,
 } from "~/components/chat/environment/EnvironmentRow";
-import { CheckIcon, Columns2Icon, EllipsisIcon, GitHubIcon, RotateCcwIcon } from "~/lib/icons";
+import {
+  ActivityFilterIcon,
+  CheckIcon,
+  Columns2Icon,
+  EllipsisIcon,
+  GitHubIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  XIcon,
+} from "~/lib/icons";
 import { formatSchedule } from "~/lib/automationForm";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { archiveThreadFromClient, unarchiveThreadFromClient } from "~/lib/threadArchive";
@@ -40,6 +59,12 @@ import {
   type GroupThreadRow as GroupThreadRowData,
   type GroupThreadSectionId,
 } from "./groupOverview.logic";
+import {
+  filterHubThreadRows,
+  groupHubThreadRows,
+  type HubThreadGroupBy,
+  type HubThreadSortBy,
+} from "./hubThreads.logic";
 import type { useProjectAgent } from "./useProjectAgent";
 import { useTranslation } from "~/i18n";
 
@@ -67,6 +92,7 @@ const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2 py-1 text-left";
 
 export function GroupThreadsSection({
   sections,
+  rows: rowsProp,
   sectionIds,
   emptyMessage,
   agent,
@@ -75,7 +101,8 @@ export function GroupThreadsSection({
   onOpenFullThread,
   onOpenThreadSplit,
 }: {
-  readonly sections: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]>;
+  readonly sections?: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]> | undefined;
+  readonly rows?: readonly GroupThreadRowData[] | undefined;
   /** Limit the rendered state buckets; defaults to all five. */
   readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   readonly emptyMessage?: string | undefined;
@@ -86,62 +113,190 @@ export function GroupThreadsSection({
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [groupBy, setGroupBy] = useState<HubThreadGroupBy>("status");
+  const [sortBy, setSortBy] = useState<HubThreadSortBy>("last_activity");
 
-  const visibleSections = sectionIds
-    ? GROUP_THREAD_SECTIONS.filter((section) => sectionIds.includes(section.id))
-    : GROUP_THREAD_SECTIONS;
-  const totalRows = visibleSections.reduce(
-    (count, section) => count + (sections.get(section.id)?.length ?? 0),
-    0,
+  const allRows = useMemo(() => {
+    if (rowsProp) return rowsProp;
+    if (!sections) return [];
+    const combined: GroupThreadRowData[] = [];
+    for (const section of GROUP_THREAD_SECTIONS) {
+      const sectionRows = sections.get(section.id);
+      if (sectionRows) combined.push(...sectionRows);
+    }
+    return combined;
+  }, [rowsProp, sections]);
+
+  const filteredRows = useMemo(
+    () => filterHubThreadRows(allRows, searchQuery),
+    [allRows, searchQuery],
   );
-  if (totalRows === 0) {
+  const groups = useMemo(
+    () => groupHubThreadRows(filteredRows, { groupBy, sortBy, sectionIds }),
+    [filteredRows, groupBy, sortBy, sectionIds],
+  );
+
+  if (allRows.length === 0) {
     return (
       <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
         <p>{emptyMessage ?? t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
       </PanelStateMessage>
     );
   }
+
+  const groupByOptions: ReadonlyArray<{ readonly id: HubThreadGroupBy; readonly label: string }> = [
+    { id: "status", label: t("workspace:hubGroupByStatus") },
+    { id: "date", label: t("workspace:hubGroupByDate") },
+    { id: "none", label: t("workspace:hubGroupByNone") },
+  ];
+  const sortByOptions: ReadonlyArray<{ readonly id: HubThreadSortBy; readonly label: string }> = [
+    { id: "last_activity", label: t("workspace:hubSortByLastActivity") },
+    { id: "created", label: t("workspace:hubSortByCreated") },
+    { id: "name", label: t("workspace:hubSortByName") },
+  ];
+  const hasCustomView = groupBy !== "status" || sortBy !== "last_activity";
+
   return (
     <div className="flex flex-col gap-2">
-      {visibleSections.map((section) => {
-        const rows = sections.get(section.id) ?? [];
-        if (rows.length === 0) return null;
-        const label = (
-          <span className="flex items-center gap-1.5">
-            <span>{section.label}</span>
-            <span className="tabular-nums">{rows.length}</span>
-          </span>
-        );
-        const orderedEntries = orderGroupThreadRowsWithHierarchy(rows);
-        const list = (
-          <div className="flex flex-col">
-            {orderedEntries.map(({ row, depth }) => (
-              <GroupThreadRow
-                key={row.thread.id}
-                row={row}
-                depth={depth}
-                agent={agent}
-                active={activeThreadId === row.thread.id}
-                onOpenThread={onOpenThread}
-                onOpenFullThread={onOpenFullThread}
-                onOpenThreadSplit={onOpenThreadSplit}
+      <div className="flex items-center gap-1 px-0.5">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <SearchIcon
+            className="pointer-events-none absolute start-2 size-3.5 text-muted-foreground"
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={t("workspace:hubSearchThreads")}
+            aria-label={t("workspace:hubSearchThreads")}
+            data-testid="hub-threads-search"
+            className="h-7 w-full min-w-0 rounded-lg bg-muted/50 ps-7 pe-6 text-ui-sm text-foreground placeholder:text-muted-foreground outline-hidden transition-colors focus-visible:bg-muted/80 focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              aria-label={t("workspace:hubClearSearch")}
+              onClick={() => setSearchQuery("")}
+              className="absolute end-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <XIcon className="size-3" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="chrome"
+                aria-label={t("workspace:hubDisplayOptions")}
+                title={t("workspace:hubDisplayOptions")}
+                data-testid="hub-threads-display-menu"
+                className={cn(
+                  "shrink-0",
+                  hasCustomView &&
+                    "bg-[var(--color-background-button-secondary-hover)] text-foreground",
+                )}
               />
-            ))}
-          </div>
-        );
-        // Live states are plain labels; only the collapsed-by-default Resolved
-        // bucket needs a disclosure, so no chevron sits on every heading.
-        return section.defaultOpen ? (
-          <section key={section.id} className="flex flex-col">
-            <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
-            {list}
-          </section>
-        ) : (
-          <EnvironmentCollapsibleSection key={section.id} defaultOpen={false} label={label}>
-            {list}
-          </EnvironmentCollapsibleSection>
-        );
-      })}
+            }
+          >
+            <ActivityFilterIcon className="size-3.5" aria-hidden />
+          </MenuTrigger>
+          <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
+            <MenuSub>
+              <MenuSubTrigger>{t("workspace:groupBy")}</MenuSubTrigger>
+              <MenuSubPopup className="w-40">
+                {groupByOptions.map((option) => (
+                  <MenuItem
+                    key={option.id}
+                    onClick={() => setGroupBy(option.id)}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span>{option.label}</span>
+                    {groupBy === option.id ? (
+                      <CheckIcon className="size-3.5 shrink-0" aria-hidden />
+                    ) : null}
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+            <MenuSub>
+              <MenuSubTrigger>{t("workspace:sort_sortThreads")}</MenuSubTrigger>
+              <MenuSubPopup className="w-44">
+                {sortByOptions.map((option) => (
+                  <MenuItem
+                    key={option.id}
+                    onClick={() => setSortBy(option.id)}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span>{option.label}</span>
+                    {sortBy === option.id ? (
+                      <CheckIcon className="size-3.5 shrink-0" aria-hidden />
+                    ) : null}
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          </ComposerPickerMenuPopup>
+        </Menu>
+      </div>
+
+      {groups.length === 0 ? (
+        <div className="flex flex-col items-start gap-1.5 px-2 py-1">
+          <p className="text-ui-sm text-muted-foreground">{t("workspace:hubNoMatchingThreads")}</p>
+          {searchQuery.length > 0 ? (
+            <Button type="button" size="xs" variant="ghost" onClick={() => setSearchQuery("")}>
+              {t("workspace:hubClearSearch")}
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        groups.map((group) => {
+          const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
+          const list = (
+            <div className="flex flex-col">
+              {orderedEntries.map(({ row, depth }) => (
+                <GroupThreadRow
+                  key={row.thread.id}
+                  row={row}
+                  depth={depth}
+                  agent={agent}
+                  active={activeThreadId === row.thread.id}
+                  onOpenThread={onOpenThread}
+                  onOpenFullThread={onOpenFullThread}
+                  onOpenThreadSplit={onOpenThreadSplit}
+                />
+              ))}
+            </div>
+          );
+          if (group.label === null) {
+            return (
+              <section key={group.id} className="flex flex-col">
+                {list}
+              </section>
+            );
+          }
+          const label = (
+            <span className="flex items-center gap-1.5">
+              <span>{group.label}</span>
+              <span className="tabular-nums">{group.rows.length}</span>
+            </span>
+          );
+          return group.defaultOpen ? (
+            <section key={group.id} data-hub-thread-bucket={group.id} className="flex flex-col">
+              <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
+              {list}
+            </section>
+          ) : (
+            <EnvironmentCollapsibleSection key={group.id} defaultOpen={false} label={label}>
+              {list}
+            </EnvironmentCollapsibleSection>
+          );
+        })
+      )}
     </div>
   );
 }
@@ -260,7 +415,7 @@ export function GroupThreadRow({
         : answerable && row.thread.hasPendingUserInput
           ? t("workspace:hubAnswerQuestion")
           : t("workspace:hubReviewThread");
-  const meta = row.projectName ?? (action ? null : updatedLabel);
+  const subtitle = action ?? row.projectName;
   const nestedClassName =
     depth >= 2
       ? "ml-6 border-l border-border/60 pl-2"
@@ -271,7 +426,7 @@ export function GroupThreadRow({
     <div
       data-thread-depth={depth}
       className={cn(
-        "group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]",
+        "group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-[var(--color-background-elevated-secondary)]",
         nestedClassName,
         active && "bg-[var(--color-background-elevated-secondary)]",
       )}
@@ -298,15 +453,27 @@ export function GroupThreadRow({
         />
         <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>
           {threadTitle}
-          {action ? (
-            <span className="block truncate text-ui-xs text-muted-foreground">{action}</span>
+          {subtitle ? (
+            <span className="block truncate text-ui-xs text-muted-foreground">{subtitle}</span>
           ) : null}
         </span>
         {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
       </button>
-      <span className="max-w-24 shrink-0 truncate text-ui-xs text-muted-foreground group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
-        {meta}
+      <span className="max-w-16 shrink-0 truncate text-ui-xs tabular-nums text-muted-foreground group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
+        {updatedLabel}
       </span>
+      {row.state === "resolved" ? (
+        <IconButton
+          type="button"
+          label={t("git:reopen")}
+          tooltip={t("git:reopen")}
+          data-testid="hub-thread-reopen"
+          className="hidden group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex"
+          onClick={reopen}
+        >
+          <RotateCcwIcon className="size-3.5" aria-hidden />
+        </IconButton>
+      ) : null}
       <IconButton
         type="button"
         label={t("workspace:threadActionsFor", { value0: threadTitle })}

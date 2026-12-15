@@ -485,6 +485,7 @@ import {
   getVisibleSidebarEntriesForPreview,
   groupSidebarThreadsByProjectId,
   mergeGroupMemberThreadsIntoProjectBuckets,
+  collectOrchestratorOwnedThreadIds,
   partitionSidebarThreadsByProjectIds,
   filterSidebarThreadsBySpace,
   isLatestPinnedProjectMutation,
@@ -2097,12 +2098,32 @@ export default function Sidebar() {
       ),
     [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
   );
+  const orchestratorOwnedTreeThreadIds = useMemo(
+    () =>
+      collectOrchestratorOwnedThreadIds({
+        threads: displaySidebarTreeThreads,
+        groupProjectIds: groupProjectIdSet,
+        summariesByProjectId,
+        coordinatorThreadIds,
+        mateProjectIds,
+      }),
+    [
+      coordinatorThreadIds,
+      displaySidebarTreeThreads,
+      groupProjectIdSet,
+      mateProjectIds,
+      summariesByProjectId,
+    ],
+  );
   const standaloneSidebarTreeThreads = useMemo(
     () =>
-      mateTaskThreadIds.size === 0
+      mateTaskThreadIds.size === 0 && orchestratorOwnedTreeThreadIds.size === 0
         ? nonGroupSidebarTreeThreads
-        : nonGroupSidebarTreeThreads.filter((thread) => !mateTaskThreadIds.has(thread.id)),
-    [mateTaskThreadIds, nonGroupSidebarTreeThreads],
+        : nonGroupSidebarTreeThreads.filter(
+            (thread) =>
+              !mateTaskThreadIds.has(thread.id) && !orchestratorOwnedTreeThreadIds.has(thread.id),
+          ),
+    [mateTaskThreadIds, nonGroupSidebarTreeThreads, orchestratorOwnedTreeThreadIds],
   );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;

@@ -20,6 +20,7 @@ export interface HubRightPaneTabBarProps {
   readonly ariaLabel: string;
   readonly activeTab: HubRightPaneTab;
   readonly threadCount: number;
+  readonly waitingCount?: number | undefined;
   readonly threadsTabId?: string | undefined;
   readonly contextTabId?: string | undefined;
   readonly threadsPanelId?: string | undefined;
@@ -36,6 +37,7 @@ export function HubRightPaneTabBar({
   ariaLabel,
   activeTab,
   threadCount,
+  waitingCount = 0,
   threadsTabId,
   contextTabId,
   threadsPanelId,
@@ -61,7 +63,9 @@ export function HubRightPaneTabBar({
   });
   const threadsNav = tabItemProps("activity");
   const contextNav = tabItemProps("context");
-  const hasCountBadge = threadCount > 0;
+  const hasWaitingBadge = waitingCount > 0;
+  const hasCountBadge = threadCount > 0 || hasWaitingBadge;
+  const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -101,6 +105,17 @@ export function HubRightPaneTabBar({
               activeTab === "activity" && "text-foreground",
             )}
           />
+          {hasWaitingBadge ? (
+            <span
+              data-testid="hub-threads-waiting-badge"
+              title={waitingLabel}
+              aria-label={waitingLabel}
+              className="inline-flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-500/15 px-1.5 text-ui-xs font-medium leading-none text-amber-700 tabular-nums dark:bg-amber-400/20 dark:text-amber-300"
+            >
+              <span className="size-1.5 rounded-full bg-amber-500 dark:bg-amber-300" aria-hidden />
+              <span>{waitingCount}</span>
+            </span>
+          ) : null}
         </button>
         <button
           ref={contextNav.ref}
