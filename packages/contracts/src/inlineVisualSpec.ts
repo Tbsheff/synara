@@ -306,4 +306,7 @@ export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "callout",
   "choices",
   "diagram",
+  "bar-chart",
+  "line-chart",
+  "compare",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

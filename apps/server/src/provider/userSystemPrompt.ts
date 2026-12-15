@@ -2,6 +2,12 @@ import type { GenerativeUiMode } from "@synara/contracts";
 
 export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (diagram/flowchart, stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
 
+Visual quality rules:
+- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, trend -> line-chart, before/after -> bar-chart, math -> calculator). Do not stack stats + table + callout on every reply.
+- Lead with a 1-sentence takeaway and never repeat the visual's facts verbatim in prose.
+- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); put deeper explanation in prose below. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
+- One-accent discipline: leave most nodes/items neutral and highlight only the 1-2 focal steps or outcomes. Never invent fake metrics.
+
 \`\`\`synara-ui JSON schema:
 { "title"?: string, "subtitle"?: string, "footnote"?: string, "blocks": Block[] }
 Put "title" and "blocks" in reading order so the UI streams progressively. You may place multiple \`\`\`synara-ui fences separated by prose.
