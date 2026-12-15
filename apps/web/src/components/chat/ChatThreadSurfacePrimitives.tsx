@@ -11,6 +11,7 @@ import {
 } from "../DiffPanelShell";
 import type { DiffFileEditRequest } from "../../lib/diffEditBaseRev";
 import type { SplitViewPanePanelState } from "../../splitViewStore";
+import type { HubRightPaneTabRequest } from "./project/hubWorkerPane.logic";
 import { CHAT_BACKGROUND_CLASS_NAME } from "./composerPickerStyles";
 import { DelayedLoaderFade } from "./DelayedLoaderFade";
 import { Spinner } from "../ui/spinner";
@@ -160,6 +161,7 @@ export function DeferredChatView(props: {
   renderPendingApproval?: ComponentProps<typeof ChatView>["renderPendingApproval"];
   renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
   openHubWorkerThreadId?: ThreadId | null;
+  requestedHubPanelTab?: HubRightPaneTabRequest | null;
   composerPlaceholder?: string;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
@@ -216,6 +218,9 @@ export function DeferredChatView(props: {
       {...(props.onOpenHubWorker ? { onOpenHubWorker: props.onOpenHubWorker } : {})}
       {...(props.onCloseHubWorker ? { onCloseHubWorker: props.onCloseHubWorker } : {})}
       openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
+      {...(props.requestedHubPanelTab !== undefined
+        ? { requestedHubPanelTab: props.requestedHubPanelTab }
+        : {})}
       {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
       {...(props.renderPendingApproval
         ? { renderPendingApproval: props.renderPendingApproval }

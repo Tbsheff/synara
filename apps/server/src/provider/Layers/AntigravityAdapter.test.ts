@@ -5,6 +5,7 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  TurnId,
   type ProviderRuntimeEvent,
 } from "@synara/contracts";
 import {
@@ -52,6 +53,7 @@ import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/Prov
 import {
   type AntigravityAdapterDependencies,
   makeAntigravityAdapterLive,
+  resolveAntigravityCurrentIdleTimeoutMs,
 } from "./AntigravityAdapter";
 import {
   useProviderCommandReactorHarness,
@@ -370,6 +372,99 @@ describe("Antigravity ACP adapter", () => {
               expect.objectContaining({ idleTimeoutMs: 1_800_000 }),
             );
             yield* adapter.interruptTurn(threadId, next.turnId);
+          }),
+      );
+    } finally {
+      watchdog.mockRestore();
+    }
+  });
+
+  it("extends the idle watchdog budget while tool calls or subagents are active during an in-flight prompt", async () => {
+    const turnId = TurnId.makeUnsafe("turn-agy-budget");
+    expect(
+      resolveAntigravityCurrentIdleTimeoutMs({
+        turnId,
+        backgroundWaitTurnId: undefined,
+        runningToolCallCount: 0,
+        subagentCallCount: 0,
+        idleTimeoutMs: 1_800_000,
+        toolIdleTimeoutMs: 3_600_000,
+      }),
+    ).toBe(1_800_000);
+    expect(
+      resolveAntigravityCurrentIdleTimeoutMs({
+        turnId,
+        backgroundWaitTurnId: undefined,
+        runningToolCallCount: 1,
+        subagentCallCount: 0,
+        idleTimeoutMs: 1_800_000,
+        toolIdleTimeoutMs: 3_600_000,
+      }),
+    ).toBe(3_600_000);
+    expect(
+      resolveAntigravityCurrentIdleTimeoutMs({
+        turnId,
+        backgroundWaitTurnId: undefined,
+        runningToolCallCount: 0,
+        subagentCallCount: 2,
+        idleTimeoutMs: 1_800_000,
+        toolIdleTimeoutMs: 3_600_000,
+      }),
+    ).toBe(3_600_000);
+    expect(
+      resolveAntigravityCurrentIdleTimeoutMs({
+        turnId,
+        backgroundWaitTurnId: turnId,
+        runningToolCallCount: 0,
+        subagentCallCount: 0,
+        idleTimeoutMs: 1_800_000,
+        toolIdleTimeoutMs: 3_600_000,
+        backgroundMaxWaitMs: 1_800_000,
+      }),
+    ).toBe(3_600_000);
+
+    const fake = makeControllableRuntime();
+    let readBudget: (() => number) | undefined;
+    const watchdog = vi.spyOn(acpSupport, "forkAcpAdapterTurnIdleWatchdog").mockImplementation(((
+      input: Parameters<typeof acpSupport.forkAcpAdapterTurnIdleWatchdog>[0],
+    ) => {
+      readBudget = input.currentIdleTimeoutMs;
+      return Effect.succeed(undefined as never);
+    }) as typeof acpSupport.forkAcpAdapterTurnIdleWatchdog);
+    try {
+      await runWithAdapter(
+        {
+          makeRuntime: fake.makeRuntime,
+          readTurnIdleTimeout: () => "10",
+          toolIdleTimeoutMs: 3_600_000,
+        },
+        (adapter) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.makeUnsafe("thread-agy-tool-budget");
+            yield* adapter.startSession(startInput(threadId));
+            const turn = yield* adapter.sendTurn({ threadId, input: "Run build", attachments: [] });
+            expect(readBudget?.()).toBe(600_000);
+
+            fake.emit(toolCall("call-build", "inProgress", { command: "bun run build" }));
+            yield* Effect.promise(() => waitFor(() => readBudget?.() === 3_600_000));
+            expect(readBudget?.()).toBe(3_600_000);
+
+            fake.emit(toolCall("call-build", "completed", { command: "bun run build" }));
+            yield* Effect.promise(() => waitFor(() => readBudget?.() === 600_000));
+            expect(readBudget?.()).toBe(600_000);
+
+            fake.emit(
+              toolCall(
+                "call-subagent",
+                "completed",
+                { _toolName: "invoke_subagent", Role: "Reviewer", Prompt: "Check" },
+                "other",
+              ),
+            );
+            yield* Effect.promise(() => waitFor(() => readBudget?.() === 3_600_000));
+            expect(readBudget?.()).toBe(3_600_000);
+
+            yield* adapter.interruptTurn(threadId, turn.turnId);
           }),
       );
     } finally {

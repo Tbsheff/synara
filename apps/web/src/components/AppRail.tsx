@@ -158,13 +158,20 @@ export const APP_RAIL_GLYPH_CLASS_NAME = "size-5";
 
 /** Rail button box and active/idle tone, shared with controls rendered into the rail slot.
  *  Idle glyphs rest on the section-label grey; hover and the active item are full ink. */
-export function appRailButtonClassName(active: boolean): string {
+export function appRailButtonClassName(
+  active: boolean,
+  options?: { readonly railIndicator?: boolean; readonly compact?: boolean },
+): string {
+  const showRailIndicator = options?.railIndicator ?? true;
+  const compact = options?.compact ?? false;
   return cn(
-    "size-9 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
+    compact ? "size-7 rounded-md" : "size-9 rounded-lg",
+    "outline-none transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:not-disabled:scale-[0.96] focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]",
     active
       ? cn(
           SIDEBAR_ROW_ACTIVE_CLASS_NAME,
-          "relative before:absolute before:start-[calc((2.25rem-var(--app-rail-width))/2)] before:h-5 before:w-0.5 before:rounded-full before:bg-[var(--color-text-accent)]",
+          showRailIndicator &&
+            "relative before:absolute before:start-[calc((2.25rem-var(--app-rail-width))/2)] before:h-5 before:w-0.5 before:rounded-full before:bg-[var(--color-text-accent)]",
         )
       : cn(SIDEBAR_SECTION_LABEL_TONE_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
   );
@@ -190,9 +197,10 @@ export const APP_RAIL_LABEL_KEYS = {
 export function AppRailButton({
   item,
   trigger,
+  compact = false,
 }:
-  | { item: AppRailItem; trigger?: never }
-  | { item: Omit<AppRailItem, "onSelect">; trigger: ReactElement }) {
+  | { item: AppRailItem; trigger?: never; compact?: boolean }
+  | { item: Omit<AppRailItem, "onSelect">; trigger: ReactElement; compact?: boolean }) {
   const { t } = useTranslation();
 
   const labelKey = Object.hasOwn(APP_RAIL_LABEL_KEYS, item.id)
@@ -206,13 +214,16 @@ export function AppRailButton({
   const button = (
     <SidebarIconButton
       icon={item.active ? glyphs.active : glyphs.idle}
-      iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
+      iconClassName={compact ? "size-4" : APP_RAIL_GLYPH_CLASS_NAME}
       label={label}
       size="lg"
       tooltip={label}
-      tooltipSide="right"
+      tooltipSide={compact ? "top" : "right"}
       aria-current={item.active ? "page" : undefined}
-      className={appRailButtonClassName(item.active)}
+      className={appRailButtonClassName(item.active, {
+        railIndicator: !compact,
+        compact,
+      })}
       {...(trigger ? { render: trigger } : { onClick: item.onSelect })}
       {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
       {...(item.onFocus ? { onFocus: item.onFocus } : {})}

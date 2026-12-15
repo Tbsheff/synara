@@ -44,8 +44,14 @@ export function EnvironmentRowChevron({ className }: { className?: string }) {
 }
 
 /** Top-of-card title (e.g. "Environment"). */
-export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
-  return <p className={ENVIRONMENT_PANEL_TITLE_CLASS_NAME}>{children}</p>;
+export function EnvironmentPanelTitle({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <p className={cn(ENVIRONMENT_PANEL_TITLE_CLASS_NAME, className)}>{children}</p>;
 }
 
 /**

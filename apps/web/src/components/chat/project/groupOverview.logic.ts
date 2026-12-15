@@ -178,6 +178,64 @@ export function partitionGroupThreadRows(
   return sections;
 }
 
+export interface GroupThreadHierarchyEntry {
+  readonly row: GroupThreadRow;
+  readonly depth: number;
+}
+
+const MAX_GROUP_THREAD_NEST_DEPTH = 2;
+
+function resolveParentInSet(row: GroupThreadRow, rowIds: ReadonlySet<ThreadId>): ThreadId | null {
+  const candidate = row.thread.parentThreadId ?? row.thread.sourceThreadId ?? null;
+  if (!candidate || candidate === row.thread.id || !rowIds.has(candidate)) {
+    return null;
+  }
+  return candidate;
+}
+
+export function orderGroupThreadRowsWithHierarchy(
+  rows: readonly GroupThreadRow[],
+): GroupThreadHierarchyEntry[] {
+  const rowIds = new Set(rows.map((row) => row.thread.id));
+  const childrenByParentId = new Map<ThreadId, GroupThreadRow[]>();
+  const roots: GroupThreadRow[] = [];
+
+  for (const row of rows) {
+    const parentId = resolveParentInSet(row, rowIds);
+    if (!parentId) {
+      roots.push(row);
+      continue;
+    }
+    const existing = childrenByParentId.get(parentId);
+    if (existing) {
+      existing.push(row);
+    } else {
+      childrenByParentId.set(parentId, [row]);
+    }
+  }
+
+  const ordered: GroupThreadHierarchyEntry[] = [];
+  const visited = new Set<ThreadId>();
+
+  const visit = (row: GroupThreadRow, depth: number) => {
+    if (visited.has(row.thread.id)) return;
+    visited.add(row.thread.id);
+    ordered.push({ row, depth: Math.min(depth, MAX_GROUP_THREAD_NEST_DEPTH) });
+    for (const child of childrenByParentId.get(row.thread.id) ?? []) {
+      visit(child, depth + 1);
+    }
+  };
+
+  for (const root of roots) {
+    visit(root, 0);
+  }
+  for (const row of rows) {
+    visit(row, 0);
+  }
+
+  return ordered;
+}
+
 export interface GroupPullRequestRow {
   readonly thread: SidebarThreadSummary;
   readonly pullRequest: NonNullable<ThreadPullRequest>;

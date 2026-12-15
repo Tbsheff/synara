@@ -277,13 +277,11 @@ import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.log
 import {
   APP_RAIL_GLYPH_CLASS_NAME,
   AppRail,
-  AppRailPortal,
   appRailButtonClassName,
   railCentralGlyphs,
   railItemGlyphs,
   railProjectGlyphs,
   type AppRailItem,
-  useAppRailSlot,
 } from "./AppRail";
 import {
   type SidebarCustomizeItem,
@@ -339,9 +337,9 @@ import {
 } from "./SidebarThreadRowContent";
 import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
 import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
+import { SidebarOrchestratorsSection } from "./SidebarOrchestratorsSection";
 import {
   activateThreadWhenHydrated,
-  isGroupThreadRoute,
   resolveGroupChatTargetProjectId,
 } from "./SidebarGroupsSurface.logic";
 
@@ -1103,7 +1101,15 @@ function SidebarHelpMenu({
                 iconClassName: APP_RAIL_GLYPH_CLASS_NAME,
                 className: appRailButtonClassName(false),
               }
-            : {})}
+            : {
+                size: "lg" as const,
+                tooltipSide: "top" as const,
+                iconClassName: "size-4",
+                className: appRailButtonClassName(false, {
+                  railIndicator: false,
+                  compact: true,
+                }),
+              })}
         />
         <ComposerPickerMenuPopup
           align="end"
@@ -1310,11 +1316,13 @@ export function SidebarActivityBellButton({
   active,
   showUnreadDot,
   shortcutLabel,
+  className,
   onClick,
 }: {
   active: boolean;
   showUnreadDot: boolean;
   shortcutLabel: string | null;
+  className?: string;
   onClick: () => void;
 }) {
   const { t } = useTranslation();
@@ -1338,6 +1346,7 @@ export function SidebarActivityBellButton({
               active
                 ? "bg-[color-mix(in_srgb,var(--color-text-accent)_15%,transparent)] text-[var(--color-text-accent)]"
                 : "sidebar-icon-button text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
+              className,
             )}
           >
             <BellIcon className={sidebarGlyphClass("leading")} />
@@ -1834,10 +1843,6 @@ export default function Sidebar() {
     shortcutLabelForCommand(keybindings, "chat.newChat") ??
     shortcutLabelForCommand(keybindings, "chat.newLocal");
   const newTerminalThreadShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newTerminal");
-  const searchShortcutLabel =
-    shortcutLabelForCommand(keybindings, "sidebar.search") ??
-    (isMacNavigatorPlatform() ? t("workspace:k") : t("workspace:ctrlK"));
-  const activityShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.activity");
   const importThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "sidebar.importThread") ??
     (isMacNavigatorPlatform() ? t("workspace:i") : t("workspace:ctrlI"));
@@ -2077,17 +2082,27 @@ export default function Sidebar() {
     () => excludeHiddenProjectAgentCoordinatorThreads(sidebarTreeThreads, coordinatorThreadIds),
     [coordinatorThreadIds, sidebarTreeThreads],
   );
-  const { nonGroupThreads: nonGroupSidebarTreeThreads, groupThreads: groupSidebarTreeThreads } =
-    useMemo(
-      () =>
-        partitionSidebarThreadsByProjectIds(
-          displaySidebarTreeThreads,
-          groupProjectIdSet,
-          summariesByProjectId,
-          mateProjectIds,
-        ),
-      [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
-    );
+  const {
+    nonGroupThreads: nonGroupSidebarTreeThreads,
+    groupThreads: groupSidebarTreeThreads,
+    mateTaskThreadIds,
+  } = useMemo(
+    () =>
+      partitionSidebarThreadsByProjectIds(
+        displaySidebarTreeThreads,
+        groupProjectIdSet,
+        summariesByProjectId,
+        mateProjectIds,
+      ),
+    [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
+  );
+  const standaloneSidebarTreeThreads = useMemo(
+    () =>
+      mateTaskThreadIds.size === 0
+        ? nonGroupSidebarTreeThreads
+        : nonGroupSidebarTreeThreads.filter((thread) => !mateTaskThreadIds.has(thread.id)),
+    [mateTaskThreadIds, nonGroupSidebarTreeThreads],
+  );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
   // Inbox chat recaps (Beta): their unread messages count on the badge too, and the open chat's
@@ -2202,8 +2217,6 @@ export default function Sidebar() {
       resolveActivityPriorityTier(resolveThreadStatusForSidebar(thread)),
     [resolveThreadStatusForSidebar],
   );
-  // Drives the dot on the header Activity bell: another chat waiting on an answer or
-  // with unseen work, by Priority's tiers.
   const hasUnreadActivity = useMemo(
     () =>
       hasActivityNeedingAttention(
@@ -2421,19 +2434,7 @@ export default function Sidebar() {
       ) ?? false
     );
   }, [pathname, activeWorkspaceSearch, workspaceSessions]);
-  // Use the list's validated containers and member index: a hub worker's projectId
-  // points at its execution repo, which must not move its chat out of Hubs. A mate's task
-  // is listed in its project (Hubs does not list mates), so it opens on the Chats surface.
-  const isOnGroups =
-    remoteGroupActive ||
-    isOnGroupsRoute ||
-    isGroupThreadRoute({
-      threadId: routeThreadId,
-      projectId: activeRouteProjectId,
-      groupProjectIds: groupProjectIdSet,
-      summariesByProjectId,
-      mateProjectIds,
-    });
+  const isOnGroups = remoteGroupActive || isOnGroupsRoute;
   useEffect(() => {
     reconcileRailShell({
       pathname,
@@ -3617,23 +3618,6 @@ export default function Sidebar() {
       setOptimisticActiveThreadId(threadId);
     },
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
-  );
-
-  // Segment-switch counterpart of primeThreadActivation: hovering/clicking a
-  // segment resolves the thread the switch will land on and opens its detail
-  // subscription early, so the destination transcript is warm instead of popping
-  // in after a subscribe round-trip once the route has already swapped.
-  const prewarmSidebarViewTarget = useCallback(
-    (view: SidebarView) => {
-      if (view !== "groups" && view !== "threads") {
-        return;
-      }
-      const target = view === "groups" ? resolveBackToGroupsTarget() : resolveBackToThreadsTarget();
-      if (target.kind === "thread") {
-        prewarmThreadDetailForActivation(ThreadId.makeUnsafe(target.threadId));
-      }
-    },
-    [prewarmThreadDetailForActivation, resolveBackToGroupsTarget, resolveBackToThreadsTarget],
   );
 
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
@@ -5003,11 +4987,10 @@ export default function Sidebar() {
 
   // --- Rail customization: the editor opens as a popover beside the rail. ---
   const [isCustomizingNav, setIsCustomizingNav] = useState(false);
-  const railSlot = useAppRailSlot();
   // Phones have no shell slot: the rail rides inside the sidebar sheet, so its own wrapper
   // anchors the editor there.
   const [mobileRailElement, setMobileRailElement] = useState<HTMLDivElement | null>(null);
-  const railCustomizeAnchor = railSlot ?? mobileRailElement;
+  const railCustomizeAnchor = isMobile ? mobileRailElement : null;
   const [navCustomizeMenuPosition, setNavCustomizeMenuPosition] = useState<{
     x: number;
     y: number;
@@ -5125,6 +5108,10 @@ export default function Sidebar() {
     () => groupSidebarThreadsByProjectId(displaySidebarTreeThreads),
     [displaySidebarTreeThreads],
   );
+  const standaloneSidebarThreadsByProjectId = useMemo(
+    () => groupSidebarThreadsByProjectId(standaloneSidebarTreeThreads),
+    [standaloneSidebarTreeThreads],
+  );
   // Rows hold still while the pointer is over the list, so opening an unread
   // chat or a chat starting work never moves the row the user is about to click.
   const [sidebarContentElement, setSidebarContentElement] = useState<HTMLDivElement | null>(null);
@@ -5166,6 +5153,24 @@ export default function Sidebar() {
     heldSidebarThreadSortKeys,
     sidebarThreadAttentionFirst,
     sidebarThreadsByProjectId,
+  ]);
+  const sortedStandaloneSidebarThreadsByProjectId = useMemo(() => {
+    const byProjectId = new Map<ProjectId, SidebarThreadSummary[]>();
+    for (const [projectId, projectThreads] of standaloneSidebarThreadsByProjectId) {
+      byProjectId.set(
+        projectId,
+        sortThreadsForSidebar(projectThreads, appSettings.sidebarThreadSortOrder, {
+          attentionFirst: sidebarThreadAttentionFirst,
+          heldKeys: heldSidebarThreadSortKeys,
+        }),
+      );
+    }
+    return byProjectId;
+  }, [
+    appSettings.sidebarThreadSortOrder,
+    heldSidebarThreadSortKeys,
+    sidebarThreadAttentionFirst,
+    standaloneSidebarThreadsByProjectId,
   ]);
   const handleProjectTitlePointerDownCapture = useCallback(() => {
     suppressProjectClickAfterDragRef.current = false;
@@ -5321,7 +5326,7 @@ export default function Sidebar() {
   // SynMate owns the panel on its page: the mate list replaces the threads.
   const showRailMatesPanel = isOnMates;
   const showRailSpacesPanel =
-    railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
+    isMobile && railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
   const showProjectTree =
     !isOnSettings &&
     !showRailAutomationsPanel &&
@@ -5697,7 +5702,7 @@ export default function Sidebar() {
     if (!showProjectTree) return new Map<ProjectId, SidebarDerivedProjectData>();
     return deriveSidebarProjectData({
       projects: standardProjects,
-      sortedSidebarThreadsByProjectId,
+      sortedSidebarThreadsByProjectId: sortedStandaloneSidebarThreadsByProjectId,
       pinnedThreadIds,
       threadListExtraPagesByProjectCwd,
       normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
@@ -5716,7 +5721,7 @@ export default function Sidebar() {
     routeActiveSidebarThreadId,
     threadListExtraPagesByProjectCwd,
     pinnedThreadIds,
-    sortedSidebarThreadsByProjectId,
+    sortedStandaloneSidebarThreadsByProjectId,
     standardProjects,
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
@@ -5899,7 +5904,7 @@ export default function Sidebar() {
     return (
       deriveSidebarProjectData({
         projects: [{ id: railSpacesProject.id, cwd: railSpacesProject.cwd, expanded: true }],
-        sortedSidebarThreadsByProjectId,
+        sortedSidebarThreadsByProjectId: sortedStandaloneSidebarThreadsByProjectId,
         pinnedThreadIds,
         threadListExtraPagesByProjectCwd,
         normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
@@ -5916,7 +5921,7 @@ export default function Sidebar() {
     routeActiveSidebarThreadId,
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
-    sortedSidebarThreadsByProjectId,
+    sortedStandaloneSidebarThreadsByProjectId,
     threadListExtraPagesByProjectCwd,
   ]);
   const railSpacesPagedProjectId = railSpacesProject?.id ?? null;
@@ -8360,7 +8365,13 @@ export default function Sidebar() {
         description: [host, mate.role || t("mates:mateSearchHint")].filter(Boolean).join(" · "),
         keywords: [mate.name, mate.role, ...(host ? [host] : []), "mate", "mates"],
         icon: matesItem.glyphs.idle,
-        run: () => openSidebarMate(entry, openMate),
+        run: () => {
+          if (entry.where === "here" && mate.threadId) {
+            activateThreadFromSidebarIntent(mate.threadId);
+            return;
+          }
+          openSidebarMate(entry, openMate);
+        },
         requiresQuery: true,
       });
     }
@@ -8420,9 +8431,25 @@ export default function Sidebar() {
         active: false,
         onSelect: () => {
           setActivityViewEnabledSmoothly(false);
-          selectRailPanelItem("spaces");
-          openRailSpacesProject(project.id);
-          if (!isOnThreadsSection) handleSidebarViewChange("threads");
+          if (isMobile) {
+            selectRailPanelItem("spaces");
+            openRailSpacesProject(project.id);
+            if (!isOnThreadsSection) handleSidebarViewChange("threads");
+            return;
+          }
+          selectRailPanelItem("home");
+          if (project.spaceId !== activeSpaceId) {
+            handleSelectSpace(project.spaceId ?? null);
+          }
+          setProjectExpanded(project.id, true);
+          const latestThread = nonGroupSidebarTreeThreads.find(
+            (thread) => thread.projectId === project.id && thread.archivedAt == null,
+          );
+          if (latestThread) {
+            activateThreadFromSidebarIntent(latestThread.id);
+          } else if (!isOnThreadsSection) {
+            handleSidebarViewChange("threads");
+          }
         },
       },
     ];
@@ -8443,8 +8470,23 @@ export default function Sidebar() {
           railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key),
         })
       }
-      items={[...more.map(railItemFor), ...railShortcutItems]}
-      onCustomize={() => setIsCustomizingNav(true)}
+      items={[
+        ...(isMobile
+          ? more.filter((id) => id !== "mates" && id !== "studio")
+          : available.filter(
+              (id) =>
+                id !== "home" &&
+                id !== "inbox" &&
+                id !== "canvas" &&
+                id !== "mates" &&
+                id !== "studio" &&
+                id !== "spaces",
+            )
+        ).map(railItemFor),
+        ...railShortcutItems,
+      ]}
+      placement={isMobile ? "rail" : "footer"}
+      onCustomize={isMobile ? () => setIsCustomizingNav(true) : undefined}
     />
   );
   const railCustomizeItems: SidebarCustomizeItem[] = available.map((id) => ({
@@ -8486,9 +8528,6 @@ export default function Sidebar() {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
   };
-  // The rail owns the route destinations, so the panel keeps only "New thread": always
-  // there, since the rail's Customize has no New thread row to bring it back.
-  const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
   // Switching Home/Spaces or the Spaces level replays the surface enter animation.
   const sidebarSurfaceKey = showRailSpacesPanel
     ? `spaces:${railSpacesProject?.id ?? ""}`
@@ -8602,9 +8641,77 @@ export default function Sidebar() {
     onContextMenu: handleNavContextMenu,
   };
 
+  const searchShortcutLabel =
+    shortcutLabelForCommand(keybindings, "sidebar.search") ??
+    (isMacNavigatorPlatform() ? t("workspace:k") : t("workspace:ctrlK"));
+  const activityShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.activity");
+  const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
+
+  const returnHomeFromSubPanel = () => {
+    setActivityViewEnabledSmoothly(false);
+    selectRailPanelItem("home");
+    const activeSummaryIds = Object.values(sidebarThreadSummaryById)
+      .filter((thread) => thread.archivedAt == null && !isSidechatThread(thread))
+      .map((thread) => thread.id);
+    const target = resolveBackTargetForThreads(
+      [...nonGroupSidebarTreeThreads, ...groupSidebarTreeThreads],
+      new Set([...activeSummaryIds, ...Object.keys(draftThreadsByThreadId)]),
+    );
+    if (navigateToBackTarget(target)) {
+      return;
+    }
+    handleSidebarViewChange("threads");
+  };
+
+  const orchestratorsSection = (
+    <SidebarOrchestratorsSection
+      groupProjects={groupProjects}
+      activeThreadId={visualActiveSidebarThreadId}
+      showWhenEmpty={MATES_ON || groupsSectionVisible}
+      onOpenHubCoordinator={(projectId, coordinatorThreadId) => {
+        if (coordinatorThreadId) {
+          activateThreadFromSidebarIntent(coordinatorThreadId);
+        } else {
+          setProjectAgentDialogState({ projectId, mode: "onboarding" });
+        }
+      }}
+      onOpenMate={(mateId) => {
+        void navigate({
+          to: "/mates",
+          search: () => ({ mate: mateId }),
+        });
+      }}
+      onManageMates={
+        MATES_ON
+          ? () => {
+              selectRailRouteItem("settings");
+              void navigate({
+                to: "/settings",
+                search: { section: "mates" },
+              });
+            }
+          : undefined
+      }
+      onCreateMate={
+        MATES_ON
+          ? () => {
+              selectRailRouteItem("settings");
+              void navigate({
+                to: "/settings",
+                search: { section: "mates" },
+              });
+              openMateCreate();
+            }
+          : undefined
+      }
+      onCreateHub={() => {
+        void navigate({ to: "/hubs" });
+      }}
+    />
+  );
+
   return (
     <>
-      {isMobile ? null : <AppRailPortal {...appRailProps} />}
       {railCustomizeAnchor ? (
         <Popover
           open={isCustomizingNav}
@@ -8650,7 +8757,7 @@ export default function Sidebar() {
             <AppRail {...appRailProps} />
           </div>
         ) : null}
-        <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
+        <nav aria-label={t("common:primary")} className="flex min-h-0 min-w-0 flex-1 flex-col">
           <SidebarContent
             ref={setSidebarContentElement}
             // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
@@ -8684,7 +8791,16 @@ export default function Sidebar() {
             ) : null}
             {isOnSettings ? (
               <SidebarGroup className="p-0">
-                {/* The rail is the way back, so the panel opens on its title like every section. */}
+                <SidebarMenu className="px-1.5 pt-1.5">
+                  <SidebarPrimaryAction
+                    icon={BackArrowIcon}
+                    iconClassName="rtl:-scale-x-100"
+                    label={backToThreadsLabel}
+                    active={false}
+                    badge={null}
+                    onClick={returnHomeFromSubPanel}
+                  />
+                </SidebarMenu>
                 <SidebarPanelTitle title={t("workspace:toast_settings")} />
                 <SettingsSidebarNav
                   activeSection={activeSettingsSection}
@@ -8704,113 +8820,155 @@ export default function Sidebar() {
                 />
               </SidebarGroup>
             ) : showRailAutomationsPanel ? (
-              <Suspense fallback={null}>
-                <LazyRailAutomationsPanel
-                  createOpen={automationCreateOpen}
-                  onCreateOpenChange={setAutomationCreateOpen}
-                />
-              </Suspense>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <SidebarMenu className="px-1.5 pt-1.5">
+                  <SidebarPrimaryAction
+                    icon={BackArrowIcon}
+                    iconClassName="rtl:-scale-x-100"
+                    label={backToThreadsLabel}
+                    active={false}
+                    badge={null}
+                    onClick={returnHomeFromSubPanel}
+                  />
+                </SidebarMenu>
+                <Suspense fallback={null}>
+                  <LazyRailAutomationsPanel
+                    createOpen={automationCreateOpen}
+                    onCreateOpenChange={setAutomationCreateOpen}
+                  />
+                </Suspense>
+              </div>
             ) : showRailMatesPanel ? (
-              <MatesSidebar />
+              <div className="flex min-h-0 flex-1 flex-col">
+                <SidebarMenu className="px-1.5 pt-1.5">
+                  <SidebarPrimaryAction
+                    icon={BackArrowIcon}
+                    iconClassName="rtl:-scale-x-100"
+                    label={backToThreadsLabel}
+                    active={false}
+                    badge={null}
+                    onClick={returnHomeFromSubPanel}
+                  />
+                </SidebarMenu>
+                <MatesSidebar />
+              </div>
             ) : (
               <>
-                <div
-                  // The panel has no header above it, so the title row gets breathing room from
-                  // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
-                  // edge as its first letter is from the side.
-                  className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
-                >
-                  <SidebarSurfacePicker
-                    views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
-                    activeView={isOnGroups ? "groups" : "threads"}
-                    onSelectView={handleSidebarViewChange}
-                    onPrewarmView={prewarmSidebarViewTarget}
-                  />
-                  <div className="ml-auto flex items-center gap-1.5">
-                    <SidebarIconButton
-                      icon={SearchIcon}
-                      label={t("workspace:primaryActions_search")}
-                      glyph="leading"
-                      size="header"
-                      tooltip={
-                        searchShortcutLabel
-                          ? t("workspace:search", { value0: searchShortcutLabel })
-                          : t("workspace:primaryActions_search")
-                      }
-                      tooltipSide="bottom"
-                      onClick={() => {
-                        setSearchPaletteOpen(true);
-                      }}
-                    />
-                    {!isOnGroups ? (
-                      <SidebarActivityBellButton
-                        active={activityViewEnabled}
-                        showUnreadDot={hasUnreadActivity}
-                        shortcutLabel={activityShortcutLabel}
-                        onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
-                      />
-                    ) : null}
-                  </div>
-                </div>
-                {/* The keyed content remounts with a short enter animation while the picker
-                stays mounted so its thumb can glide between Projects and Groups. */}
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
-                  {/* Primary sidebar actions stay limited to features we currently ship. */}
                   {!isOnGroups ? (
                     <SidebarGroup
-                      className="px-1.5 pt-1 pb-1.5"
-                      onContextMenu={handleNavContextMenu}
+                      className="px-1.5 pt-1.5 pb-1"
+                      onContextMenu={isMobile ? handleNavContextMenu : undefined}
                     >
-                      <SidebarMenu className="gap-0.5">
-                        {panelSidebarNavIds.map((id) => {
-                          const item = sidebarNavDescriptors[id];
-                          return (
-                            <SidebarPrimaryAction
-                              key={id}
-                              tourAnchor={id}
-                              icon={item.icon}
-                              {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
-                              label={item.label}
-                              active={item.active}
-                              badge={item.badge}
-                              onClick={item.onClick}
-                              {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-                              {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-                            />
-                          );
-                        })}
-                      </SidebarMenu>
+                      <div className="flex items-center gap-1">
+                        <SidebarMenu className="min-w-0 flex-1 gap-0.5">
+                          {(["newThread"] as const).map((id) => {
+                            const item = sidebarNavDescriptors[id];
+                            return (
+                              <SidebarPrimaryAction
+                                key={id}
+                                tourAnchor={id}
+                                icon={item.icon}
+                                {...(item.iconClassName
+                                  ? { iconClassName: item.iconClassName }
+                                  : {})}
+                                label={item.label}
+                                active={item.active}
+                                badge={item.badge}
+                                onClick={item.onClick}
+                                {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                                {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                              />
+                            );
+                          })}
+                        </SidebarMenu>
+                        <SidebarIconButton
+                          icon={SearchIcon}
+                          label={t("workspace:primaryActions_search")}
+                          glyph="chrome"
+                          size="lg"
+                          className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
+                          tooltip={t("workspace:search", { value0: searchShortcutLabel })}
+                          tooltipSide="bottom"
+                          onClick={() => setSearchPaletteOpen(true)}
+                        />
+                        <SidebarActivityBellButton
+                          active={activityViewEnabled}
+                          showUnreadDot={hasUnreadActivity}
+                          shortcutLabel={activityShortcutLabel}
+                          className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
+                          onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
+                        />
+                      </div>
+                      {isMobile ? null : (
+                        <SidebarMenu className="mt-0.5 gap-0.5">
+                          {(
+                            [...(inboxAvailable ? (["inbox"] as const) : []), "canvas"] as const
+                          ).map((id) => {
+                            const item = sidebarNavDescriptors[id];
+                            return (
+                              <SidebarPrimaryAction
+                                key={id}
+                                tourAnchor={id}
+                                icon={item.icon}
+                                {...(item.iconClassName
+                                  ? { iconClassName: item.iconClassName }
+                                  : {})}
+                                label={item.label}
+                                active={item.active}
+                                badge={item.badge}
+                                onClick={item.onClick}
+                                {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                                {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                              />
+                            );
+                          })}
+                        </SidebarMenu>
+                      )}
                     </SidebarGroup>
                   ) : null}
 
                   {isOnGroups ? (
-                    <SidebarGroupsSurface
-                      defaultModelSelection={resolveDraftFallbackModelSelection({
-                        projectDefault: null,
-                        newChatDefault,
-                      })}
-                      onCreated={openNewCoordinator}
-                      groupProjects={groupProjects}
-                      remoteProjects={remoteGroupProjects.map((entry) => (
-                        <SidebarMenuItem key={entry.key}>
-                          {renderWorkspaceProject(entry, null)}
-                        </SidebarMenuItem>
-                      ))}
-                      projectSidebarDataById={groupProjectSidebarDataById}
-                      threadsHydrated={threadsHydrated}
-                      visualActiveThreadId={visualActiveSidebarThreadId}
-                      threadSortMenuProps={threadSortMenuProps}
-                      renderThreadRow={renderThreadRow}
-                      renderListSectionHeader={renderListSectionHeader}
-                      renderPinnedThreadsSection={renderPinnedThreadsSection}
-                      onOpenThread={activateThreadFromSidebarIntent}
-                      onOpenGroupSettings={(projectId, mode, options) => {
-                        setProjectAgentDialogState({ projectId, mode, ...options });
-                      }}
-                      onProjectContextMenu={handleProjectContextMenu}
-                    />
+                    <>
+                      <SidebarMenu className="px-1.5 pt-1.5">
+                        <SidebarPrimaryAction
+                          icon={BackArrowIcon}
+                          iconClassName="rtl:-scale-x-100"
+                          label={backToThreadsLabel}
+                          active={false}
+                          badge={null}
+                          onClick={returnHomeFromSubPanel}
+                        />
+                      </SidebarMenu>
+                      <SidebarGroupsSurface
+                        defaultModelSelection={resolveDraftFallbackModelSelection({
+                          projectDefault: null,
+                          newChatDefault,
+                        })}
+                        onCreated={openNewCoordinator}
+                        groupProjects={groupProjects}
+                        remoteProjects={remoteGroupProjects.map((entry) => (
+                          <SidebarMenuItem key={entry.key}>
+                            {renderWorkspaceProject(entry, null)}
+                          </SidebarMenuItem>
+                        ))}
+                        projectSidebarDataById={groupProjectSidebarDataById}
+                        threadsHydrated={threadsHydrated}
+                        visualActiveThreadId={visualActiveSidebarThreadId}
+                        threadSortMenuProps={threadSortMenuProps}
+                        renderThreadRow={renderThreadRow}
+                        renderListSectionHeader={renderListSectionHeader}
+                        renderPinnedThreadsSection={renderPinnedThreadsSection}
+                        onOpenThread={activateThreadFromSidebarIntent}
+                        onOpenGroupSettings={(projectId, mode, options) => {
+                          setProjectAgentDialogState({ projectId, mode, ...options });
+                        }}
+                        onProjectContextMenu={handleProjectContextMenu}
+                      />
+                    </>
                   ) : activityViewEnabled ? (
                     <SidebarGroup className="px-1.5 py-1.5">
+                      {orchestratorsSection}
                       <SidebarActivityView
                         threads={activityThreads}
                         projectById={activityProjectById}
@@ -8877,6 +9035,7 @@ export default function Sidebar() {
                         jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
                       />
                       {renderPinnedThreadsSection()}
+                      {orchestratorsSection}
                       {renderListSectionHeader(
                         t("workspace:sections_projects"),
                         <>
@@ -8917,7 +9076,7 @@ export default function Sidebar() {
                             tooltipSide="right"
                           />
                         </>,
-                        { revealOnHover: false },
+                        { revealOnHover: true },
                       )}
 
                       {isManualProjectSorting ? (
@@ -8968,9 +9127,9 @@ export default function Sidebar() {
                             {t("workspace:emptyStates_loadingProjects")}
                           </div>
                           <div className="mx-auto grid w-full max-w-42 gap-1.5 opacity-70">
-                            <div className="h-2 rounded-full bg-muted/55 animate-pulse" />
-                            <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 animate-pulse" />
-                            <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 animate-pulse" />
+                            <div className="h-2 rounded-full bg-muted/55 motion-safe:animate-pulse" />
+                            <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 motion-safe:animate-pulse" />
+                            <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 motion-safe:animate-pulse" />
                           </div>
                         </div>
                       )}
@@ -9127,23 +9286,61 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          <SidebarFooter
-            // Help and the update button live in the rail; the footer only carries debug tools.
-            className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui"
-          >
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <div className="flex flex-col gap-1">
-                  {DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings ? (
-                    <Suspense fallback={null}>
-                      <DebugFeatureFlagsMenu />
-                    </Suspense>
-                  ) : null}
-                </div>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarFooter>
-        </div>
+          {!isMobile || (DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings) ? (
+            <SidebarFooter className="gap-1.5 border-t border-sidebar-border p-2 font-system-ui">
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <div className="flex flex-col gap-1">
+                    {DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings ? (
+                      <Suspense fallback={null}>
+                        <DebugFeatureFlagsMenu />
+                      </Suspense>
+                    ) : null}
+                    {isMobile ? null : (
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex min-w-0 items-center gap-1">
+                          <AccountFooterControl />
+                          {showDesktopUpdateButton && desktopUpdateState ? (
+                            <DesktopUpdateRailButton
+                              state={desktopUpdateState}
+                              installing={installingDesktopUpdate}
+                              onClick={handleDesktopUpdateButtonClick}
+                            />
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {railMoreMenu}
+                          <SidebarHelpMenu {...sidebarHelpMenuProps} onCustomizeSidebar={null} />
+                          <SidebarIconButton
+                            icon={
+                              isOnSettings
+                                ? railItemGlyphs("settings").active
+                                : railItemGlyphs("settings").idle
+                            }
+                            iconClassName="size-4"
+                            size="lg"
+                            label={t("workspace:toast_settings")}
+                            tooltip={t("workspace:toast_settings")}
+                            tooltipSide="top"
+                            aria-current={isOnSettings ? "page" : undefined}
+                            className={appRailButtonClassName(isOnSettings, {
+                              railIndicator: false,
+                              compact: true,
+                            })}
+                            onClick={() => {
+                              selectRailRouteItem("settings");
+                              void navigate({ to: "/settings" });
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            </SidebarFooter>
+          ) : null}
+        </nav>
       </div>
 
       <CreateProjectDialog

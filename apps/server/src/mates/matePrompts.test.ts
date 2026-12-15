@@ -114,7 +114,8 @@ describe("renderMateContextSection", () => {
     expect(text).toContain("synara_mate_request_pr");
     expect(text).toContain("Never create a task just to open a PR");
     expect(text).toContain("Never push a task branch outside that flow");
-    expect(text).toContain("You never merge");
+    expect(text).toContain("authorize publication, merges, new mates or scope changes");
+    expect(text).not.toContain("You never merge");
     expect(text).toContain("isolation or parallel execution");
     expect(text).toContain("synara_mate_delegate {mateId, brief, requestId}");
     expect(text).not.toMatch(/mode "ask"/u);

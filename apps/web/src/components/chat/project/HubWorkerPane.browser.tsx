@@ -273,4 +273,46 @@ describe("HubWorkerPane", () => {
     await page.getByTestId("link-to-external").click();
     expect(onOpenFullThread).toHaveBeenCalledWith(EXTERNAL_THREAD);
   });
+
+  it("navigates between Threads, Context, Back, and New thread from the unified right-pane header", async () => {
+    const onBackToThreads = vi.fn();
+    const onOpenContext = vi.fn();
+    const onClose = vi.fn();
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onBackToThreads={onBackToThreads}
+          onOpenContext={onOpenContext}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
+    await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(threadsTab).toHaveTextContent("2");
+    await threadsTab.click();
+    expect(onBackToThreads).toHaveBeenCalledTimes(1);
+
+    await page.getByRole("button", { name: "Back to threads" }).click();
+    expect(onBackToThreads).toHaveBeenCalledTimes(2);
+
+    await page.getByRole("tab", { name: "Context" }).click();
+    expect(onOpenContext).toHaveBeenCalledTimes(1);
+
+    await page.getByTestId("hub-worker-new-thread").click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

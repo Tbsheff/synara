@@ -560,7 +560,7 @@ export function SurfaceTabStrip({
 }
 
 export const CHAT_HEADER_ICON_CONTROL_CLASS_NAME =
-  "!size-7 shrink-0 rounded-lg squircle [&_svg,&_[data-slot=central-icon]]:mx-0";
+  "!size-7 shrink-0 rounded-lg squircle transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:not-disabled:scale-[0.96] [&_svg,&_[data-slot=central-icon]]:mx-0";
 
 /**
  * Square chrome icon-button footprint shared by every right-dock header — the tab

@@ -745,18 +745,16 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
           NATIVE_EDITOR_ON && "[border-radius:var(--app-rail-block-radii,0)]",
         )}
       >
-        {!NATIVE_EDITOR_ON && (
-          <EditorActivityBar
-            centerMode={props.centerMode}
-            searchActive={searchPaneActive}
-            sidebarVisible={sidebarVisible}
-            onSelectItem={(item) =>
-              editorActivityBarSelectionLeavesEditor(activityBarSelection(item))
-                ? guardLeavingEdit(() => handleActivityBarSelectItem(item))
-                : handleActivityBarSelectItem(item)
-            }
-          />
-        )}
+        <EditorActivityBar
+          centerMode={props.centerMode}
+          searchActive={searchPaneActive}
+          sidebarVisible={sidebarVisible}
+          onSelectItem={(item) =>
+            editorActivityBarSelectionLeavesEditor(activityBarSelection(item))
+              ? guardLeavingEdit(() => handleActivityBarSelectItem(item))
+              : handleActivityBarSelectItem(item)
+          }
+        />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row">
           {!sidebarVisible ? null : searchPaneActive ? (
             <WorkspaceSearchSidebar

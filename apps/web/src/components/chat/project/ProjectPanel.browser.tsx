@@ -206,7 +206,8 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listTasks).toHaveBeenCalled();
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalled();
     });
-    await expect.element(page.getByText("alpha", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("tab", { name: "Context" })).toBeInTheDocument();
     // The coordinator row is a single model line: the group name (default
     // coordinator name resolves to it) opens the coordinator thread.
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
@@ -334,13 +335,13 @@ describe("ProjectPanel polished sections", () => {
     });
   });
 
-  it("keeps memory and linked repositories together, separate from activity", async () => {
+  it("keeps memory and linked repositories together, separate from threads", async () => {
     await renderPanel();
-    await page.getByRole("radio", { name: "Context" }).click();
+    await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Library" })).toBeInTheDocument();
-    await page.getByRole("radio", { name: "Activity" }).click();
+    await page.getByRole("tab", { name: /^Threads/ }).click();
     await page.getByRole("button", { name: /^Automations/ }).click();
     await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
   });
@@ -371,7 +372,7 @@ describe("ProjectPanel polished sections", () => {
     });
     expect(document.body.textContent).not.toContain("No threads in progress or waiting on you.");
     expect(document.body.textContent).not.toContain("Other threads");
-    await page.getByRole("radio", { name: "Context" }).click();
+    await page.getByRole("tab", { name: "Context" }).click();
   });
 
   it("always shows Threads by state, with live threads under Working and no activity chart", async () => {

@@ -9,7 +9,9 @@ import {
   HUB_WORKER_PANE_MIN_WIDTH_PX,
   HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX,
   isHubWorkerThread,
+  nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
+  resolveHubRightPaneNavAction,
   resolveHubWorkerFit,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
@@ -352,5 +354,51 @@ describe("shouldCloseHubWorkerOnEscape", () => {
       false,
     );
     expect(shouldCloseHubWorkerOnEscape({ ...baseEscape, terminalFocused: true })).toBe(false);
+  });
+});
+
+describe("unified Hub right-pane tab navigation", () => {
+  it("increments sequence numbers for repeated tab requests", () => {
+    const first = nextHubRightPaneTabRequest(null, "context");
+    expect(first).toEqual({ tab: "context", seq: 1 });
+
+    const second = nextHubRightPaneTabRequest(first, "activity");
+    expect(second).toEqual({ tab: "activity", seq: 2 });
+
+    const third = nextHubRightPaneTabRequest(second, "activity");
+    expect(third).toEqual({ tab: "activity", seq: 3 });
+
+    const scoped = nextHubRightPaneTabRequest(third, "context", COORDINATOR_ID);
+    expect(scoped).toEqual({ tab: "context", seq: 4, threadId: COORDINATOR_ID });
+  });
+
+  it("switches tabs inside ProjectPanel and closes back to the requested tab from HubWorkerPane", () => {
+    expect(resolveHubRightPaneNavAction({ mode: "panel", trigger: "threads" })).toEqual({
+      kind: "switch-tab",
+      tab: "activity",
+    });
+    expect(resolveHubRightPaneNavAction({ mode: "panel", trigger: "context" })).toEqual({
+      kind: "switch-tab",
+      tab: "context",
+    });
+    expect(resolveHubRightPaneNavAction({ mode: "panel", trigger: "new-thread" })).toEqual({
+      kind: "focus-coordinator",
+    });
+
+    expect(resolveHubRightPaneNavAction({ mode: "worker", trigger: "threads" })).toEqual({
+      kind: "close-worker-to-tab",
+      tab: "activity",
+    });
+    expect(resolveHubRightPaneNavAction({ mode: "worker", trigger: "back" })).toEqual({
+      kind: "close-worker-to-tab",
+      tab: "activity",
+    });
+    expect(resolveHubRightPaneNavAction({ mode: "worker", trigger: "context" })).toEqual({
+      kind: "close-worker-to-tab",
+      tab: "context",
+    });
+    expect(resolveHubRightPaneNavAction({ mode: "worker", trigger: "new-thread" })).toEqual({
+      kind: "close-worker-and-focus-coordinator",
+    });
   });
 });

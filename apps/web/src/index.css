@@ -3838,16 +3838,15 @@ diffs-container {
 /* Headers right of a collapsed panel clear the traffic lights from the rail's edge, not
    the window's (the strip over rail + panel keeps the full inset). */
 :root[data-runtime="electron"]:not([data-macos-fullscreen])
-  [data-sidebar-layout="rail"]
+  [data-sidebar-layout="rail"][data-has-desktop-rail]
   .desktop-top-bar-traffic-light-gutter:not(.app-shell-top-strip) {
   padding-left: calc(
     var(--desktop-top-bar-traffic-light-gutter, 90px) - var(--app-rail-width)
   ) !important;
 }
 
-/* In native fullscreen, center the sidebar toggle (size-7, sm:size-6) over the
-   rail regardless of whether the strip or the route header provides its anchor. */
 :root[data-runtime="electron"][data-macos-fullscreen]
+  [data-has-desktop-rail]
   :is([data-sidebar-leading-rail], [data-sidebar-leading-space]) {
   --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.75rem) / 2);
   @media (width >= 40rem) {
@@ -3855,16 +3854,14 @@ diffs-container {
   }
 }
 
-/* A covering header reserves just the part of the controls extending past the rail. */
-:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-space] {
+:root[data-runtime="electron"][data-macos-fullscreen]
+  [data-has-desktop-rail]
+  [data-sidebar-leading-space] {
   margin-left: calc(var(--fullscreen-leading-controls-x) - var(--app-rail-width));
 }
 
-/* In macOS fullscreen the collapsed header starts after the rail, but the leading
-   controls should still start at the window edge. Reclaim that part of the reserved
-   slot for the owning header only; split panes and mobile keep their normal layout. */
 :root[data-runtime="electron"][data-macos-fullscreen]
-  [data-sidebar-layout="rail"]
+  [data-sidebar-layout="rail"][data-has-desktop-rail]
   [data-sidebar-leading-slot][data-docked] {
   margin-left: calc(-1 * var(--app-rail-width));
 }

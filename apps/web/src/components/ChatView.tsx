@@ -467,7 +467,7 @@ const LibraryPanel = lazy(() =>
 );
 import { useHubWorkItems } from "./chat/project/useHubWorkItems";
 import { hubWorkItemsBySourceMessage } from "./chat/project/hubWorkItems";
-import { isHubWorkerThread } from "./chat/project/hubWorkerPane.logic";
+import { isHubWorkerThread, type HubRightPaneTabRequest } from "./chat/project/hubWorkerPane.logic";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { GroupPausedBanner } from "./chat/group/GroupPausedBanner";
@@ -686,6 +686,7 @@ interface ChatViewProps {
   onCloseHubWorker?: () => void;
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
+  requestedHubPanelTab?: HubRightPaneTabRequest | null;
   /**
    * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -760,6 +761,7 @@ export default function ChatView({
   onOpenHubWorker,
   onCloseHubWorker,
   openHubWorkerThreadId,
+  requestedHubPanelTab,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
@@ -3584,7 +3586,7 @@ export default function ChatView({
   });
   const projectPanelEnabled = resolveProjectPanelEnabled({
     environmentEnabled,
-    isGroupContainer: isGroupContainer && !isMateHub,
+    isGroupContainer: isGroupContainer && (!isMateHub || Boolean(onOpenHubWorker)),
   });
   // Group chats default to the Groups panel — a newly created group's
   // coordinator chat opens with Focus/sections visible. An explicit toggle wins
@@ -3619,6 +3621,17 @@ export default function ChatView({
     },
     [chooseAuxiliarySurface, setGroupPanelClosed, closeEnvironmentPanelAfterAction],
   );
+  const lastRequestedHubPanelTabSeqRef = useRef<number | null>(requestedHubPanelTab?.seq ?? null);
+  useEffect(() => {
+    if (!requestedHubPanelTab || hubWorkerPaneOpen || !projectPanelEnabled) {
+      return;
+    }
+    if (lastRequestedHubPanelTabSeqRef.current === requestedHubPanelTab.seq) {
+      return;
+    }
+    lastRequestedHubPanelTabSeqRef.current = requestedHubPanelTab.seq;
+    setProjectFromAuxiliary(true);
+  }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
   const libraryReturnHub = useRef<ProjectId | null>(null);
   const [activityVisit, setActivityVisit] = useState(0);
   const setLibraryFromAuxiliary = useCallback(
@@ -6433,10 +6446,8 @@ export default function ChatView({
       <div
         aria-hidden={showEmptyLandingBranchToolbar ? undefined : true}
         className={cn(
-          "flex min-w-0 flex-1 items-center transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
-          showEmptyLandingBranchToolbar
-            ? "translate-y-0 opacity-100"
-            : "pointer-events-none opacity-0",
+          "flex min-w-0 flex-1 items-center transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          showEmptyLandingBranchToolbar ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       >
         {showEmptyLandingBranchToolbar ? (
@@ -7512,12 +7523,14 @@ export default function ChatView({
                 <div className="relative flex min-h-0 flex-1 items-center justify-center">
                   {/* Pinned to the top so the heading stays optically centered; hidden on
                       short panes where it would crowd the heading. */}
-                  <div
-                    data-empty-chat-backdrop-quiet=""
-                    className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
-                  >
-                    <SponsorLandingBanner className="w-full max-w-[520px]" />
-                  </div>
+                  {surfaceMode !== "split" ? (
+                    <div
+                      data-empty-chat-backdrop-quiet=""
+                      className="absolute inset-x-0 top-4 flex justify-center px-6 [@media(max-height:620px)]:hidden"
+                    >
+                      <SponsorLandingBanner className="w-full max-w-[520px]" />
+                    </div>
+                  ) : null}
                   <div
                     // The dithered backdrop keeps a clear zone behind the heading for contrast.
                     data-empty-chat-backdrop-quiet=""
@@ -7840,10 +7853,10 @@ export default function ChatView({
             <div
               inert={!terminalWorkspaceTerminalTabActive}
               className={cn(
-                "absolute inset-0 min-h-0 min-w-0 transition-all duration-200 ease-out",
+                "absolute inset-0 min-h-0 min-w-0 transition-opacity duration-150 ease-out motion-safe:transition-[opacity,translate] motion-reduce:transition-none",
                 terminalWorkspaceTerminalTabActive
                   ? "translate-y-0 opacity-100"
-                  : "pointer-events-none translate-y-1 opacity-0",
+                  : "pointer-events-none motion-safe:translate-y-1 opacity-0",
               )}
             >
               <Suspense fallback={null}>
@@ -7893,6 +7906,11 @@ export default function ChatView({
               defaultModelSelection={groupPanelDefaultModelSelection}
               importedInstructions={projectInstructions}
               activeThreadId={openHubWorkerThreadId ?? null}
+              isCoordinatorThreadActive={
+                openHubWorkerThreadId == null && activeThread?.id !== undefined
+                  ? coordinatorThreadIds.has(activeThread.id)
+                  : false
+              }
               onOpenCoordinator={(targetId) => {
                 if (activeThread && targetId === activeThread.id && onCloseHubWorker) {
                   onCloseHubWorker();
@@ -7905,6 +7923,7 @@ export default function ChatView({
               onOpenThreadSplit={onOpenThreadSplit}
               onOpenAutomation={onOpenAutomation}
               onClose={() => setProjectFromAuxiliary(false)}
+              requestedTab={requestedHubPanelTab ?? undefined}
               settingsDialogOpen={coordinatorSettingsOpen}
               settingsInitialSection={coordinatorSettingsSection}
               onSettingsDialogOpenChange={(open) => {

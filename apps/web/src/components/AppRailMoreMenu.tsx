@@ -1,4 +1,4 @@
-import { CustomizeIcon, PinIcon } from "~/lib/icons";
+import { CheckIcon, CustomizeIcon, PinIcon } from "~/lib/icons";
 import { useEditorRailStore } from "~/editorRailStore";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { AppRailButton, RAIL_MORE_GLYPHS, type AppRailItem } from "./AppRail";
@@ -17,7 +17,6 @@ import {
 import { useTranslation } from "~/i18n";
 
 export type AppRailMoreMenuEntry = {
-  /** Shortcut key ("space:…" / "project:…"). */
   readonly key: string;
   readonly label: string;
 };
@@ -29,23 +28,26 @@ export function AppRailMoreMenu({
   onToggleShortcut,
   items,
   onCustomize,
+  placement = "rail",
 }: {
   readonly spaces: ReadonlyArray<AppRailMoreMenuEntry>;
   readonly projects: ReadonlyArray<AppRailMoreMenuEntry>;
   readonly pinnedKeys: ReadonlySet<string>;
   readonly onToggleShortcut: (key: string) => void;
   readonly items: readonly AppRailItem[];
-  /** Opens the Customize popover beside the rail. */
-  readonly onCustomize: () => void;
+  readonly onCustomize?: (() => void) | undefined;
+  readonly placement?: "rail" | "footer" | undefined;
 }) {
   const { t } = useTranslation();
   const editing = useEditorRailStore((state) => state.items !== null);
   const alerts = items.flatMap((item) =>
     item.badge && item.id !== "automations" ? [item.badge.accessibleLabel] : [],
   );
+  const inFooter = placement === "footer";
   return (
     <Menu>
       <AppRailButton
+        compact={inFooter}
         trigger={<MenuTrigger />}
         item={{
           id: "more",
@@ -56,22 +58,23 @@ export function AppRailMoreMenu({
         }}
       />
       <ComposerPickerMenuPopup
-        align="start"
-        side="right"
-        className="max-h-[min(36rem,80vh)] w-64 min-w-64 overflow-y-auto"
+        align={inFooter ? "end" : "start"}
+        side={inFooter ? "top" : "right"}
+        className="w-64 min-w-64 [&_[data-slot=menu-popup-body]]:max-h-[min(36rem,75vh)]"
       >
         {items.map((item) => {
-          const Glyph = item.active ? item.glyphs.active : item.glyphs.idle;
+          const isCurrent = !editing && item.active;
+          const Glyph = isCurrent ? item.glyphs.active : item.glyphs.idle;
           return (
             <MenuItem
               key={item.id}
               onClick={item.onSelect}
               onMouseEnter={item.onMouseEnter}
               onFocus={item.onFocus}
-              aria-current={!editing && item.active ? "page" : undefined}
+              aria-current={isCurrent ? "page" : undefined}
               className="aria-[current=page]:bg-sidebar-accent"
             >
-              <Glyph className="size-4" />
+              <Glyph className="size-4 shrink-0" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
               {item.badge ? (
                 <span
@@ -81,16 +84,19 @@ export function AppRailMoreMenu({
                   {item.badge.text}
                 </span>
               ) : null}
+              {isCurrent ? (
+                <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden />
+              ) : null}
             </MenuItem>
           );
         })}
         {items.length ? <MenuSeparator /> : null}
         <MenuSub>
           <MenuSubTrigger>
-            <PinIcon className="size-4" />
+            <PinIcon className="size-4 shrink-0" aria-hidden />
             <span className="flex-1">{t("workspace:shortcuts")}</span>
           </MenuSubTrigger>
-          <MenuSubPopup className="max-h-[min(36rem,80vh)] w-56 overflow-y-auto">
+          <MenuSubPopup className="max-h-[min(36rem,75vh)] w-56 overflow-y-auto overscroll-contain">
             <MenuGroup>
               <MenuGroupLabel>{t("common:spaces")}</MenuGroupLabel>
               {spaces.map((entry) => (
@@ -99,7 +105,9 @@ export function AppRailMoreMenu({
                   checked={pinnedKeys.has(entry.key)}
                   onCheckedChange={() => onToggleShortcut(entry.key)}
                 >
-                  <span className="min-w-0 truncate">{entry.label}</span>
+                  <span className="block min-w-0 truncate" title={entry.label}>
+                    {entry.label}
+                  </span>
                 </MenuCheckboxItem>
               ))}
             </MenuGroup>
@@ -117,19 +125,23 @@ export function AppRailMoreMenu({
                     checked={pinnedKeys.has(entry.key)}
                     onCheckedChange={() => onToggleShortcut(entry.key)}
                   >
-                    <span className="min-w-0 truncate">{entry.label}</span>
+                    <span className="block min-w-0 truncate" title={entry.label}>
+                      {entry.label}
+                    </span>
                   </MenuCheckboxItem>
                 ))
               )}
             </MenuGroup>
           </MenuSubPopup>
         </MenuSub>
-        <MenuGroup>
-          <MenuItem onClick={onCustomize}>
-            <CustomizeIcon className="size-4" />
-            {t("common:customize")}
-          </MenuItem>
-        </MenuGroup>
+        {onCustomize ? (
+          <MenuGroup>
+            <MenuItem onClick={onCustomize}>
+              <CustomizeIcon className="size-4 shrink-0" aria-hidden />
+              {t("common:customize")}
+            </MenuItem>
+          </MenuGroup>
+        ) : null}
       </ComposerPickerMenuPopup>
     </Menu>
   );

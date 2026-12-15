@@ -35,6 +35,7 @@ import type { useAutomations } from "~/routes/-automations.shared";
 
 import {
   GROUP_THREAD_SECTIONS,
+  orderGroupThreadRowsWithHierarchy,
   type GroupPullRequestRow,
   type GroupThreadRow as GroupThreadRowData,
   type GroupThreadSectionId,
@@ -111,12 +112,14 @@ export function GroupThreadsSection({
             <span className="tabular-nums">{rows.length}</span>
           </span>
         );
+        const orderedEntries = orderGroupThreadRowsWithHierarchy(rows);
         const list = (
           <div className="flex flex-col">
-            {rows.map((row) => (
+            {orderedEntries.map(({ row, depth }) => (
               <GroupThreadRow
                 key={row.thread.id}
                 row={row}
+                depth={depth}
                 agent={agent}
                 active={activeThreadId === row.thread.id}
                 onOpenThread={onOpenThread}
@@ -145,6 +148,7 @@ export function GroupThreadsSection({
 
 export function GroupThreadRow({
   row,
+  depth = 0,
   agent,
   active,
   onOpenThread,
@@ -152,6 +156,7 @@ export function GroupThreadRow({
   onOpenThreadSplit,
 }: {
   readonly row: GroupThreadRowData;
+  readonly depth?: number | undefined;
   readonly agent: ProjectAgent;
   readonly active?: boolean | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -256,10 +261,18 @@ export function GroupThreadRow({
           ? t("workspace:hubAnswerQuestion")
           : t("workspace:hubReviewThread");
   const meta = row.projectName ?? (action ? null : updatedLabel);
+  const nestedClassName =
+    depth >= 2
+      ? "ml-6 border-l border-border/60 pl-2"
+      : depth === 1
+        ? "ml-3 border-l border-border/60 pl-2"
+        : undefined;
   return (
     <div
+      data-thread-depth={depth}
       className={cn(
         "group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]",
+        nestedClassName,
         active && "bg-[var(--color-background-elevated-secondary)]",
       )}
       onContextMenu={onContextMenu}

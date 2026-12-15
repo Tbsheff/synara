@@ -15,6 +15,7 @@ import {
   createGroupNeedsAttentionSelector,
   firstLineOf,
   groupThreadNeedsAttention,
+  orderGroupThreadRowsWithHierarchy,
   partitionGroupThreadRows,
   resolveGroupThreadState,
 } from "./groupOverview.logic";
@@ -487,5 +488,63 @@ describe("firstLineOf", () => {
     expect(firstLineOf("\n  hello there  \nsecond")).toBe("hello there");
     expect(firstLineOf("   \n   ")).toBeNull();
     expect(firstLineOf(null)).toBeNull();
+  });
+});
+
+describe("orderGroupThreadRowsWithHierarchy", () => {
+  it("groups child and grandchild threads directly beneath their spawning parent", () => {
+    const parent = makeThread({ id: ThreadId.makeUnsafe("t-parent") });
+    const child = makeThread({
+      id: ThreadId.makeUnsafe("t-child"),
+      sourceThreadId: parent.id,
+    });
+    const grandchild = makeThread({
+      id: ThreadId.makeUnsafe("t-grandchild"),
+      parentThreadId: child.id,
+    });
+    const standalone = makeThread({
+      id: ThreadId.makeUnsafe("t-standalone"),
+      sourceThreadId: COORDINATOR_THREAD_ID,
+    });
+    const rows = buildGroupThreadRows({
+      threads: [standalone, grandchild, child, parent],
+      taskByThreadId: new Map(),
+      indexArchivedThreadIds: new Set(),
+      pullRequests: new Map(),
+      projectNameById: new Map(),
+      groupProjectId: GROUP_ID,
+      groupProjectName: "My hub",
+    });
+
+    const ordered = orderGroupThreadRowsWithHierarchy(rows);
+    expect(ordered.map(({ row, depth }) => [row.thread.id, depth])).toEqual([
+      [standalone.id, 0],
+      [parent.id, 0],
+      [child.id, 1],
+      [grandchild.id, 2],
+    ]);
+  });
+
+  it("keeps cyclic threads from looping infinitely", () => {
+    const a = makeThread({
+      id: ThreadId.makeUnsafe("t-a"),
+      sourceThreadId: ThreadId.makeUnsafe("t-b"),
+    });
+    const b = makeThread({
+      id: ThreadId.makeUnsafe("t-b"),
+      sourceThreadId: ThreadId.makeUnsafe("t-a"),
+    });
+    const rows = buildGroupThreadRows({
+      threads: [a, b],
+      taskByThreadId: new Map(),
+      indexArchivedThreadIds: new Set(),
+      pullRequests: new Map(),
+      projectNameById: new Map(),
+      groupProjectId: GROUP_ID,
+      groupProjectName: "My hub",
+    });
+
+    const ordered = orderGroupThreadRowsWithHierarchy(rows);
+    expect(ordered.map(({ row }) => row.thread.id)).toEqual([a.id, b.id]);
   });
 });
