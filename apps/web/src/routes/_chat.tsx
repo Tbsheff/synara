@@ -61,6 +61,10 @@ import {
 } from "../keybindings";
 import { isModelPickerShortcutScopeActive } from "../components/chat/ComposerModelPicker.logic";
 import { useStore } from "../store";
+import { useHubViewStateStore } from "../hubViewStateStore";
+import { resolvePreviousCoordinatorThreadId } from "../hubViewStateStore.logic";
+import { useProjectAgentSummaries } from "../components/chat/project/useProjectAgentSummaries";
+import type { ThreadId } from "@synara/contracts";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
 import { useSpacesUiStore } from "../spacesUiStore";
 import { useRailShellStore } from "../railShellStore";
@@ -436,6 +440,7 @@ function ChatRouteGlobalShortcuts() {
       settings,
     ],
   );
+  const { summariesByProjectId } = useProjectAgentSummaries();
   useEffect(() => registerWorkspaceChatCreation(createChat), [createChat]);
 
   useEffect(() => {
@@ -516,9 +521,34 @@ function ChatRouteGlobalShortcuts() {
       if (command === "view.recent.next" || command === "view.recent.previous") {
         event.preventDefault();
         event.stopPropagation();
-        // Ignore auto-repeat: holding Ctrl+Tab should not race-advance the selection.
         if (event.repeat) return;
         openOrAdvanceRecentSwitcher(command === "view.recent.next" ? "next" : "previous");
+        return;
+      }
+
+      if (command === "hub.orchestrator.recent") {
+        const availableCoordinatorIds = new Set<ThreadId>();
+        for (const summary of summariesByProjectId.values()) {
+          if (summary.configured && summary.coordinatorThreadId && !summary.archivedAt) {
+            availableCoordinatorIds.add(summary.coordinatorThreadId);
+          }
+        }
+        const activeThreadMatch = /^\/([^/?#]+)/.exec(href);
+        const activeThreadId = activeThreadMatch?.[1] ? (activeThreadMatch[1] as ThreadId) : null;
+        const targetCoordinatorId = resolvePreviousCoordinatorThreadId({
+          recentCoordinatorThreadIds: useHubViewStateStore.getState().recentCoordinatorThreadIds,
+          activeThreadId,
+          availableCoordinatorThreadIds: availableCoordinatorIds,
+        });
+        if (!targetCoordinatorId) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        void navigate({
+          to: "/$threadId",
+          params: { threadId: targetCoordinatorId },
+        });
         return;
       }
 
@@ -555,10 +585,12 @@ function ChatRouteGlobalShortcuts() {
     clearSelection,
     commitRecentSwitcherSelection,
     keybindings,
+    navigate,
     openOrAdvanceRecentSwitcher,
     platform,
     recentSwitcherState,
     selectedThreadIdsSize,
+    summariesByProjectId,
     terminalOpen,
     terminalWorkspaceOpen,
     toggleSidebar,

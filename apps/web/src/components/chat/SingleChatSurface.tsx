@@ -139,6 +139,14 @@ import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import { useGroupPanelClosedStore } from "~/groupPanelClosedStore";
+import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
+import {
+  resolveEffectiveHubWorkerThreadId,
+  resolveNextWaitingHubWorkerId,
+  resolvePreviousRecentHubWorkerId,
+} from "~/hubViewStateStore.logic";
+import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
+import { isCodeEditorFocused } from "~/lib/codeEditorFocus";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { collectGroupThreadSummaries } from "./project/groupOverview.logic";
 import { HubRightPaneShell } from "./project/HubRightPaneShell";
@@ -949,15 +957,89 @@ export function SingleChatSurface(props: {
         : null,
     [baseHubCoordinatorContext, hubWorkItems, props.threadId, summariesByProjectId],
   );
+  const surfaceRootRef = useRef<HTMLDivElement>(null);
+  const hubProjectId = hubCoordinatorContext?.projectId ?? null;
+  const hubPanelClosed = useGroupPanelClosedStore((state) =>
+    hubProjectId !== null ? state.closedProjectIds.includes(hubProjectId) : false,
+  );
+  const setGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
+  const hubViewState = useHubViewStateStore(selectHubViewState(hubProjectId));
+  const setHubOpenWorkerThreadId = useHubViewStateStore((state) => state.setOpenWorkerThreadId);
+  const setHubActiveTab = useHubViewStateStore((state) => state.setActiveTab);
+  const toggleHubRightPaneZoomed = useHubViewStateStore((state) => state.toggleRightPaneZoomed);
+  const recordVisitedCoordinator = useHubViewStateStore((state) => state.recordVisitedCoordinator);
+
+  const [chatScratchpadState, setChatScratchpadState] = useState<{
+    threadId: ThreadId;
+    surface: "environment" | "library" | null;
+  }>({ threadId: props.threadId, surface: null });
+  const activeChatScratchpadSurface =
+    chatScratchpadState.threadId === props.threadId ? chatScratchpadState.surface : null;
+  const handleScratchpadSurfaceChange = useCallback(
+    (surface: "environment" | "library" | null) => {
+      setChatScratchpadState({ threadId: props.threadId, surface });
+    },
+    [props.threadId],
+  );
+
+  useEffect(() => {
+    if (!hubCoordinatorContext) {
+      return;
+    }
+    recordVisitedCoordinator(hubCoordinatorContext.coordinatorThreadId);
+  }, [hubCoordinatorContext, recordVisitedCoordinator]);
+
   const requestedHubWorkerId =
     props.search.view === "editor" ? null : (props.search.hubWorker ?? null);
-  const activeHubWorkerThreadId =
-    hubCoordinatorContext &&
-    requestedHubWorkerId &&
-    requestedHubWorkerId !== props.threadId &&
-    existingThreadIds.has(requestedHubWorkerId)
-      ? requestedHubWorkerId
-      : null;
+  const [routeWorkerTracker, setRouteWorkerTracker] = useState<{
+    threadId: ThreadId;
+    urlHubWorkerId: ThreadId | null;
+    suppressed: boolean;
+  }>({
+    threadId: props.threadId,
+    urlHubWorkerId: requestedHubWorkerId,
+    suppressed: false,
+  });
+  if (
+    routeWorkerTracker.threadId !== props.threadId ||
+    routeWorkerTracker.urlHubWorkerId !== requestedHubWorkerId
+  ) {
+    const sameThreadCleared =
+      routeWorkerTracker.threadId === props.threadId &&
+      routeWorkerTracker.urlHubWorkerId !== null &&
+      requestedHubWorkerId === null;
+    setRouteWorkerTracker({
+      threadId: props.threadId,
+      urlHubWorkerId: requestedHubWorkerId,
+      suppressed: sameThreadCleared,
+    });
+  }
+  const suppressRememberedRestore =
+    routeWorkerTracker.threadId === props.threadId && routeWorkerTracker.suppressed;
+  const archivedThreadIds = useMemo(
+    () =>
+      new Set(
+        threadSummaries
+          .filter((thread) => (thread.archivedAt ?? null) !== null)
+          .map((thread) => thread.id),
+      ),
+    [threadSummaries],
+  );
+  const hubWorkerResolution = resolveEffectiveHubWorkerThreadId({
+    hasHubCoordinator: hubCoordinatorContext !== null,
+    isEditorView: props.search.view === "editor",
+    coordinatorThreadId: props.threadId,
+    urlHubWorkerId: requestedHubWorkerId,
+    rememberedWorkerThreadId: hubViewState.openWorkerThreadId,
+    hubPanelClosed,
+    rightDockOpen: dockState.open,
+    scratchpadOpen: activeChatScratchpadSurface !== null,
+    existingThreadIds,
+    archivedThreadIds,
+    threadsHydrated,
+    suppressRememberedRestore,
+  });
+  const activeHubWorkerThreadId = hubWorkerResolution.activeWorkerThreadId;
   const projectCwdById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.cwd] as const)),
     [projects],
@@ -997,6 +1079,49 @@ export function SingleChatSurface(props: {
   });
 
   useEffect(() => {
+    if (hubProjectId === null) {
+      return;
+    }
+    if (hubWorkerResolution.shouldClearRemembered) {
+      setHubOpenWorkerThreadId(hubProjectId, null);
+      return;
+    }
+    if (hubWorkerResolution.source === "url" && activeHubWorkerThreadId !== null) {
+      if (hubViewState.openWorkerThreadId !== activeHubWorkerThreadId) {
+        setHubOpenWorkerThreadId(hubProjectId, activeHubWorkerThreadId);
+      }
+      if (hubPanelClosed) {
+        setGroupPanelClosed(hubProjectId, false);
+      }
+      return;
+    }
+    if (
+      hubWorkerResolution.source === "remembered" &&
+      activeHubWorkerThreadId !== null &&
+      requestedHubWorkerId === null
+    ) {
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: props.threadId },
+        replace: true,
+        search: (previous) => ({ ...previous, hubWorker: activeHubWorkerThreadId }),
+      });
+    }
+  }, [
+    activeHubWorkerThreadId,
+    hubPanelClosed,
+    hubProjectId,
+    hubViewState.openWorkerThreadId,
+    hubWorkerResolution.shouldClearRemembered,
+    hubWorkerResolution.source,
+    navigate,
+    props.threadId,
+    requestedHubWorkerId,
+    setGroupPanelClosed,
+    setHubOpenWorkerThreadId,
+  ]);
+
+  useEffect(() => {
     if (!requestedHubWorkerId || activeHubWorkerThreadId !== null) {
       return;
     }
@@ -1018,17 +1143,12 @@ export function SingleChatSurface(props: {
     threadsHydrated,
   ]);
 
-  const surfaceRootRef = useRef<HTMLDivElement>(null);
-  const hubProjectId = hubCoordinatorContext?.projectId ?? null;
-  const hubPanelClosed = useGroupPanelClosedStore((state) =>
-    hubProjectId !== null ? state.closedProjectIds.includes(hubProjectId) : false,
-  );
-  const setGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
   const activeRightSurface = resolveActiveSingleChatRightSurface({
     rightDockOpen: dockState.open,
     hasHubCoordinator: hubCoordinatorContext !== null,
     activeHubWorkerThreadId,
     hubPanelClosed,
+    chatAuxiliarySurface: activeChatScratchpadSurface,
   });
   const hubRightPaneOpen =
     activeRightSurface === "hub-worker" || activeRightSurface === "hub-panel";
@@ -1057,14 +1177,26 @@ export function SingleChatSurface(props: {
     return () => observer.disconnect();
   }, []);
 
+  const effectiveHubWorkerFit: HubWorkerFit =
+    hubViewState.rightPaneZoomed && hubWorkerFit === "side-by-side" ? "full" : hubWorkerFit;
+  const hubRightPaneZoomed = hubViewState.rightPaneZoomed && hubWorkerFit === "side-by-side";
+  const handleToggleHubRightPaneZoom = useCallback(() => {
+    if (hubProjectId === null || hubWorkerFit !== "side-by-side") {
+      return;
+    }
+    toggleHubRightPaneZoomed(hubProjectId);
+  }, [hubProjectId, hubWorkerFit, toggleHubRightPaneZoomed]);
+
   const [focusedHubPane, setFocusedHubPane] = useState<"coordinator" | "worker">("coordinator");
   const handleOpenHubWorker = useCallback(
     (workerThreadId: ThreadId) => {
       if (dockState.open) {
         setDockOpen(props.threadId, false);
       }
+      setChatScratchpadState({ threadId: props.threadId, surface: null });
       if (hubProjectId !== null) {
         setGroupPanelClosed(hubProjectId, false);
+        setHubOpenWorkerThreadId(hubProjectId, workerThreadId);
       }
       setFocusedHubPane("worker");
       void navigate({
@@ -1085,6 +1217,7 @@ export function SingleChatSurface(props: {
       props.threadId,
       setDockOpen,
       setGroupPanelClosed,
+      setHubOpenWorkerThreadId,
     ],
   );
   const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<HubRightPaneTabRequest | null>(
@@ -1097,6 +1230,8 @@ export function SingleChatSurface(props: {
     (tab: HubRightPaneTab) => {
       if (hubProjectId !== null) {
         setGroupPanelClosed(hubProjectId, false);
+        setHubOpenWorkerThreadId(hubProjectId, null);
+        setHubActiveTab(hubProjectId, tab);
       }
       setRequestedHubPanelTab((previous) =>
         nextHubRightPaneTabRequest(previous, tab, props.threadId),
@@ -1109,9 +1244,19 @@ export function SingleChatSurface(props: {
         search: (previous) => ({ ...previous, hubWorker: undefined }),
       });
     },
-    [hubProjectId, navigate, props.threadId, setGroupPanelClosed],
+    [
+      hubProjectId,
+      navigate,
+      props.threadId,
+      setGroupPanelClosed,
+      setHubActiveTab,
+      setHubOpenWorkerThreadId,
+    ],
   );
   const handleCloseHubWorker = useCallback(() => {
+    if (hubProjectId !== null) {
+      setHubOpenWorkerThreadId(hubProjectId, null);
+    }
     setFocusedHubPane("coordinator");
     void navigate({
       to: "/$threadId",
@@ -1120,7 +1265,7 @@ export function SingleChatSurface(props: {
       search: (previous) => ({ ...previous, hubWorker: undefined }),
     });
     requestComposerFocus(props.threadId);
-  }, [navigate, props.threadId]);
+  }, [hubProjectId, navigate, props.threadId, setHubOpenWorkerThreadId]);
   const handleToggleHubRightPane = useCallback(
     (open: boolean) => {
       if (hubProjectId === null) return;
@@ -1176,25 +1321,172 @@ export function SingleChatSurface(props: {
     if (dockState.open) {
       setDockOpen(props.threadId, false);
     }
-    if (hubProjectId !== null) {
-      setGroupPanelClosed(hubProjectId, true);
-    }
+    setChatScratchpadState({ threadId: props.threadId, surface: "library" });
     setRequestedHubLibrarySeq((value) => value + 1);
-  }, [dockState.open, hubProjectId, props.threadId, setDockOpen, setGroupPanelClosed]);
-  const prevDockOpenRef = useRef(dockState.open);
-  useEffect(() => {
-    const openedNow = dockState.open && !prevDockOpenRef.current;
-    prevDockOpenRef.current = dockState.open;
-    if (openedNow && activeHubWorkerThreadId) {
-      setFocusedHubPane("coordinator");
-      void navigate({
-        to: "/$threadId",
-        params: { threadId: props.threadId },
-        replace: true,
-        search: (previous) => ({ ...previous, hubWorker: undefined }),
+  }, [dockState.open, props.threadId, setDockOpen]);
+  const handleOpenWorkerTurnDiff = useCallback(
+    (workerThreadId: ThreadId, turnId: TurnId, filePath?: string) => {
+      requestImmediateDockHydration("diff");
+      openPane(props.threadId, {
+        kind: "diff",
+        threadId: workerThreadId,
+        diffTurnId: turnId,
+        diffFilePath: filePath ?? null,
       });
+    },
+    [openPane, props.threadId, requestImmediateDockHydration],
+  );
+  const handleOpenWorkerBrowser = useCallback(
+    (workerThreadId: ThreadId) => {
+      requestImmediateDockHydration("browser");
+      openPane(props.threadId, {
+        kind: "browser",
+        threadId: workerThreadId,
+      });
+    },
+    [openPane, props.threadId, requestImmediateDockHydration],
+  );
+  const hubWaitingWorkerIds = useMemo(() => {
+    if (!hubCoordinatorContext) {
+      return [];
     }
-  }, [activeHubWorkerThreadId, dockState.open, navigate, props.threadId]);
+    const collected = collectGroupThreadSummaries({
+      threads: threadSummaries,
+      groupProjectId: hubCoordinatorContext.projectId,
+      memberThreadIds: hubCoordinatorContext.memberThreadIds,
+      coordinatorThreadId: hubCoordinatorContext.coordinatorThreadId,
+    });
+    return collected
+      .filter(
+        (thread) =>
+          (thread.archivedAt ?? null) === null &&
+          (hubCoordinatorContext.needsYouThreadIds.has(thread.id) ||
+            thread.hasPendingApprovals ||
+            thread.hasPendingUserInput ||
+            thread.hasActionableProposedPlan),
+      )
+      .map((thread) => thread.id);
+  }, [hubCoordinatorContext, threadSummaries]);
+  const handleJumpToNextWaitingWorker = useCallback(() => {
+    const nextWorkerId = resolveNextWaitingHubWorkerId({
+      waitingThreadIds: hubWaitingWorkerIds,
+      activeWorkerThreadId: activeHubWorkerThreadId,
+    });
+    if (nextWorkerId) {
+      handleOpenHubWorker(nextWorkerId);
+    }
+  }, [activeHubWorkerThreadId, handleOpenHubWorker, hubWaitingWorkerIds]);
+
+  useEffect(() => {
+    if (!hubCoordinatorContext) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isShortcutDispatchSuspended()) {
+        return;
+      }
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !event.repeat &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !hasOpenDismissibleOverlay() &&
+        !isTerminalFocused()
+      ) {
+        if (dockState.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDockOpen(props.threadId, false);
+          return;
+        }
+        if (hubRightPaneZoomed && !activeHubWorkerThreadId && hubProjectId !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleHubRightPaneZoomed(hubProjectId);
+          return;
+        }
+      }
+      const command = resolveShortcutCommand(event, searchKeybindings, {
+        context: {
+          terminalFocus: isTerminalFocused(),
+          terminalOpen: false,
+          terminalWorkspaceOpen: false,
+          editorFocus: isCodeEditorFocused(),
+        },
+      });
+      if (!command) {
+        return;
+      }
+      if (command === "hub.focus.toggle") {
+        if (!activeHubWorkerThreadId) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const nextFocus = focusedHubPane === "worker" ? "coordinator" : "worker";
+        setFocusedHubPane(nextFocus);
+        requestComposerFocus(nextFocus === "worker" ? activeHubWorkerThreadId : props.threadId);
+        return;
+      }
+      if (command === "hub.worker.recent") {
+        const previousWorkerId = resolvePreviousRecentHubWorkerId({
+          recentWorkerThreadIds: hubViewState.recentWorkerThreadIds,
+          activeWorkerThreadId: activeHubWorkerThreadId,
+          existingThreadIds,
+          archivedThreadIds,
+        });
+        if (!previousWorkerId) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        handleOpenHubWorker(previousWorkerId);
+        return;
+      }
+      if (command === "hub.pane.zoom") {
+        if (!hubRightPaneOpen || hubWorkerFit !== "side-by-side" || hubProjectId === null) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        toggleHubRightPaneZoomed(hubProjectId);
+        return;
+      }
+      if (command === "hub.waiting.next") {
+        if (hubWaitingWorkerIds.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        handleJumpToNextWaitingWorker();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [
+    activeHubWorkerThreadId,
+    archivedThreadIds,
+    dockState.open,
+    existingThreadIds,
+    focusedHubPane,
+    handleJumpToNextWaitingWorker,
+    handleOpenHubWorker,
+    hubCoordinatorContext,
+    hubProjectId,
+    hubRightPaneOpen,
+    hubRightPaneZoomed,
+    hubViewState.recentWorkerThreadIds,
+    hubWaitingWorkerIds.length,
+    hubWorkerFit,
+    props.threadId,
+    searchKeybindings,
+    setDockOpen,
+    toggleHubRightPaneZoomed,
+  ]);
   const handleOpenFullHubWorker = useCallback(
     (workerThreadId: ThreadId) => {
       setFocusedHubPane("coordinator");
@@ -1330,7 +1622,7 @@ export function SingleChatSurface(props: {
           >
             <LazyBrowserPanel
               mode="sidebar"
-              threadId={props.threadId}
+              threadId={pane.threadId ?? props.threadId}
               onClosePanel={() => closePane(props.threadId, pane.id)}
               runtimeMode={context.runtimeMode}
               onRequestLive={requestActiveDockPaneLive}
@@ -1373,7 +1665,7 @@ export function SingleChatSurface(props: {
         return (
           <LazyDiffPanel
             mode="sidebar"
-            threadId={props.threadId}
+            threadId={pane.threadId ?? props.threadId}
             panelState={{
               panel: "diff",
               diffTurnId: pane.diffTurnId,
@@ -1676,7 +1968,7 @@ export function SingleChatSurface(props: {
             inset={{
               className: CHAT_ROUTE_INSET_SHELL_CLASS_NAME,
               surfaceClassName: CHAT_BACKGROUND_CLASS_NAME,
-              ...(hubRightPaneOpen && hubWorkerFit !== "side-by-side"
+              ...(hubRightPaneOpen && effectiveHubWorkerFit !== "side-by-side"
                 ? { inert: true, "aria-hidden": true as const }
                 : {}),
               ...(activeHubWorkerThreadId
@@ -1709,6 +2001,7 @@ export function SingleChatSurface(props: {
                     externalProjectPanel: {
                       open: hubRightPaneOpen,
                       onOpenChange: handleToggleHubRightPane,
+                      onScratchpadSurfaceChange: handleScratchpadSurfaceChange,
                     },
                     requestedLibrarySeq: requestedHubLibrarySeq,
                   }
@@ -1738,7 +2031,7 @@ export function SingleChatSurface(props: {
             key={hubCoordinatorContext.projectId}
             projectId={hubCoordinatorContext.projectId}
             ariaLabel={activeProject?.name ?? "Hub"}
-            fit={hubWorkerFit}
+            fit={effectiveHubWorkerFit}
             isFocused={focusedHubPane === "worker"}
             onFocus={() => setFocusedHubPane("worker")}
             onClose={
@@ -1757,11 +2050,18 @@ export function SingleChatSurface(props: {
                   needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
                   queuedThreadIds={hubWorkerQueuedThreadIds}
                   pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
-                  fit={hubWorkerFit}
+                  fit={effectiveHubWorkerFit}
+                  zoomed={hubRightPaneZoomed}
+                  canZoom={hubWorkerFit === "side-by-side"}
                   isFocused={focusedHubPane === "worker"}
                   onFocus={() => setFocusedHubPane("worker")}
                   onSelectThread={handleOpenHubWorker}
                   onOpenFullThread={handleOpenFullHubWorker}
+                  onOpenTurnDiff={(turnId, filePath) =>
+                    handleOpenWorkerTurnDiff(activeHubWorkerThreadId, turnId, filePath)
+                  }
+                  onOpenBrowserUrl={() => handleOpenWorkerBrowser(activeHubWorkerThreadId)}
+                  onToggleZoom={handleToggleHubRightPaneZoom}
                   onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
                   onOpenContext={() => handleCloseHubWorkerToTab("context")}
                   onClose={handleCloseHubWorker}
@@ -1778,6 +2078,12 @@ export function SingleChatSurface(props: {
                   defaultModelSelection={activeProject?.defaultModelSelection ?? null}
                   activeThreadId={null}
                   isCoordinatorThreadActive
+                  zoomed={hubRightPaneZoomed}
+                  canZoom={hubWorkerFit === "side-by-side"}
+                  onToggleZoom={handleToggleHubRightPaneZoom}
+                  onJumpToNextWaiting={
+                    hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined
+                  }
                   onOpenCoordinator={handleCloseHubWorker}
                   onOpenThread={handleOpenHubWorker}
                   onOpenFullThread={handleOpenFullHubWorker}

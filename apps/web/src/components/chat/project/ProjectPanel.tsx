@@ -31,6 +31,8 @@ import {
   FolderOpenIcon,
   PageTextIcon,
   BotIcon,
+  PanelCollapseIcon,
+  PanelExpandIcon,
   PauseOutlineIcon,
   PlayOutlineIcon,
   SettingsIcon,
@@ -81,6 +83,7 @@ import {
 } from "./projectPanel.logic";
 import { useProjectAgent } from "./useProjectAgent";
 import { useProjectAgentSummaries } from "./useProjectAgentSummaries";
+import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
 import { useTranslation } from "~/i18n";
 
 const LazyGroupSettingsDialog = lazy(() =>
@@ -141,7 +144,11 @@ export interface ProjectPanelProps {
   onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   onOpenThreadSplit: (threadId: ThreadId) => void;
   onOpenAutomation: (automationId: string) => void;
-  onOpenLibrary?: () => void;
+  onOpenLibrary?: (() => void) | undefined;
+  onJumpToNextWaiting?: (() => void) | undefined;
+  zoomed?: boolean | undefined;
+  canZoom?: boolean | undefined;
+  onToggleZoom?: (() => void) | undefined;
   onClose: () => void;
   requestedTab?: HubRightPaneTabRequest | undefined;
   settingsDialogOpen?: boolean;
@@ -165,6 +172,10 @@ export function ProjectPanel({
   onOpenThreadSplit,
   onOpenAutomation,
   onOpenLibrary,
+  onJumpToNextWaiting,
+  zoomed = false,
+  canZoom = false,
+  onToggleZoom,
   onClose,
   requestedTab,
   settingsDialogOpen,
@@ -179,13 +190,28 @@ export function ProjectPanel({
   const threadsPanelId = `${tabIdPrefix}-threads-panel`;
   const contextPanelId = `${tabIdPrefix}-context-panel`;
 
-  const [tab, setTab] = useState<HubRightPaneTab>(requestedTab?.tab ?? "activity");
+  const persistedHubView = useHubViewStateStore(selectHubViewState(projectId));
+  const setPersistedActiveTab = useHubViewStateStore((state) => state.setActiveTab);
+  const setPersistedOpenFooterSection = useHubViewStateStore((state) => state.setOpenFooterSection);
+  const [localTab, setLocalTab] = useState<HubRightPaneTab>(requestedTab?.tab ?? "activity");
+  const tab = projectId !== null ? persistedHubView.activeTab : localTab;
+  const setTab = (nextTab: HubRightPaneTab) => {
+    if (projectId !== null) {
+      setPersistedActiveTab(projectId, nextTab);
+      return;
+    }
+    setLocalTab(nextTab);
+  };
   const lastRequestedTabSeqRef = useRef<number | null>(requestedTab?.seq ?? null);
   useEffect(() => {
     if (!requestedTab || lastRequestedTabSeqRef.current === requestedTab.seq) return;
     lastRequestedTabSeqRef.current = requestedTab.seq;
-    setTab(requestedTab.tab);
-  }, [requestedTab]);
+    if (projectId !== null) {
+      setPersistedActiveTab(projectId, requestedTab.tab);
+      return;
+    }
+    setLocalTab(requestedTab.tab);
+  }, [projectId, requestedTab, setPersistedActiveTab]);
   const [contextSettings, setContextSettings] = useState<GroupSettingsSection>();
   const [internalDialogOpen, setInternalDialogOpen] = useState(false);
   const agentDialogOpen = settingsDialogOpen ?? internalDialogOpen;
@@ -306,9 +332,15 @@ export function ProjectPanel({
       : null,
   });
 
-  // Threads always shows: "what is running, what finished, what needs me" is
-  // the first question the panel answers. The rows below it open one section.
-  const [openSection, setOpenSection] = useState<GroupPanelSectionId | null>(null);
+  const [localOpenSection, setLocalOpenSection] = useState<GroupPanelSectionId | null>(null);
+  const openSection = projectId !== null ? persistedHubView.openFooterSection : localOpenSection;
+  const setOpenSection = (nextSection: GroupPanelSectionId | null) => {
+    if (projectId !== null) {
+      setPersistedOpenFooterSection(projectId, nextSection);
+      return;
+    }
+    setLocalOpenSection(nextSection);
+  };
   const sectionsRegionId = useId();
 
   const pullRequestsByThreadId = useThreadPullRequests({
@@ -455,6 +487,15 @@ export function ProjectPanel({
             newThreadTestId="hub-panel-new-thread"
             onSelectThreads={() => setTab("activity")}
             onSelectContext={() => setTab("context")}
+            onJumpToNextWaiting={
+              waitingThreadCount > 0
+                ? (onJumpToNextWaiting ??
+                  (() => {
+                    const firstWaiting = threadRows.find((row) => row.state === "waiting");
+                    if (firstWaiting) onOpenThread(firstWaiting.thread.id);
+                  }))
+                : undefined
+            }
             onNewThread={coordinatorThreadId ? handleNewHubThread : undefined}
           />
         ) : (
@@ -502,6 +543,25 @@ export function ProjectPanel({
               >
                 <SettingsIcon className="size-3.5" aria-hidden />
               </IconButton>
+              {canZoom && onToggleZoom ? (
+                <IconButton
+                  type="button"
+                  size="icon-xs"
+                  variant="chrome"
+                  aria-pressed={zoomed}
+                  data-testid="hub-panel-zoom"
+                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                  label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                  tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                  onClick={onToggleZoom}
+                >
+                  {zoomed ? (
+                    <PanelCollapseIcon className="size-3.5" aria-hidden />
+                  ) : (
+                    <PanelExpandIcon className="size-3.5" aria-hidden />
+                  )}
+                </IconButton>
+              ) : null}
             </>
           ) : null}
           <IconButton
@@ -703,6 +763,7 @@ export function ProjectPanel({
                 ) : null}
 
                 <GroupThreadsSection
+                  projectId={projectId}
                   rows={threadRows}
                   sections={threadSections}
                   agent={agent}

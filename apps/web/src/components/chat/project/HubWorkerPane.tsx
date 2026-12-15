@@ -23,6 +23,10 @@ import {
   ChevronsUpDownIcon,
   GitBranchIcon,
   OpenFullSizeIcon,
+  PanelCollapseIcon,
+  PanelExpandIcon,
+  PinFilledIcon,
+  PinIcon,
   RotateCcwIcon,
   XIcon,
 } from "~/lib/icons";
@@ -42,10 +46,16 @@ import {
 } from "../../pullRequest/pullRequestStatePresentation";
 import { resolveActivityRowPullRequests } from "../../SidebarActivityView.logic";
 import {
+  CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
   CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
   CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "../chatHeaderControls";
+import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
+import {
+  buildHubWorkerStripThreadIds,
+  resolveNextWaitingHubWorkerId,
+} from "~/hubViewStateStore.logic";
 import {
   DeferredChatView,
   EMBEDDED_CHAT_PANEL_STATE,
@@ -67,9 +77,9 @@ import { HubRightPaneShell } from "./HubRightPaneShell";
 import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import { resolveHubThreadStatusBadge, type HubThreadStatusBadgeSpec } from "./hubThreads.logic";
 import {
+  resolveHubWorkerEscapeAction,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
-  shouldCloseHubWorkerOnEscape,
   type HubWorkerFit,
   type HubWorkerSwitchGroup,
 } from "./hubWorkerPane.logic";
@@ -84,11 +94,16 @@ export interface HubWorkerPaneProps {
   readonly queuedThreadIds?: ReadonlySet<ThreadId> | undefined;
   readonly pullRequestsByThreadId?: ReadonlyMap<ThreadId, ThreadPullRequest> | undefined;
   readonly fit: HubWorkerFit;
+  readonly zoomed?: boolean | undefined;
+  readonly canZoom?: boolean | undefined;
   readonly isFocused: boolean;
   readonly embedded?: boolean | undefined;
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onOpenTurnDiff?: ((turnId: TurnId, filePath?: string) => void) | undefined;
+  readonly onOpenBrowserUrl?: ((url?: string) => void) | undefined;
+  readonly onToggleZoom?: (() => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
   readonly onOpenContext?: (() => void) | undefined;
   readonly onClose: () => void;
@@ -104,45 +119,57 @@ export function HubWorkerPane({
   queuedThreadIds,
   pullRequestsByThreadId,
   fit,
+  zoomed = false,
+  canZoom = false,
   isFocused,
   embedded = false,
   onFocus,
   onSelectThread,
   onOpenFullThread,
+  onOpenTurnDiff,
+  onOpenBrowserUrl,
+  onToggleZoom,
   onBackToThreads,
   onOpenContext,
   onClose,
 }: HubWorkerPaneProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const hubViewState = useHubViewStateStore(selectHubViewState(projectId));
+  const toggleWorkerPinned = useHubViewStateStore((state) => state.toggleWorkerPinned);
 
   useEffect(() => retainThreadDetailSubscription(workerThreadId), [workerThreadId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        !shouldCloseHubWorkerOnEscape({
-          key: event.key,
-          defaultPrevented: event.defaultPrevented,
-          isComposing: event.isComposing,
-          repeat: event.repeat,
-          metaKey: event.metaKey,
-          ctrlKey: event.ctrlKey,
-          altKey: event.altKey,
-          shiftKey: event.shiftKey,
-          hasDismissibleOverlay: hasOpenDismissibleOverlay(),
-          terminalFocused: isTerminalFocused(),
-        })
-      ) {
+      const action = resolveHubWorkerEscapeAction({
+        key: event.key,
+        defaultPrevented: event.defaultPrevented,
+        isComposing: event.isComposing,
+        repeat: event.repeat,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        hasDismissibleOverlay: hasOpenDismissibleOverlay(),
+        terminalFocused: isTerminalFocused(),
+        fit,
+        zoomed,
+      });
+      if (action === "none") {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
+      if (action === "unzoom" && onToggleZoom) {
+        onToggleZoom();
+        return;
+      }
       onClose();
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [onClose]);
+  }, [fit, onClose, onToggleZoom, zoomed]);
 
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
   const sidebarThreads = useStore(selectSidebarThreads);
@@ -235,10 +262,68 @@ export function HubWorkerPane({
       resolveActivityRowPullRequests(activeWorkerPullRequest, activeWorkerSummary?.pullRequests),
     [activeWorkerPullRequest, activeWorkerSummary?.pullRequests],
   );
-  const waitingThreadCount = useMemo(
-    () => switchGroups.find((group) => group.section.id === "waiting")?.rows.length ?? 0,
+  const waitingThreadIds = useMemo(
+    () =>
+      switchGroups
+        .find((group) => group.section.id === "waiting")
+        ?.rows.map((row) => row.thread.id) ?? [],
     [switchGroups],
   );
+  const waitingThreadCount = waitingThreadIds.length;
+  const rowByThreadId = useMemo(() => {
+    const map = new Map<ThreadId, HubWorkerSwitchGroup["rows"][number]>();
+    for (const group of switchGroups) {
+      for (const row of group.rows) {
+        map.set(row.thread.id, row);
+      }
+    }
+    return map;
+  }, [switchGroups]);
+  const stripWorkers = useMemo(() => {
+    const existingIds = new Set<ThreadId>(rowByThreadId.keys());
+    const archivedIds = new Set<ThreadId>();
+    for (const [id, row] of rowByThreadId) {
+      if (row.state === "resolved") {
+        archivedIds.add(id);
+      }
+    }
+    const stripIds = buildHubWorkerStripThreadIds({
+      activeWorkerThreadId: workerThreadId,
+      pinnedWorkerThreadIds: hubViewState.pinnedWorkerThreadIds,
+      recentWorkerThreadIds: hubViewState.recentWorkerThreadIds,
+      existingThreadIds: existingIds,
+      archivedThreadIds: archivedIds,
+    });
+    return stripIds
+      .map((id) => {
+        const row = rowByThreadId.get(id);
+        if (!row) return null;
+        return {
+          threadId: id,
+          title: row.thread.title.trim() || t("workspace:searchPalette_untitledThread"),
+          statusBadge: resolveHubThreadStatusBadge(row.state),
+          pinned: hubViewState.pinnedWorkerThreadIds.includes(id),
+          active: id === workerThreadId,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [
+    hubViewState.pinnedWorkerThreadIds,
+    hubViewState.recentWorkerThreadIds,
+    rowByThreadId,
+    t,
+    workerThreadId,
+  ]);
+  const activeWorkerPinned = hubViewState.pinnedWorkerThreadIds.includes(workerThreadId);
+  const handleJumpToNextWaiting = () => {
+    const nextId = resolveNextWaitingHubWorkerId({
+      waitingThreadIds,
+      activeWorkerThreadId: workerThreadId,
+    });
+    if (nextId) {
+      onSelectThread(nextId);
+    }
+  };
   const workerTitle =
     activeWorkerSummary?.title.trim() ||
     activeWorkerShellTitle?.trim() ||
@@ -263,6 +348,10 @@ export function HubWorkerPane({
   const threadsPanelId = `${tabIdPrefix}-threads-panel`;
 
   const openWorkerTurnDiff = (turnId: TurnId, filePath?: string) => {
+    if (onOpenTurnDiff) {
+      onOpenTurnDiff(turnId, filePath);
+      return;
+    }
     void navigate({
       to: "/$threadId",
       params: { threadId: workerThreadId },
@@ -275,7 +364,11 @@ export function HubWorkerPane({
     });
   };
 
-  const openWorkerBrowserUrl = () => {
+  const openWorkerBrowserUrl = (url?: string) => {
+    if (onOpenBrowserUrl) {
+      onOpenBrowserUrl(url);
+      return;
+    }
     void navigate({
       to: "/$threadId",
       params: { threadId: workerThreadId },
@@ -322,6 +415,13 @@ export function HubWorkerPane({
         activeProjectName={activeRow?.projectName ?? null}
         switchGroups={switchGroups}
         totalSwitchableThreads={totalSwitchableThreads}
+        stripWorkers={stripWorkers}
+        pinned={activeWorkerPinned}
+        zoomed={zoomed}
+        canZoom={canZoom}
+        onTogglePin={() => toggleWorkerPinned(projectId, workerThreadId)}
+        onToggleZoom={onToggleZoom}
+        onJumpToNextWaiting={waitingThreadCount > 0 ? handleJumpToNextWaiting : undefined}
         onSelectThread={onSelectThread}
         onOpenFullThread={onOpenFullThread}
         onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
@@ -454,6 +554,14 @@ function HubWorkerPullRequestFooter({
   );
 }
 
+interface HubWorkerStripItem {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly statusBadge: HubThreadStatusBadgeSpec;
+  readonly pinned: boolean;
+  readonly active: boolean;
+}
+
 function HubWorkerPaneHeader({
   projectName,
   coordinatorThreadId,
@@ -468,6 +576,13 @@ function HubWorkerPaneHeader({
   activeProjectName,
   switchGroups,
   totalSwitchableThreads,
+  stripWorkers,
+  pinned,
+  zoomed,
+  canZoom,
+  onTogglePin,
+  onToggleZoom,
+  onJumpToNextWaiting,
   onSelectThread,
   onOpenFullThread,
   onReopen,
@@ -488,6 +603,13 @@ function HubWorkerPaneHeader({
   readonly activeProjectName: string | null;
   readonly switchGroups: readonly HubWorkerSwitchGroup[];
   readonly totalSwitchableThreads: number;
+  readonly stripWorkers: readonly HubWorkerStripItem[];
+  readonly pinned: boolean;
+  readonly zoomed: boolean;
+  readonly canZoom: boolean;
+  readonly onTogglePin: () => void;
+  readonly onToggleZoom?: (() => void) | undefined;
+  readonly onJumpToNextWaiting?: (() => void) | undefined;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
   readonly onReopen?: (() => void) | undefined;
@@ -536,6 +658,7 @@ function HubWorkerPaneHeader({
           newThreadTestId="hub-worker-new-thread"
           onSelectThreads={onBackToThreads}
           onSelectContext={onOpenContext}
+          onJumpToNextWaiting={onJumpToNextWaiting}
           onNewThread={() => {
             onClose();
             requestComposerFocus(coordinatorThreadId);
@@ -543,6 +666,42 @@ function HubWorkerPaneHeader({
         />
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <IconButton
+            type="button"
+            size="icon-xs"
+            variant="chrome"
+            aria-pressed={pinned}
+            data-testid="hub-worker-pin"
+            label={pinned ? "Unpin worker" : "Pin worker"}
+            tooltip={pinned ? "Unpin worker" : "Pin worker"}
+            className={headerButtonClassName}
+            onClick={onTogglePin}
+          >
+            {pinned ? (
+              <PinFilledIcon className="size-3.5 text-foreground" aria-hidden />
+            ) : (
+              <PinIcon className="size-3.5" aria-hidden />
+            )}
+          </IconButton>
+          {canZoom && onToggleZoom ? (
+            <IconButton
+              type="button"
+              size="icon-xs"
+              variant="chrome"
+              aria-pressed={zoomed}
+              data-testid="hub-worker-zoom"
+              label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+              tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+              className={headerButtonClassName}
+              onClick={onToggleZoom}
+            >
+              {zoomed ? (
+                <PanelCollapseIcon className="size-3.5" aria-hidden />
+              ) : (
+                <PanelExpandIcon className="size-3.5" aria-hidden />
+              )}
+            </IconButton>
+          ) : null}
           <IconButton
             type="button"
             size="icon-xs"
@@ -696,6 +855,48 @@ function HubWorkerPaneHeader({
           ) : null}
         </div>
       </div>
+      {stripWorkers.length > 1 || stripWorkers.some((item) => item.pinned) ? (
+        <div
+          data-testid="hub-worker-mru-strip"
+          className={cn(
+            CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
+            "flex h-8 shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          )}
+        >
+          {stripWorkers.map((item) => (
+            <button
+              key={item.threadId}
+              type="button"
+              aria-current={item.active ? "true" : undefined}
+              title={item.title}
+              data-testid="hub-worker-mru-pill"
+              onClick={() => onSelectThread(item.threadId)}
+              className={cn(
+                "inline-flex h-6 max-w-40 shrink-0 cursor-pointer items-center gap-1.5 rounded-md ps-2 pe-2.5 text-ui-xs transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:active:scale-[0.97] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                item.active
+                  ? cn(
+                      CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
+                      "font-medium text-foreground shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.09)]",
+                    )
+                  : "text-muted-foreground/85 hover:bg-foreground/[0.05] hover:text-foreground",
+              )}
+            >
+              <span
+                className={cn(
+                  "block size-1.5 shrink-0 rounded-full",
+                  item.statusBadge.dotClass,
+                  item.statusBadge.pulse && "motion-safe:animate-pulse",
+                )}
+                aria-hidden
+              />
+              {item.pinned ? (
+                <PinFilledIcon className="size-2.5 shrink-0 opacity-70" aria-hidden />
+              ) : null}
+              <span className="min-w-0 truncate">{item.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

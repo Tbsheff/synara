@@ -8,7 +8,7 @@
 //      Synara's version, derived from the same helpers the sidebar uses.
 
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
-import type { AutomationDefinition, ThreadId } from "@synara/contracts";
+import type { AutomationDefinition, ProjectId, ThreadId } from "@synara/contracts";
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
@@ -41,6 +41,8 @@ import {
   Columns2Icon,
   EllipsisIcon,
   GitHubIcon,
+  PinFilledIcon,
+  PinIcon,
   RotateCcwIcon,
   SearchIcon,
   XIcon,
@@ -66,6 +68,7 @@ import {
   type HubThreadSortBy,
 } from "./hubThreads.logic";
 import type { useProjectAgent } from "./useProjectAgent";
+import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
 import { useTranslation } from "~/i18n";
 
 type ProjectAgent = ReturnType<typeof useProjectAgent>;
@@ -76,10 +79,12 @@ type Automations = ReturnType<typeof useAutomations>;
 let cachedResolveMenuIcon: string | undefined;
 let cachedSplitViewMenuIcon: string | undefined;
 let cachedReopenMenuIcon: string | undefined;
+let cachedPinMenuIcon: string | undefined;
 const getResolveMenuIcon = () => (cachedResolveMenuIcon ??= renderStaticMarkup(<CheckIcon />));
 const getSplitViewMenuIcon = () =>
   (cachedSplitViewMenuIcon ??= renderStaticMarkup(<Columns2Icon />));
 const getReopenMenuIcon = () => (cachedReopenMenuIcon ??= renderStaticMarkup(<RotateCcwIcon />));
+const getPinMenuIcon = () => (cachedPinMenuIcon ??= renderStaticMarkup(<PinIcon />));
 
 // Row titles use the same size and weight as Environment panel rows, never the
 // panel's ambient font size.
@@ -91,6 +96,7 @@ const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2 py-1 text-left";
 // — Threads —
 
 export function GroupThreadsSection({
+  projectId = null,
   sections,
   rows: rowsProp,
   sectionIds,
@@ -101,9 +107,9 @@ export function GroupThreadsSection({
   onOpenFullThread,
   onOpenThreadSplit,
 }: {
+  readonly projectId?: ProjectId | null | undefined;
   readonly sections?: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]> | undefined;
   readonly rows?: readonly GroupThreadRowData[] | undefined;
-  /** Limit the rendered state buckets; defaults to all five. */
   readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
@@ -113,9 +119,39 @@ export function GroupThreadsSection({
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [groupBy, setGroupBy] = useState<HubThreadGroupBy>("status");
-  const [sortBy, setSortBy] = useState<HubThreadSortBy>("last_activity");
+  const persistedHubView = useHubViewStateStore(selectHubViewState(projectId));
+  const setPersistedSearchQuery = useHubViewStateStore((state) => state.setThreadsSearchQuery);
+  const setPersistedGroupBy = useHubViewStateStore((state) => state.setThreadsGroupBy);
+  const setPersistedSortBy = useHubViewStateStore((state) => state.setThreadsSortBy);
+  const setPersistedBucketExpanded = useHubViewStateStore((state) => state.setBucketExpanded);
+  const togglePersistedWorkerPinned = useHubViewStateStore((state) => state.toggleWorkerPinned);
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [localGroupBy, setLocalGroupBy] = useState<HubThreadGroupBy>("status");
+  const [localSortBy, setLocalSortBy] = useState<HubThreadSortBy>("last_activity");
+  const searchQuery = projectId !== null ? persistedHubView.threadsSearchQuery : localSearchQuery;
+  const groupBy = projectId !== null ? persistedHubView.threadsGroupBy : localGroupBy;
+  const sortBy = projectId !== null ? persistedHubView.threadsSortBy : localSortBy;
+  const setSearchQuery = (next: string) => {
+    if (projectId !== null) {
+      setPersistedSearchQuery(projectId, next);
+      return;
+    }
+    setLocalSearchQuery(next);
+  };
+  const setGroupBy = (next: HubThreadGroupBy) => {
+    if (projectId !== null) {
+      setPersistedGroupBy(projectId, next);
+      return;
+    }
+    setLocalGroupBy(next);
+  };
+  const setSortBy = (next: HubThreadSortBy) => {
+    if (projectId !== null) {
+      setPersistedSortBy(projectId, next);
+      return;
+    }
+    setLocalSortBy(next);
+  };
 
   const allRows = useMemo(() => {
     if (rowsProp) return rowsProp;
@@ -132,9 +168,32 @@ export function GroupThreadsSection({
     () => filterHubThreadRows(allRows, searchQuery),
     [allRows, searchQuery],
   );
+  const pinnedIdSet = useMemo(
+    () => new Set<ThreadId>(projectId !== null ? persistedHubView.pinnedWorkerThreadIds : []),
+    [persistedHubView.pinnedWorkerThreadIds, projectId],
+  );
+  const pinnedRows = useMemo(() => {
+    if (pinnedIdSet.size === 0) {
+      return [];
+    }
+    const byId = new Map(filteredRows.map((row) => [row.thread.id, row] as const));
+    const ordered: GroupThreadRowData[] = [];
+    for (const pinnedId of persistedHubView.pinnedWorkerThreadIds) {
+      const match = byId.get(pinnedId);
+      if (match) ordered.push(match);
+    }
+    return ordered;
+  }, [filteredRows, persistedHubView.pinnedWorkerThreadIds, pinnedIdSet]);
+  const unpinnedFilteredRows = useMemo(
+    () =>
+      pinnedRows.length === 0
+        ? filteredRows
+        : filteredRows.filter((row) => !pinnedIdSet.has(row.thread.id)),
+    [filteredRows, pinnedIdSet, pinnedRows.length],
+  );
   const groups = useMemo(
-    () => groupHubThreadRows(filteredRows, { groupBy, sortBy, sectionIds }),
-    [filteredRows, groupBy, sortBy, sectionIds],
+    () => groupHubThreadRows(unpinnedFilteredRows, { groupBy, sortBy, sectionIds }),
+    [unpinnedFilteredRows, groupBy, sortBy, sectionIds],
   );
 
   if (allRows.length === 0) {
@@ -255,7 +314,7 @@ export function GroupThreadsSection({
         </Menu>
       </div>
 
-      {groups.length === 0 ? (
+      {pinnedRows.length === 0 && groups.length === 0 ? (
         <div className="flex flex-col items-start gap-1.5 px-2 py-2">
           <p className="text-ui-sm text-muted-foreground">{t("workspace:hubNoMatchingThreads")}</p>
           {searchQuery.length > 0 ? (
@@ -272,6 +331,40 @@ export function GroupThreadsSection({
         </div>
       ) : (
         <div className="flex flex-col gap-3.5">
+          {pinnedRows.length > 0 ? (
+            <section key="pinned" data-hub-thread-bucket="pinned" className="flex flex-col gap-0.5">
+              <EnvironmentSectionLabel>
+                <span className="flex items-center gap-1.5">
+                  <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="font-medium text-muted-foreground">Pinned</span>
+                  <span className="text-ui-xs tabular-nums text-muted-foreground/65">
+                    {pinnedRows.length}
+                  </span>
+                </span>
+              </EnvironmentSectionLabel>
+              <div className="flex flex-col gap-0.5">
+                {pinnedRows.map((row) => (
+                  <GroupThreadRow
+                    key={row.thread.id}
+                    row={row}
+                    depth={0}
+                    showStatusDot
+                    pinned
+                    onTogglePin={
+                      projectId !== null
+                        ? () => togglePersistedWorkerPinned(projectId, row.thread.id)
+                        : undefined
+                    }
+                    agent={agent}
+                    active={activeThreadId === row.thread.id}
+                    onOpenThread={onOpenThread}
+                    onOpenFullThread={onOpenFullThread}
+                    onOpenThreadSplit={onOpenThreadSplit}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
           {groups.map((group) => {
             const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
             const showRowStatusDot = groupBy !== "status";
@@ -291,6 +384,12 @@ export function GroupThreadsSection({
                     row={row}
                     depth={depth}
                     showStatusDot={showRowStatusDot}
+                    pinned={pinnedIdSet.has(row.thread.id)}
+                    onTogglePin={
+                      projectId !== null
+                        ? () => togglePersistedWorkerPinned(projectId, row.thread.id)
+                        : undefined
+                    }
                     agent={agent}
                     active={activeThreadId === row.thread.id}
                     onOpenThread={onOpenThread}
@@ -335,7 +434,18 @@ export function GroupThreadsSection({
                 {list}
               </section>
             ) : (
-              <EnvironmentCollapsibleSection key={group.id} defaultOpen={false} label={label}>
+              <EnvironmentCollapsibleSection
+                key={group.id}
+                defaultOpen={false}
+                {...(projectId !== null
+                  ? {
+                      open: persistedHubView.expandedBuckets.includes(group.id),
+                      onOpenChange: (nextOpen: boolean) =>
+                        setPersistedBucketExpanded(projectId, group.id, nextOpen),
+                    }
+                  : {})}
+                label={label}
+              >
                 {list}
               </EnvironmentCollapsibleSection>
             );
@@ -350,6 +460,8 @@ export function GroupThreadRow({
   row,
   depth = 0,
   showStatusDot = true,
+  pinned = false,
+  onTogglePin,
   agent,
   active,
   onOpenThread,
@@ -359,6 +471,8 @@ export function GroupThreadRow({
   readonly row: GroupThreadRowData;
   readonly depth?: number | undefined;
   readonly showStatusDot?: boolean | undefined;
+  readonly pinned?: boolean | undefined;
+  readonly onTogglePin?: (() => void) | undefined;
   readonly agent: ProjectAgent;
   readonly active?: boolean | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -413,6 +527,15 @@ export function GroupThreadRow({
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
+        ...(onTogglePin
+          ? [
+              {
+                id: "pin" as const,
+                label: pinned ? "Unpin worker" : "Pin worker",
+                icon: getPinMenuIcon(),
+              },
+            ]
+          : []),
         row.state === "resolved"
           ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
           : {
@@ -434,6 +557,7 @@ export function GroupThreadRow({
       position,
     );
     if (!source.isConnected || api !== readNativeApi()) return;
+    if (clicked === "pin") onTogglePin?.();
     if (clicked === "resolve") markResolved();
     if (clicked === "reopen") reopen();
     if (clicked === "full") (onOpenFullThread ?? onOpenThread)(row.thread.id);
@@ -537,6 +661,23 @@ export function GroupThreadRow({
         {updatedLabel}
       </span>
       <span className="pointer-events-none absolute end-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 rounded-r-lg bg-gradient-to-l from-[var(--color-background-elevated-secondary)] via-[var(--color-background-elevated-secondary)] via-75% to-transparent ps-4 opacity-0 transition-opacity duration-150 group-focus-within/grouprow:pointer-events-auto group-focus-within/grouprow:opacity-100 group-hover/grouprow:pointer-events-auto group-hover/grouprow:opacity-100">
+        {onTogglePin && (row.state !== "resolved" || pinned) ? (
+          <IconButton
+            type="button"
+            aria-pressed={pinned}
+            label={pinned ? "Unpin worker" : "Pin worker"}
+            tooltip={pinned ? "Unpin worker" : "Pin worker"}
+            data-testid="hub-thread-pin"
+            className="transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
+            onClick={onTogglePin}
+          >
+            {pinned ? (
+              <PinFilledIcon className="size-3.5 text-foreground" aria-hidden />
+            ) : (
+              <PinIcon className="size-3.5" aria-hidden />
+            )}
+          </IconButton>
+        ) : null}
         {row.state === "resolved" ? (
           <IconButton
             type="button"

@@ -12,6 +12,7 @@ import {
   nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
   resolveHubRightPaneNavAction,
+  resolveHubWorkerEscapeAction,
   resolveHubWorkerFit,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
@@ -354,6 +355,16 @@ describe("shouldCloseHubWorkerOnEscape", () => {
       false,
     );
     expect(shouldCloseHubWorkerOnEscape({ ...baseEscape, terminalFocused: true })).toBe(false);
+    expect(shouldCloseHubWorkerOnEscape({ ...baseEscape, fit: "side-by-side" })).toBe(false);
+    expect(
+      resolveHubWorkerEscapeAction({ ...baseEscape, fit: "side-by-side", zoomed: false }),
+    ).toBe("none");
+    expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "full", zoomed: true })).toBe(
+      "unzoom",
+    );
+    expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "overlay", zoomed: false })).toBe(
+      "close",
+    );
   });
 });
 

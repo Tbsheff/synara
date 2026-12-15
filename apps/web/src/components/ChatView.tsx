@@ -103,6 +103,8 @@ import {
   FolderIcon,
 } from "~/lib/icons";
 import { getLocalFolderBrowseRootPath } from "~/lib/localFolderMentions";
+import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { findProviderStatus, resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
 import { resolveProviderInstanceLabel } from "~/lib/providerInstancePresentation";
 import { holdQueuedComposerTurnsForStop } from "~/lib/queuedComposerDrain";
@@ -692,6 +694,7 @@ interface ChatViewProps {
   externalProjectPanel?: {
     readonly open: boolean;
     readonly onOpenChange: (open: boolean) => void;
+    readonly onScratchpadSurfaceChange?: (surface: "environment" | "library" | null) => void;
   };
   requestedLibrarySeq?: number;
   /**
@@ -3620,8 +3623,14 @@ export default function ChatView({
   const setEnvironmentFromAuxiliary = useCallback(
     (open: boolean) => {
       if (open) {
-        externalProjectPanel?.onOpenChange(false);
+        if (externalProjectPanel?.onScratchpadSurfaceChange) {
+          externalProjectPanel.onScratchpadSurfaceChange("environment");
+        } else {
+          externalProjectPanel?.onOpenChange(false);
+        }
         onCloseRightDock?.();
+      } else {
+        externalProjectPanel?.onScratchpadSurfaceChange?.(null);
       }
       chooseAuxiliarySurface(open ? "environment" : null);
       setEnvironmentPanelOpenPreference(open);
@@ -3667,9 +3676,15 @@ export default function ChatView({
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
       if (open) {
-        externalProjectPanel?.onOpenChange(false);
+        if (externalProjectPanel?.onScratchpadSurfaceChange) {
+          externalProjectPanel.onScratchpadSurfaceChange("library");
+        } else {
+          externalProjectPanel?.onOpenChange(false);
+        }
         onCloseRightDock?.();
         closeEnvironmentPanelAfterAction();
+      } else {
+        externalProjectPanel?.onScratchpadSurfaceChange?.(null);
       }
       chooseAuxiliarySurface(open ? "library" : null);
     },
@@ -3687,8 +3702,14 @@ export default function ChatView({
     if (openedNow) {
       chooseAuxiliarySurface(null);
       closeEnvironmentPanelAfterAction();
+      externalProjectPanel?.onScratchpadSurfaceChange?.(null);
     }
-  }, [chooseAuxiliarySurface, closeEnvironmentPanelAfterAction, rightDockOpen]);
+  }, [
+    chooseAuxiliarySurface,
+    closeEnvironmentPanelAfterAction,
+    externalProjectPanel,
+    rightDockOpen,
+  ]);
   useEffect(() => {
     if (
       requestedLibrarySeq === undefined ||
@@ -3701,6 +3722,44 @@ export default function ChatView({
     libraryReturnHub.current = activeProjectId;
     setLibraryFromAuxiliary(true);
   }, [activeProjectId, requestedLibrarySeq, setLibraryFromAuxiliary]);
+  useEffect(() => {
+    if (!externalProjectPanel?.onScratchpadSurfaceChange) {
+      return;
+    }
+    if (auxiliarySurface !== "environment" && auxiliarySurface !== "library") {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        isTerminalFocused() ||
+        hasOpenDismissibleOverlay()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (auxiliarySurface === "library") {
+        setLibraryFromAuxiliary(false);
+      } else {
+        setEnvironmentFromAuxiliary(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [
+    auxiliarySurface,
+    externalProjectPanel?.onScratchpadSurfaceChange,
+    setEnvironmentFromAuxiliary,
+    setLibraryFromAuxiliary,
+  ]);
   const githubRepositoryQuery = useQuery(
     gitGithubRepositoryQueryOptions(gitBranchSourceCwd, environmentPanelVisible),
   );
@@ -6673,7 +6732,9 @@ export default function ChatView({
           },
         }
       : {}),
-    onClose: closeEnvironmentPanelAfterAction,
+    onClose: externalProjectPanel?.onScratchpadSurfaceChange
+      ? () => setEnvironmentFromAuxiliary(false)
+      : closeEnvironmentPanelAfterAction,
     onRegisterCommitAndPushTrigger,
   };
   // Ambient preview rail: the live card sits below the Environment card and
@@ -6710,6 +6771,7 @@ export default function ChatView({
             if (open) {
               chooseAuxiliarySurface(null);
               closeEnvironmentPanelAfterAction();
+              externalProjectPanel.onScratchpadSurfaceChange?.(null);
             }
             externalProjectPanel.onOpenChange(open);
             return;
@@ -8028,7 +8090,9 @@ export default function ChatView({
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
                 onClose={() => {
-                  if (libraryReturnHub.current === activeProjectId) {
+                  if (externalProjectPanel?.onScratchpadSurfaceChange) {
+                    setLibraryFromAuxiliary(false);
+                  } else if (libraryReturnHub.current === activeProjectId) {
                     if (externalProjectPanel) {
                       chooseAuxiliarySurface(null);
                       externalProjectPanel.onOpenChange(true);
