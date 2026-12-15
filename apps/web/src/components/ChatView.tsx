@@ -6635,6 +6635,7 @@ export default function ChatView({
         onOpenChange: setEnvironmentFromAuxiliary,
       }
     : null;
+  const hubRightPaneVisible = projectPanelVisible || hubWorkerPaneOpen;
   const projectHeaderState = projectPanelEnabled
     ? {
         open: projectPanelVisible,
@@ -6643,8 +6644,8 @@ export default function ChatView({
           if (open) setActivityVisit((visit) => visit + 1);
           setProjectFromAuxiliary(open);
         },
-        attention: attentionCount > 0,
-        attentionCount,
+        attention: !hubRightPaneVisible && attentionCount > 0,
+        attentionCount: hubRightPaneVisible ? 0 : attentionCount,
       }
     : null;
   const libraryHeaderState = projectPanelEnabled
@@ -6810,7 +6811,7 @@ export default function ChatView({
                   onShow={onShowRunningAgents}
                 />
               ) : null}
-              {isServerThread ? (
+              {isServerThread && !hubRightPaneVisible ? (
                 <ComposerDelegatedThreadsCapsule
                   creatorThreadId={activeThread.id}
                   onOpenThread={openHubThread}

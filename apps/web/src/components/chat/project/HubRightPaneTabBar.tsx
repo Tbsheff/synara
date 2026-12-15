@@ -100,23 +100,16 @@ export function HubRightPaneTabBar({
           <span>{t("chat:views_threads")}</span>
           <CountBadge
             count={threadCount}
-            className={cn(
-              "inline-flex h-4 min-w-4 items-center justify-center leading-none tabular-nums",
-              activeTab === "activity" && "text-foreground",
-            )}
+            className="inline-flex h-4 min-w-3.5 items-center justify-center leading-none tabular-nums text-muted-foreground/70"
           />
           {hasWaitingBadge ? (
             <span
               data-testid="hub-threads-waiting-badge"
               title={waitingLabel}
               aria-label={waitingLabel}
-              className="inline-flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-500/14 ps-1.5 pe-1.5 text-ui-xs font-medium leading-none text-amber-700 tabular-nums shadow-[0_0_0_1px_oklch(0.75_0.16_75/0.22)] dark:bg-amber-400/18 dark:text-amber-300 dark:shadow-[0_0_0_1px_oklch(0.82_0.15_80/0.28)]"
+              className="ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-500/18 px-1.5 text-ui-xs font-medium leading-none text-amber-700 tabular-nums ring-1 ring-amber-500/20 dark:bg-amber-400/18 dark:text-amber-300 dark:ring-amber-400/25"
             >
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-300"
-                aria-hidden
-              />
-              <span>{waitingCount}</span>
+              {waitingCount}
             </span>
           ) : null}
         </button>

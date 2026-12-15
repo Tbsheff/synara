@@ -58,8 +58,8 @@ import {
   resolvePrStatePresentation,
 } from "../../pullRequest/pullRequestStatePresentation";
 import { resolveActivityRowPullRequests } from "../../SidebarActivityView.logic";
-import { ComposerCapsule } from "../ComposerCapsule";
 import {
+  CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
   CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "../chatHeaderControls";
@@ -569,49 +569,55 @@ function HubWorkerPullRequestFooter({
       ...OrchestrationThreadPullRequest[],
     ] = [primary, ...pullRequests.slice(1)];
     return (
-      <ComposerCapsule
-        testId="hub-worker-pr-footer"
-        className="ps-2 pe-2.5 text-ui-xs"
-        icon={
-          <PrStateCountChip
-            pullRequests={nonEmptyPullRequests}
-            onOpen={(_event, pr) => openPullRequest(pr.url)}
-          />
-        }
+      <div
+        data-testid="hub-worker-pr-footer"
+        className="pointer-events-auto flex h-8 w-full min-w-0 items-center gap-2 rounded-xl bg-foreground/[0.03] px-2.5 text-ui-xs shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:bg-foreground/[0.04] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.07)]"
       >
-        <span className="text-muted-foreground">{primary.title}</span>
-      </ComposerCapsule>
+        <PrStateCountChip
+          pullRequests={nonEmptyPullRequests}
+          onOpen={(_event, pr) => openPullRequest(pr.url)}
+        />
+        <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+          ·
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{primary.title}</span>
+      </div>
     );
   }
 
   const presentation = resolvePrStatePresentation(primary);
   const PrIcon = PR_STATE_PRESENTATION_ICONS[presentation.iconKind];
-  const stateLabel = t(PR_STATE_LABEL_KEYS[presentation.label]);
+  const fullStateLabel = t(PR_STATE_LABEL_KEYS[presentation.label]);
+  const compactStateLabel = fullStateLabel.replace(/^PR\s+/i, "");
+  const formattedStateLabel =
+    compactStateLabel.length > 0
+      ? compactStateLabel[0]!.toUpperCase() + compactStateLabel.slice(1)
+      : fullStateLabel;
 
   return (
-    <ComposerCapsule
-      testId="hub-worker-pr-footer"
-      title={`#${primary.number} ${stateLabel} · ${primary.title}`}
-      ariaLabel={`#${primary.number} ${primary.title}`}
+    <button
+      type="button"
+      data-testid="hub-worker-pr-footer"
+      title={`#${primary.number} ${fullStateLabel} · ${primary.title}`}
+      aria-label={`#${primary.number} ${primary.title}`}
       onClick={() => openPullRequest(primary.url)}
-      className="ps-2 pe-2 text-ui-xs transition-[transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
-      icon={
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 font-medium tabular-nums",
-            presentation.colorClass,
-          )}
-        >
-          <PrIcon className="size-3 shrink-0" aria-hidden />
-          <span>#{primary.number}</span>
-        </span>
-      }
+      className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-foreground/[0.03] px-2.5 text-left text-ui-xs shadow-[0_0_0_1px_oklch(0_0_0/0.06)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-foreground/[0.06] hover:shadow-[0_0_0_1px_oklch(0_0_0/0.1)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring dark:bg-foreground/[0.04] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.07)] dark:hover:bg-foreground/[0.07] dark:hover:shadow-[0_0_0_1px_oklch(1_0_0/0.12)]"
     >
-      <span className="inline-flex min-w-0 items-center gap-1.5">
-        <span className="min-w-0 max-w-52 truncate text-foreground/90">{primary.title}</span>
-        <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground/75" aria-hidden />
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 font-medium tabular-nums",
+          presentation.colorClass,
+        )}
+      >
+        <PrIcon className="size-3.5 shrink-0" aria-hidden />
+        <span>#{primary.number}</span>
       </span>
-    </ComposerCapsule>
+      <span className="min-w-0 flex-1 truncate text-foreground/85">{primary.title}</span>
+      <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground/75">
+        <span>{formattedStateLabel}</span>
+        <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
+      </span>
+    </button>
   );
 }
 
@@ -680,7 +686,7 @@ function HubWorkerPaneHeader({
       <header
         className={cn(
           CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-          "gap-1.5 px-2.5",
+          "gap-1 px-2",
           windowControlsGutterClassName,
         )}
       >
@@ -729,7 +735,12 @@ function HubWorkerPaneHeader({
         </div>
       </header>
 
-      <div className="@container/workerheader flex min-h-9 shrink-0 items-center gap-1.5 border-b border-[var(--app-surface-divider)] px-2.5 py-1">
+      <div
+        className={cn(
+          CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
+          "@container/workerheader flex h-9 shrink-0 items-center gap-1.5 bg-foreground/[0.015] px-2 dark:bg-foreground/[0.02]",
+        )}
+      >
         <IconButton
           type="button"
           size="icon-xs"
@@ -824,12 +835,12 @@ function HubWorkerPaneHeader({
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 pe-1">
           <span
             data-testid="hub-worker-status-pill"
             data-hub-worker-status={statusBadge.id}
             className={cn(
-              "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full ps-2 pe-2.5 text-ui-xs font-medium whitespace-nowrap",
+              "inline-flex shrink-0 items-center gap-1.5 text-ui-xs font-medium whitespace-nowrap",
               statusBadge.pillClassName,
             )}
           >

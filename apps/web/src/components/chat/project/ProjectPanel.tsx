@@ -704,7 +704,7 @@ export function ProjectPanel({
                   onOpenThreadSplit={onOpenThreadSplit}
                 />
 
-                <div className="mt-1 flex flex-col gap-0.5 border-t border-[var(--app-surface-divider)] pt-2">
+                <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--app-surface-divider)] pt-2">
                   {GROUP_PANEL_SECTIONS.map((section) => {
                     const isOpen = openSection === section.id;
                     const regionId = `${sectionsRegionId}-${section.id}`;

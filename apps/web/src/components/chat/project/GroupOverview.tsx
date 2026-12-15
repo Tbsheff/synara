@@ -159,7 +159,7 @@ export function GroupThreadsSection({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-1.5 px-0.5">
+      <div className="flex items-center gap-1.5">
         <div className="relative flex min-w-0 flex-1 items-center">
           <SearchIcon
             className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground/80"
@@ -271,9 +271,18 @@ export function GroupThreadsSection({
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3.5">
           {groups.map((group) => {
             const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
+            const showRowStatusDot = groupBy !== "status";
+            const sectionSpec = group.stateId
+              ? GROUP_THREAD_SECTIONS.find((candidate) => candidate.id === group.stateId)
+              : undefined;
+            const showHeaderDot =
+              sectionSpec !== undefined &&
+              (sectionSpec.id === "waiting" ||
+                sectionSpec.id === "working" ||
+                sectionSpec.id === "review");
             const list = (
               <div className="flex flex-col gap-0.5">
                 {orderedEntries.map(({ row, depth }) => (
@@ -281,6 +290,7 @@ export function GroupThreadsSection({
                     key={row.thread.id}
                     row={row}
                     depth={depth}
+                    showStatusDot={showRowStatusDot}
                     agent={agent}
                     active={activeThreadId === row.thread.id}
                     onOpenThread={onOpenThread}
@@ -300,9 +310,19 @@ export function GroupThreadsSection({
             const label = (
               <span className="flex items-center gap-1.5">
                 <span className="font-medium text-muted-foreground">{group.label}</span>
-                <span className="text-ui-xs tabular-nums text-muted-foreground/70">
+                <span className="text-ui-xs tabular-nums text-muted-foreground/65">
                   {group.rows.length}
                 </span>
+                {showHeaderDot ? (
+                  <span
+                    className={cn(
+                      "block size-1.5 shrink-0 rounded-full",
+                      sectionSpec.dotClass,
+                      sectionSpec.pulse && "motion-safe:animate-pulse",
+                    )}
+                    aria-hidden
+                  />
+                ) : null}
               </span>
             );
             return group.defaultOpen ? (
@@ -329,6 +349,7 @@ export function GroupThreadsSection({
 export function GroupThreadRow({
   row,
   depth = 0,
+  showStatusDot = true,
   agent,
   active,
   onOpenThread,
@@ -337,6 +358,7 @@ export function GroupThreadRow({
 }: {
   readonly row: GroupThreadRowData;
   readonly depth?: number | undefined;
+  readonly showStatusDot?: boolean | undefined;
   readonly agent: ProjectAgent;
   readonly active?: boolean | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
@@ -468,14 +490,16 @@ export function GroupThreadRow({
         }
         onClick={() => onOpenThread(row.thread.id)}
       >
-        <span
-          className={cn(
-            "mt-[7px] block size-1.5 shrink-0 rounded-full",
-            dotClassName,
-            pulse && "motion-safe:animate-pulse",
-          )}
-          aria-hidden
-        />
+        {showStatusDot ? (
+          <span
+            className={cn(
+              "mt-[7px] block size-1.5 shrink-0 rounded-full",
+              dotClassName,
+              pulse && "motion-safe:animate-pulse",
+            )}
+            aria-hidden
+          />
+        ) : null}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
             className={cn(
@@ -490,13 +514,16 @@ export function GroupThreadRow({
           {hasSecondaryLine ? (
             <span className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-tight">
               {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
+              {row.pullRequest && secondaryMeta ? (
+                <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+                  ·
+                </span>
+              ) : null}
               {secondaryMeta ? (
                 <span
                   className={cn(
                     "min-w-0 truncate",
-                    action
-                      ? "font-medium text-amber-700 dark:text-amber-300"
-                      : "text-muted-foreground/85",
+                    action ? "text-amber-600 dark:text-amber-300/90" : "text-muted-foreground/75",
                   )}
                 >
                   {secondaryMeta}

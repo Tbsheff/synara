@@ -4,8 +4,8 @@
 // Exports: ChatMarkdown
 
 import {
+  ChatBubbleIcon,
   CheckIcon,
-  ChildThreadsIcon,
   CopyIcon,
   InfoIcon,
   LightbulbIcon,
@@ -1755,11 +1755,16 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="chat-markdown-thread-link inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md bg-foreground/[0.045] px-1.5 py-px align-baseline font-medium text-foreground no-underline shadow-[0_0_0_1px_oklch(0_0_0/0.08)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-foreground/[0.085] hover:shadow-[0_0_0_1px_oklch(0_0_0/0.14)] motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring dark:bg-foreground/[0.07] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.1)] dark:hover:bg-foreground/[0.12] dark:hover:shadow-[0_0_0_1px_oklch(1_0_0/0.18)]"
+          className="chat-markdown-thread-link group/threadlink -mx-0.5 inline cursor-pointer rounded-sm px-0.5 font-medium text-foreground no-underline transition-[color,background-color] duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
-          <ChildThreadsIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate">{linkedChildren}</span>
+          <ChatBubbleIcon
+            className="me-1 inline-block size-[0.92em] align-[-0.14em] shrink-0 text-muted-foreground/85 transition-colors duration-150 group-hover/threadlink:text-foreground"
+            aria-hidden
+          />
+          <span className="underline decoration-foreground/25 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/threadlink:decoration-foreground/65">
+            {linkedChildren}
+          </span>
         </button>
       );
     }
