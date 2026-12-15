@@ -5,27 +5,16 @@ import type {
   TurnId,
 } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { Schema } from "effect";
-import {
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useId, useMemo } from "react";
 
 import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
-import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import {
   resolveThreadPullRequestFallback,
   type ThreadPullRequest,
 } from "~/hooks/useThreadPullRequests";
 import { useTranslation } from "~/i18n";
-import { hubWorkerPaneScopeId, SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
+import { hubWorkerPaneScopeId } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import {
   ArrowUpRightIcon,
@@ -37,12 +26,6 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "~/lib/icons";
-import {
-  attachPanelPointerOverlaySession,
-  canComposerHandlePanelWidth,
-  createPanelResizeOverlay,
-  removePanelResizeOverlay,
-} from "~/lib/panelResize";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { unarchiveThreadFromClient } from "~/lib/threadArchive";
 import { cn } from "~/lib/utils";
@@ -68,7 +51,6 @@ import {
   EMBEDDED_CHAT_PANEL_STATE,
   noopChatSurfaceAction,
 } from "../ChatThreadSurfacePrimitives";
-import { CHAT_BACKGROUND_CLASS_NAME } from "../composerPickerStyles";
 import { ComposerPickerMenuPopup } from "../ComposerPickerMenuPopup";
 import { IconButton } from "../../ui/icon-button";
 import {
@@ -81,21 +63,16 @@ import {
 } from "../../ui/menu";
 import { toastManager } from "../../ui/toast";
 import { resolveGroupThreadState, type GroupThreadSectionId } from "./groupOverview.logic";
+import { HubRightPaneShell } from "./HubRightPaneShell";
 import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import { resolveHubThreadStatusBadge, type HubThreadStatusBadgeSpec } from "./hubThreads.logic";
 import {
-  clampHubWorkerPaneWidth,
-  HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
-  HUB_WORKER_PANE_DEFAULT_WIDTH_PX,
-  HUB_WORKER_PANE_MIN_WIDTH_PX,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
   shouldCloseHubWorkerOnEscape,
   type HubWorkerFit,
   type HubWorkerSwitchGroup,
 } from "./hubWorkerPane.logic";
-
-const HUB_WORKER_WIDTH_STORAGE_KEY_PREFIX = "hub_worker_pane_width";
 
 export interface HubWorkerPaneProps {
   readonly projectId: ProjectId;
@@ -108,6 +85,7 @@ export interface HubWorkerPaneProps {
   readonly pullRequestsByThreadId?: ReadonlyMap<ThreadId, ThreadPullRequest> | undefined;
   readonly fit: HubWorkerFit;
   readonly isFocused: boolean;
+  readonly embedded?: boolean | undefined;
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
@@ -127,6 +105,7 @@ export function HubWorkerPane({
   pullRequestsByThreadId,
   fit,
   isFocused,
+  embedded = false,
   onFocus,
   onSelectThread,
   onOpenFullThread,
@@ -136,7 +115,6 @@ export function HubWorkerPane({
 }: HubWorkerPaneProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const paneRef = useRef<HTMLElement>(null);
 
   useEffect(() => retainThreadDetailSubscription(workerThreadId), [workerThreadId]);
 
@@ -283,116 +261,6 @@ export function HubWorkerPane({
   const threadsTabId = `${tabIdPrefix}-threads-tab`;
   const contextTabId = `${tabIdPrefix}-context-tab`;
   const threadsPanelId = `${tabIdPrefix}-threads-panel`;
-  const widthStorageKey = `${HUB_WORKER_WIDTH_STORAGE_KEY_PREFIX}:${projectId}`;
-  const [widthState, setWidthState] = useState<{ key: string; value: number }>(() => ({
-    key: widthStorageKey,
-    value: getLocalStorageItem(widthStorageKey, Schema.Finite) ?? HUB_WORKER_PANE_DEFAULT_WIDTH_PX,
-  }));
-  const paneWidth =
-    widthState.key === widthStorageKey
-      ? widthState.value
-      : (getLocalStorageItem(widthStorageKey, Schema.Finite) ?? HUB_WORKER_PANE_DEFAULT_WIDTH_PX);
-
-  const applyResizedWidth = (requestedWidthPx: number) => {
-    const pane = paneRef.current;
-    const parent = pane?.parentElement;
-    if (!pane || !parent || fit !== "side-by-side") return false;
-    const nextWidth = clampHubWorkerPaneWidth({
-      requestedWidthPx,
-      containerWidthPx: parent.clientWidth,
-    });
-    const orchestratorFits = canComposerHandlePanelWidth({
-      nextWidth,
-      paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
-      applyWidth: (width) => {
-        pane.style.width = `${width}px`;
-      },
-      resetWidth: () => {
-        pane.style.width = `${paneWidth}px`;
-      },
-    });
-    if (!orchestratorFits) return false;
-    setWidthState({ key: widthStorageKey, value: nextWidth });
-    setLocalStorageItem(widthStorageKey, nextWidth, Schema.Finite);
-    return true;
-  };
-
-  const handleResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 24;
-    const delta = event.key === "ArrowLeft" ? step : -step;
-    applyResizedWidth(paneWidth + delta);
-  };
-
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const pane = paneRef.current;
-    const parent = pane?.parentElement;
-    if (!pane || !parent || fit !== "side-by-side") return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    const startX = event.clientX;
-    const startWidth = pane.getBoundingClientRect().width;
-    const containerWidth = parent.clientWidth;
-    const resizeOverlay = createPanelResizeOverlay();
-    let detachPointerSession: () => void = noopChatSurfaceAction;
-    let lastAcceptedWidth = startWidth;
-    let pendingWidth: number | null = null;
-    let rafId: number | null = null;
-
-    const flushWidth = () => {
-      rafId = null;
-      if (pendingWidth === null) return;
-      const nextWidth = pendingWidth;
-      pendingWidth = null;
-      const orchestratorFits = canComposerHandlePanelWidth({
-        nextWidth,
-        paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
-        applyWidth: (width) => {
-          pane.style.width = `${width}px`;
-        },
-        resetWidth: () => {
-          pane.style.width = `${lastAcceptedWidth}px`;
-        },
-      });
-      if (!orchestratorFits) return;
-      lastAcceptedWidth = nextWidth;
-    };
-
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      const delta = startX - moveEvent.clientX;
-      pendingWidth = clampHubWorkerPaneWidth({
-        requestedWidthPx: startWidth + delta,
-        containerWidthPx: containerWidth,
-      });
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(flushWidth);
-      }
-    };
-
-    const finish = () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      flushWidth();
-      detachPointerSession();
-      removePanelResizeOverlay(resizeOverlay);
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
-      setWidthState({ key: widthStorageKey, value: lastAcceptedWidth });
-      setLocalStorageItem(widthStorageKey, lastAcceptedWidth, Schema.Finite);
-    };
-
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
-      onMove: onPointerMove,
-      onRelease: finish,
-      onAbort: finish,
-    });
-  };
 
   const openWorkerTurnDiff = (turnId: TurnId, filePath?: string) => {
     void navigate({
@@ -438,117 +306,80 @@ export function HubWorkerPane({
     onOpenFullThread(action.threadId);
   };
 
-  const paneStyle: CSSProperties | undefined =
-    fit === "side-by-side"
-      ? {
-          width: `${paneWidth}px`,
-          minWidth: HUB_WORKER_PANE_MIN_WIDTH_PX,
-          maxWidth: `calc(100% - ${HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX}px)`,
-        }
-      : undefined;
+  const body = (
+    <>
+      <HubWorkerPaneHeader
+        projectName={projectName}
+        coordinatorThreadId={coordinatorThreadId}
+        workerThreadId={workerThreadId}
+        workerTitle={workerTitle}
+        threadsTabId={threadsTabId}
+        contextTabId={contextTabId}
+        threadsPanelId={threadsPanelId}
+        statusBadge={activeStatusBadge}
+        waitingThreadCount={waitingThreadCount}
+        activeBranch={activeWorkerSummary?.branch ?? null}
+        activeProjectName={activeRow?.projectName ?? null}
+        switchGroups={switchGroups}
+        totalSwitchableThreads={totalSwitchableThreads}
+        onSelectThread={onSelectThread}
+        onOpenFullThread={onOpenFullThread}
+        onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
+        onBackToThreads={onBackToThreads ?? onClose}
+        onOpenContext={onOpenContext ?? onClose}
+        onClose={onClose}
+      />
+
+      <div
+        id={threadsPanelId}
+        role="tabpanel"
+        aria-labelledby={threadsTabId}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <DeferredChatView
+          key={workerThreadId}
+          threadId={workerThreadId}
+          hideHeader
+          paneScopeId={hubWorkerPaneScopeId(workerThreadId)}
+          deferMount={false}
+          surfaceMode="split"
+          isFocusedPane={isFocused}
+          composerPlaceholder={
+            activeState === "resolved"
+              ? t("workspace:hubReplyToReopenThread")
+              : t("workspace:hubReplyInThread")
+          }
+          composerHeaderSlot={
+            linkedPullRequests.length > 0 ? (
+              <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
+            ) : null
+          }
+          panelState={EMBEDDED_CHAT_PANEL_STATE}
+          onToggleDiff={noopChatSurfaceAction}
+          onToggleBrowser={noopChatSurfaceAction}
+          onOpenBrowserUrl={openWorkerBrowserUrl}
+          onOpenTurnDiff={openWorkerTurnDiff}
+          onOpenLinkedThread={handleWorkerLinkedThread}
+        />
+      </div>
+    </>
+  );
+
+  if (embedded) {
+    return body;
+  }
 
   return (
-    <>
-      {fit === "overlay" ? (
-        <button
-          type="button"
-          className="absolute inset-0 z-20 cursor-default bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none dark:bg-black/45"
-          aria-label={t("workspace:hubCloseThreadPane")}
-          tabIndex={-1}
-          onClick={onClose}
-        />
-      ) : null}
-      <aside
-        ref={paneRef}
-        aria-label={workerTitle}
-        data-hub-worker-pane=""
-        data-hub-worker-fit={fit}
-        data-split-pane-focused={isFocused ? "true" : undefined}
-        className={cn(
-          "isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-foreground",
-          fit === "side-by-side"
-            ? cn(
-                "relative flex-none border-l border-[var(--app-surface-divider)]",
-                CHAT_BACKGROUND_CLASS_NAME,
-              )
-            : fit === "overlay"
-              ? "absolute inset-y-0 right-0 z-30 w-[min(32rem,calc(100%-3rem))] border-l border-[var(--app-surface-divider)] bg-[var(--app-content-surface,var(--color-background-surface))] shadow-[-12px_0_32px_oklch(0_0_0/0.16)] transition-[transform,opacity] duration-200 ease-out starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-x-0 dark:shadow-[-16px_0_40px_rgba(0,0,0,0.45)]"
-              : "absolute inset-0 z-30 w-full bg-[var(--app-content-surface,var(--color-background-surface))]",
-        )}
-        style={paneStyle}
-        onMouseDown={onFocus}
-        onFocusCapture={onFocus}
-      >
-        {fit === "side-by-side" ? (
-          <div
-            role="separator"
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-label="Resize thread pane"
-            aria-valuemin={HUB_WORKER_PANE_MIN_WIDTH_PX}
-            aria-valuenow={Math.round(paneWidth)}
-            className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"
-            onPointerDown={startResize}
-            onKeyDown={handleResizeKeyDown}
-          />
-        ) : null}
-
-        <HubWorkerPaneHeader
-          projectName={projectName}
-          coordinatorThreadId={coordinatorThreadId}
-          workerThreadId={workerThreadId}
-          workerTitle={workerTitle}
-          threadsTabId={threadsTabId}
-          contextTabId={contextTabId}
-          threadsPanelId={threadsPanelId}
-          statusBadge={activeStatusBadge}
-          waitingThreadCount={waitingThreadCount}
-          activeBranch={activeWorkerSummary?.branch ?? null}
-          activeProjectName={activeRow?.projectName ?? null}
-          switchGroups={switchGroups}
-          totalSwitchableThreads={totalSwitchableThreads}
-          onSelectThread={onSelectThread}
-          onOpenFullThread={onOpenFullThread}
-          onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
-          onBackToThreads={onBackToThreads ?? onClose}
-          onOpenContext={onOpenContext ?? onClose}
-          onClose={onClose}
-        />
-
-        <div
-          id={threadsPanelId}
-          role="tabpanel"
-          aria-labelledby={threadsTabId}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        >
-          <DeferredChatView
-            key={workerThreadId}
-            threadId={workerThreadId}
-            hideHeader
-            paneScopeId={hubWorkerPaneScopeId(workerThreadId)}
-            deferMount={false}
-            surfaceMode="split"
-            isFocusedPane={isFocused}
-            composerPlaceholder={
-              activeState === "resolved"
-                ? t("workspace:hubReplyToReopenThread")
-                : t("workspace:hubReplyInThread")
-            }
-            composerHeaderSlot={
-              linkedPullRequests.length > 0 ? (
-                <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
-              ) : null
-            }
-            panelState={EMBEDDED_CHAT_PANEL_STATE}
-            onToggleDiff={noopChatSurfaceAction}
-            onToggleBrowser={noopChatSurfaceAction}
-            onOpenBrowserUrl={openWorkerBrowserUrl}
-            onOpenTurnDiff={openWorkerTurnDiff}
-            onOpenLinkedThread={handleWorkerLinkedThread}
-          />
-        </div>
-      </aside>
-    </>
+    <HubRightPaneShell
+      projectId={projectId}
+      ariaLabel={workerTitle}
+      fit={fit}
+      isFocused={isFocused}
+      onFocus={onFocus}
+      onClose={onClose}
+    >
+      {body}
+    </HubRightPaneShell>
   );
 }
 

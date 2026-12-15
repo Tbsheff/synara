@@ -472,7 +472,7 @@ export function GroupThreadRow({
     <div
       data-thread-depth={depth}
       className={cn(
-        "group/grouprow flex min-h-8 items-start gap-1.5 rounded-lg px-2 py-1.5 transition-[background-color,box-shadow] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)]",
+        "group/grouprow relative flex min-h-8 items-start gap-1.5 rounded-lg px-2 py-1.5 transition-[background-color,box-shadow] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)]",
         nestedClassName,
         active &&
           "bg-[var(--color-background-elevated-secondary)] shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]",
@@ -533,10 +533,10 @@ export function GroupThreadRow({
           ) : null}
         </span>
       </button>
-      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs leading-snug tabular-nums text-muted-foreground/80 group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
+      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs leading-snug tabular-nums text-muted-foreground/80 transition-opacity duration-150 group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0">
         {updatedLabel}
       </span>
-      <span className="-me-0.5 hidden shrink-0 items-center gap-0.5 group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex">
+      <span className="pointer-events-none absolute end-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 rounded-r-lg bg-gradient-to-l from-[var(--color-background-elevated-secondary)] via-[var(--color-background-elevated-secondary)] via-75% to-transparent ps-4 opacity-0 transition-opacity duration-150 group-focus-within/grouprow:pointer-events-auto group-focus-within/grouprow:opacity-100 group-hover/grouprow:pointer-events-auto group-hover/grouprow:opacity-100">
         {row.state === "resolved" ? (
           <IconButton
             type="button"

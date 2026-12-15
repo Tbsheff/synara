@@ -138,8 +138,10 @@ import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindin
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { useGroupPanelClosedStore } from "~/groupPanelClosedStore";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { collectGroupThreadSummaries } from "./project/groupOverview.logic";
+import { HubRightPaneShell } from "./project/HubRightPaneShell";
 import { useHubWorkItems } from "./project/useHubWorkItems";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
 import {
@@ -154,6 +156,12 @@ import {
 const HubWorkerPane = lazy(() =>
   import("./project/HubWorkerPane").then((module) => ({
     default: module.HubWorkerPane,
+  })),
+);
+
+const LazyHubProjectPanel = lazy(() =>
+  import("./project/ProjectPanel").then((module) => ({
+    default: module.ProjectPanel,
   })),
 );
 
@@ -1003,9 +1011,28 @@ export function SingleChatSurface(props: {
   ]);
 
   const surfaceRootRef = useRef<HTMLDivElement>(null);
-  const [hubWorkerFit, setHubWorkerFit] = useState<HubWorkerFit>("side-by-side");
+  const hubProjectId = hubCoordinatorContext?.projectId ?? null;
+  const hubPanelClosed = useGroupPanelClosedStore((state) =>
+    hubProjectId !== null ? state.closedProjectIds.includes(hubProjectId) : false,
+  );
+  const setGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
+  const hubRightPaneOpen =
+    hubCoordinatorContext !== null &&
+    (activeHubWorkerThreadId !== null || (!hubPanelClosed && !dockState.open));
+
+  useEffect(() => {
+    if (!hubCoordinatorContext) return;
+    void import("./project/HubWorkerPane");
+    void import("./project/ProjectPanel");
+  }, [hubCoordinatorContext]);
+
+  const [hubWorkerFit, setHubWorkerFit] = useState<HubWorkerFit>(() =>
+    resolveHubWorkerFit(
+      typeof window === "undefined" ? 1280 : Math.max(window.innerWidth - 260, 320),
+    ),
+  );
   useLayoutEffect(() => {
-    if (!activeHubWorkerThreadId) {
+    if (!hubRightPaneOpen) {
       return;
     }
     const el = surfaceRootRef.current;
@@ -1017,7 +1044,7 @@ export function SingleChatSurface(props: {
     const observer = new ResizeObserver(update);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [activeHubWorkerThreadId]);
+  }, [hubRightPaneOpen]);
 
   const [focusedHubPane, setFocusedHubPane] = useState<"coordinator" | "worker">("coordinator");
   const handleOpenHubWorker = useCallback(
@@ -1025,55 +1052,118 @@ export function SingleChatSurface(props: {
       if (dockState.open) {
         setDockOpen(props.threadId, false);
       }
+      if (hubProjectId !== null) {
+        setGroupPanelClosed(hubProjectId, false);
+      }
       setFocusedHubPane("worker");
-      startTransition(() => {
-        void navigate({
-          to: "/$threadId",
-          params: { threadId: props.threadId },
-          replace: activeHubWorkerThreadId !== null,
-          search: (previous) => ({
-            ...stripDiffSearchParams(previous),
-            hubWorker: workerThreadId,
-          }),
-        });
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: props.threadId },
+        replace: activeHubWorkerThreadId !== null,
+        search: (previous) => ({
+          ...stripDiffSearchParams(previous),
+          hubWorker: workerThreadId,
+        }),
       });
     },
-    [activeHubWorkerThreadId, dockState.open, navigate, props.threadId, setDockOpen],
+    [
+      activeHubWorkerThreadId,
+      dockState.open,
+      hubProjectId,
+      navigate,
+      props.threadId,
+      setDockOpen,
+      setGroupPanelClosed,
+    ],
   );
   const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<HubRightPaneTabRequest | null>(
     null,
   );
+  const [requestedHubLibrarySeq, setRequestedHubLibrarySeq] = useState(0);
   const scopedRequestedHubPanelTab =
     requestedHubPanelTab?.threadId === props.threadId ? requestedHubPanelTab : null;
   const handleCloseHubWorkerToTab = useCallback(
     (tab: HubRightPaneTab) => {
+      if (hubProjectId !== null) {
+        setGroupPanelClosed(hubProjectId, false);
+      }
       setRequestedHubPanelTab((previous) =>
         nextHubRightPaneTabRequest(previous, tab, props.threadId),
       );
       setFocusedHubPane("coordinator");
-      startTransition(() => {
-        void navigate({
-          to: "/$threadId",
-          params: { threadId: props.threadId },
-          replace: true,
-          search: (previous) => ({ ...previous, hubWorker: undefined }),
-        });
-      });
-    },
-    [navigate, props.threadId],
-  );
-  const handleCloseHubWorker = useCallback(() => {
-    setFocusedHubPane("coordinator");
-    startTransition(() => {
       void navigate({
         to: "/$threadId",
         params: { threadId: props.threadId },
         replace: true,
         search: (previous) => ({ ...previous, hubWorker: undefined }),
       });
+    },
+    [hubProjectId, navigate, props.threadId, setGroupPanelClosed],
+  );
+  const handleCloseHubWorker = useCallback(() => {
+    setFocusedHubPane("coordinator");
+    void navigate({
+      to: "/$threadId",
+      params: { threadId: props.threadId },
+      replace: true,
+      search: (previous) => ({ ...previous, hubWorker: undefined }),
     });
     requestComposerFocus(props.threadId);
   }, [navigate, props.threadId]);
+  const handleToggleHubRightPane = useCallback(
+    (open: boolean) => {
+      if (hubProjectId === null) return;
+      setGroupPanelClosed(hubProjectId, !open);
+      if (open) {
+        if (dockState.open) {
+          setDockOpen(props.threadId, false);
+        }
+        return;
+      }
+      if (activeHubWorkerThreadId !== null) {
+        handleCloseHubWorker();
+      }
+    },
+    [
+      activeHubWorkerThreadId,
+      dockState.open,
+      handleCloseHubWorker,
+      hubProjectId,
+      props.threadId,
+      setDockOpen,
+      setGroupPanelClosed,
+    ],
+  );
+  const handleOpenHubAutomation = useCallback(
+    (automationId: string) => {
+      void navigate({
+        to: "/automations/$automationId",
+        params: { automationId },
+      });
+    },
+    [navigate],
+  );
+  const handleOpenHubThreadSplit = useCallback(
+    (nextThreadId: ThreadId) => {
+      const ownerProjectId =
+        useStore.getState().sidebarThreadSummaryById[nextThreadId]?.projectId ?? hubProjectId;
+      if (!ownerProjectId) return;
+      const splitViewId = useSplitViewStore.getState().createFromThread({
+        sourceThreadId: nextThreadId,
+        ownerProjectId,
+      });
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: nextThreadId },
+        replace: true,
+        search: () => ({ splitViewId }),
+      });
+    },
+    [hubProjectId, navigate],
+  );
+  const handleOpenHubLibrary = useCallback(() => {
+    setRequestedHubLibrarySeq((value) => value + 1);
+  }, []);
   const prevDockOpenRef = useRef(dockState.open);
   useEffect(() => {
     const openedNow = dockState.open && !prevDockOpenRef.current;
@@ -1597,6 +1687,11 @@ export function SingleChatSurface(props: {
                     onCloseHubWorker: handleCloseHubWorker,
                     openHubWorkerThreadId: activeHubWorkerThreadId,
                     requestedHubPanelTab: scopedRequestedHubPanelTab,
+                    externalProjectPanel: {
+                      open: hubRightPaneOpen,
+                      onOpenChange: handleToggleHubRightPane,
+                    },
+                    requestedLibrarySeq: requestedHubLibrarySeq,
                   }
                 : {})}
               viewModeAction={{
@@ -1619,27 +1714,63 @@ export function SingleChatSurface(props: {
             ) : null}
           </ChatPaneBody>
         </KeptChatPane>
-        {hubCoordinatorContext && activeHubWorkerThreadId ? (
-          <Suspense fallback={null}>
-            <HubWorkerPane
-              projectId={hubCoordinatorContext.projectId}
-              projectName={activeProject?.name ?? "Hub"}
-              coordinatorThreadId={hubCoordinatorContext.coordinatorThreadId}
-              workerThreadId={activeHubWorkerThreadId}
-              memberThreadIds={hubCoordinatorContext.memberThreadIds}
-              needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
-              queuedThreadIds={hubWorkerQueuedThreadIds}
-              pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
-              fit={hubWorkerFit}
-              isFocused={focusedHubPane === "worker"}
-              onFocus={() => setFocusedHubPane("worker")}
-              onSelectThread={handleOpenHubWorker}
-              onOpenFullThread={handleOpenFullHubWorker}
-              onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
-              onOpenContext={() => handleCloseHubWorkerToTab("context")}
-              onClose={handleCloseHubWorker}
-            />
-          </Suspense>
+        {hubCoordinatorContext && hubRightPaneOpen ? (
+          <HubRightPaneShell
+            key={hubCoordinatorContext.projectId}
+            projectId={hubCoordinatorContext.projectId}
+            ariaLabel={activeProject?.name ?? "Hub"}
+            fit={hubWorkerFit}
+            isFocused={focusedHubPane === "worker"}
+            onFocus={() => setFocusedHubPane("worker")}
+            onClose={
+              activeHubWorkerThreadId ? handleCloseHubWorker : () => handleToggleHubRightPane(false)
+            }
+          >
+            {activeHubWorkerThreadId ? (
+              <Suspense fallback={null}>
+                <HubWorkerPane
+                  embedded
+                  projectId={hubCoordinatorContext.projectId}
+                  projectName={activeProject?.name ?? "Hub"}
+                  coordinatorThreadId={hubCoordinatorContext.coordinatorThreadId}
+                  workerThreadId={activeHubWorkerThreadId}
+                  memberThreadIds={hubCoordinatorContext.memberThreadIds}
+                  needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
+                  queuedThreadIds={hubWorkerQueuedThreadIds}
+                  pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
+                  fit={hubWorkerFit}
+                  isFocused={focusedHubPane === "worker"}
+                  onFocus={() => setFocusedHubPane("worker")}
+                  onSelectThread={handleOpenHubWorker}
+                  onOpenFullThread={handleOpenFullHubWorker}
+                  onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
+                  onOpenContext={() => handleCloseHubWorkerToTab("context")}
+                  onClose={handleCloseHubWorker}
+                />
+              </Suspense>
+            ) : (
+              <Suspense fallback={null}>
+                <LazyHubProjectPanel
+                  open
+                  variant="pane"
+                  projectId={hubCoordinatorContext.projectId}
+                  projectName={activeProject?.name ?? "Hub"}
+                  workspacePath={activeProject?.cwd ?? ""}
+                  defaultModelSelection={activeProject?.defaultModelSelection ?? null}
+                  activeThreadId={null}
+                  isCoordinatorThreadActive
+                  onOpenCoordinator={handleCloseHubWorker}
+                  onOpenThread={handleOpenHubWorker}
+                  onOpenFullThread={handleOpenFullHubWorker}
+                  onOpenThreadSplit={handleOpenHubThreadSplit}
+                  onOpenAutomation={handleOpenHubAutomation}
+                  onOpenLibrary={handleOpenHubLibrary}
+                  onClose={() => handleToggleHubRightPane(false)}
+                  requestedTab={scopedRequestedHubPanelTab ?? undefined}
+                />
+              </Suspense>
+            )}
+          </HubRightPaneShell>
         ) : null}
         <RightDock
           state={dockState}

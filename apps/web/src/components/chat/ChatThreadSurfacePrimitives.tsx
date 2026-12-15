@@ -162,6 +162,8 @@ export function DeferredChatView(props: {
   renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
+  externalProjectPanel?: ComponentProps<typeof ChatView>["externalProjectPanel"];
+  requestedLibrarySeq?: number;
   composerPlaceholder?: string;
   composerHeaderSlot?: ComponentProps<typeof ChatView>["composerHeaderSlot"];
   composerStatusTarget?: HTMLElement | null;
@@ -221,6 +223,12 @@ export function DeferredChatView(props: {
       openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
       {...(props.requestedHubPanelTab !== undefined
         ? { requestedHubPanelTab: props.requestedHubPanelTab }
+        : {})}
+      {...(props.externalProjectPanel !== undefined
+        ? { externalProjectPanel: props.externalProjectPanel }
+        : {})}
+      {...(props.requestedLibrarySeq !== undefined
+        ? { requestedLibrarySeq: props.requestedLibrarySeq }
         : {})}
       {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
       {...(props.renderPendingApproval

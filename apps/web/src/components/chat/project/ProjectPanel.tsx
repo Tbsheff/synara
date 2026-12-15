@@ -23,6 +23,7 @@ import {
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "../chatHeaderControls";
 import { ENVIRONMENT_PANEL_RECAP_MARKDOWN_CLASS_NAME } from "~/components/chat/environment/environmentPanelStyles";
+import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { resolveGroupCoordinatorDisplayName } from "~/lib/groupCoordinatorName";
 import { useThreadFastModeNotice } from "~/hooks/useThreadFastModeNotice";
@@ -127,7 +128,7 @@ const GROUP_PANEL_STATUS_DOT: Record<
 
 export interface ProjectPanelProps {
   open: boolean;
-  variant: "docked" | "floating";
+  variant: "docked" | "floating" | "pane";
   projectId: ProjectId | null;
   projectName: string;
   workspacePath: string;
@@ -171,6 +172,7 @@ export function ProjectPanel({
   onSettingsDialogOpenChange,
 }: ProjectPanelProps) {
   const { t } = useTranslation();
+  const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
   const tabIdPrefix = useId();
   const threadsTabId = `${tabIdPrefix}-threads-tab`;
   const contextTabId = `${tabIdPrefix}-context-tab`;
@@ -431,7 +433,13 @@ export function ProjectPanel({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1 px-2")}>
+      <header
+        className={cn(
+          CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
+          "gap-1 px-2",
+          variant === "pane" && windowControlsGutterClassName,
+        )}
+      >
         {configured ? (
           <HubRightPaneTabBar
             ariaLabel={projectName}
@@ -538,7 +546,7 @@ export function ProjectPanel({
         id={configured ? (tab === "context" ? contextPanelId : threadsPanelId) : undefined}
         role={configured ? "tabpanel" : undefined}
         aria-labelledby={configured ? (tab === "context" ? contextTabId : threadsTabId) : undefined}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 pb-2 pt-1.5"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 pb-2 pt-2 [scrollbar-gutter:stable]"
       >
         {configured && tab === "context" && projectId ? (
           <section aria-label={t("workspace:hubContext")} className="flex flex-col gap-3">
@@ -770,30 +778,42 @@ export function ProjectPanel({
     </div>
   );
 
+  const settingsDialog =
+    projectId !== null ? (
+      <GroupSettingsDialog
+        key={projectId}
+        open={agentDialogOpen}
+        mode={configured ? "edit" : "onboarding"}
+        projectId={projectId}
+        projectName={projectName}
+        workspacePath={workspacePath}
+        defaultModelSelection={defaultModelSelection}
+        initialSection={contextSettings ?? settingsInitialSection}
+        importedInstructions={importedInstructions}
+        onOpenChange={setAgentDialogOpen}
+        onSaved={(overview) => {
+          if (configured) return;
+          const coordinatorThreadId = overview.config?.coordinatorThreadId;
+          if (coordinatorThreadId) onOpenCoordinator(coordinatorThreadId);
+        }}
+      />
+    ) : null;
+
+  if (variant === "pane") {
+    return (
+      <>
+        {content}
+        {settingsDialog}
+      </>
+    );
+  }
+
   return (
     <>
-      <SidePanelOverlay open={open} variant={variant} cardClassName="max-h-full w-80">
+      <SidePanelOverlay open={open} variant={variant} cardClassName="h-full w-80">
         {content}
       </SidePanelOverlay>
-      {projectId !== null ? (
-        <GroupSettingsDialog
-          key={projectId}
-          open={agentDialogOpen}
-          mode={configured ? "edit" : "onboarding"}
-          projectId={projectId}
-          projectName={projectName}
-          workspacePath={workspacePath}
-          defaultModelSelection={defaultModelSelection}
-          initialSection={contextSettings ?? settingsInitialSection}
-          importedInstructions={importedInstructions}
-          onOpenChange={setAgentDialogOpen}
-          onSaved={(overview) => {
-            if (configured) return;
-            const coordinatorThreadId = overview.config?.coordinatorThreadId;
-            if (coordinatorThreadId) onOpenCoordinator(coordinatorThreadId);
-          }}
-        />
-      ) : null}
+      {settingsDialog}
     </>
   );
 }

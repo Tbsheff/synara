@@ -275,9 +275,11 @@ export function useProjectAgent(input: {
 
   useEffect(() => {
     if (!input.enabled || !input.projectId) {
-      setOverview(null);
-      setTasks([]);
-      setActivity([]);
+      if (!input.projectId) {
+        setOverview(null);
+        setTasks([]);
+        setActivity([]);
+      }
       return;
     }
     void load();

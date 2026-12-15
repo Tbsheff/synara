@@ -687,6 +687,11 @@ interface ChatViewProps {
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
+  externalProjectPanel?: {
+    readonly open: boolean;
+    readonly onOpenChange: (open: boolean) => void;
+  };
+  requestedLibrarySeq?: number;
   /**
    * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -763,6 +768,8 @@ export default function ChatView({
   onCloseHubWorker,
   openHubWorkerThreadId,
   requestedHubPanelTab,
+  externalProjectPanel,
+  requestedLibrarySeq,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
@@ -3635,7 +3642,7 @@ export default function ChatView({
     setProjectFromAuxiliary(true);
   }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
   const libraryReturnHub = useRef<ProjectId | null>(null);
-  const [activityVisit, setActivityVisit] = useState(0);
+  const lastRequestedLibrarySeqRef = useRef<number | null>(requestedLibrarySeq ?? null);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
       chooseAuxiliarySurface(open ? "library" : null);
@@ -3645,6 +3652,18 @@ export default function ChatView({
     },
     [chooseAuxiliarySurface, closeEnvironmentPanelAfterAction],
   );
+  useEffect(() => {
+    if (
+      requestedLibrarySeq === undefined ||
+      requestedLibrarySeq === 0 ||
+      lastRequestedLibrarySeqRef.current === requestedLibrarySeq
+    ) {
+      return;
+    }
+    lastRequestedLibrarySeqRef.current = requestedLibrarySeq;
+    libraryReturnHub.current = activeProjectId;
+    setLibraryFromAuxiliary(true);
+  }, [activeProjectId, requestedLibrarySeq, setLibraryFromAuxiliary]);
   const githubRepositoryQuery = useQuery(
     gitGithubRepositoryQueryOptions(gitBranchSourceCwd, environmentPanelVisible),
   );
@@ -6064,7 +6083,9 @@ export default function ChatView({
   // Full-width single chat: overlay plus transcript/composer inset. Floating overlay when the
   // column is already narrow — right dock open or a split pane (same as header compact mode).
   // Terminal surfaces always float so opening Environment never resizes the terminal workspace.
-  const projectPanelVisible = projectPanelEnabled && auxiliarySurface === "project";
+  const externalProjectPanelManaged = externalProjectPanel !== undefined;
+  const projectPanelVisible =
+    !externalProjectPanelManaged && projectPanelEnabled && auxiliarySurface === "project";
   const libraryPanelVisible = projectPanelEnabled && auxiliarySurface === "library";
   const [hasOpenedLibrary, setHasOpenedLibrary] = useState(false);
   // Latched during render: once the library has been visible, keep it mounted.
@@ -6635,13 +6656,22 @@ export default function ChatView({
         onOpenChange: setEnvironmentFromAuxiliary,
       }
     : null;
-  const hubRightPaneVisible = projectPanelVisible || hubWorkerPaneOpen;
+  const hubRightPaneVisible = externalProjectPanelManaged
+    ? externalProjectPanel.open || hubWorkerPaneOpen
+    : projectPanelVisible || hubWorkerPaneOpen;
   const projectHeaderState = projectPanelEnabled
     ? {
-        open: projectPanelVisible,
+        open: externalProjectPanelManaged ? externalProjectPanel.open : projectPanelVisible,
         onOpenChange: (open: boolean) => {
           libraryReturnHub.current = null;
-          if (open) setActivityVisit((visit) => visit + 1);
+          if (externalProjectPanel) {
+            if (open) {
+              chooseAuxiliarySurface(null);
+              closeEnvironmentPanelAfterAction();
+            }
+            externalProjectPanel.onOpenChange(open);
+            return;
+          }
           setProjectFromAuxiliary(open);
         },
         attention: !hubRightPaneVisible && attentionCount > 0,
@@ -6811,7 +6841,7 @@ export default function ChatView({
                   onShow={onShowRunningAgents}
                 />
               ) : null}
-              {isServerThread && !hubRightPaneVisible ? (
+              {isServerThread && !(projectPanelEnabled && isCoordinatorConversation) ? (
                 <ComposerDelegatedThreadsCapsule
                   creatorThreadId={activeThread.id}
                   onOpenThread={openHubThread}
@@ -7903,9 +7933,9 @@ export default function ChatView({
               }
             />
           ) : null}
-          {projectPanelEnabled ? (
+          {projectPanelEnabled && !externalProjectPanelManaged ? (
             <ProjectPanel
-              key={String(activeProjectId) + ":" + activityVisit}
+              key={String(activeProjectId)}
               onOpenLibrary={() => {
                 libraryReturnHub.current = activeProjectId;
                 setLibraryFromAuxiliary(true);
