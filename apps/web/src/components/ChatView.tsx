@@ -473,6 +473,7 @@ import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSum
 import { GroupPausedBanner } from "./chat/group/GroupPausedBanner";
 import { useProjectInstructionsSource } from "./chat/project/useProjectInstructionsSource";
 import { resolveProjectPanelEnabled } from "./chat/auxiliary/auxiliaryPanel.logic";
+import { resolveEffectiveChatAuxiliarySurface } from "./chat/rightSurfaceCoordination.logic";
 import { useAuxiliarySurface } from "./chat/auxiliary/useAuxiliarySurface";
 import {
   createGroupAttentionCountSelector,
@@ -668,6 +669,7 @@ interface ChatViewProps {
   panelState?: SplitViewPanePanelState;
   onToggleDiffPanel?: () => void;
   onToggleRightDock?: () => void;
+  onCloseRightDock?: () => void;
   onToggleDockTerminal?: () => void;
   onToggleBrowserPanel?: () => void;
   onToggleDevicePanel?: () => void;
@@ -755,6 +757,7 @@ export default function ChatView({
   panelState,
   onToggleDiffPanel,
   onToggleRightDock,
+  onCloseRightDock,
   onToggleDockTerminal,
   onToggleBrowserPanel,
   onToggleDevicePanel,
@@ -3528,6 +3531,12 @@ export default function ChatView({
   const [mainContentElement, setMainContentElement] = useState<HTMLDivElement | null>(null);
   const [isNarrowChatColumn, setIsNarrowChatColumn] = useState(false);
   // A sidebar slide changes width every frame. Remember only the docking threshold.
+  const externalProjectPanelOpen = externalProjectPanel?.open ?? false;
+  useLayoutEffect(() => {
+    if (!mainContentElement) return;
+    const width = mainContentElement.clientWidth;
+    setIsNarrowChatColumn(width > 0 && width < ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX);
+  }, [mainContentElement, rightDockOpen, externalProjectPanelOpen]);
   useLayoutEffect(() => {
     if (!mainContentElement) return;
     const update = () => {
@@ -3609,26 +3618,37 @@ export default function ChatView({
   });
   const setEnvironmentFromAuxiliary = useCallback(
     (open: boolean) => {
+      if (open) {
+        externalProjectPanel?.onOpenChange(false);
+        onCloseRightDock?.();
+      }
       chooseAuxiliarySurface(open ? "environment" : null);
       setEnvironmentPanelOpenPreference(open);
     },
-    [chooseAuxiliarySurface, setEnvironmentPanelOpenPreference],
+    [
+      chooseAuxiliarySurface,
+      externalProjectPanel,
+      onCloseRightDock,
+      setEnvironmentPanelOpenPreference,
+    ],
   );
   const setProjectFromAuxiliary = useCallback(
     (open: boolean) => {
+      if (open) {
+        onCloseRightDock?.();
+      }
       chooseAuxiliarySurface(open ? "project" : null);
-      // The close is remembered per group (separate store) — never written into
-      // the env-panel preference, so a dismissed Groups panel stays closed on
-      // later visits without changing the Environment default.
       setGroupPanelClosed(!open);
-      // Another surface claims the dock, but the user's persisted env-panel
-      // preference stays untouched — environmentPanelVisibleEffective already
-      // hides Environment while a sibling panel is open.
       if (open) {
         closeEnvironmentPanelAfterAction();
       }
     },
-    [chooseAuxiliarySurface, setGroupPanelClosed, closeEnvironmentPanelAfterAction],
+    [
+      chooseAuxiliarySurface,
+      setGroupPanelClosed,
+      closeEnvironmentPanelAfterAction,
+      onCloseRightDock,
+    ],
   );
   const lastRequestedHubPanelTabSeqRef = useRef<number | null>(requestedHubPanelTab?.seq ?? null);
   useEffect(() => {
@@ -3645,13 +3665,29 @@ export default function ChatView({
   const lastRequestedLibrarySeqRef = useRef<number | null>(requestedLibrarySeq ?? null);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
-      chooseAuxiliarySurface(open ? "library" : null);
       if (open) {
+        externalProjectPanel?.onOpenChange(false);
+        onCloseRightDock?.();
         closeEnvironmentPanelAfterAction();
       }
+      chooseAuxiliarySurface(open ? "library" : null);
     },
-    [chooseAuxiliarySurface, closeEnvironmentPanelAfterAction],
+    [
+      chooseAuxiliarySurface,
+      closeEnvironmentPanelAfterAction,
+      externalProjectPanel,
+      onCloseRightDock,
+    ],
   );
+  const prevRightDockOpenRef = useRef(rightDockOpen);
+  useEffect(() => {
+    const openedNow = rightDockOpen && !prevRightDockOpenRef.current;
+    prevRightDockOpenRef.current = rightDockOpen;
+    if (openedNow) {
+      chooseAuxiliarySurface(null);
+      closeEnvironmentPanelAfterAction();
+    }
+  }, [chooseAuxiliarySurface, closeEnvironmentPanelAfterAction, rightDockOpen]);
   useEffect(() => {
     if (
       requestedLibrarySeq === undefined ||
@@ -6084,14 +6120,19 @@ export default function ChatView({
   // column is already narrow — right dock open or a split pane (same as header compact mode).
   // Terminal surfaces always float so opening Environment never resizes the terminal workspace.
   const externalProjectPanelManaged = externalProjectPanel !== undefined;
-  const projectPanelVisible =
-    !externalProjectPanelManaged && projectPanelEnabled && auxiliarySurface === "project";
-  const libraryPanelVisible = projectPanelEnabled && auxiliarySurface === "library";
+  const effectiveAuxiliarySurface = resolveEffectiveChatAuxiliarySurface({
+    rightDockOpen,
+    externalProjectPanelManaged,
+    externalProjectPanelOpen: externalProjectPanel?.open ?? false,
+    projectPanelEnabled,
+    environmentPanelVisible,
+    auxiliarySurface,
+  });
+  const projectPanelVisible = effectiveAuxiliarySurface === "project";
+  const libraryPanelVisible = effectiveAuxiliarySurface === "library";
   const [hasOpenedLibrary, setHasOpenedLibrary] = useState(false);
-  // Latched during render: once the library has been visible, keep it mounted.
   if (libraryPanelVisible && !hasOpenedLibrary) setHasOpenedLibrary(true);
-  const environmentPanelVisibleEffective =
-    environmentPanelVisible && auxiliarySurface !== "project" && auxiliarySurface !== "library";
+  const environmentPanelVisibleEffective = effectiveAuxiliarySurface === "environment";
   const environmentAppliesContentInset =
     (environmentPanelVisibleEffective || projectPanelVisible || libraryPanelVisible) &&
     !environmentUsesFloatingOverlay;
@@ -7986,8 +8027,16 @@ export default function ChatView({
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
                 onClose={() => {
-                  if (libraryReturnHub.current === activeProjectId) setProjectFromAuxiliary(true);
-                  else setLibraryFromAuxiliary(false);
+                  if (libraryReturnHub.current === activeProjectId) {
+                    if (externalProjectPanel) {
+                      chooseAuxiliarySurface(null);
+                      externalProjectPanel.onOpenChange(true);
+                    } else {
+                      setProjectFromAuxiliary(true);
+                    }
+                  } else {
+                    setLibraryFromAuxiliary(false);
+                  }
                   libraryReturnHub.current = null;
                 }}
               />

@@ -142,6 +142,7 @@ export function DeferredChatView(props: {
   panelState: SplitViewPanePanelState;
   onToggleDiff: () => void;
   onToggleRightDock?: () => void;
+  onCloseRightDock?: () => void;
   onToggleDockTerminal?: () => void;
   onToggleBrowser: () => void;
   onToggleDevice?: () => void;
@@ -209,6 +210,7 @@ export function DeferredChatView(props: {
       panelState={props.panelState}
       onToggleDiffPanel={props.onToggleDiff}
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}
+      {...(props.onCloseRightDock ? { onCloseRightDock: props.onCloseRightDock } : {})}
       {...(props.onToggleDockTerminal ? { onToggleDockTerminal: props.onToggleDockTerminal } : {})}
       onToggleBrowserPanel={props.onToggleBrowser}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}

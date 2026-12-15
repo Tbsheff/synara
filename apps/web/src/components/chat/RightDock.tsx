@@ -56,6 +56,7 @@ import {
   resolveRightDockPaneLabel,
 } from "./rightDockPaneMeta";
 import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
+import { resolveRightDockWidthPx } from "./rightSurfaceCoordination.logic";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -106,6 +107,7 @@ interface RightDockProps {
   onOpenChange: (open: boolean) => void;
   onAddPane: (kind: RightDockPaneKind) => void;
   motionKey?: string;
+  suppressMotion?: boolean;
   activePaneRuntimeMode?: DockPaneRuntimeMode;
   browserRuntimeMode?: DockPaneRuntimeMode;
   renderPane: (
@@ -264,7 +266,7 @@ export function RightDock(props: RightDockProps) {
     }),
     [minWidth, shouldAcceptWidth, widthStorageKey],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!props.state.open) {
       return;
     }
@@ -273,33 +275,31 @@ export function RightDock(props: RightDockProps) {
     if (!wrapper || !shell) {
       return;
     }
-    // A phone-shaped pane has a natural width: half the shell leaves the device
-    // stranded in empty space, so kinds that render a fixed-aspect object open
-    // at their own comfortable size instead of the even split.
     const preferredWidth = activePaneKind ? RIGHT_DOCK_PREFERRED_WIDTH[activePaneKind] : undefined;
     const readStoredWidth = () =>
       widthStorageKey ? getLocalStorageItem(widthStorageKey, Schema.Finite) : null;
     const updateWidth = (storedWidth: number | null) => {
-      const defaultWidth =
-        preferredWidth ?? Math.round(shell.getBoundingClientRect().width * openWidthFraction);
-      // A resize saved in a larger window must still leave room for the host composer.
+      const shellWidth = shell.getBoundingClientRect().width;
       const savedWidth = storedWidth === null ? null : Math.max(minWidth, storedWidth);
-      let openWidth = defaultWidth;
-      if (
+      const acceptedStoredWidth =
         savedWidth !== null &&
         probeSidebarWidth(wrapper, () => shouldAcceptWidth({ nextWidth: savedWidth, wrapper }))
-      ) {
-        openWidth = savedWidth;
-      }
+          ? savedWidth
+          : null;
+      const openWidth = resolveRightDockWidthPx({
+        shellWidthPx: shellWidth,
+        minWidthPx: minWidth,
+        openWidthFraction,
+        preferredWidthPx: preferredWidth,
+        acceptedStoredWidthPx: acceptedStoredWidth,
+      });
       if (openWidth > 0) {
-        wrapper.style.setProperty("--sidebar-width", `${Math.max(minWidth, openWidth)}px`);
+        wrapper.style.setProperty("--sidebar-width", `${openWidth}px`);
       }
     };
     updateWidth(readStoredWidth());
-    if (!widthStorageKey) return;
     const observer = new ResizeObserver(() => {
-      const storedWidth = readStoredWidth();
-      if (storedWidth !== null) updateWidth(storedWidth);
+      updateWidth(readStoredWidth());
     });
     observer.observe(shell);
     return () => observer.disconnect();
@@ -323,18 +323,22 @@ export function RightDock(props: RightDockProps) {
   const [motionState, setMotionState] = useState<{
     key: RightDockProps["motionKey"];
     allow: boolean;
-  }>(() => ({ key: props.motionKey, allow: !props.state.open }));
-  const shouldSuppressChromeMotion = !(motionState.key === props.motionKey && motionState.allow);
+  }>(() => ({ key: props.motionKey, allow: !props.state.open && !props.suppressMotion }));
+  if (props.suppressMotion && (motionState.key !== props.motionKey || motionState.allow)) {
+    setMotionState({ key: props.motionKey, allow: false });
+  }
+  const shouldSuppressChromeMotion =
+    props.suppressMotion === true || !(motionState.key === props.motionKey && motionState.allow);
 
   useEffect(() => {
-    if (!shouldSuppressChromeMotion) {
+    if (props.suppressMotion || !shouldSuppressChromeMotion) {
       return;
     }
     const frameId = window.requestAnimationFrame(() => {
       setMotionState({ key: props.motionKey, allow: true });
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, [props.motionKey, shouldSuppressChromeMotion]);
+  }, [props.motionKey, props.suppressMotion, shouldSuppressChromeMotion]);
 
   // Smooth drawer-style easing for the open/close slide. `ease-linear` (the
   // sidebar default) reads as stepped/janky on the wide dock; this curve front-
@@ -361,7 +365,10 @@ export function RightDock(props: RightDockProps) {
         )}
         style={maximized ? { width: expandedWidth || undefined, zIndex: 30 } : undefined}
         data-dock-maximized={maximized ? "true" : undefined}
-        innerClassName={CHAT_BACKGROUND_CLASS_NAME}
+        innerClassName={cn(
+          CHAT_BACKGROUND_CLASS_NAME,
+          shouldSuppressChromeMotion && SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS,
+        )}
         gapClassName={chromeMotionClass}
         transparentSurface
         rail={!maximized && <SidebarRail />}

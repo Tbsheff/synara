@@ -152,6 +152,7 @@ import {
   type HubRightPaneTabRequest,
   type HubWorkerFit,
 } from "./project/hubWorkerPane.logic";
+import { resolveActiveSingleChatRightSurface } from "./rightSurfaceCoordination.logic";
 
 const HubWorkerPane = lazy(() =>
   import("./project/HubWorkerPane").then((module) => ({
@@ -407,9 +408,16 @@ export function SingleChatSurface(props: {
     requestImmediateDockHydration("device");
     toggleSingletonPane(props.threadId, { kind: "device" });
   };
+  const [dockMotionEpoch, setDockMotionEpoch] = useState(0);
   const handleToggleRightDock = () => {
     setDockOpen(props.threadId, !dockState.open);
   };
+  const handleCloseRightDock = useCallback(() => {
+    if (dockState.open) {
+      setDockMotionEpoch((value) => value + 1);
+      setDockOpen(props.threadId, false);
+    }
+  }, [dockState.open, props.threadId, setDockOpen]);
   const handleToggleDockTerminal = () => {
     requestImmediateDockHydration("terminal");
     toggleDockTerminalPane(props.threadId);
@@ -1016,14 +1024,20 @@ export function SingleChatSurface(props: {
     hubProjectId !== null ? state.closedProjectIds.includes(hubProjectId) : false,
   );
   const setGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
+  const activeRightSurface = resolveActiveSingleChatRightSurface({
+    rightDockOpen: dockState.open,
+    hasHubCoordinator: hubCoordinatorContext !== null,
+    activeHubWorkerThreadId,
+    hubPanelClosed,
+  });
   const hubRightPaneOpen =
-    hubCoordinatorContext !== null &&
-    (activeHubWorkerThreadId !== null || (!hubPanelClosed && !dockState.open));
+    activeRightSurface === "hub-worker" || activeRightSurface === "hub-panel";
 
   useEffect(() => {
     if (!hubCoordinatorContext) return;
     void import("./project/HubWorkerPane");
     void import("./project/ProjectPanel");
+    void import("./group/LibraryPanel");
   }, [hubCoordinatorContext]);
 
   const [hubWorkerFit, setHubWorkerFit] = useState<HubWorkerFit>(() =>
@@ -1162,21 +1176,25 @@ export function SingleChatSurface(props: {
     [hubProjectId, navigate],
   );
   const handleOpenHubLibrary = useCallback(() => {
+    if (dockState.open) {
+      setDockOpen(props.threadId, false);
+    }
+    if (hubProjectId !== null) {
+      setGroupPanelClosed(hubProjectId, true);
+    }
     setRequestedHubLibrarySeq((value) => value + 1);
-  }, []);
+  }, [dockState.open, hubProjectId, props.threadId, setDockOpen, setGroupPanelClosed]);
   const prevDockOpenRef = useRef(dockState.open);
   useEffect(() => {
     const openedNow = dockState.open && !prevDockOpenRef.current;
     prevDockOpenRef.current = dockState.open;
     if (openedNow && activeHubWorkerThreadId) {
       setFocusedHubPane("coordinator");
-      startTransition(() => {
-        void navigate({
-          to: "/$threadId",
-          params: { threadId: props.threadId },
-          replace: true,
-          search: (previous) => ({ ...previous, hubWorker: undefined }),
-        });
+      void navigate({
+        to: "/$threadId",
+        params: { threadId: props.threadId },
+        replace: true,
+        search: (previous) => ({ ...previous, hubWorker: undefined }),
       });
     }
   }, [activeHubWorkerThreadId, dockState.open, navigate, props.threadId]);
@@ -1661,6 +1679,9 @@ export function SingleChatSurface(props: {
             inset={{
               className: CHAT_ROUTE_INSET_SHELL_CLASS_NAME,
               surfaceClassName: CHAT_BACKGROUND_CLASS_NAME,
+              ...(hubRightPaneOpen && hubWorkerFit !== "side-by-side"
+                ? { inert: true, "aria-hidden": true as const }
+                : {}),
               ...(activeHubWorkerThreadId
                 ? { onMouseDown: () => setFocusedHubPane("coordinator") }
                 : {}),
@@ -1675,6 +1696,7 @@ export function SingleChatSurface(props: {
               panelState={chatPanelState}
               onToggleDiff={handleToggleDiff}
               onToggleRightDock={handleToggleRightDock}
+              onCloseRightDock={handleCloseRightDock}
               onToggleDockTerminal={handleToggleDockTerminal}
               onToggleBrowser={handleToggleBrowser}
               onOpenBrowserUrl={handleOpenBrowserUrl}
@@ -1780,7 +1802,8 @@ export function SingleChatSurface(props: {
           shouldAcceptWidth={shouldAcceptDockWidth}
           addMenuKinds={availableDockPaneKinds}
           launcherItems={dockLauncherItems}
-          motionKey={props.threadId}
+          motionKey={`${props.threadId}:${hubRightPaneOpen ? "hub" : "free"}:${dockMotionEpoch}`}
+          suppressMotion={hubRightPaneOpen}
           activePaneRuntimeMode={
             floatingBrowserVisible && activePane?.kind === "browser"
               ? "preview"
