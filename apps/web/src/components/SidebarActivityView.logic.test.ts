@@ -1296,6 +1296,7 @@ describe("agent-created child families", () => {
       showQuiet: false,
     });
     expect(ids(split.visible)).toEqual([tid("run"), tid("open")]);
+    expect(split.overflowCount).toBe(0);
     expect(split.quietCount).toBe(2);
     const revealed = splitActivityFamilyChildren(children, {
       resolveTier: tiers({ run: "working" }),
@@ -1303,7 +1304,28 @@ describe("agent-created child families", () => {
       showQuiet: true,
     });
     expect(revealed.visible).toHaveLength(4);
+    expect(revealed.overflowCount).toBe(0);
     expect(revealed.quietCount).toBe(0);
+  });
+
+  it("caps inline attention children at 3, keeping the open child and most urgent tiers first", () => {
+    const children = [
+      child("u1", "p"),
+      child("u2", "p"),
+      child("w1", "p"),
+      child("u3", "p"),
+      child("open", "p"),
+      child("done1", "p"),
+      child("done2", "p"),
+    ];
+    const split = splitActivityFamilyChildren(children, {
+      resolveTier: tiers({ u1: "unread", u2: "unread", w1: "waiting", u3: "unread" }),
+      activeThreadId: tid("open"),
+      showQuiet: false,
+    });
+    expect(ids(split.visible)).toEqual([tid("u1"), tid("w1"), tid("open")]);
+    expect(split.overflowCount).toBe(2);
+    expect(split.quietCount).toBe(2);
   });
 
   it("lists each root's visible children right after it for keyboard jumps", () => {
