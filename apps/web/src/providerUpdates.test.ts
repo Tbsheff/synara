@@ -70,6 +70,8 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
     threadTitleMaxWords: 6,
     sourceControlWritingStyle: "repository",
     sourceControlCustomInstructions: "",
+    globalSystemPrompt: "",
+    generativeUiMode: "visual-first",
     gitAttributionEnabled: true,
     textGenerationModelSelection: { provider: "codex", model: "gpt-5.4-mini" },
     providers: {

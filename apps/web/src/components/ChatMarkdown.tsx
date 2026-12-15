@@ -15,6 +15,7 @@ import {
 } from "~/lib/icons";
 import {
   INLINE_VISUAL_EMBED_FENCE,
+  STREAMING_INLINE_VISUAL_EMBED_FENCE,
   ThreadId,
   type ProviderMentionReference,
 } from "@synara/contracts";
@@ -94,7 +95,12 @@ import {
 import { LinkChipIcon } from "./LinkChipIcon";
 import { InlineAgentChip } from "./chat/InlineAgentChip";
 import { readInlineVisualEmbedId } from "@synara/shared/inlineVisual";
-import { InlineVisualEmbedContext } from "./chat/inlineVisualEmbedContext";
+import {
+  InlineVisualEmbedContext,
+  InsideInlineVisualContext,
+} from "./chat/inlineVisualEmbedContext";
+import { StreamingInlineVisual } from "./chat/StreamingInlineVisual";
+import { parseStreamingInlineVisual } from "./chat/streamingInlineVisual.logic";
 import { InlineLinkChip } from "./InlineLinkChip";
 import { InlineMentionChip } from "./chat/InlineMentionChip";
 import { InlineSkillChip } from "./chat/InlineSkillChip";
@@ -1839,6 +1845,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const {
+      cwd,
       diffThemeName,
       isStreaming,
       defaultWrapCode,
@@ -1847,6 +1854,7 @@ const MARKDOWN_COMPONENTS: Components = {
     } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     const renderInlineVisual = useContext(InlineVisualEmbedContext);
+    const insideInlineVisual = useContext(InsideInlineVisualContext);
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
       return (
@@ -1865,6 +1873,19 @@ const MARKDOWN_COMPONENTS: Components = {
       if (visual !== null) return <div className="my-4 first:mt-0 last:mb-0">{visual}</div>;
       // The fence streams in before its id is complete.
       if (isStreaming && visualId === null) return null;
+    }
+
+    if (
+      rawFenceInfo === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
+      !isUserVariant &&
+      !insideInlineVisual &&
+      (isStreaming || parseStreamingInlineVisual(codeBlock.code, false) !== null)
+    ) {
+      return (
+        <div className="my-4 first:mt-0 last:mb-0">
+          <StreamingInlineVisual code={codeBlock.code} isStreaming={isStreaming} cwd={cwd} />
+        </div>
+      );
     }
 
     const fence = parseCodeFenceInfo(rawFenceInfo);

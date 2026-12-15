@@ -30,6 +30,8 @@ import {
   ThreadTitleMaxWords,
   SourceControlWritingStyle,
   SourceControlCustomInstructions,
+  GenerativeUiMode,
+  GlobalSystemPrompt,
   type ProviderStartOptions,
   type ServerSettingsView,
   type ServerSettingsPatch,
@@ -724,6 +726,8 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => "repository" as const),
   ),
   sourceControlCustomInstructions: SourceControlCustomInstructions.pipe(withDefaults(() => "")),
+  globalSystemPrompt: GlobalSystemPrompt.pipe(withDefaults(() => "")),
+  generativeUiMode: GenerativeUiMode.pipe(withDefaults(() => "visual-first" as const)),
   // Server-backed: end the description of a pull request Synara creates with a
   // "Created with Synara" link.
   gitAttributionEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -1834,6 +1838,8 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     textGenerationModel: settings.textGenerationModelSelection.model,
     sourceControlWritingStyle: settings.sourceControlWritingStyle,
     sourceControlCustomInstructions: settings.sourceControlCustomInstructions,
+    globalSystemPrompt: settings.globalSystemPrompt,
+    generativeUiMode: settings.generativeUiMode,
     gitAttributionEnabled: settings.gitAttributionEnabled,
     onboardingCompletedAt: settings.onboardingCompletedAt ?? null,
   };
@@ -1981,6 +1987,12 @@ export function appSettingsPatchToServerSettingsPatch(
   }
   if (patch.sourceControlCustomInstructions !== undefined) {
     serverPatch.sourceControlCustomInstructions = patch.sourceControlCustomInstructions;
+  }
+  if (patch.globalSystemPrompt !== undefined) {
+    serverPatch.globalSystemPrompt = patch.globalSystemPrompt;
+  }
+  if (patch.generativeUiMode !== undefined) {
+    serverPatch.generativeUiMode = patch.generativeUiMode;
   }
   if (hasOwn(patch, "gitAttributionEnabled")) {
     serverPatch.gitAttributionEnabled = Boolean(patch.gitAttributionEnabled);
@@ -2208,6 +2220,8 @@ export function buildInitialServerSettingsMigrationPatch(
     "textGenerationProviderInstanceId",
     "sourceControlWritingStyle",
     "sourceControlCustomInstructions",
+    "globalSystemPrompt",
+    "generativeUiMode",
   ] as const) {
     if (normalizedSettings[key] !== defaults[key]) {
       patch[key] = normalizedSettings[key] as never;

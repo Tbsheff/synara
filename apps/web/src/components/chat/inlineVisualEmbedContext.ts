@@ -14,3 +14,12 @@ import { createContext, type ReactNode } from "react";
 export const InlineVisualEmbedContext = createContext<((visualId: string) => ReactNode) | null>(
   null,
 );
+
+export interface InlineVisualContextActions {
+  readonly cwd: string | undefined;
+  readonly onSendChoice?: ((message: string) => void) | undefined;
+}
+
+export const InlineVisualActionsContext = createContext<InlineVisualContextActions | null>(null);
+
+export const InsideInlineVisualContext = createContext<boolean>(false);
