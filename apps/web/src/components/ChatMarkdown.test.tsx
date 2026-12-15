@@ -242,6 +242,16 @@ describe("ChatMarkdown", () => {
     expect(markup).not.toContain("synara://threads/demo-thread-working");
   });
 
+  it("renders GitHub pull request links with inline PR icon and underline styling", () => {
+    const markup = renderMarkdown(
+      "Review [PR #104](https://github.com/Tbsheff/synara/pull/104) before merge.",
+    );
+
+    expect(markup).toContain("chat-markdown-pr-link");
+    expect(markup).toContain("PR #104");
+    expect(markup).toContain("https://github.com/Tbsheff/synara/pull/104");
+  });
+
   it("keeps links and code intact when math is present", () => {
     const markup = renderMarkdown(
       [

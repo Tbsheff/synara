@@ -452,7 +452,7 @@ export function HubWorkerPane({
       {fit === "overlay" ? (
         <button
           type="button"
-          className="absolute inset-0 z-20 cursor-default bg-black/20 transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none dark:bg-black/35"
+          className="absolute inset-0 z-20 cursor-default bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none dark:bg-black/45"
           aria-label={t("workspace:hubCloseThreadPane")}
           tabIndex={-1}
           onClick={onClose}
@@ -465,13 +465,15 @@ export function HubWorkerPane({
         data-hub-worker-fit={fit}
         data-split-pane-focused={isFocused ? "true" : undefined}
         className={cn(
-          "relative flex h-full min-h-0 min-w-0 flex-col text-foreground",
-          CHAT_BACKGROUND_CLASS_NAME,
+          "isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-foreground",
           fit === "side-by-side"
-            ? "flex-none border-l border-[var(--app-surface-divider)]"
+            ? cn(
+                "relative flex-none border-l border-[var(--app-surface-divider)]",
+                CHAT_BACKGROUND_CLASS_NAME,
+              )
             : fit === "overlay"
-              ? "absolute inset-y-0 right-0 z-30 w-[min(32rem,calc(100%-3rem))] border-l border-[var(--app-surface-divider)] shadow-xl transition-[transform,opacity] duration-200 ease-out starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-x-0"
-              : "absolute inset-0 z-30 w-full",
+              ? "absolute inset-y-0 right-0 z-30 w-[min(32rem,calc(100%-3rem))] border-l border-[var(--app-surface-divider)] bg-[var(--app-content-surface,var(--color-background-surface))] shadow-[-12px_0_32px_oklch(0_0_0/0.16)] transition-[transform,opacity] duration-200 ease-out starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-x-0 dark:shadow-[-16px_0_40px_rgba(0,0,0,0.45)]"
+              : "absolute inset-0 z-30 w-full bg-[var(--app-content-surface,var(--color-background-surface))]",
         )}
         style={paneStyle}
         onMouseDown={onFocus}
@@ -824,13 +826,13 @@ function HubWorkerPaneHeader({
           {activeBranch ? (
             <span
               title={activeBranch}
-              className="hidden max-w-28 shrink-0 items-center gap-1 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[30rem]/workerheader:inline-flex"
+              className="hidden max-w-28 shrink-0 items-center gap-1 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[34rem]/workerheader:inline-flex"
             >
               <GitBranchIcon className="size-3 shrink-0 opacity-75" aria-hidden />
               <span className="truncate">{activeBranch}</span>
             </span>
           ) : activeProjectName ? (
-            <span className="hidden max-w-24 shrink-0 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[30rem]/workerheader:inline-block">
+            <span className="hidden max-w-24 shrink-0 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[34rem]/workerheader:inline-block">
               {activeProjectName}
             </span>
           ) : null}

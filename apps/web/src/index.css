@@ -3657,6 +3657,11 @@ diffs-container {
   background: var(--color-background-surface);
 }
 
+:root[data-window-translucency="window"]
+  [data-hub-worker-pane]:is([data-hub-worker-fit="overlay"], [data-hub-worker-fit="full"]) {
+  background: var(--color-background-surface);
+}
+
 /* Code, diff, and file viewers paint their own fill (`--synara-code-surface` in
    diffRendering.ts). On whole-window glass they go clear like the surface around them in the
    dock and the editor workspace, so the pane reads as one sheet of glass instead of an opaque

@@ -1,10 +1,12 @@
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { useState } from "react";
 import type { WorkLogEntry, WorkLogSynaraWorkerNotice } from "../../workLog";
+import { GitPullRequestIcon } from "~/lib/icons";
 import { readNativeApi } from "~/nativeApi";
 import { cn } from "~/lib/utils";
 import { MUTED_LABEL_TEXT_CLASS_NAME } from "~/surfaceStyles";
 import { Button } from "../ui/button";
+import { ThreadAttributionHeader } from "./ThreadAttributionHeader";
 import { useTranslation } from "~/i18n";
 
 const OUTCOME_LABELS: Record<string, string> = {
@@ -60,13 +62,12 @@ export function WorkerMonitorNoticePill({
       });
   };
 
+  const singleThread =
+    notice.kind !== "rollup" && notice.threads.length === 1 ? notice.threads[0] : undefined;
+
   return (
     <div
-      className={cn(
-        // Reads as part of the coordinator's reply: left-aligned body text,
-        // no pill, no status glyphs.
-        "flex max-w-full flex-wrap items-center gap-x-1 gap-y-1 text-chat text-foreground",
-      )}
+      className={cn("flex w-full max-w-full flex-col items-start gap-1 text-chat text-foreground")}
       data-worker-monitor-kind={notice.kind}
     >
       {notice.kind === "rollup" ? (
@@ -81,7 +82,7 @@ export function WorkerMonitorNoticePill({
               <li key={`worker-monitor-thread:${thread.threadId}`}>
                 <button
                   type="button"
-                  className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+                  className="inline cursor-pointer p-0 font-medium text-inherit underline decoration-foreground/25 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 hover:decoration-foreground/65"
                   onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
                 >
                   {thread.title}
@@ -100,9 +101,15 @@ export function WorkerMonitorNoticePill({
                       href={thread.pr}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+                      className="group/prlink inline font-medium text-foreground no-underline"
                     >
-                      {t("chat:pR")}
+                      <GitPullRequestIcon
+                        className="me-1 inline-block size-[0.9em] align-[-0.14em] shrink-0 text-emerald-600 dark:text-emerald-400"
+                        aria-hidden
+                      />
+                      <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+                        {t("chat:pR")}
+                      </span>
                     </a>
                   </>
                 ) : null}
@@ -110,8 +117,45 @@ export function WorkerMonitorNoticePill({
             ))}
           </ul>
         </div>
-      ) : (
+      ) : singleThread ? (
         <>
+          <ThreadAttributionHeader
+            title={singleThread.title}
+            onOpen={
+              onOpenThread
+                ? () => onOpenThread(ThreadId.makeUnsafe(singleThread.threadId))
+                : undefined
+            }
+            trailing={
+              singleThread.pr ? (
+                <>
+                  <span className="text-muted-foreground/45" aria-hidden>
+                    ·
+                  </span>
+                  <a
+                    href={singleThread.pr}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group/prlink inline-flex items-center gap-1 font-medium text-foreground no-underline"
+                  >
+                    <GitPullRequestIcon
+                      className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                      aria-hidden
+                    />
+                    <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+                      {t("chat:pR")}
+                    </span>
+                  </a>
+                </>
+              ) : null
+            }
+          />
+          {notice.phrase ? (
+            <p className="m-0 leading-relaxed text-pretty text-foreground">{notice.phrase}</p>
+          ) : null}
+        </>
+      ) : (
+        <div className="flex max-w-full flex-wrap items-center gap-x-1 gap-y-1">
           {notice.threads.map((thread) => (
             <span
               key={`worker-monitor-thread:${thread.threadId}`}
@@ -119,7 +163,7 @@ export function WorkerMonitorNoticePill({
             >
               <button
                 type="button"
-                className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+                className="inline cursor-pointer p-0 text-inherit underline decoration-foreground/30 decoration-from-font underline-offset-[3px] hover:decoration-foreground/70"
                 onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
               >
                 {thread.title}
@@ -129,7 +173,7 @@ export function WorkerMonitorNoticePill({
                   href={thread.pr}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+                  className="inline p-0 text-inherit underline decoration-foreground/30 decoration-from-font underline-offset-[3px] hover:decoration-foreground/70"
                 >
                   {t("chat:pR")}
                 </a>
@@ -137,10 +181,10 @@ export function WorkerMonitorNoticePill({
             </span>
           ))}
           {notice.phrase ? <span>{t("chat:symbol3", { value0: notice.phrase })}</span> : null}
-        </>
+        </div>
       )}
       {needsYouThread && projectId ? (
-        <span className="inline-flex items-center gap-1">
+        <span className="mt-0.5 inline-flex items-center gap-1.5">
           {(notice.actions ?? []).includes("retry") ? (
             <Button
               type="button"

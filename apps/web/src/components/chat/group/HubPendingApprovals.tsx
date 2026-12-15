@@ -21,9 +21,9 @@ import { useStore } from "../../../store";
 import { createThreadSelector } from "../../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptionRetention";
 import type { Thread } from "../../../types";
-import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
 import { ComposerPendingApprovalPanel } from "../ComposerPendingApprovalPanel";
+import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
 import { respondToThreadApproval } from "../respondToThreadApproval";
 import { useTranslation } from "~/i18n";
 
@@ -179,15 +179,8 @@ function HubThreadApprovals({
   const { thread, approvals } = useThreadPendingApprovals(threadId);
   if (!thread || !approvals) return null;
   return (
-    <div className="space-y-2">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-auto max-w-full justify-start truncate p-0 text-ui font-medium hover:bg-transparent hover:underline"
-        onClick={() => onOpenThread(threadId)}
-      >
-        {thread.title}
-      </Button>
+    <div className="space-y-1.5">
+      <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
       {approvals.length === 0 ? (
         <p className="text-ui-sm text-muted-foreground">{t("workspace:loadingApproval")}</p>
       ) : (
