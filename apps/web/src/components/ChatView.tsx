@@ -467,7 +467,7 @@ const LibraryPanel = lazy(() =>
 );
 import { useHubWorkItems } from "./chat/project/useHubWorkItems";
 import { hubWorkItemsBySourceMessage } from "./chat/project/hubWorkItems";
-import { isHubWorkerThread } from "./chat/project/hubWorkerPane.logic";
+import { isHubWorkerThread, type HubRightPaneTabRequest } from "./chat/project/hubWorkerPane.logic";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { GroupPausedBanner } from "./chat/group/GroupPausedBanner";
@@ -686,7 +686,7 @@ interface ChatViewProps {
   onCloseHubWorker?: () => void;
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
-  requestedHubPanelTab?: { readonly tab: "activity" | "context"; readonly seq: number } | null;
+  requestedHubPanelTab?: HubRightPaneTabRequest | null;
   /**
    * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -3621,6 +3621,17 @@ export default function ChatView({
     },
     [chooseAuxiliarySurface, setGroupPanelClosed, closeEnvironmentPanelAfterAction],
   );
+  const lastRequestedHubPanelTabSeqRef = useRef<number | null>(requestedHubPanelTab?.seq ?? null);
+  useEffect(() => {
+    if (!requestedHubPanelTab || hubWorkerPaneOpen || !projectPanelEnabled) {
+      return;
+    }
+    if (lastRequestedHubPanelTabSeqRef.current === requestedHubPanelTab.seq) {
+      return;
+    }
+    lastRequestedHubPanelTabSeqRef.current = requestedHubPanelTab.seq;
+    setProjectFromAuxiliary(true);
+  }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
   const libraryReturnHub = useRef<ProjectId | null>(null);
   const [activityVisit, setActivityVisit] = useState(0);
   const setLibraryFromAuxiliary = useCallback(

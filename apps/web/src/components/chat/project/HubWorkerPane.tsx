@@ -19,7 +19,6 @@ import {
   ChevronLeftIcon,
   ChevronsUpDownIcon,
   OpenFullSizeIcon,
-  PlusIcon,
   XIcon,
 } from "~/lib/icons";
 import {
@@ -55,6 +54,7 @@ import {
   MenuTrigger,
 } from "../../ui/menu";
 import { GROUP_THREAD_SECTIONS, type GroupThreadSectionSpec } from "./groupOverview.logic";
+import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import {
   clampHubWorkerPaneWidth,
   HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
@@ -343,6 +343,7 @@ export function HubWorkerPane({
         ) : null}
 
         <HubWorkerPaneHeader
+          projectName={projectName}
           workerThreadId={workerThreadId}
           workerTitle={workerTitle}
           activeSection={activeSection}
@@ -379,6 +380,7 @@ export function HubWorkerPane({
 }
 
 function HubWorkerPaneHeader({
+  projectName,
   workerThreadId,
   workerTitle,
   activeSection,
@@ -391,6 +393,7 @@ function HubWorkerPaneHeader({
   onOpenContext,
   onClose,
 }: {
+  readonly projectName: string;
   readonly workerThreadId: ThreadId;
   readonly workerTitle: string;
   readonly activeSection: GroupThreadSectionSpec | undefined;
@@ -419,40 +422,17 @@ function HubWorkerPaneHeader({
   return (
     <div className="flex shrink-0 flex-col">
       <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-2.5")}>
-        <div className="flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            data-testid="hub-worker-tab-threads"
-            onClick={onBackToThreads}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--sidebar-selected)] px-2.5 text-ui font-medium text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span>Threads</span>
-            {totalSwitchableThreads > 0 ? (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1.5 text-[10px] font-semibold tabular-nums text-white">
-                {totalSwitchableThreads}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            data-testid="hub-worker-tab-context"
-            onClick={onOpenContext}
-            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-ui text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span>{t("workspace:hubContext")}</span>
-          </button>
-          <IconButton
-            type="button"
-            size="icon-xs"
-            variant="chrome"
-            label="New thread"
-            tooltip="New thread"
-            className={DOCK_HEADER_ICON_BUTTON_CLASS}
-            onClick={onClose}
-          >
-            <PlusIcon className="size-3.5" />
-          </IconButton>
-        </div>
+        <HubRightPaneTabBar
+          ariaLabel={projectName}
+          activeTab="activity"
+          threadCount={totalSwitchableThreads}
+          threadsTestId="hub-worker-tab-threads"
+          contextTestId="hub-worker-tab-context"
+          newThreadTestId="hub-worker-new-thread"
+          onSelectThreads={onBackToThreads}
+          onSelectContext={onOpenContext}
+          onNewThread={onClose}
+        />
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <IconButton

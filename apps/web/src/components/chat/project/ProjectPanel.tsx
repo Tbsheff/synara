@@ -5,7 +5,6 @@ import {
   type ProjectTask,
   type ThreadId,
 } from "@synara/contracts";
-import { SettingsSegmentedControl } from "~/components/settings/SettingControls";
 import { Button } from "~/components/ui/button";
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import { PROJECT_CONTEXT_PREVIEW_DOCUMENTS } from "@synara/shared/projectAgent";
@@ -38,6 +37,7 @@ import {
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 import { cn } from "~/lib/utils";
+import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useAutomations } from "~/routes/-automations.shared";
 import { useStore } from "~/store";
 import { SOFT_SURFACE_FILL_CLASS_NAME } from "~/surfaceStyles";
@@ -57,6 +57,8 @@ import {
   GroupPullRequestsSection,
   GroupThreadsSection,
 } from "./GroupOverview";
+import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
+import type { HubRightPaneTab, HubRightPaneTabRequest } from "./hubWorkerPane.logic";
 import { GROUP_PANEL_SECTIONS, type GroupPanelSectionId } from "./groupPanelSections";
 import { projectAgentOverviewConfigured } from "./projectAgentOverview.logic";
 import {
@@ -137,7 +139,7 @@ export interface ProjectPanelProps {
   onOpenAutomation: (automationId: string) => void;
   onOpenLibrary?: () => void;
   onClose: () => void;
-  requestedTab?: { readonly tab: "activity" | "context"; readonly seq: number } | undefined;
+  requestedTab?: HubRightPaneTabRequest | undefined;
   settingsDialogOpen?: boolean;
   settingsInitialSection?: GroupSettingsSection | undefined;
   onSettingsDialogOpenChange?: (open: boolean) => void;
@@ -166,7 +168,7 @@ export function ProjectPanel({
 }: ProjectPanelProps) {
   const { t } = useTranslation();
 
-  const [tab, setTab] = useState<"activity" | "context">(requestedTab?.tab ?? "activity");
+  const [tab, setTab] = useState<HubRightPaneTab>(requestedTab?.tab ?? "activity");
   const lastRequestedTabSeqRef = useRef<number | null>(requestedTab?.seq ?? null);
   useEffect(() => {
     if (!requestedTab || lastRequestedTabSeqRef.current === requestedTab.seq) return;
@@ -395,47 +397,27 @@ export function ProjectPanel({
     }
   };
 
+  const handleNewHubThread = () => {
+    if (!coordinatorThreadId) return;
+    onOpenCoordinator(coordinatorThreadId);
+    requestComposerFocus(coordinatorThreadId);
+  };
+
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-2.5")}>
         {configured ? (
-          <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label={projectName}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "activity"}
-              data-testid="hub-panel-tab-threads"
-              onClick={() => setTab("activity")}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-                tab === "activity"
-                  ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
-              )}
-            >
-              <span>Threads</span>
-              {threadRows.length > 0 ? (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1.5 text-[10px] font-semibold tabular-nums text-white">
-                  {threadRows.length}
-                </span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "context"}
-              data-testid="hub-panel-tab-context"
-              onClick={() => setTab("context")}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-                tab === "context"
-                  ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
-              )}
-            >
-              <span>{t("workspace:hubContext")}</span>
-            </button>
-          </div>
+          <HubRightPaneTabBar
+            ariaLabel={projectName}
+            activeTab={tab}
+            threadCount={threadRows.length}
+            threadsTestId="hub-panel-tab-threads"
+            contextTestId="hub-panel-tab-context"
+            newThreadTestId="hub-panel-new-thread"
+            onSelectThreads={() => setTab("activity")}
+            onSelectContext={() => setTab("context")}
+            onNewThread={coordinatorThreadId ? handleNewHubThread : undefined}
+          />
         ) : (
           <div className="min-w-0 truncate" title={projectName}>
             <EnvironmentPanelTitle>{projectName}</EnvironmentPanelTitle>

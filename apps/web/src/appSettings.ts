@@ -133,7 +133,7 @@ export function applyCompactRailDefaultsOnce(
       const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
       if (raw) {
         const stored = JSON.parse(raw);
-        if (stored && typeof stored === "object") {
+        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
           const currentHidden = Array.isArray(stored.hiddenRailItems)
             ? stored.hiddenRailItems.filter(
                 (item: unknown): item is string => typeof item === "string",

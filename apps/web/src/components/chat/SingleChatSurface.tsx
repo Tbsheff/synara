@@ -141,8 +141,11 @@ import { useTranslation } from "~/i18n";
 import { useHubWorkItems } from "./project/useHubWorkItems";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
 import {
+  nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
   resolveHubWorkerFit,
+  type HubRightPaneTab,
+  type HubRightPaneTabRequest,
   type HubWorkerFit,
 } from "./project/hubWorkerPane.logic";
 
@@ -998,13 +1001,12 @@ export function SingleChatSurface(props: {
     },
     [activeHubWorkerThreadId, dockState.open, navigate, props.threadId, setDockOpen],
   );
-  const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<{
-    readonly tab: "activity" | "context";
-    readonly seq: number;
-  } | null>(null);
+  const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<HubRightPaneTabRequest | null>(
+    null,
+  );
   const handleCloseHubWorkerToTab = useCallback(
-    (tab: "activity" | "context") => {
-      setRequestedHubPanelTab((previous) => ({ tab, seq: (previous?.seq ?? 0) + 1 }));
+    (tab: HubRightPaneTab) => {
+      setRequestedHubPanelTab((previous) => nextHubRightPaneTabRequest(previous, tab));
       setFocusedHubPane("coordinator");
       startTransition(() => {
         void navigate({

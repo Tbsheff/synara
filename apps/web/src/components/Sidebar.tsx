@@ -279,7 +279,6 @@ import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.log
 import {
   APP_RAIL_GLYPH_CLASS_NAME,
   AppRail,
-  AppRailPortal,
   appRailButtonClassName,
   railCentralGlyphs,
   railItemGlyphs,
@@ -313,7 +312,6 @@ import {
   type ActivityScopeSelection,
   buildActivityViewModel,
   findNextThreadNeedingAttention,
-  hasActivityNeedingAttention,
   resolveActivityPriorityTier,
   resolveChildThreadsTier,
   resolveChildThreadsTone,
@@ -344,7 +342,6 @@ import { SidebarGroupsSurface } from "./SidebarGroupsSurface";
 import { SidebarOrchestratorsSection } from "./SidebarOrchestratorsSection";
 import {
   activateThreadWhenHydrated,
-  isGroupThreadRoute,
   resolveGroupChatTargetProjectId,
 } from "./SidebarGroupsSurface.logic";
 
@@ -1837,10 +1834,6 @@ export default function Sidebar() {
     shortcutLabelForCommand(keybindings, "chat.newChat") ??
     shortcutLabelForCommand(keybindings, "chat.newLocal");
   const newTerminalThreadShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newTerminal");
-  const searchShortcutLabel =
-    shortcutLabelForCommand(keybindings, "sidebar.search") ??
-    (isMacNavigatorPlatform() ? t("workspace:k") : t("workspace:ctrlK"));
-  const activityShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.activity");
   const importThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "sidebar.importThread") ??
     (isMacNavigatorPlatform() ? t("workspace:i") : t("workspace:ctrlI"));
@@ -2204,17 +2197,6 @@ export default function Sidebar() {
     (thread: SidebarThreadSummary) =>
       resolveActivityPriorityTier(resolveThreadStatusForSidebar(thread)),
     [resolveThreadStatusForSidebar],
-  );
-  // Drives the dot on the header Activity bell: another chat waiting on an answer or
-  // with unseen work, by Priority's tiers.
-  const hasUnreadActivity = useMemo(
-    () =>
-      hasActivityNeedingAttention(
-        visibleNonGroupSidebarThreads,
-        activeSidebarThreadId,
-        resolveActivityPriorityTierForSidebar,
-      ),
-    [activeSidebarThreadId, resolveActivityPriorityTierForSidebar, visibleNonGroupSidebarThreads],
   );
 
   useEffect(() => {
@@ -3608,23 +3590,6 @@ export default function Sidebar() {
       setOptimisticActiveThreadId(threadId);
     },
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
-  );
-
-  // Segment-switch counterpart of primeThreadActivation: hovering/clicking a
-  // segment resolves the thread the switch will land on and opens its detail
-  // subscription early, so the destination transcript is warm instead of popping
-  // in after a subscribe round-trip once the route has already swapped.
-  const prewarmSidebarViewTarget = useCallback(
-    (view: SidebarView) => {
-      if (view !== "groups" && view !== "threads") {
-        return;
-      }
-      const target = view === "groups" ? resolveBackToGroupsTarget() : resolveBackToThreadsTarget();
-      if (target.kind === "thread") {
-        prewarmThreadDetailForActivation(ThreadId.makeUnsafe(target.threadId));
-      }
-    },
-    [prewarmThreadDetailForActivation, resolveBackToGroupsTarget, resolveBackToThreadsTarget],
   );
 
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
@@ -8483,9 +8448,6 @@ export default function Sidebar() {
     if (visible) return;
     updateSettings({ railShortcuts: toggleRailShortcutKey(appSettings.railShortcuts, key) });
   };
-  // The rail owns the route destinations, so the panel keeps only "New thread": always
-  // there, since the rail's Customize has no New thread row to bring it back.
-  const panelSidebarNavIds: readonly SidebarNavItemId[] = ["newThread"];
   // Switching Home/Spaces or the Spaces level replays the surface enter animation.
   const sidebarSurfaceKey = showRailSpacesPanel
     ? `spaces:${railSpacesProject?.id ?? ""}`
@@ -8601,7 +8563,6 @@ export default function Sidebar() {
 
   return (
     <>
-      {isMobile ? null : null}
       {railCustomizeAnchor ? (
         <Popover
           open={isCustomizingNav}

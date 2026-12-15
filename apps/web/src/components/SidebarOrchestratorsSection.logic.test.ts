@@ -82,4 +82,75 @@ describe("buildSidebarOrchestratorRows", () => {
       { id: "hub-1", kind: "hub", active: true, needsYou: false, threadCount: 2 },
     ]);
   });
+
+  it("marks mates active via activeMateId or threadId and falls back for unnamed or unconfigured hubs", () => {
+    const mate = makeMate({ id: "mate-main", name: "SynMate", kind: "main", status: "idle" });
+    const namedFromCoordId = "hub-named" as ProjectId;
+    const unconfiguredHubId = "hub-unconfigured" as ProjectId;
+
+    const summaries = new Map<ProjectId, SidebarHubSummaryInput>([
+      [
+        mate.id,
+        {
+          coordinatorThreadId: mate.threadId,
+          memberThreadIds: [mate.threadId, "worker-1" as ThreadId],
+          needsYouCount: 1,
+        },
+      ],
+      [
+        namedFromCoordId,
+        {
+          coordinatorThreadId: "coord-named" as ThreadId,
+          coordinatorName: "Release Coordinator",
+        },
+      ],
+    ]);
+
+    const rows = buildSidebarOrchestratorRows({
+      mates: [mate],
+      groupProjects: [
+        { id: namedFromCoordId, name: "   " },
+        { id: unconfiguredHubId, name: "" },
+      ],
+      hubSummariesByProjectId: summaries,
+      activeThreadId: null,
+      activeMateId: mate.id,
+    });
+
+    expect(
+      rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        coordinatorThreadId: r.coordinatorThreadId,
+        active: r.active,
+        needsYou: r.needsYou,
+        threadCount: r.threadCount,
+      })),
+    ).toEqual([
+      {
+        id: mate.id,
+        name: "SynMate",
+        coordinatorThreadId: mate.threadId,
+        active: true,
+        needsYou: true,
+        threadCount: 1,
+      },
+      {
+        id: namedFromCoordId,
+        name: "Release Coordinator",
+        coordinatorThreadId: "coord-named",
+        active: false,
+        needsYou: false,
+        threadCount: 0,
+      },
+      {
+        id: unconfiguredHubId,
+        name: "Hub",
+        coordinatorThreadId: null,
+        active: false,
+        needsYou: false,
+        threadCount: 0,
+      },
+    ]);
+  });
 });

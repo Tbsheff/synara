@@ -27,6 +27,42 @@ export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 480;
 
 export type HubWorkerFit = "side-by-side" | "overlay" | "full";
 
+export type HubRightPaneTab = "activity" | "context";
+
+export interface HubRightPaneTabRequest {
+  readonly tab: HubRightPaneTab;
+  readonly seq: number;
+}
+
+export function nextHubRightPaneTabRequest(
+  previous: HubRightPaneTabRequest | null | undefined,
+  tab: HubRightPaneTab,
+): HubRightPaneTabRequest {
+  return { tab, seq: (previous?.seq ?? 0) + 1 };
+}
+
+export type HubRightPaneNavAction =
+  | { readonly kind: "switch-tab"; readonly tab: HubRightPaneTab }
+  | { readonly kind: "close-worker-to-tab"; readonly tab: HubRightPaneTab }
+  | { readonly kind: "focus-coordinator" }
+  | { readonly kind: "close-worker-and-focus-coordinator" };
+
+export function resolveHubRightPaneNavAction(input: {
+  readonly mode: "panel" | "worker";
+  readonly trigger: "threads" | "context" | "back" | "new-thread";
+}): HubRightPaneNavAction {
+  if (input.trigger === "new-thread") {
+    return input.mode === "worker"
+      ? { kind: "close-worker-and-focus-coordinator" }
+      : { kind: "focus-coordinator" };
+  }
+  const targetTab: HubRightPaneTab = input.trigger === "context" ? "context" : "activity";
+  if (input.mode === "worker") {
+    return { kind: "close-worker-to-tab", tab: targetTab };
+  }
+  return { kind: "switch-tab", tab: targetTab };
+}
+
 export interface HubCoordinatorContext {
   readonly projectId: ProjectId;
   readonly coordinatorThreadId: ThreadId;
