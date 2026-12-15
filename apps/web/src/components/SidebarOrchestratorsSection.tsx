@@ -1,7 +1,8 @@
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
 
-import { AddPlusIcon, HubIcon } from "../lib/icons";
+import { useTranslation } from "~/i18n";
+import { AddPlusIcon, BotIcon, HubIcon, SettingsIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
 import { useMatesStore } from "../mates/matesStore";
 import {
@@ -11,6 +12,7 @@ import {
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
 import type { Project } from "../types";
+import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { MateFace, mateMood } from "./mates/MateFace";
 import { SidebarIconButton } from "./SidebarIconButton";
@@ -18,25 +20,33 @@ import {
   buildSidebarOrchestratorRows,
   type SidebarOrchestratorRow,
 } from "./SidebarOrchestratorsSection.logic";
+import { Menu, MenuItem, MenuTrigger } from "./ui/menu";
 
 export interface SidebarOrchestratorsSectionProps {
   readonly groupProjects: ReadonlyArray<Pick<Project, "id" | "name">>;
   readonly activeThreadId: ThreadId | null;
+  readonly showWhenEmpty?: boolean | undefined;
   readonly onOpenHubCoordinator: (
     projectId: ProjectId,
     coordinatorThreadId: ThreadId | null,
   ) => void;
   readonly onOpenMate: (mateId: ProjectId) => void;
+  readonly onCreateMate?: (() => void) | undefined;
+  readonly onManageMates?: (() => void) | undefined;
   readonly onCreateHub: () => void;
 }
 
 export function SidebarOrchestratorsSection({
   groupProjects,
   activeThreadId,
+  showWhenEmpty = false,
   onOpenHubCoordinator,
   onOpenMate,
+  onCreateMate,
+  onManageMates,
   onCreateHub,
 }: SidebarOrchestratorsSectionProps) {
+  const { t } = useTranslation();
   const mates = useMatesStore((state) => state.data.mates);
   const { summariesByProjectId } = useProjectAgentSummaries();
 
@@ -51,7 +61,7 @@ export function SidebarOrchestratorsSection({
     [mates, groupProjects, summariesByProjectId, activeThreadId],
   );
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && !showWhenEmpty) {
     return null;
   }
 
@@ -59,30 +69,69 @@ export function SidebarOrchestratorsSection({
     <div data-testid="sidebar-orchestrators-section" className="mb-2 flex flex-col gap-0.5">
       <div className="flex h-7 items-center justify-between px-2">
         <span className={SIDEBAR_SECTION_LABEL_CLASS_NAME}>Orchestrators</span>
-        <SidebarIconButton
-          icon={AddPlusIcon}
-          label="New hub"
-          tooltip="New hub"
-          onClick={onCreateHub}
-        />
+        <div className="flex items-center gap-0.5">
+          {onManageMates ? (
+            <SidebarIconButton
+              icon={SettingsIcon}
+              label="Manage mates"
+              tooltip="Manage mates"
+              tooltipSide="bottom"
+              onClick={onManageMates}
+            />
+          ) : null}
+          {onCreateMate ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <SidebarIconButton
+                    icon={AddPlusIcon}
+                    label="New orchestrator"
+                    tooltip="New orchestrator"
+                    tooltipSide="bottom"
+                  />
+                }
+              />
+              <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
+                <MenuItem onClick={onCreateMate} className="flex items-center gap-2">
+                  <BotIcon className="size-3.5 text-muted-foreground" />
+                  <span className="text-ui">{t("mates:newMate")}</span>
+                </MenuItem>
+                <MenuItem onClick={onCreateHub} className="flex items-center gap-2">
+                  <HubIcon className="size-3.5 text-muted-foreground" />
+                  <span className="text-ui">{t("workspace:newHub")}</span>
+                </MenuItem>
+              </ComposerPickerMenuPopup>
+            </Menu>
+          ) : (
+            <SidebarIconButton
+              icon={AddPlusIcon}
+              label={t("workspace:newHub")}
+              tooltip={t("workspace:newHub")}
+              tooltipSide="bottom"
+              onClick={onCreateHub}
+            />
+          )}
+        </div>
       </div>
-      <div className="flex flex-col gap-0.5">
-        {rows.map((row) => (
-          <OrchestratorRow
-            key={row.id}
-            row={row}
-            onClick={() => {
-              if (row.coordinatorThreadId) {
-                onOpenHubCoordinator(row.id, row.coordinatorThreadId);
-              } else if (row.kind === "mate") {
-                onOpenMate(row.id);
-              } else {
-                onOpenHubCoordinator(row.id, null);
-              }
-            }}
-          />
-        ))}
-      </div>
+      {rows.length > 0 ? (
+        <div className="flex flex-col gap-0.5">
+          {rows.map((row) => (
+            <OrchestratorRow
+              key={row.id}
+              row={row}
+              onClick={() => {
+                if (row.coordinatorThreadId) {
+                  onOpenHubCoordinator(row.id, row.coordinatorThreadId);
+                } else if (row.kind === "mate") {
+                  onOpenMate(row.id);
+                } else {
+                  onOpenHubCoordinator(row.id, null);
+                }
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

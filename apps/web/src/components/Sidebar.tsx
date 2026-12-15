@@ -8811,6 +8811,7 @@ export default function Sidebar() {
                       <SidebarOrchestratorsSection
                         groupProjects={groupProjects}
                         activeThreadId={visualActiveSidebarThreadId}
+                        showWhenEmpty={MATES_ON || groupsSectionVisible}
                         onOpenHubCoordinator={(projectId, coordinatorThreadId) => {
                           if (coordinatorThreadId) {
                             activateThreadFromSidebarIntent(coordinatorThreadId);
@@ -8824,6 +8825,29 @@ export default function Sidebar() {
                             search: () => ({ mate: mateId }),
                           });
                         }}
+                        onManageMates={
+                          MATES_ON
+                            ? () => {
+                                selectRailRouteItem("settings");
+                                void navigate({
+                                  to: "/settings",
+                                  search: { section: "mates" },
+                                });
+                              }
+                            : undefined
+                        }
+                        onCreateMate={
+                          MATES_ON
+                            ? () => {
+                                selectRailRouteItem("settings");
+                                void navigate({
+                                  to: "/settings",
+                                  search: { section: "mates" },
+                                });
+                                openMateCreate();
+                              }
+                            : undefined
+                        }
                         onCreateHub={() => {
                           void navigate({ to: "/hubs" });
                         }}

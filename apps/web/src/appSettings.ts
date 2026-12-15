@@ -93,7 +93,7 @@ function hasCompletedServerSettingsMigration(): boolean {
 }
 
 const COMPACT_RAIL_STORAGE_KEY = "synara:compact-rail:v1";
-const MINIMAL_RAIL_STORAGE_KEY = "synara:minimal-rail:v2";
+const MINIMAL_RAIL_STORAGE_KEY = "synara:minimal-rail:v3";
 const LEGACY_RAIL_ORDERS = new Set(
   [
     "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
@@ -140,11 +140,7 @@ export function applyCompactRailDefaultsOnce(
               )
             : [...DEFAULT_HIDDEN_RAIL_ITEMS];
           const nextHidden = Array.from(
-            new Set(
-              currentHidden
-                .filter((item) => item !== "mates" && item !== "canvas")
-                .concat("studio"),
-            ),
+            new Set(currentHidden.filter((item) => item !== "canvas").concat(["mates", "studio"])),
           );
           storage.setItem(
             APP_SETTINGS_STORAGE_KEY,
