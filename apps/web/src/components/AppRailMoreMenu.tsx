@@ -35,8 +35,7 @@ export function AppRailMoreMenu({
   readonly pinnedKeys: ReadonlySet<string>;
   readonly onToggleShortcut: (key: string) => void;
   readonly items: readonly AppRailItem[];
-  /** Opens the Customize popover beside the rail. */
-  readonly onCustomize: () => void;
+  readonly onCustomize?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const editing = useEditorRailStore((state) => state.items !== null);
@@ -124,12 +123,14 @@ export function AppRailMoreMenu({
             </MenuGroup>
           </MenuSubPopup>
         </MenuSub>
-        <MenuGroup>
-          <MenuItem onClick={onCustomize}>
-            <CustomizeIcon className="size-4" />
-            {t("common:customize")}
-          </MenuItem>
-        </MenuGroup>
+        {onCustomize ? (
+          <MenuGroup>
+            <MenuItem onClick={onCustomize}>
+              <CustomizeIcon className="size-4" />
+              {t("common:customize")}
+            </MenuItem>
+          </MenuGroup>
+        ) : null}
       </ComposerPickerMenuPopup>
     </Menu>
   );

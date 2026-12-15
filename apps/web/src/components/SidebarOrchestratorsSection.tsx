@@ -16,6 +16,7 @@ import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { MateFace, mateMood } from "./mates/MateFace";
 import { SidebarIconButton } from "./SidebarIconButton";
+import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import {
   buildSidebarOrchestratorRows,
   type SidebarOrchestratorRow,
@@ -66,10 +67,17 @@ export function SidebarOrchestratorsSection({
   }
 
   return (
-    <div data-testid="sidebar-orchestrators-section" className="mb-2 flex flex-col gap-0.5">
-      <div className="flex h-7 items-center justify-between px-2">
-        <span className={SIDEBAR_SECTION_LABEL_CLASS_NAME}>Orchestrators</span>
-        <div className="flex items-center gap-0.5">
+    <div data-testid="sidebar-orchestrators-section" className="mb-3 flex flex-col gap-0.5">
+      <div className="group/project-header relative my-1">
+        <div
+          className={cn(
+            "flex h-7 w-full min-w-0 items-center px-2 py-0.5 pr-[3.5rem]",
+            SIDEBAR_SECTION_LABEL_CLASS_NAME,
+          )}
+        >
+          <span className="truncate">Orchestrators</span>
+        </div>
+        <SidebarSectionToolbar placement="overlay" revealOnHover>
           {onManageMates ? (
             <SidebarIconButton
               icon={SettingsIcon}
@@ -111,7 +119,7 @@ export function SidebarOrchestratorsSection({
               onClick={onCreateHub}
             />
           )}
-        </div>
+        </SidebarSectionToolbar>
       </div>
       {rows.length > 0 ? (
         <div className="flex flex-col gap-0.5">
