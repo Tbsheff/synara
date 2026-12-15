@@ -5277,7 +5277,7 @@ export default function Sidebar() {
   // SynMate owns the panel on its page: the mate list replaces the threads.
   const showRailMatesPanel = isOnMates;
   const showRailSpacesPanel =
-    railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
+    isMobile && railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
   const showProjectTree =
     !isOnSettings &&
     !showRailAutomationsPanel &&
@@ -8406,7 +8406,9 @@ export default function Sidebar() {
         })
       }
       items={[
-        ...more.filter((id) => id !== "mates" && id !== "studio").map(railItemFor),
+        ...more
+          .filter((id) => id !== "mates" && id !== "studio" && (isMobile || id !== "spaces"))
+          .map(railItemFor),
         ...railShortcutItems,
       ]}
       onCustomize={isMobile ? () => setIsCustomizingNav(true) : undefined}
@@ -8564,6 +8566,18 @@ export default function Sidebar() {
     onContextMenu: handleNavContextMenu,
   };
 
+  const returnHomeFromSubPanel = () => {
+    selectRailPanelItem("home");
+    const target = resolveBackTargetForThreads(
+      [...nonGroupSidebarTreeThreads, ...groupSidebarTreeThreads],
+      new Set([...Object.keys(sidebarThreadSummaryById), ...Object.keys(draftThreadsByThreadId)]),
+    );
+    if (navigateToBackTarget(target)) {
+      return;
+    }
+    handleSidebarViewChange("threads");
+  };
+
   return (
     <>
       {railCustomizeAnchor ? (
@@ -8651,10 +8665,7 @@ export default function Sidebar() {
                     label="Back"
                     active={false}
                     badge={null}
-                    onClick={() => {
-                      selectRailPanelItem("home");
-                      void navigate({ to: "/" });
-                    }}
+                    onClick={returnHomeFromSubPanel}
                   />
                 </div>
                 <SidebarPanelTitle title={t("workspace:toast_settings")} />
@@ -8683,10 +8694,7 @@ export default function Sidebar() {
                     label="Back"
                     active={false}
                     badge={null}
-                    onClick={() => {
-                      selectRailPanelItem("home");
-                      void navigate({ to: "/" });
-                    }}
+                    onClick={returnHomeFromSubPanel}
                   />
                 </div>
                 <Suspense fallback={null}>
@@ -8704,10 +8712,7 @@ export default function Sidebar() {
                     label="Back"
                     active={false}
                     badge={null}
-                    onClick={() => {
-                      selectRailPanelItem("home");
-                      void navigate({ to: "/" });
-                    }}
+                    onClick={returnHomeFromSubPanel}
                   />
                 </div>
                 <MatesSidebar />
@@ -8781,31 +8786,42 @@ export default function Sidebar() {
                   ) : null}
 
                   {isOnGroups ? (
-                    <SidebarGroupsSurface
-                      defaultModelSelection={resolveDraftFallbackModelSelection({
-                        projectDefault: null,
-                        newChatDefault,
-                      })}
-                      onCreated={openNewCoordinator}
-                      groupProjects={groupProjects}
-                      remoteProjects={remoteGroupProjects.map((entry) => (
-                        <SidebarMenuItem key={entry.key}>
-                          {renderWorkspaceProject(entry, null)}
-                        </SidebarMenuItem>
-                      ))}
-                      projectSidebarDataById={groupProjectSidebarDataById}
-                      threadsHydrated={threadsHydrated}
-                      visualActiveThreadId={visualActiveSidebarThreadId}
-                      threadSortMenuProps={threadSortMenuProps}
-                      renderThreadRow={renderThreadRow}
-                      renderListSectionHeader={renderListSectionHeader}
-                      renderPinnedThreadsSection={renderPinnedThreadsSection}
-                      onOpenThread={activateThreadFromSidebarIntent}
-                      onOpenGroupSettings={(projectId, mode, options) => {
-                        setProjectAgentDialogState({ projectId, mode, ...options });
-                      }}
-                      onProjectContextMenu={handleProjectContextMenu}
-                    />
+                    <>
+                      <div className="px-1.5 pt-1.5">
+                        <SidebarPrimaryAction
+                          icon={ChevronLeftIcon}
+                          label="Back"
+                          active={false}
+                          badge={null}
+                          onClick={returnHomeFromSubPanel}
+                        />
+                      </div>
+                      <SidebarGroupsSurface
+                        defaultModelSelection={resolveDraftFallbackModelSelection({
+                          projectDefault: null,
+                          newChatDefault,
+                        })}
+                        onCreated={openNewCoordinator}
+                        groupProjects={groupProjects}
+                        remoteProjects={remoteGroupProjects.map((entry) => (
+                          <SidebarMenuItem key={entry.key}>
+                            {renderWorkspaceProject(entry, null)}
+                          </SidebarMenuItem>
+                        ))}
+                        projectSidebarDataById={groupProjectSidebarDataById}
+                        threadsHydrated={threadsHydrated}
+                        visualActiveThreadId={visualActiveSidebarThreadId}
+                        threadSortMenuProps={threadSortMenuProps}
+                        renderThreadRow={renderThreadRow}
+                        renderListSectionHeader={renderListSectionHeader}
+                        renderPinnedThreadsSection={renderPinnedThreadsSection}
+                        onOpenThread={activateThreadFromSidebarIntent}
+                        onOpenGroupSettings={(projectId, mode, options) => {
+                          setProjectAgentDialogState({ projectId, mode, ...options });
+                        }}
+                        onProjectContextMenu={handleProjectContextMenu}
+                      />
+                    </>
                   ) : activityViewEnabled ? (
                     <SidebarGroup className="px-1.5 py-1.5">
                       <SidebarActivityView
