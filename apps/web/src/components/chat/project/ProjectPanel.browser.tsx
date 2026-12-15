@@ -95,6 +95,7 @@ vi.mock("~/components/PluginLibrary", () => ({
 import { makeProject } from "~/storeTestFixtures";
 import { useStore } from "~/store";
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
+import { clearProjectAgentCacheForTests } from "./useProjectAgent";
 
 import { ProjectPanel } from "./ProjectPanel";
 
@@ -165,6 +166,7 @@ function renderPanel() {
 describe("ProjectPanel configured state", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearProjectAgentCacheForTests();
     harness.projectAgentListeners.clear();
     harness.api.projectAgent.getOverview.mockResolvedValue(
       overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
@@ -321,6 +323,7 @@ function setSidebarSummaries(summaries: readonly SidebarThreadSummary[]) {
 describe("ProjectPanel polished sections", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearProjectAgentCacheForTests();
     harness.projectAgentListeners.clear();
     harness.api.projectAgent.getOverview.mockResolvedValue(overview());
     harness.api.projectAgent.listThreadIndex.mockResolvedValue(threadIndexEntries([]));

@@ -24,6 +24,7 @@ import {
   KEY_DOWN_COMMAND,
   KEY_ENTER_COMMAND,
   KEY_TAB_COMMAND,
+  CLEAR_HISTORY_COMMAND,
   COMMAND_PRIORITY_HIGH,
   SKIP_DOM_SELECTION_TAG,
   KEY_BACKSPACE_COMMAND,
@@ -546,6 +547,7 @@ interface ComposerPromptEditorProps {
   className?: string;
   /** One-line field for the single-row composer: one line tall, placeholder truncated. */
   singleLine?: boolean;
+  historyResetKey?: string | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
   /**
    * Invoked when a sufficiently large text paste should collapse into an attachment
@@ -968,6 +970,7 @@ function ComposerPromptEditorInner({
   ariaLabel,
   className,
   singleLine,
+  historyResetKey,
   onRemoveTerminalContext,
   onCollapsePastedText,
   onChange,
@@ -994,6 +997,7 @@ function ComposerPromptEditorInner({
     };
   });
   const snapshotRef = useRef(initialSnapshot);
+  const historyResetKeyRef = useRef(historyResetKey);
   const isApplyingControlledUpdateRef = useRef(false);
 
   useEffect(() => {
@@ -1033,6 +1037,8 @@ function ComposerPromptEditorInner({
 
   useLayoutEffect(() => {
     const previousSnapshot = snapshotRef.current;
+    const historyResetChanged = historyResetKeyRef.current !== historyResetKey;
+    historyResetKeyRef.current = historyResetKey;
     // Local edits already carry a bounded cursor from the Lexical change event.
     const normalizedCursor =
       previousSnapshot.value === value && previousSnapshot.cursor === cursor
@@ -1046,6 +1052,9 @@ function ComposerPromptEditorInner({
       !contextsChanged &&
       !mentionsChanged
     ) {
+      if (historyResetChanged) {
+        editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+      }
       return;
     }
 
@@ -1064,6 +1073,9 @@ function ComposerPromptEditorInner({
       rootElement && document.hasFocus() && document.activeElement === rootElement,
     );
     if (previousSnapshot.value === value && !contextsChanged && !mentionsChanged && !isFocused) {
+      if (historyResetChanged) {
+        editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+      }
       return;
     }
 
@@ -1079,8 +1091,16 @@ function ComposerPromptEditorInner({
           $setSelectionAtComposerOffset(normalizedCursor);
         }
       },
-      // Keep Lexical's draft cursor current without moving the user's DOM selection.
-      isFocused ? undefined : { tag: SKIP_DOM_SELECTION_TAG },
+      {
+        ...(isFocused ? {} : { tag: SKIP_DOM_SELECTION_TAG }),
+        ...(historyResetChanged
+          ? {
+              onUpdate: () => {
+                editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+              },
+            }
+          : {}),
+      },
     );
     queueMicrotask(() => {
       isApplyingControlledUpdateRef.current = false;
@@ -1088,6 +1108,7 @@ function ComposerPromptEditorInner({
   }, [
     cursor,
     editor,
+    historyResetKey,
     mentionReferences,
     mentionsSignature,
     terminalContexts,
@@ -1129,7 +1150,13 @@ function ComposerPromptEditorInner({
       snapshotRef.current.value,
       snapshotRef.current.value.length,
     );
-    rootElement.focus();
+    const alreadyFocused = document.activeElement === rootElement;
+    if (!alreadyFocused) {
+      rootElement.focus({ preventScroll: true });
+    }
+    if (alreadyFocused && snapshotRef.current.value.length === 0) {
+      return;
+    }
     // Same guard as a controlled update: the caret move must not surface as a user edit.
     isApplyingControlledUpdateRef.current = true;
     editor.update(() => {
@@ -1341,6 +1368,7 @@ export const ComposerPromptEditor = forwardRef<
     ariaLabel,
     className,
     singleLine,
+    historyResetKey,
     onRemoveTerminalContext,
     onCollapsePastedText,
     onChange,
@@ -1389,6 +1417,7 @@ export const ComposerPromptEditor = forwardRef<
         {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
         {...(className ? { className } : {})}
         {...(singleLine ? { singleLine } : {})}
+        {...(historyResetKey !== undefined ? { historyResetKey } : {})}
       />
     </LexicalComposer>
   );

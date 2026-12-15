@@ -274,6 +274,7 @@ import {
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { shouldRenderTerminalWorkspace } from "./ChatView.logic";
+import { isWarmTimelineThread } from "./chat/WarmMessagesTimelinePool";
 import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.logic";
 import {
   APP_RAIL_GLYPH_CLASS_NAME,
@@ -2254,13 +2255,12 @@ export default function Sidebar() {
       return;
     }
     if (routeThreadId === optimisticActiveThreadId) {
-      // The route caught up; drop the optimistic override on the next tick. Async
-      // setState keeps this out of render, and activeSidebarThreadId already resolves
-      // to the same thread via `optimistic ?? route`, so the deferral is invisible.
       const settle = window.setTimeout(() => {
-        setOptimisticActiveThreadId((current) =>
-          current === optimisticActiveThreadId ? null : current,
-        );
+        startTransition(() => {
+          setOptimisticActiveThreadId((current) =>
+            current === optimisticActiveThreadId ? null : current,
+          );
+        });
       }, 0);
       return () => window.clearTimeout(settle);
     }
@@ -3637,7 +3637,9 @@ export default function Sidebar() {
       }
       cancelHoverPrewarm();
       prewarmThreadDetailForActivation(threadId);
-      setOptimisticActiveThreadId(threadId);
+      if (!isWarmTimelineThread(threadId)) {
+        setOptimisticActiveThreadId(threadId);
+      }
     },
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
   );
@@ -9397,43 +9399,49 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      <CreateProjectDialog
-        open={createProjectDialogOpen}
-        githubProvisioningAvailable={githubProvisioningAvailable}
-        spaces={spaces}
-        activeSpaceId={createProjectSpaceId === undefined ? activeSpaceId : createProjectSpaceId}
-        defaultCloneParent={homeDir ?? "~"}
-        onOpenChange={(open) => {
-          setCreateProjectDialogOpen(open);
-          if (!open) setCreateProjectSpaceId(undefined);
-        }}
-        onSubmit={handleCreateProjectSubmit}
-      />
+      {createProjectDialogOpen ? (
+        <CreateProjectDialog
+          open={createProjectDialogOpen}
+          githubProvisioningAvailable={githubProvisioningAvailable}
+          spaces={spaces}
+          activeSpaceId={createProjectSpaceId === undefined ? activeSpaceId : createProjectSpaceId}
+          defaultCloneParent={homeDir ?? "~"}
+          onOpenChange={(open) => {
+            setCreateProjectDialogOpen(open);
+            if (!open) setCreateProjectSpaceId(undefined);
+          }}
+          onSubmit={handleCreateProjectSubmit}
+        />
+      ) : null}
 
-      <SpaceEditorDialog
-        open={spaceEditorOpen}
-        mode={spaceEditorMode}
-        {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
-        existingNames={spaceEditorExistingNames}
-        onOpenChange={(open) => {
-          if (!open) closeSpaceEditor();
-        }}
-        onSubmit={handleSpaceEditorSubmit}
-      />
+      {spaceEditorOpen ? (
+        <SpaceEditorDialog
+          open={spaceEditorOpen}
+          mode={spaceEditorMode}
+          {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
+          existingNames={spaceEditorExistingNames}
+          onOpenChange={(open) => {
+            if (!open) closeSpaceEditor();
+          }}
+          onSubmit={handleSpaceEditorSubmit}
+        />
+      ) : null}
 
-      <SpaceProjectPickerDialog
-        open={spaceProjectPickerTarget !== null}
-        targetSpace={spaceProjectPickerTarget}
-        projects={allStandardProjectsBase}
-        spaces={spaces}
-        onOpenChange={(open) => {
-          if (!open) closeSpaceProjectPicker();
-        }}
-        onSubmit={(projectIds) => {
-          if (!spaceProjectPickerTarget) return;
-          return handleBulkMoveProjects(projectIds, spaceProjectPickerTarget.id);
-        }}
-      />
+      {spaceProjectPickerTarget !== null ? (
+        <SpaceProjectPickerDialog
+          open
+          targetSpace={spaceProjectPickerTarget}
+          projects={allStandardProjectsBase}
+          spaces={spaces}
+          onOpenChange={(open) => {
+            if (!open) closeSpaceProjectPicker();
+          }}
+          onSubmit={(projectIds) => {
+            if (!spaceProjectPickerTarget) return;
+            return handleBulkMoveProjects(projectIds, spaceProjectPickerTarget.id);
+          }}
+        />
+      ) : null}
 
       {projectContextMenuState && projectContextMenuProject && projectContextMenuAnchor ? (
         <Menu

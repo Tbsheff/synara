@@ -33,6 +33,7 @@ import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
+import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 
 import { PrStateCountChip } from "../../pullRequest/PrStateChip";
 import {
@@ -85,6 +86,7 @@ export interface HubWorkerPaneProps {
   readonly pullRequestsByThreadId?: ReadonlyMap<ThreadId, ThreadPullRequest> | undefined;
   readonly fit: HubWorkerFit;
   readonly isFocused: boolean;
+  readonly isActive?: boolean | undefined;
   readonly embedded?: boolean | undefined;
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
@@ -105,6 +107,7 @@ export function HubWorkerPane({
   pullRequestsByThreadId,
   fit,
   isFocused,
+  isActive = true,
   embedded = false,
   onFocus,
   onSelectThread,
@@ -115,10 +118,15 @@ export function HubWorkerPane({
 }: HubWorkerPaneProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-
-  useEffect(() => retainThreadDetailSubscription(workerThreadId), [workerThreadId]);
+  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
 
   useEffect(() => {
+    if (!isActive) return;
+    return retainThreadDetailSubscription(workerThreadId);
+  }, [isActive, workerThreadId]);
+
+  useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !shouldCloseHubWorkerOnEscape({
@@ -142,7 +150,7 @@ export function HubWorkerPane({
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [onClose]);
+  }, [isActive, onClose]);
 
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
   const sidebarThreads = useStore(selectSidebarThreads);
@@ -322,6 +330,7 @@ export function HubWorkerPane({
         activeProjectName={activeRow?.projectName ?? null}
         switchGroups={switchGroups}
         totalSwitchableThreads={totalSwitchableThreads}
+        onPrewarmThread={prewarmThreadDetailForActivation}
         onSelectThread={onSelectThread}
         onOpenFullThread={onOpenFullThread}
         onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
@@ -337,13 +346,12 @@ export function HubWorkerPane({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <DeferredChatView
-          key={workerThreadId}
           threadId={workerThreadId}
           hideHeader
           paneScopeId={hubWorkerPaneScopeId(workerThreadId)}
           deferMount={false}
           surfaceMode="split"
-          isFocusedPane={isFocused}
+          isFocusedPane={isActive && isFocused}
           composerPlaceholder={
             activeState === "resolved"
               ? t("workspace:hubReplyToReopenThread")
@@ -468,6 +476,7 @@ function HubWorkerPaneHeader({
   activeProjectName,
   switchGroups,
   totalSwitchableThreads,
+  onPrewarmThread,
   onSelectThread,
   onOpenFullThread,
   onReopen,
@@ -488,6 +497,7 @@ function HubWorkerPaneHeader({
   readonly activeProjectName: string | null;
   readonly switchGroups: readonly HubWorkerSwitchGroup[];
   readonly totalSwitchableThreads: number;
+  readonly onPrewarmThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
   readonly onReopen?: (() => void) | undefined;
@@ -614,6 +624,16 @@ function HubWorkerPaneHeader({
                         return (
                           <MenuItem
                             key={row.thread.id}
+                            onPointerEnter={
+                              !selected && onPrewarmThread
+                                ? () => onPrewarmThread(row.thread.id)
+                                : undefined
+                            }
+                            onPointerDown={
+                              !selected && onPrewarmThread
+                                ? () => onPrewarmThread(row.thread.id)
+                                : undefined
+                            }
                             onClick={() => onSelectThread(row.thread.id)}
                             className="flex items-center gap-2"
                           >
