@@ -305,4 +305,5 @@ export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "markdown",
   "callout",
   "choices",
+  "diagram",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

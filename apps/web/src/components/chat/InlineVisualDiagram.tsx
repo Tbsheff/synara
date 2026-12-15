@@ -14,7 +14,7 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
       {block.title ? (
         <div className="text-ui-xs font-medium text-muted-foreground">{block.title}</div>
       ) : null}
-      <div className="flex justify-center overflow-x-auto rounded-xl border border-border/45 bg-[color:color-mix(in_srgb,var(--foreground)_2%,transparent)] px-3 py-4">
+      <div className="flex justify-center overflow-x-auto py-2">
         <svg
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           className="block h-auto max-w-full"
