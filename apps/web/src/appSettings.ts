@@ -93,7 +93,7 @@ function hasCompletedServerSettingsMigration(): boolean {
 }
 
 const COMPACT_RAIL_STORAGE_KEY = "synara:compact-rail:v1";
-const UNIFIED_ORCHESTRATORS_RAIL_STORAGE_KEY = "synara:unified-orchestrators-rail:v1";
+const MINIMAL_RAIL_STORAGE_KEY = "synara:minimal-rail:v2";
 const LEGACY_RAIL_ORDERS = new Set(
   [
     "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
@@ -129,17 +129,23 @@ export function applyCompactRailDefaultsOnce(
       }
       storage.setItem(COMPACT_RAIL_STORAGE_KEY, "1");
     }
-    if (storage.getItem(UNIFIED_ORCHESTRATORS_RAIL_STORAGE_KEY) !== "1") {
+    if (storage.getItem(MINIMAL_RAIL_STORAGE_KEY) !== "1") {
       const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
       if (raw) {
         const stored = JSON.parse(raw);
         if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-          const currentHidden = Array.isArray(stored.hiddenRailItems)
+          const currentHidden: string[] = Array.isArray(stored.hiddenRailItems)
             ? stored.hiddenRailItems.filter(
                 (item: unknown): item is string => typeof item === "string",
               )
             : [...DEFAULT_HIDDEN_RAIL_ITEMS];
-          const nextHidden = Array.from(new Set([...currentHidden, "mates", "studio"]));
+          const nextHidden = Array.from(
+            new Set(
+              currentHidden
+                .filter((item) => item !== "mates" && item !== "canvas")
+                .concat("studio"),
+            ),
+          );
           storage.setItem(
             APP_SETTINGS_STORAGE_KEY,
             JSON.stringify({
@@ -149,7 +155,7 @@ export function applyCompactRailDefaultsOnce(
           );
         }
       }
-      storage.setItem(UNIFIED_ORCHESTRATORS_RAIL_STORAGE_KEY, "1");
+      storage.setItem(MINIMAL_RAIL_STORAGE_KEY, "1");
     }
   } catch {
     return;

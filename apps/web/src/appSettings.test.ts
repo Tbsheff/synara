@@ -1844,29 +1844,20 @@ describe("applyCompactRailDefaultsOnce", () => {
         "automations",
         "spaces",
       ],
-      hiddenRailItems: [
-        "mates",
-        "canvas",
-        "pullRequests",
-        "kanban",
-        "tasks",
-        "studio",
-        "automations",
-        "spaces",
-      ],
+      hiddenRailItems: ["pullRequests", "kanban", "tasks", "studio", "automations", "spaces"],
       railShortcuts: previous.railShortcuts,
     });
     storage.setItem(key, JSON.stringify(previous));
     applyCompactRailDefaultsOnce(storage);
     expect(JSON.parse(storage.getItem(key)!)).toEqual(previous);
   });
-  it("hides mates and studio once on customized settings while preserving custom order and shortcuts", () => {
-    const customHidden = { ...previous, hiddenRailItems: ["studio"] };
+  it("keeps mates and canvas visible while hiding studio once on customized settings", () => {
+    const customHidden = { ...previous, hiddenRailItems: ["mates", "canvas", "studio"] };
     const storage1 = memoryStorage({ [key]: JSON.stringify(customHidden) });
     applyCompactRailDefaultsOnce(storage1);
     expect(JSON.parse(storage1.getItem(key)!)).toEqual({
       ...customHidden,
-      hiddenRailItems: ["studio", "mates"],
+      hiddenRailItems: ["studio"],
     });
     const afterFirst = storage1.getItem(key);
     applyCompactRailDefaultsOnce(storage1);
@@ -1877,7 +1868,7 @@ describe("applyCompactRailDefaultsOnce", () => {
     applyCompactRailDefaultsOnce(storage2);
     expect(JSON.parse(storage2.getItem(key)!)).toEqual({
       ...customOrder,
-      hiddenRailItems: ["mates", "studio"],
+      hiddenRailItems: ["studio"],
     });
   });
   it("leaves broken settings unchanged", () => {

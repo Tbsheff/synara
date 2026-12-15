@@ -63,6 +63,7 @@ import { isModelPickerShortcutScopeActive } from "../components/chat/ComposerMod
 import { useStore } from "../store";
 import { createProjectLastActivityAtSelector } from "../storeSelectors";
 import { useSpacesUiStore } from "../spacesUiStore";
+import { railItemShowsPanel } from "../appRail.logic";
 import { useRailShellStore } from "../railShellStore";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -635,9 +636,10 @@ function ChatRouteLayout() {
   // Kanban, Pull requests, and Automations take the full width; the panel
   // (Home/Spaces lists) only shows for the items that own one. Forced closed like the
   // editor view, so the route header takes over the toggle and traffic-light gutter.
+  const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
-  const railHidesPanel = false;
+  const railHidesPanel = !railItemShowsPanel(railActiveItem);
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(

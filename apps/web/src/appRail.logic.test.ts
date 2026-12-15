@@ -69,10 +69,8 @@ describe("rail item order", () => {
       inboxAvailable: true,
       matesAvailable: true,
     });
-    expect(order.pinned).toEqual(["home", "inbox"]);
+    expect(order.pinned).toEqual(["home", "inbox", "mates", "canvas"]);
     expect(order.more).toEqual([
-      "mates",
-      "canvas",
       "pullRequests",
       "kanban",
       "tasks",
