@@ -189,7 +189,11 @@ const ANTIGRAVITY_TURN_WATCHDOG_INTERVAL_MS = 15_000;
 // activity for this long instead of showing "Working" forever.
 const ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS",
-  defaultMs: 600_000,
+  defaultMs: 30 * 60_000,
+});
+const ANTIGRAVITY_TOOL_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
+  envVar: "SYNARA_ANTIGRAVITY_TOOL_IDLE_TIMEOUT_MS",
+  defaultMs: 60 * 60_000,
 });
 // `agy acp` keeps working after `end_turn` when a command it sent to the
 // background finishes: it reports the command's completion and replies again.
@@ -215,6 +219,7 @@ export interface AntigravityAdapterDependencies extends TurnIdlePolicy {
   /** Quiet period before a turn waiting on background commands settles. */
   readonly backgroundQuietMs?: number;
   readonly askQuestionElicitationGraceMs?: number;
+  readonly toolIdleTimeoutMs?: number;
 }
 
 interface PendingApproval {
@@ -297,6 +302,25 @@ type TurnOutcome = {
 function trim(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result ? result : undefined;
+}
+
+export function resolveAntigravityCurrentIdleTimeoutMs(input: {
+  readonly turnId: TurnId;
+  readonly backgroundWaitTurnId: TurnId | undefined;
+  readonly runningToolCallCount: number;
+  readonly subagentCallCount: number;
+  readonly idleTimeoutMs: number;
+  readonly toolIdleTimeoutMs: number;
+  readonly backgroundMaxWaitMs?: number;
+}): number {
+  const backgroundMaxWaitMs = input.backgroundMaxWaitMs ?? ANTIGRAVITY_BACKGROUND_MAX_WAIT_MS;
+  if (input.backgroundWaitTurnId === input.turnId) {
+    return backgroundMaxWaitMs + input.idleTimeoutMs;
+  }
+  if (input.runningToolCallCount > 0 || input.subagentCallCount > 0) {
+    return Math.max(input.idleTimeoutMs, input.toolIdleTimeoutMs);
+  }
+  return input.idleTimeoutMs;
 }
 
 /** Daemons (dev servers, watchers) run until stopped; a turn must not wait on them. */
@@ -1842,16 +1866,22 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         );
 
         const idleTimeoutMs = turnIdleBudgetMs(dependencies, ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS);
+        const toolIdleTimeoutMs =
+          dependencies.toolIdleTimeoutMs ?? ANTIGRAVITY_TOOL_IDLE_TIMEOUT_MS;
         if (Number.isFinite(idleTimeoutMs)) {
           yield* forkAcpAdapterTurnIdleWatchdog({
             context: ctx,
             turnId,
             idleTimeoutMs,
-            // Background commands are quiet by nature; their own cap bounds the wait.
             currentIdleTimeoutMs: () =>
-              ctx.backgroundWaitTurnId === turnId
-                ? ANTIGRAVITY_BACKGROUND_MAX_WAIT_MS + idleTimeoutMs
-                : idleTimeoutMs,
+              resolveAntigravityCurrentIdleTimeoutMs({
+                turnId,
+                backgroundWaitTurnId: ctx.backgroundWaitTurnId,
+                runningToolCallCount: ctx.runningToolCallIds.size,
+                subagentCallCount: ctx.subagentCalls.size,
+                idleTimeoutMs,
+                toolIdleTimeoutMs,
+              }),
             checkIntervalMs: ANTIGRAVITY_TURN_WATCHDOG_INTERVAL_MS,
             onIdleTimeout: (idleMs) => failTurnAsTimedOut(ctx, turnId, idleMs),
           });
