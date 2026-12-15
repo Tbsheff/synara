@@ -639,7 +639,7 @@ function ChatRouteLayout() {
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const selectRailPanelItem = useRailShellStore((store) => store.selectPanelItem);
-  const railHidesPanel = !railItemShowsPanel(railActiveItem);
+  const railHidesPanel = false;
   const resolvedSidebarOpen = isEditorView || railHidesPanel ? false : sidebarOpen;
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(

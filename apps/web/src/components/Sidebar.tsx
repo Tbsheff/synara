@@ -46,6 +46,7 @@ import {
   BookIcon,
   BotIcon,
   BugReportIcon,
+  ChevronLeftIcon,
   CircleQuestionIcon,
   ClockIcon,
   CodeReviewIcon,
@@ -67,6 +68,7 @@ import {
   PinIcon,
   PlayIcon,
   SearchIcon,
+  SettingsIcon,
   StopFilledIcon,
   TemporaryThreadIcon,
   TerminalIcon,
@@ -8599,7 +8601,7 @@ export default function Sidebar() {
 
   return (
     <>
-      {isMobile ? null : <AppRailPortal {...appRailProps} />}
+      {isMobile ? null : null}
       {railCustomizeAnchor ? (
         <Popover
           open={isCustomizingNav}
@@ -8679,7 +8681,18 @@ export default function Sidebar() {
             ) : null}
             {isOnSettings ? (
               <SidebarGroup className="p-0">
-                {/* The rail is the way back, so the panel opens on its title like every section. */}
+                <div className="px-1.5 pt-1.5">
+                  <SidebarPrimaryAction
+                    icon={ChevronLeftIcon}
+                    label="Back"
+                    active={false}
+                    badge={null}
+                    onClick={() => {
+                      selectRailPanelItem("home");
+                      void navigate({ to: "/" });
+                    }}
+                  />
+                </div>
                 <SidebarPanelTitle title={t("workspace:toast_settings")} />
                 <SettingsSidebarNav
                   activeSection={activeSettingsSection}
@@ -8699,65 +8712,65 @@ export default function Sidebar() {
                 />
               </SidebarGroup>
             ) : showRailAutomationsPanel ? (
-              <Suspense fallback={null}>
-                <LazyRailAutomationsPanel
-                  createOpen={automationCreateOpen}
-                  onCreateOpenChange={setAutomationCreateOpen}
-                />
-              </Suspense>
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="px-1.5 pt-1.5">
+                  <SidebarPrimaryAction
+                    icon={ChevronLeftIcon}
+                    label="Back"
+                    active={false}
+                    badge={null}
+                    onClick={() => {
+                      selectRailPanelItem("home");
+                      void navigate({ to: "/" });
+                    }}
+                  />
+                </div>
+                <Suspense fallback={null}>
+                  <LazyRailAutomationsPanel
+                    createOpen={automationCreateOpen}
+                    onCreateOpenChange={setAutomationCreateOpen}
+                  />
+                </Suspense>
+              </div>
             ) : showRailMatesPanel ? (
               <MatesSidebar />
             ) : (
               <>
-                <div
-                  // The panel has no header above it, so the title row gets breathing room from
-                  // the panel's top edge. pt-1.5 puts the title's cap height as far from the top
-                  // edge as its first letter is from the side.
-                  className="flex items-center gap-1 pt-1.5 pb-1 pr-2.5 pl-1.5"
-                >
-                  <SidebarSurfacePicker
-                    views={["threads", ...(groupsSectionVisible ? (["groups"] as const) : [])]}
-                    activeView={isOnGroups ? "groups" : "threads"}
-                    onSelectView={handleSidebarViewChange}
-                    onPrewarmView={prewarmSidebarViewTarget}
-                  />
-                  <div className="ml-auto flex items-center gap-1.5">
-                    <SidebarIconButton
-                      icon={SearchIcon}
-                      label={t("workspace:primaryActions_search")}
-                      glyph="leading"
-                      size="header"
-                      tooltip={
-                        searchShortcutLabel
-                          ? t("workspace:search", { value0: searchShortcutLabel })
-                          : t("workspace:primaryActions_search")
-                      }
-                      tooltipSide="bottom"
-                      onClick={() => {
-                        setSearchPaletteOpen(true);
-                      }}
-                    />
-                    {!isOnGroups ? (
-                      <SidebarActivityBellButton
-                        active={activityViewEnabled}
-                        showUnreadDot={hasUnreadActivity}
-                        shortcutLabel={activityShortcutLabel}
-                        onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
-                      />
-                    ) : null}
-                  </div>
-                </div>
                 {/* The keyed content remounts with a short enter animation while the picker
                 stays mounted so its thumb can glide between Projects and Groups. */}
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
-                  {/* Primary sidebar actions stay limited to features we currently ship. */}
                   {!isOnGroups ? (
                     <SidebarGroup
-                      className="px-1.5 pt-1 pb-1.5"
+                      className="px-1.5 pt-1.5 pb-1"
                       onContextMenu={handleNavContextMenu}
                     >
                       <SidebarMenu className="gap-0.5">
-                        {panelSidebarNavIds.map((id) => {
+                        {(["newThread"] as const).map((id) => {
+                          const item = sidebarNavDescriptors[id];
+                          return (
+                            <SidebarPrimaryAction
+                              key={id}
+                              tourAnchor={id}
+                              icon={item.icon}
+                              {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
+                              label={item.label}
+                              active={item.active}
+                              badge={item.badge}
+                              onClick={item.onClick}
+                              {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                              {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                            />
+                          );
+                        })}
+                        <SidebarPrimaryAction
+                          icon={SearchIcon}
+                          iconClassName="size-3.5"
+                          label={t("workspace:primaryActions_search")}
+                          active={false}
+                          badge={null}
+                          onClick={() => setSearchPaletteOpen(true)}
+                        />
+                        {(["inbox", "automations"] as const).map((id) => {
                           const item = sidebarNavDescriptors[id];
                           return (
                             <SidebarPrimaryAction
@@ -9142,10 +9155,7 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          <SidebarFooter
-            // Help and the update button live in the rail; the footer only carries debug tools.
-            className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui"
-          >
+          <SidebarFooter className="gap-1.5 border-t border-[var(--app-surface-divider)] p-2 font-system-ui">
             <SidebarMenu>
               <SidebarMenuItem>
                 <div className="flex flex-col gap-1">
@@ -9154,6 +9164,31 @@ export default function Sidebar() {
                       <DebugFeatureFlagsMenu />
                     </Suspense>
                   ) : null}
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <AccountFooterControl />
+                      {showDesktopUpdateButton && desktopUpdateState ? (
+                        <DesktopUpdateRailButton
+                          state={desktopUpdateState}
+                          installing={installingDesktopUpdate}
+                          onClick={handleDesktopUpdateButtonClick}
+                        />
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {railMoreMenu}
+                      <SidebarIconButton
+                        icon={SettingsIcon}
+                        label={t("workspace:toast_settings")}
+                        tooltip={t("workspace:toast_settings")}
+                        tooltipSide="top"
+                        onClick={() => {
+                          selectRailRouteItem("settings");
+                          void navigate({ to: "/settings" });
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </SidebarMenuItem>
             </SidebarMenu>

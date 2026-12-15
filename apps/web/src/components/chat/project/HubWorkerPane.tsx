@@ -15,7 +15,6 @@ import { useTranslation } from "~/i18n";
 import { hubWorkerPaneScopeId, SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import {
-  BookOpenIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronsUpDownIcon,
@@ -429,7 +428,7 @@ function HubWorkerPaneHeader({
           >
             <span>Threads</span>
             {totalSwitchableThreads > 0 ? (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1 text-[10px] font-semibold tabular-nums text-white">
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1.5 text-[10px] font-semibold tabular-nums text-white">
                 {totalSwitchableThreads}
               </span>
             ) : null}
@@ -438,9 +437,8 @@ function HubWorkerPaneHeader({
             type="button"
             data-testid="hub-worker-tab-context"
             onClick={onOpenContext}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-ui text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
-            <BookOpenIcon className="size-3.5 shrink-0" />
             <span>{t("workspace:hubContext")}</span>
           </button>
           <IconButton
@@ -482,7 +480,7 @@ function HubWorkerPaneHeader({
         </div>
       </header>
 
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--app-surface-divider)] px-2">
+      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-[var(--app-surface-divider)] px-2">
         <IconButton
           type="button"
           size="icon-xs"
@@ -499,18 +497,13 @@ function HubWorkerPaneHeader({
             <Menu>
               <MenuTrigger
                 aria-label={t("workspace:hubSwitchThread")}
-                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {statusDot}
                 <span className="min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-foreground">
                   {workerTitle}
                 </span>
-                {activeProjectName ? (
-                  <span className="hidden max-w-28 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-ui-xs text-muted-foreground sm:inline-block">
-                    {activeProjectName}
-                  </span>
-                ) : null}
-                <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <ChevronsUpDownIcon className="size-3 shrink-0 text-muted-foreground" />
               </MenuTrigger>
               <ComposerPickerMenuPopup
                 align="start"

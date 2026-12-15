@@ -18,6 +18,10 @@ import { ProviderIcon } from "~/components/ProviderIcon";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { IconButton } from "~/components/ui/icon-button";
 import { Textarea } from "~/components/ui/textarea";
+import {
+  CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
+  DOCK_HEADER_ICON_BUTTON_CLASS,
+} from "../chatHeaderControls";
 import { ENVIRONMENT_PANEL_RECAP_MARKDOWN_CLASS_NAME } from "~/components/chat/environment/environmentPanelStyles";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { resolveGroupCoordinatorDisplayName } from "~/lib/groupCoordinatorName";
@@ -393,16 +397,59 @@ export function ProjectPanel({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 pb-0.5 pt-1">
-        <div className="min-w-0 truncate" title={projectName}>
-          <EnvironmentPanelTitle>{projectName}</EnvironmentPanelTitle>
-        </div>
-        <div className="flex items-center gap-0.5">
+      <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-2.5")}>
+        {configured ? (
+          <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label={projectName}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "activity"}
+              data-testid="hub-panel-tab-threads"
+              onClick={() => setTab("activity")}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                tab === "activity"
+                  ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+              )}
+            >
+              <span>Threads</span>
+              {threadRows.length > 0 ? (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/90 px-1.5 text-[10px] font-semibold tabular-nums text-white">
+                  {threadRows.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "context"}
+              data-testid="hub-panel-tab-context"
+              onClick={() => setTab("context")}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-ui transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                tab === "context"
+                  ? "bg-[var(--sidebar-selected)] font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+              )}
+            >
+              <span>{t("workspace:hubContext")}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="min-w-0 truncate" title={projectName}>
+            <EnvironmentPanelTitle>{projectName}</EnvironmentPanelTitle>
+          </div>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {configured ? (
             <>
               {!hubPaused && agent.overview?.goal?.status === "active" ? (
                 <IconButton
                   type="button"
+                  size="icon-xs"
+                  variant="chrome"
+                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
                   label={t("chat:pauseGoal")}
                   onClick={() => void agent.pauseGoal()}
                 >
@@ -412,6 +459,9 @@ export function ProjectPanel({
               {!hubPaused && agent.overview?.goal?.status === "paused" ? (
                 <IconButton
                   type="button"
+                  size="icon-xs"
+                  variant="chrome"
+                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
                   label={t("chat:resumeGoal")}
                   onClick={() => void agent.resumeGoal()}
                 >
@@ -420,6 +470,9 @@ export function ProjectPanel({
               ) : null}
               <IconButton
                 type="button"
+                size="icon-xs"
+                variant="chrome"
+                className={DOCK_HEADER_ICON_BUTTON_CLASS}
                 label={t("workspace:hubSettings")}
                 tooltip={t("workspace:hubSettings")}
                 onClick={() => setAgentDialogOpen(true)}
@@ -430,6 +483,9 @@ export function ProjectPanel({
           ) : null}
           <IconButton
             type="button"
+            size="icon-xs"
+            variant="chrome"
+            className={DOCK_HEADER_ICON_BUTTON_CLASS}
             label={t("workspace:closeHubPanel")}
             tooltip={t("common:app_close")}
             onClick={onClose}
@@ -437,24 +493,7 @@ export function ProjectPanel({
             <XIcon className="size-3.5" />
           </IconButton>
         </div>
-      </div>
-
-      {configured ? (
-        <div className="flex px-3 pb-2">
-          <SettingsSegmentedControl
-            value={tab}
-            onValueChange={setTab}
-            options={[
-              {
-                value: "activity",
-                label: threadRows.length > 0 ? `Threads (${threadRows.length})` : "Threads",
-              },
-              { value: "context", label: t("workspace:hubContext") },
-            ]}
-            ariaLabel={projectName}
-          />
-        </div>
-      ) : null}
+      </header>
       {hubPaused ? (
         <p role="status" className="px-3 pb-2 text-ui-sm text-muted-foreground">
           {t("workspace:hubPausedHint")}
@@ -523,77 +562,79 @@ export function ProjectPanel({
         ) : (
           <>
             {configured ? (
-              <div className={GROUP_PANEL_TILE_CLASS_NAME}>
-                <EnvironmentRow
-                  icon={
-                    coordinatorModelSummary ? (
-                      <ProviderIcon
-                        provider={coordinatorModelSummary.provider}
-                        className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
-                      />
-                    ) : (
-                      <BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />
-                    )
-                  }
-                  label={t("workspace:coordinator")}
-                  aria-label={t("workspace:open", { value0: coordinatorDisplayName })}
-                  title={coordinatorDisplayName}
-                  onClick={openCoordinatorThread}
-                  trailing={
-                    <>
-                      {coordinatorModelSummary ? (
-                        <span className="max-w-36 truncate text-ui-sm text-muted-foreground">
-                          {formatThreadModelSummaryLabel(coordinatorModelSummary)}
-                        </span>
-                      ) : null}
-                      {coordinatorModelSummary?.fastMode ? (
-                        <FastModeBadgeIcon
-                          notice={coordinatorFastModeNotice}
-                          className="size-3 shrink-0 text-muted-foreground"
+              activeThreadId === coordinatorThreadId ? null : (
+                <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+                  <EnvironmentRow
+                    icon={
+                      coordinatorModelSummary ? (
+                        <ProviderIcon
+                          provider={coordinatorModelSummary.provider}
+                          className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
                         />
-                      ) : null}
-                      {coordinatorStatusDot ? (
-                        <span
-                          className="flex size-3 shrink-0 items-center justify-center"
-                          aria-hidden
-                        >
-                          <span
-                            className={cn(
-                              "block size-1.5 rounded-full",
-                              coordinatorStatusDot.dotClassName,
-                              coordinatorStatusDot.pulse && "animate-pulse",
-                            )}
-                            title={t(coordinatorStatusDot.labelKey)}
+                      ) : (
+                        <BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />
+                      )
+                    }
+                    label={t("workspace:coordinator")}
+                    aria-label={t("workspace:open", { value0: coordinatorDisplayName })}
+                    title={coordinatorDisplayName}
+                    onClick={openCoordinatorThread}
+                    trailing={
+                      <>
+                        {coordinatorModelSummary ? (
+                          <span className="max-w-36 truncate text-ui-sm text-muted-foreground">
+                            {formatThreadModelSummaryLabel(coordinatorModelSummary)}
+                          </span>
+                        ) : null}
+                        {coordinatorModelSummary?.fastMode ? (
+                          <FastModeBadgeIcon
+                            notice={coordinatorFastModeNotice}
+                            className="size-3 shrink-0 text-muted-foreground"
                           />
-                        </span>
-                      ) : null}
-                    </>
-                  }
-                />
-                {/* The coordinator's digest reads as its status line, not a card of its own. */}
-                {focusSummary ? (
-                  <p className="px-2 pb-1.5 text-ui-sm leading-relaxed text-muted-foreground">
-                    {focusSummary}
-                  </p>
-                ) : focusUpdating ? (
-                  <p className="px-2 pb-1.5 text-ui-xs text-muted-foreground">
-                    {t("workspace:updating")}
-                  </p>
-                ) : null}
-                {digestFocus.length > 0 ? (
-                  <ul className="flex flex-col gap-1 px-2 pb-1.5">
-                    {digestFocus.map((item) => (
-                      <li key={item.id} className="flex gap-2 text-ui-sm leading-snug">
-                        <span
-                          className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground/40"
-                          aria-hidden
-                        />
-                        <ProjectFocusLink row={item} onOpenThread={onOpenThread} />
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
+                        ) : null}
+                        {coordinatorStatusDot ? (
+                          <span
+                            className="flex size-3 shrink-0 items-center justify-center"
+                            aria-hidden
+                          >
+                            <span
+                              className={cn(
+                                "block size-1.5 rounded-full",
+                                coordinatorStatusDot.dotClassName,
+                                coordinatorStatusDot.pulse && "animate-pulse",
+                              )}
+                              title={t(coordinatorStatusDot.labelKey)}
+                            />
+                          </span>
+                        ) : null}
+                      </>
+                    }
+                  />
+                  {/* The coordinator's digest reads as its status line, not a card of its own. */}
+                  {focusSummary ? (
+                    <p className="px-2 pb-1.5 text-ui-sm leading-relaxed text-muted-foreground">
+                      {focusSummary}
+                    </p>
+                  ) : focusUpdating ? (
+                    <p className="px-2 pb-1.5 text-ui-xs text-muted-foreground">
+                      {t("workspace:updating")}
+                    </p>
+                  ) : null}
+                  {digestFocus.length > 0 ? (
+                    <ul className="flex flex-col gap-1 px-2 pb-1.5">
+                      {digestFocus.map((item) => (
+                        <li key={item.id} className="flex gap-2 text-ui-sm leading-snug">
+                          <span
+                            className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground/40"
+                            aria-hidden
+                          />
+                          <ProjectFocusLink row={item} onOpenThread={onOpenThread} />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              )
             ) : (
               <div className={GROUP_PANEL_TILE_CLASS_NAME}>
                 <EnvironmentRow
