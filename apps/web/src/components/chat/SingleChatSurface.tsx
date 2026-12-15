@@ -138,7 +138,6 @@ import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindin
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
-import { useMateProjectIds } from "~/mates/mateHubs";
 import { useHubWorkItems } from "./project/useHubWorkItems";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
 import {
@@ -907,16 +906,14 @@ export function SingleChatSurface(props: {
     [threadSummaries],
   );
   const { summariesByProjectId, loaded: hubSummariesLoaded } = useProjectAgentSummaries();
-  const mateProjectIds = useMateProjectIds();
   const baseHubCoordinatorContext = useMemo(
     () =>
       resolveHubCoordinatorContext({
         routeThreadId: props.threadId,
         projectId: props.projectId,
         summariesByProjectId,
-        mateProjectIds,
       }),
-    [mateProjectIds, props.projectId, props.threadId, summariesByProjectId],
+    [props.projectId, props.threadId, summariesByProjectId],
   );
   const hubWorkItems = useHubWorkItems(baseHubCoordinatorContext?.projectId ?? null);
   const hubCoordinatorContext = useMemo(
@@ -926,11 +923,10 @@ export function SingleChatSurface(props: {
             routeThreadId: props.threadId,
             projectId: baseHubCoordinatorContext.projectId,
             summariesByProjectId,
-            mateProjectIds,
             hubWorkItems,
           })
         : null,
-    [baseHubCoordinatorContext, hubWorkItems, mateProjectIds, props.threadId, summariesByProjectId],
+    [baseHubCoordinatorContext, hubWorkItems, props.threadId, summariesByProjectId],
   );
   const requestedHubWorkerId =
     props.search.view === "editor" ? null : (props.search.hubWorker ?? null);

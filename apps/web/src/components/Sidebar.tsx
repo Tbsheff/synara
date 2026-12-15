@@ -8349,7 +8349,13 @@ export default function Sidebar() {
         description: [host, mate.role || t("mates:mateSearchHint")].filter(Boolean).join(" · "),
         keywords: [mate.name, mate.role, ...(host ? [host] : []), "mate", "mates"],
         icon: matesItem.glyphs.idle,
-        run: () => openSidebarMate(entry, openMate),
+        run: () => {
+          if (entry.where === "here" && mate.threadId) {
+            activateThreadFromSidebarIntent(mate.threadId);
+            return;
+          }
+          openSidebarMate(entry, openMate);
+        },
         requiresQuery: true,
       });
     }

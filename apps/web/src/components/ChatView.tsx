@@ -3586,7 +3586,7 @@ export default function ChatView({
   });
   const projectPanelEnabled = resolveProjectPanelEnabled({
     environmentEnabled,
-    isGroupContainer: isGroupContainer && !isMateHub,
+    isGroupContainer: isGroupContainer && (!isMateHub || Boolean(onOpenHubWorker)),
   });
   // Group chats default to the Groups panel — a newly created group's
   // coordinator chat opens with Focus/sections visible. An explicit toggle wins

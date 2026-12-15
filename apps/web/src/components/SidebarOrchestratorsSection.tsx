@@ -72,10 +72,12 @@ export function SidebarOrchestratorsSection({
             key={row.id}
             row={row}
             onClick={() => {
-              if (row.kind === "mate") {
+              if (row.coordinatorThreadId) {
+                onOpenHubCoordinator(row.id, row.coordinatorThreadId);
+              } else if (row.kind === "mate") {
                 onOpenMate(row.id);
               } else {
-                onOpenHubCoordinator(row.id, row.coordinatorThreadId);
+                onOpenHubCoordinator(row.id, null);
               }
             }}
           />
