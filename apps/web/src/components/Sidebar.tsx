@@ -2078,17 +2078,27 @@ export default function Sidebar() {
     () => excludeHiddenProjectAgentCoordinatorThreads(sidebarTreeThreads, coordinatorThreadIds),
     [coordinatorThreadIds, sidebarTreeThreads],
   );
-  const { nonGroupThreads: nonGroupSidebarTreeThreads, groupThreads: groupSidebarTreeThreads } =
-    useMemo(
-      () =>
-        partitionSidebarThreadsByProjectIds(
-          displaySidebarTreeThreads,
-          groupProjectIdSet,
-          summariesByProjectId,
-          mateProjectIds,
-        ),
-      [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
-    );
+  const {
+    nonGroupThreads: nonGroupSidebarTreeThreads,
+    groupThreads: groupSidebarTreeThreads,
+    mateTaskThreadIds,
+  } = useMemo(
+    () =>
+      partitionSidebarThreadsByProjectIds(
+        displaySidebarTreeThreads,
+        groupProjectIdSet,
+        summariesByProjectId,
+        mateProjectIds,
+      ),
+    [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
+  );
+  const standaloneSidebarTreeThreads = useMemo(
+    () =>
+      mateTaskThreadIds.size === 0
+        ? nonGroupSidebarTreeThreads
+        : nonGroupSidebarTreeThreads.filter((thread) => !mateTaskThreadIds.has(thread.id)),
+    [mateTaskThreadIds, nonGroupSidebarTreeThreads],
+  );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
   // Inbox chat recaps (Beta): their unread messages count on the badge too, and the open chat's
@@ -5085,6 +5095,10 @@ export default function Sidebar() {
     () => groupSidebarThreadsByProjectId(displaySidebarTreeThreads),
     [displaySidebarTreeThreads],
   );
+  const standaloneSidebarThreadsByProjectId = useMemo(
+    () => groupSidebarThreadsByProjectId(standaloneSidebarTreeThreads),
+    [standaloneSidebarTreeThreads],
+  );
   // Rows hold still while the pointer is over the list, so opening an unread
   // chat or a chat starting work never moves the row the user is about to click.
   const [sidebarContentElement, setSidebarContentElement] = useState<HTMLDivElement | null>(null);
@@ -5126,6 +5140,24 @@ export default function Sidebar() {
     heldSidebarThreadSortKeys,
     sidebarThreadAttentionFirst,
     sidebarThreadsByProjectId,
+  ]);
+  const sortedStandaloneSidebarThreadsByProjectId = useMemo(() => {
+    const byProjectId = new Map<ProjectId, SidebarThreadSummary[]>();
+    for (const [projectId, projectThreads] of standaloneSidebarThreadsByProjectId) {
+      byProjectId.set(
+        projectId,
+        sortThreadsForSidebar(projectThreads, appSettings.sidebarThreadSortOrder, {
+          attentionFirst: sidebarThreadAttentionFirst,
+          heldKeys: heldSidebarThreadSortKeys,
+        }),
+      );
+    }
+    return byProjectId;
+  }, [
+    appSettings.sidebarThreadSortOrder,
+    heldSidebarThreadSortKeys,
+    sidebarThreadAttentionFirst,
+    standaloneSidebarThreadsByProjectId,
   ]);
   const handleProjectTitlePointerDownCapture = useCallback(() => {
     suppressProjectClickAfterDragRef.current = false;
@@ -5657,7 +5689,7 @@ export default function Sidebar() {
     if (!showProjectTree) return new Map<ProjectId, SidebarDerivedProjectData>();
     return deriveSidebarProjectData({
       projects: standardProjects,
-      sortedSidebarThreadsByProjectId,
+      sortedSidebarThreadsByProjectId: sortedStandaloneSidebarThreadsByProjectId,
       pinnedThreadIds,
       threadListExtraPagesByProjectCwd,
       normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
@@ -5676,7 +5708,7 @@ export default function Sidebar() {
     routeActiveSidebarThreadId,
     threadListExtraPagesByProjectCwd,
     pinnedThreadIds,
-    sortedSidebarThreadsByProjectId,
+    sortedStandaloneSidebarThreadsByProjectId,
     standardProjects,
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
@@ -5859,7 +5891,7 @@ export default function Sidebar() {
     return (
       deriveSidebarProjectData({
         projects: [{ id: railSpacesProject.id, cwd: railSpacesProject.cwd, expanded: true }],
-        sortedSidebarThreadsByProjectId,
+        sortedSidebarThreadsByProjectId: sortedStandaloneSidebarThreadsByProjectId,
         pinnedThreadIds,
         threadListExtraPagesByProjectCwd,
         normalizeProjectCwd: normalizeSidebarProjectThreadListCwd,
@@ -5876,7 +5908,7 @@ export default function Sidebar() {
     routeActiveSidebarThreadId,
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
-    sortedSidebarThreadsByProjectId,
+    sortedStandaloneSidebarThreadsByProjectId,
     threadListExtraPagesByProjectCwd,
   ]);
   const railSpacesPagedProjectId = railSpacesProject?.id ?? null;
