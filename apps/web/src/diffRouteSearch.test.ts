@@ -93,4 +93,20 @@ describe("parseDiffRouteSearch", () => {
       splitViewId: "split-1",
     });
   });
+
+  it("parses hubWorker only on single non-editor routes and tracks equality", () => {
+    expect(parseDiffRouteSearch({ hubWorker: " worker-1 " })).toEqual({
+      hubWorker: "worker-1",
+    });
+    expect(parseDiffRouteSearch({ hubWorker: "worker-1", splitViewId: "split-1" })).toEqual({
+      splitViewId: "split-1",
+    });
+    expect(parseDiffRouteSearch({ hubWorker: "worker-1", view: "editor" })).toEqual({
+      view: "editor",
+    });
+    expect(diffRouteSearchEquals({}, { hubWorker: "worker-1" as never })).toBe(false);
+    expect(
+      diffRouteSearchEquals({ hubWorker: "worker-1" as never }, { hubWorker: "worker-1" as never }),
+    ).toBe(true);
+  });
 });

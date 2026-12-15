@@ -125,6 +125,7 @@ export interface ProjectPanelProps {
   workspacePath: string;
   defaultModelSelection: ModelSelection | null;
   importedInstructions?: string;
+  activeThreadId?: ThreadId | null | undefined;
   onOpenCoordinator: (threadId: ThreadId) => void;
   onOpenThread: (threadId: ThreadId) => void;
   onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
@@ -145,6 +146,7 @@ export function ProjectPanel({
   workspacePath,
   defaultModelSelection,
   importedInstructions,
+  activeThreadId,
   onOpenCoordinator,
   onOpenThread,
   onOpenFullThread,
@@ -612,6 +614,7 @@ export function ProjectPanel({
                 <GroupThreadsSection
                   sections={threadSections}
                   agent={agent}
+                  activeThreadId={activeThreadId}
                   onOpenThread={onOpenThread}
                   onOpenFullThread={onOpenFullThread}
                   onOpenThreadSplit={onOpenThreadSplit}

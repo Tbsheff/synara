@@ -1,0 +1,251 @@
+import type {
+  HubWorkItem,
+  ProjectAgentSummary,
+  ProjectId,
+  ProjectTask,
+  ThreadId,
+  ThreadSidechatContext,
+} from "@synara/contracts";
+import { isSidechatThread } from "@synara/shared/sidechatThread";
+
+import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
+import type { SidebarThreadSummary } from "../../../types";
+import {
+  buildGroupThreadRows,
+  collectGroupThreadSummaries,
+  GROUP_THREAD_SECTIONS,
+  partitionGroupThreadRows,
+  type GroupThreadRow,
+  type GroupThreadSectionSpec,
+} from "./groupOverview.logic";
+
+export const HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX = 860;
+export const HUB_WORKER_FULL_WIDTH_PX = 540;
+export const HUB_WORKER_PANE_MIN_WIDTH_PX = 360;
+export const HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX = 360;
+export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 480;
+
+export type HubWorkerFit = "side-by-side" | "overlay" | "full";
+
+export interface HubCoordinatorContext {
+  readonly projectId: ProjectId;
+  readonly coordinatorThreadId: ThreadId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly needsYouThreadIds: ReadonlySet<ThreadId>;
+}
+
+export interface HubWorkerCandidateThread {
+  readonly projectId?: ProjectId | null | undefined;
+  readonly parentThreadId?: ThreadId | null | undefined;
+  readonly sourceThreadId?: ThreadId | null | undefined;
+  readonly sidechatSourceThreadId?: ThreadId | null | undefined;
+  readonly sidechatContext?: ThreadSidechatContext | null | undefined;
+}
+
+function findCoordinatorSummary(
+  summariesByProjectId: ReadonlyMap<ProjectId, ProjectAgentSummary>,
+  projectId: ProjectId | null | undefined,
+  routeThreadId: ThreadId,
+): ProjectAgentSummary | null {
+  if (projectId) {
+    const direct = summariesByProjectId.get(projectId);
+    if (direct?.configured && direct.coordinatorThreadId === routeThreadId) {
+      return direct;
+    }
+  }
+  for (const summary of summariesByProjectId.values()) {
+    if (summary.configured && summary.coordinatorThreadId === routeThreadId) {
+      return summary;
+    }
+  }
+  return null;
+}
+
+export function resolveHubCoordinatorContext(input: {
+  readonly routeThreadId: ThreadId | null | undefined;
+  readonly projectId: ProjectId | null | undefined;
+  readonly summariesByProjectId: ReadonlyMap<ProjectId, ProjectAgentSummary>;
+  readonly mateProjectIds?: ReadonlySet<ProjectId> | null | undefined;
+  readonly hubWorkItems?: readonly HubWorkItem[] | undefined;
+}): HubCoordinatorContext | null {
+  const { routeThreadId, summariesByProjectId, mateProjectIds, hubWorkItems } = input;
+  if (!routeThreadId) {
+    return null;
+  }
+
+  const matched = findCoordinatorSummary(summariesByProjectId, input.projectId, routeThreadId);
+  if (!matched || mateProjectIds?.has(matched.projectId)) {
+    return null;
+  }
+
+  const memberThreadIds = new Set<ThreadId>(matched.memberThreadIds ?? []);
+  for (const item of hubWorkItems ?? []) {
+    if (item.workerThreadId) {
+      memberThreadIds.add(item.workerThreadId);
+    }
+  }
+  memberThreadIds.delete(routeThreadId);
+
+  return {
+    projectId: matched.projectId,
+    coordinatorThreadId: routeThreadId,
+    memberThreadIds,
+    needsYouThreadIds: new Set<ThreadId>(matched.needsYouThreadIds ?? []),
+  };
+}
+
+export function isHubWorkerThread(input: {
+  readonly targetThreadId: ThreadId;
+  readonly coordinatorThreadId: ThreadId;
+  readonly hubProjectId: ProjectId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly targetThread?: HubWorkerCandidateThread | null | undefined;
+}): boolean {
+  if (input.targetThreadId === input.coordinatorThreadId) {
+    return false;
+  }
+  if (input.targetThread && isSidechatThread(input.targetThread)) {
+    return false;
+  }
+  if (input.memberThreadIds.has(input.targetThreadId)) {
+    return true;
+  }
+  const thread = input.targetThread;
+  if (!thread) {
+    return false;
+  }
+  return (
+    thread.projectId === input.hubProjectId ||
+    thread.parentThreadId === input.coordinatorThreadId ||
+    thread.sourceThreadId === input.coordinatorThreadId
+  );
+}
+
+export function resolveHubWorkerFit(
+  containerWidthPx: number,
+  options?: {
+    readonly sideBySideMinWidthPx?: number;
+    readonly fullWidthPx?: number;
+  },
+): HubWorkerFit {
+  if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
+    return "side-by-side";
+  }
+  const fullWidthPx = options?.fullWidthPx ?? HUB_WORKER_FULL_WIDTH_PX;
+  const sideBySideMinWidthPx =
+    options?.sideBySideMinWidthPx ?? HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX;
+  if (containerWidthPx < fullWidthPx) {
+    return "full";
+  }
+  if (containerWidthPx < sideBySideMinWidthPx) {
+    return "overlay";
+  }
+  return "side-by-side";
+}
+
+export function clampHubWorkerPaneWidth(input: {
+  readonly requestedWidthPx: number;
+  readonly containerWidthPx: number;
+  readonly minWidthPx?: number;
+  readonly orchestratorMinWidthPx?: number;
+}): number {
+  const minWidthPx = input.minWidthPx ?? HUB_WORKER_PANE_MIN_WIDTH_PX;
+  const orchestratorMinWidthPx =
+    input.orchestratorMinWidthPx ?? HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX;
+  const maxWidthPx = Math.max(minWidthPx, input.containerWidthPx - orchestratorMinWidthPx);
+  return Math.max(minWidthPx, Math.min(maxWidthPx, input.requestedWidthPx));
+}
+
+export type HubWorkerLinkedAction =
+  | { readonly kind: "close" }
+  | { readonly kind: "switch"; readonly threadId: ThreadId }
+  | { readonly kind: "navigate"; readonly threadId: ThreadId };
+
+export function resolveHubWorkerLinkedThreadAction(input: {
+  readonly targetThreadId: ThreadId;
+  readonly coordinatorThreadId: ThreadId;
+  readonly hubProjectId: ProjectId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly targetThread?: HubWorkerCandidateThread | null | undefined;
+}): HubWorkerLinkedAction {
+  if (input.targetThreadId === input.coordinatorThreadId) {
+    return { kind: "close" };
+  }
+  if (isHubWorkerThread(input)) {
+    return { kind: "switch", threadId: input.targetThreadId };
+  }
+  return { kind: "navigate", threadId: input.targetThreadId };
+}
+
+export interface HubWorkerSwitchGroup {
+  readonly section: GroupThreadSectionSpec;
+  readonly rows: readonly GroupThreadRow[];
+}
+
+export function resolveHubWorkerSwitchGroups(input: {
+  readonly threads: readonly SidebarThreadSummary[];
+  readonly groupProjectId: ProjectId;
+  readonly groupProjectName: string;
+  readonly coordinatorThreadId: ThreadId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly taskByThreadId?: ReadonlyMap<ThreadId, ProjectTask>;
+  readonly indexArchivedThreadIds?: ReadonlySet<ThreadId>;
+  readonly pullRequests?: ReadonlyMap<ThreadId, ThreadPullRequest>;
+  readonly projectNameById: ReadonlyMap<ProjectId, string>;
+}): HubWorkerSwitchGroup[] {
+  const groupThreads = collectGroupThreadSummaries({
+    threads: input.threads,
+    groupProjectId: input.groupProjectId,
+    memberThreadIds: input.memberThreadIds,
+    coordinatorThreadId: input.coordinatorThreadId,
+  });
+  const rows = buildGroupThreadRows({
+    threads: groupThreads,
+    taskByThreadId: input.taskByThreadId ?? new Map(),
+    indexArchivedThreadIds: input.indexArchivedThreadIds ?? new Set(),
+    pullRequests: input.pullRequests ?? new Map(),
+    projectNameById: input.projectNameById,
+    groupProjectId: input.groupProjectId,
+    groupProjectName: input.groupProjectName,
+    ...(input.needsYouThreadIds ? { needsYouThreadIds: input.needsYouThreadIds } : {}),
+  });
+  const partitioned = partitionGroupThreadRows(rows);
+  const groups: HubWorkerSwitchGroup[] = [];
+  for (const section of GROUP_THREAD_SECTIONS) {
+    const sectionRows = partitioned.get(section.id);
+    if (sectionRows && sectionRows.length > 0) {
+      groups.push({ section, rows: sectionRows });
+    }
+  }
+  return groups;
+}
+
+export function shouldCloseHubWorkerOnEscape(input: {
+  readonly key: string;
+  readonly defaultPrevented: boolean;
+  readonly isComposing: boolean;
+  readonly repeat: boolean;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+  readonly hasDismissibleOverlay: boolean;
+  readonly terminalFocused: boolean;
+}): boolean {
+  if (input.key !== "Escape") {
+    return false;
+  }
+  if (
+    input.defaultPrevented ||
+    input.isComposing ||
+    input.repeat ||
+    input.metaKey ||
+    input.ctrlKey ||
+    input.altKey ||
+    input.shiftKey
+  ) {
+    return false;
+  }
+  return !input.hasDismissibleOverlay && !input.terminalFocused;
+}
