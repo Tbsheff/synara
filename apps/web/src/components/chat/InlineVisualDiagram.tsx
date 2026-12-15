@@ -14,11 +14,11 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
       {block.title ? (
         <div className="text-ui-xs font-medium text-muted-foreground">{block.title}</div>
       ) : null}
-      <div className="overflow-x-auto rounded-xl border border-border/50 bg-[color:color-mix(in_srgb,var(--foreground)_2%,transparent)] p-2">
+      <div className="flex justify-center overflow-x-auto rounded-xl border border-border/45 bg-[color:color-mix(in_srgb,var(--foreground)_2%,transparent)] px-3 py-4">
         <svg
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           className="block h-auto max-w-full"
-          style={{ minWidth: Math.min(layout.width, 520), width: layout.width }}
+          style={{ width: layout.width }}
           role="img"
           aria-label={block.title ?? "Diagram"}
         >
@@ -28,11 +28,18 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
               viewBox="0 0 10 10"
               refX="8.5"
               refY="5"
-              markerWidth="6"
-              markerHeight="6"
+              markerWidth="6.5"
+              markerHeight="6.5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              <path
+                d="M 1 1.5 L 8.5 5 L 1 8.5"
+                fill="none"
+                stroke="var(--muted-foreground)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </marker>
           </defs>
           {layout.edges.map((edge) => (
@@ -41,29 +48,30 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
                 d={edge.path}
                 fill="none"
                 stroke="var(--muted-foreground)"
-                strokeOpacity={0.75}
+                strokeOpacity={0.65}
                 strokeWidth={1.5}
-                strokeDasharray={edge.style === "dashed" ? "4 4" : undefined}
+                strokeDasharray={edge.style === "dashed" ? "5 4" : undefined}
                 markerEnd={`url(#${markerId})`}
               />
               {edge.label ? (
                 <g transform={`translate(${edge.labelX}, ${edge.labelY})`}>
                   <rect
-                    x={-Math.max(24, edge.label.length * 3.4 + 8)}
+                    x={-Math.max(22, edge.label.length * 3.3 + 9)}
                     y={-10}
-                    width={Math.max(48, edge.label.length * 6.8 + 16)}
-                    height={16}
-                    rx={8}
+                    width={Math.max(44, edge.label.length * 6.6 + 18)}
+                    height={20}
+                    rx={10}
                     fill="var(--background)"
                     stroke="var(--border)"
-                    strokeWidth={0.8}
+                    strokeWidth={0.9}
                   />
                   <text
                     textAnchor="middle"
                     dominantBaseline="central"
-                    y={-2}
+                    y={0.5}
                     fill="var(--muted-foreground)"
-                    fontSize={10.5}
+                    fontSize={11}
+                    fontWeight={500}
                   >
                     {edge.label}
                   </text>
@@ -74,49 +82,39 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
           {layout.nodes.map((node) => {
             const accent = node.tone === "neutral" ? null : toneColor(node.tone);
             const stroke = accent ?? "var(--border)";
-            const fill = accent
-              ? `color-mix(in srgb, ${accent} 10%, var(--background))`
-              : "var(--card)";
-            const diamondPoints = `${node.cx},${node.y} ${node.x + node.width},${node.cy} ${node.cx},${node.y + node.height} ${node.x},${node.cy}`;
+            const fill = accent ? `color-mix(in srgb, ${accent} 10%, var(--card))` : "var(--card)";
+            const isDecision = node.shape === "diamond";
+            const radius = node.shape === "pill" ? node.height / 2 : isDecision ? 14 : 11;
             return (
               <g key={node.id}>
-                {node.shape === "diamond" ? (
-                  <polygon points={diamondPoints} fill={fill} stroke={stroke} strokeWidth={1.25} />
-                ) : (
-                  <rect
-                    x={node.x}
-                    y={node.y}
-                    width={node.width}
-                    height={node.height}
-                    rx={node.shape === "pill" ? node.height / 2 : 10}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={1.25}
-                  />
-                )}
-                <text
-                  x={node.cx}
-                  y={node.detail ? node.cy - 6 : node.cy}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="var(--foreground)"
-                  fontSize={12}
-                  fontWeight={550}
-                >
-                  {node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}
-                </text>
-                {node.detail ? (
-                  <text
-                    x={node.cx}
-                    y={node.cy + 10}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill="var(--muted-foreground)"
-                    fontSize={10.5}
-                  >
-                    {node.detail.length > 24 ? `${node.detail.slice(0, 23)}…` : node.detail}
-                  </text>
-                ) : null}
+                <rect
+                  x={node.x}
+                  y={node.y}
+                  width={node.width}
+                  height={node.height}
+                  rx={radius}
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth={isDecision ? 1.5 : 1.15}
+                  strokeDasharray={isDecision ? "5 3" : undefined}
+                />
+                <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}>
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-3 py-1.5 text-center">
+                    <div className="line-clamp-2 flex items-center justify-center gap-1 text-ui-xs leading-tight font-medium text-foreground">
+                      {isDecision ? (
+                        <span aria-hidden="true" className="text-muted-foreground">
+                          ◇
+                        </span>
+                      ) : null}
+                      <span>{node.label}</span>
+                    </div>
+                    {node.detail ? (
+                      <div className="line-clamp-3 text-ui-xs leading-snug text-muted-foreground">
+                        {node.detail}
+                      </div>
+                    ) : null}
+                  </div>
+                </foreignObject>
               </g>
             );
           })}

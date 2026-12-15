@@ -8,6 +8,7 @@ export interface PositionedDiagramNode {
   readonly detail: string | undefined;
   readonly shape: "box" | "pill" | "diamond";
   readonly tone: "neutral" | "accent" | "success" | "warning" | "danger";
+  readonly layer: number;
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -34,14 +35,20 @@ export interface DiagramLayout {
   readonly edges: readonly PositionedDiagramEdge[];
 }
 
-const NODE_WIDTH = 156;
-const NODE_HEIGHT = 56;
-const DIAMOND_HEIGHT = 64;
-const PAD = 20;
-const LR_COL_GAP = 64;
-const LR_ROW_GAP = 24;
-const TD_COL_GAP = 32;
-const TD_ROW_GAP = 56;
+const PAD = 28;
+const LR_COL_GAP = 84;
+const LR_ROW_GAP = 28;
+const TD_COL_GAP = 40;
+const TD_ROW_GAP = 64;
+
+function estimateNodeHeight(label: string, detail: string | undefined, width: number): number {
+  const charsPerLine = Math.max(18, Math.floor((width - 28) / 6.8));
+  const titleLines = Math.min(2, Math.max(1, Math.ceil(label.length / charsPerLine)));
+  const detailLines = detail
+    ? Math.min(3, Math.max(1, Math.ceil(detail.length / (charsPerLine + 4))))
+    : 0;
+  return 22 + titleLines * 17 + (detailLines > 0 ? 4 + detailLines * 14 : 0);
+}
 
 function assignNodeLayers(block: InlineVisualDiagramBlock): Map<string, number> {
   const nodeIds = new Set(block.nodes.map((node) => node.id));
@@ -70,7 +77,6 @@ function assignNodeLayers(block: InlineVisualDiagramBlock): Map<string, number> 
     queue.push(block.nodes[0].id);
   }
 
-  // Bounded relaxation handles DAGs cleanly while staying safe on cycles.
   const maxLayer = Math.max(0, block.nodes.length - 1);
   let steps = 0;
   const maxSteps = block.nodes.length * (block.edges.length + 2) + 8;
@@ -96,6 +102,7 @@ function assignNodeLayers(block: InlineVisualDiagramBlock): Map<string, number> 
 
 export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): DiagramLayout {
   const direction = block.direction ?? "LR";
+  const nodeWidth = direction === "TD" ? 236 : 204;
   const layerById = assignNodeLayers(block);
   const layers = new Map<number, InlineVisualDiagramBlock["nodes"][number][]>();
   let maxLayer = 0;
@@ -113,103 +120,177 @@ export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): Diag
     maxPerLayer = Math.max(maxPerLayer, list.length);
   }
 
-  const slotHeight = DIAMOND_HEIGHT;
-  const width =
+  const heightById = new Map<string, number>();
+  const layerMaxHeight: number[] = [];
+  for (let layer = 0; layer < layerCount; layer += 1) {
+    const items = layers.get(layer) ?? [];
+    let maxH = 52;
+    for (const node of items) {
+      const h = estimateNodeHeight(node.label, node.detail, nodeWidth);
+      heightById.set(node.id, h);
+      maxH = Math.max(maxH, h);
+    }
+    layerMaxHeight.push(maxH);
+  }
+
+  // Reserve clean outer gutter if any edge skips a layer or loops back.
+  let skipEdgeCount = 0;
+  for (const edge of block.edges) {
+    const fromLayer = layerById.get(edge.from);
+    const toLayer = layerById.get(edge.to);
+    if (fromLayer === undefined || toLayer === undefined) continue;
+    if (toLayer - fromLayer > 1 || toLayer < fromLayer) skipEdgeCount += 1;
+  }
+  const extraGutter = skipEdgeCount > 0 ? 52 + Math.min(3, skipEdgeCount) * 24 : 0;
+
+  const contentWidth =
     direction === "LR"
-      ? PAD * 2 + layerCount * NODE_WIDTH + Math.max(0, layerCount - 1) * LR_COL_GAP
-      : PAD * 2 + maxPerLayer * NODE_WIDTH + Math.max(0, maxPerLayer - 1) * TD_COL_GAP;
-  const height =
-    direction === "LR"
-      ? PAD * 2 + maxPerLayer * slotHeight + Math.max(0, maxPerLayer - 1) * LR_ROW_GAP
-      : PAD * 2 + layerCount * slotHeight + Math.max(0, layerCount - 1) * TD_ROW_GAP;
+      ? layerCount * nodeWidth + Math.max(0, layerCount - 1) * LR_COL_GAP
+      : maxPerLayer * nodeWidth + Math.max(0, maxPerLayer - 1) * TD_COL_GAP;
+
+  let contentHeight = 0;
+  if (direction === "TD") {
+    contentHeight =
+      layerMaxHeight.reduce((sum, h) => sum + h, 0) + Math.max(0, layerCount - 1) * TD_ROW_GAP;
+  } else {
+    for (let layer = 0; layer < layerCount; layer += 1) {
+      const items = layers.get(layer) ?? [];
+      const colH =
+        items.reduce((sum, node) => sum + (heightById.get(node.id) ?? 56), 0) +
+        Math.max(0, items.length - 1) * LR_ROW_GAP;
+      contentHeight = Math.max(contentHeight, colH);
+    }
+  }
+
+  const width = PAD * 2 + contentWidth + (direction === "TD" ? extraGutter : 0);
+  const height = PAD * 2 + contentHeight + (direction === "LR" ? extraGutter : 0);
 
   const nodeById = new Map<string, PositionedDiagramNode>();
   const positionedNodes: PositionedDiagramNode[] = [];
 
+  let cursorY = PAD;
   for (let layer = 0; layer < layerCount; layer += 1) {
     const items = layers.get(layer) ?? [];
-    const span =
-      direction === "LR"
-        ? items.length * slotHeight + Math.max(0, items.length - 1) * LR_ROW_GAP
-        : items.length * NODE_WIDTH + Math.max(0, items.length - 1) * TD_COL_GAP;
-    const offsetStart =
-      direction === "LR" ? Math.max(PAD, (height - span) / 2) : Math.max(PAD, (width - span) / 2);
-
-    items.forEach((node, index) => {
-      const shape = node.shape ?? "box";
-      const h = shape === "diamond" ? DIAMOND_HEIGHT : NODE_HEIGHT;
-      const x =
-        direction === "LR"
-          ? PAD + layer * (NODE_WIDTH + LR_COL_GAP)
-          : offsetStart + index * (NODE_WIDTH + TD_COL_GAP);
-      const y =
-        direction === "LR"
-          ? offsetStart + index * (slotHeight + LR_ROW_GAP) + (slotHeight - h) / 2
-          : PAD + layer * (slotHeight + TD_ROW_GAP) + (slotHeight - h) / 2;
-      const positioned: PositionedDiagramNode = {
-        id: node.id,
-        label: node.label,
-        detail: node.detail,
-        shape,
-        tone: node.tone ?? "neutral",
-        x,
-        y,
-        width: NODE_WIDTH,
-        height: h,
-        cx: x + NODE_WIDTH / 2,
-        cy: y + h / 2,
-      };
-      nodeById.set(node.id, positioned);
-      positionedNodes.push(positioned);
-    });
+    if (direction === "TD") {
+      const rowH = layerMaxHeight[layer] ?? 56;
+      const rowSpan = items.length * nodeWidth + Math.max(0, items.length - 1) * TD_COL_GAP;
+      const startX = PAD + Math.max(0, (contentWidth - rowSpan) / 2);
+      items.forEach((node, index) => {
+        const h = heightById.get(node.id) ?? 56;
+        const x = startX + index * (nodeWidth + TD_COL_GAP);
+        const y = cursorY + (rowH - h) / 2;
+        const positioned: PositionedDiagramNode = {
+          id: node.id,
+          label: node.label,
+          detail: node.detail,
+          shape: node.shape ?? "box",
+          tone: node.tone ?? "neutral",
+          layer,
+          x,
+          y,
+          width: nodeWidth,
+          height: h,
+          cx: x + nodeWidth / 2,
+          cy: y + h / 2,
+        };
+        nodeById.set(node.id, positioned);
+        positionedNodes.push(positioned);
+      });
+      cursorY += rowH + TD_ROW_GAP;
+    } else {
+      const colH =
+        items.reduce((sum, node) => sum + (heightById.get(node.id) ?? 56), 0) +
+        Math.max(0, items.length - 1) * LR_ROW_GAP;
+      let y = PAD + Math.max(0, (contentHeight - colH) / 2);
+      const x = PAD + layer * (nodeWidth + LR_COL_GAP);
+      for (const node of items) {
+        const h = heightById.get(node.id) ?? 56;
+        const positioned: PositionedDiagramNode = {
+          id: node.id,
+          label: node.label,
+          detail: node.detail,
+          shape: node.shape ?? "box",
+          tone: node.tone ?? "neutral",
+          layer,
+          x,
+          y,
+          width: nodeWidth,
+          height: h,
+          cx: x + nodeWidth / 2,
+          cy: y + h / 2,
+        };
+        nodeById.set(node.id, positioned);
+        positionedNodes.push(positioned);
+        y += h + LR_ROW_GAP;
+      }
+    }
   }
 
   const positionedEdges: PositionedDiagramEdge[] = [];
+  let skipLaneIndex = 0;
+
   block.edges.forEach((edge, index) => {
     const src = nodeById.get(edge.from);
     const dst = nodeById.get(edge.to);
     if (!src || !dst || src.id === dst.id) return;
 
-    let x1: number;
-    let y1: number;
-    let x2: number;
-    let y2: number;
+    const layerDelta = dst.layer - src.layer;
     let path: string;
+    let labelX: number;
+    let labelY: number;
 
-    if (direction === "LR") {
-      const forward = dst.cx >= src.cx;
-      if (forward) {
-        x1 = src.x + src.width;
-        y1 = src.cy;
-        x2 = dst.x;
-        y2 = dst.cy;
-        const dx = Math.max(24, (x2 - x1) * 0.5);
-        path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    if (direction === "TD") {
+      if (layerDelta === 1) {
+        const x1 = src.cx;
+        const y1 = src.y + src.height;
+        const x2 = dst.cx;
+        const y2 = dst.y;
+        const midY = (y1 + y2) / 2;
+        path =
+          Math.abs(x1 - x2) < 2
+            ? `M ${x1} ${y1} L ${x2} ${y2}`
+            : `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+        labelX = (x1 + x2) / 2;
+        labelY = midY;
       } else {
-        x1 = src.cx;
-        y1 = src.y + src.height;
-        x2 = dst.cx;
-        y2 = dst.y + dst.height;
-        const bendY = Math.max(y1, y2) + 28;
-        path = `M ${x1} ${y1} C ${x1} ${bendY}, ${x2} ${bendY}, ${x2} ${y2}`;
+        // Route skip-layer or backward edges cleanly along the right outer gutter.
+        const laneX = PAD + contentWidth + 28 + skipLaneIndex * 24;
+        skipLaneIndex += 1;
+        const x1 = src.x + src.width;
+        const y1 = src.cy;
+        const x2 = dst.x + dst.width;
+        const y2 = dst.cy;
+        const r = 12;
+        const dirY = y2 >= y1 ? 1 : -1;
+        path = `M ${x1} ${y1} L ${laneX - r} ${y1} Q ${laneX} ${y1}, ${laneX} ${y1 + r * dirY} L ${laneX} ${y2 - r * dirY} Q ${laneX} ${y2}, ${laneX - r} ${y2} L ${x2} ${y2}`;
+        labelX = laneX;
+        labelY = (y1 + y2) / 2;
       }
+    } else if (layerDelta === 1) {
+      const x1 = src.x + src.width;
+      const y1 = src.cy;
+      const x2 = dst.x;
+      const y2 = dst.cy;
+      const midX = (x1 + x2) / 2;
+      path =
+        Math.abs(y1 - y2) < 2
+          ? `M ${x1} ${y1} L ${x2} ${y2}`
+          : `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+      labelX = midX;
+      labelY = (y1 + y2) / 2 - 10;
     } else {
-      const forward = dst.cy >= src.cy;
-      if (forward) {
-        x1 = src.cx;
-        y1 = src.y + src.height;
-        x2 = dst.cx;
-        y2 = dst.y;
-        const dy = Math.max(22, (y2 - y1) * 0.5);
-        path = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
-      } else {
-        x1 = src.x + src.width;
-        y1 = src.cy;
-        x2 = dst.x + dst.width;
-        y2 = dst.cy;
-        const bendX = Math.max(x1, x2) + 28;
-        path = `M ${x1} ${y1} C ${bendX} ${y1}, ${bendX} ${y2}, ${x2} ${y2}`;
-      }
+      // Route skip-layer or backward edges cleanly along the bottom outer gutter.
+      const laneY = PAD + contentHeight + 26 + skipLaneIndex * 24;
+      skipLaneIndex += 1;
+      const x1 = src.cx;
+      const y1 = src.y + src.height;
+      const x2 = dst.cx;
+      const y2 = dst.y + dst.height;
+      const r = 12;
+      const dirX = x2 >= x1 ? 1 : -1;
+      path = `M ${x1} ${y1} L ${x1} ${laneY - r} Q ${x1} ${laneY}, ${x1 + r * dirX} ${laneY} L ${x2 - r * dirX} ${laneY} Q ${x2} ${laneY}, ${x2} ${laneY - r} L ${x2} ${y2}`;
+      labelX = (x1 + x2) / 2;
+      labelY = laneY;
     }
 
     positionedEdges.push({
@@ -219,8 +300,8 @@ export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): Diag
       label: edge.label,
       style: edge.style ?? "solid",
       path,
-      labelX: (x1 + x2) / 2,
-      labelY: (y1 + y2) / 2 - 6,
+      labelX,
+      labelY,
     });
   });
 

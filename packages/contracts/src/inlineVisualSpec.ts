@@ -221,8 +221,8 @@ const ChoicesBlock = Schema.Struct({
 
 const DiagramNode = Schema.Struct({
   id: Text(48),
-  label: Text(64),
-  detail: OptionalText(80),
+  label: Text(80),
+  detail: OptionalText(160),
   shape: Schema.optional(Schema.Literals(["box", "pill", "diamond"])),
   tone: Schema.optional(InlineVisualTone),
 });
@@ -230,7 +230,7 @@ const DiagramNode = Schema.Struct({
 const DiagramEdge = Schema.Struct({
   from: Text(48),
   to: Text(48),
-  label: OptionalText(48),
+  label: OptionalText(80),
   style: Schema.optional(Schema.Literals(["solid", "dashed"])),
 });
 

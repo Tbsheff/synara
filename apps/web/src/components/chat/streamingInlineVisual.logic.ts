@@ -29,6 +29,38 @@ function normalizeLeafBlock(raw: unknown): unknown {
       columns: block.columns.map((col) => (typeof col === "string" ? { label: col } : col)),
     };
   }
+  if (block.type === "diagram") {
+    const clamp = (value: unknown, max: number) =>
+      typeof value === "string" && value.length > max ? `${value.slice(0, max - 1)}…` : value;
+    return {
+      ...block,
+      ...(Array.isArray(block.nodes)
+        ? {
+            nodes: block.nodes.slice(0, 20).map((node) => {
+              if (!node || typeof node !== "object") return node;
+              const entry = node as Record<string, unknown>;
+              return {
+                ...entry,
+                ...(entry.label !== undefined ? { label: clamp(entry.label, 80) } : {}),
+                ...(entry.detail !== undefined ? { detail: clamp(entry.detail, 160) } : {}),
+              };
+            }),
+          }
+        : {}),
+      ...(Array.isArray(block.edges)
+        ? {
+            edges: block.edges.slice(0, 40).map((edge) => {
+              if (!edge || typeof edge !== "object") return edge;
+              const entry = edge as Record<string, unknown>;
+              return {
+                ...entry,
+                ...(entry.label !== undefined ? { label: clamp(entry.label, 80) } : {}),
+              };
+            }),
+          }
+        : {}),
+    };
+  }
   if (block.type === "tabs" && Array.isArray(block.tabs)) {
     return {
       ...block,
