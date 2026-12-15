@@ -94,6 +94,7 @@ function hasCompletedServerSettingsMigration(): boolean {
 
 const COMPACT_RAIL_STORAGE_KEY = "synara:compact-rail:v1";
 const MINIMAL_RAIL_STORAGE_KEY = "synara:minimal-rail:v3";
+const NEST_AGENT_THREADS_STORAGE_KEY = "synara:nest-agent-threads:v1";
 const LEGACY_RAIL_ORDERS = new Set(
   [
     "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
@@ -152,6 +153,22 @@ export function applyCompactRailDefaultsOnce(
         }
       }
       storage.setItem(MINIMAL_RAIL_STORAGE_KEY, "1");
+    }
+    if (storage.getItem(NEST_AGENT_THREADS_STORAGE_KEY) !== "1") {
+      const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const stored = JSON.parse(raw);
+        if (stored && typeof stored === "object" && stored.nestAgentCreatedThreads === false) {
+          storage.setItem(
+            APP_SETTINGS_STORAGE_KEY,
+            JSON.stringify({
+              ...stored,
+              nestAgentCreatedThreads: true,
+            }),
+          );
+        }
+      }
+      storage.setItem(NEST_AGENT_THREADS_STORAGE_KEY, "1");
     }
   } catch {
     return;
@@ -559,7 +576,7 @@ export const AppSettingsSchema = Schema.Struct({
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
   // Nest threads an agent created from another thread (synara_create_thread) under that
   // creator thread in the project sidebar tree.
-  nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
+  nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => true)),
   // Local-only UI preferences: which optional sections of the chat Environment panel are
   // shown. The git block (Changes/Worktree/branch/Commit and Push) is always visible; these
   // toggle the sections beneath it via the panel header's gear menu.
