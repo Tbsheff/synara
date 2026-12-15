@@ -226,8 +226,20 @@ describe("ChatMarkdown", () => {
     });
 
     expect(markup).toContain("<button");
+    expect(markup).toContain("chat-markdown-thread-link");
     expect(markup).toContain("Mars research");
     expect(markup).not.toContain("thread://thread-abc-123");
+  });
+
+  it("renders synara://threads/ links as inline thread chips", () => {
+    const markup = renderMarkdown("Check [Open thread](synara://threads/demo-thread-working).", {
+      onOpenThread: () => {},
+    });
+
+    expect(markup).toContain("<button");
+    expect(markup).toContain("chat-markdown-thread-link");
+    expect(markup).toContain("Open thread");
+    expect(markup).not.toContain("synara://threads/demo-thread-working");
   });
 
   it("keeps links and code intact when math is present", () => {

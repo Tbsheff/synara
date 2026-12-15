@@ -87,8 +87,8 @@ export function HubRightPaneTabBar({
           onClick={onSelectThreads}
           className={cn(
             CHAT_HEADER_CONTROL_CLASS_NAME,
-            "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-ui transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-            hasCountBadge ? "ps-2.5 pe-1.5" : "px-2.5",
+            "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-ui transition-[color,background-color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            hasCountBadge ? "ps-2 pe-1.5" : "px-2",
             activeTab === "activity"
               ? cn(CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME, "font-medium")
               : cn(
@@ -101,7 +101,7 @@ export function HubRightPaneTabBar({
           <CountBadge
             count={threadCount}
             className={cn(
-              "inline-flex h-4 min-w-4 items-center justify-center leading-none",
+              "inline-flex h-4 min-w-4 items-center justify-center leading-none tabular-nums",
               activeTab === "activity" && "text-foreground",
             )}
           />
@@ -110,9 +110,12 @@ export function HubRightPaneTabBar({
               data-testid="hub-threads-waiting-badge"
               title={waitingLabel}
               aria-label={waitingLabel}
-              className="inline-flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-500/15 px-1.5 text-ui-xs font-medium leading-none text-amber-700 tabular-nums dark:bg-amber-400/20 dark:text-amber-300"
+              className="inline-flex h-4 min-w-4 items-center justify-center gap-1 rounded-full bg-amber-500/14 ps-1.5 pe-1.5 text-ui-xs font-medium leading-none text-amber-700 tabular-nums shadow-[0_0_0_1px_oklch(0.75_0.16_75/0.22)] dark:bg-amber-400/18 dark:text-amber-300 dark:shadow-[0_0_0_1px_oklch(0.82_0.15_80/0.28)]"
             >
-              <span className="size-1.5 rounded-full bg-amber-500 dark:bg-amber-300" aria-hidden />
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-300"
+                aria-hidden
+              />
               <span>{waitingCount}</span>
             </span>
           ) : null}
@@ -130,7 +133,7 @@ export function HubRightPaneTabBar({
           onClick={onSelectContext}
           className={cn(
             CHAT_HEADER_CONTROL_CLASS_NAME,
-            "inline-flex cursor-pointer items-center whitespace-nowrap px-2.5 text-ui transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            "inline-flex cursor-pointer items-center whitespace-nowrap px-2 text-ui transition-[color,background-color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
             activeTab === "context"
               ? cn(CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME, "font-medium")
               : cn(
@@ -150,7 +153,10 @@ export function HubRightPaneTabBar({
           data-testid={newThreadTestId}
           label={t("chat:sections_newThread")}
           tooltip={t("chat:sections_newThread")}
-          className={DOCK_HEADER_ICON_BUTTON_CLASS}
+          className={cn(
+            DOCK_HEADER_ICON_BUTTON_CLASS,
+            "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]",
+          )}
           onClick={onNewThread}
         >
           <PlusIcon className="size-3.5" aria-hidden />

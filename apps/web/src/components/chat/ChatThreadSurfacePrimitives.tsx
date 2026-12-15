@@ -163,6 +163,7 @@ export function DeferredChatView(props: {
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
   composerPlaceholder?: string;
+  composerHeaderSlot?: ComponentProps<typeof ChatView>["composerHeaderSlot"];
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
   mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
@@ -227,6 +228,9 @@ export function DeferredChatView(props: {
         : {})}
       {...(props.renderHubApprovals ? { renderHubApprovals: props.renderHubApprovals } : {})}
       {...(props.composerPlaceholder ? { composerPlaceholder: props.composerPlaceholder } : {})}
+      {...(props.composerHeaderSlot !== undefined
+        ? { composerHeaderSlot: props.composerHeaderSlot }
+        : {})}
       {...(props.composerStatusTarget !== undefined
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}

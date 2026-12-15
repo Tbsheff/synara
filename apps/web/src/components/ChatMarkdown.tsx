@@ -5,6 +5,7 @@
 
 import {
   CheckIcon,
+  ChildThreadsIcon,
   CopyIcon,
   InfoIcon,
   LightbulbIcon,
@@ -538,9 +539,26 @@ function decodeSynaraThreadLinkTarget(target: string): string {
   }
 }
 
+function resolveMarkdownThreadLinkTarget(href: string | undefined): string | null {
+  if (!href) return null;
+  if (href.startsWith("thread://")) {
+    const target = href.slice("thread://".length).trim();
+    return target.length > 0 ? target : null;
+  }
+  if (href.startsWith("synara://threads/")) {
+    const target = decodeSynaraThreadLinkTarget(href.slice("synara://threads/".length));
+    return target.length > 0 ? target : null;
+  }
+  if (href.startsWith("synara://thread/")) {
+    const target = decodeSynaraThreadLinkTarget(href.slice("synara://thread/".length));
+    return target.length > 0 ? target : null;
+  }
+  return null;
+}
+
 function markdownUrlTransform(href: string): string {
   const restoredHref = restoreLiteralDollarPlaceholders(href);
-  if (restoredHref.startsWith("thread://") || restoredHref.startsWith("synara://thread/")) {
+  if (resolveMarkdownThreadLinkTarget(restoredHref) !== null) {
     return restoredHref;
   }
   return rewriteMarkdownFileUriHref(restoredHref) ?? defaultUrlTransform(restoredHref);
@@ -1728,11 +1746,7 @@ const MARKDOWN_COMPONENTS: Components = {
     );
     const linkActions = useContext(ChatLinkActionsContext);
     const restoredHref = href ? restoreLiteralDollarPlaceholders(href) : href;
-    const threadHref = restoredHref?.startsWith("thread://")
-      ? restoredHref.slice("thread://".length)
-      : restoredHref?.startsWith("synara://thread/")
-        ? decodeSynaraThreadLinkTarget(restoredHref.slice("synara://thread/".length))
-        : null;
+    const threadHref = resolveMarkdownThreadLinkTarget(restoredHref);
     const customThreadLink = threadHref
       ? (renderThreadLink?.(ThreadId.makeUnsafe(threadHref), linkedChildren) ?? null)
       : null;
@@ -1741,10 +1755,11 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="chat-markdown-thread-link inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+          className="chat-markdown-thread-link inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md bg-foreground/[0.045] px-1.5 py-px align-baseline font-medium text-foreground no-underline shadow-[0_0_0_1px_oklch(0_0_0/0.08)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-foreground/[0.085] hover:shadow-[0_0_0_1px_oklch(0_0_0/0.14)] motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring dark:bg-foreground/[0.07] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.1)] dark:hover:bg-foreground/[0.12] dark:hover:shadow-[0_0_0_1px_oklch(1_0_0/0.18)]"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
-          {linkedChildren}
+          <ChildThreadsIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{linkedChildren}</span>
         </button>
       );
     }

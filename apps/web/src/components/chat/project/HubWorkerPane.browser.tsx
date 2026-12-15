@@ -39,6 +39,7 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
   DeferredChatView: (props: {
     threadId: ThreadId;
     composerPlaceholder?: string;
+    composerHeaderSlot?: React.ReactNode;
     onOpenLinkedThread?: (threadId: ThreadId) => void;
   }) => (
     <div
@@ -47,6 +48,7 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
       data-composer-placeholder={props.composerPlaceholder ?? ""}
     >
       <span>Worker chat {props.threadId}</span>
+      {props.composerHeaderSlot}
       <button
         type="button"
         data-testid="link-to-coordinator"

@@ -55,10 +55,9 @@ import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVis
 import { useTranslation } from "~/i18n";
 
 export interface InlineVisualBlocksActions {
-  /** Markdown links and file paths resolve against this. */
   readonly cwd: string | undefined;
-  /** Sends a follow-up choice as the reader's next message; absent where sending is not possible. */
   readonly onSendChoice?: ((message: string) => void) | undefined;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
 
 export function InlineVisualSpecView({
@@ -375,7 +374,12 @@ function LeafBlock({
     case "markdown":
       return (
         <div className="inline-visual-markdown">
-          <ChatMarkdown text={block.text} cwd={actions.cwd} isStreaming={false} />
+          <ChatMarkdown
+            text={block.text}
+            cwd={actions.cwd}
+            isStreaming={false}
+            {...(actions.onOpenThread ? { onOpenThread: actions.onOpenThread } : {})}
+          />
         </div>
       );
     case "stats":
@@ -387,7 +391,7 @@ function LeafBlock({
     case "table":
       return <InlineVisualTable block={block} stateKey={stateKey} />;
     case "list":
-      return <ListBlock block={block} stateKey={stateKey} />;
+      return <ListBlock block={block} stateKey={stateKey} actions={actions} />;
     case "callout":
       return <CalloutBlock block={block} />;
     case "compare":
@@ -496,12 +500,36 @@ function StatDetail({ item, className }: { readonly item: StatItem; readonly cla
   );
 }
 
+function InlineVisualDetail({
+  text,
+  actions,
+}: {
+  readonly text: string;
+  readonly actions: InlineVisualBlocksActions;
+}) {
+  if (!text.includes("](")) {
+    return text;
+  }
+  return (
+    <span className="inline-visual-detail inline-block max-w-full [&_.chat-markdown_p]:m-0 [&_.chat-markdown_p]:leading-snug">
+      <ChatMarkdown
+        text={text}
+        cwd={actions.cwd}
+        isStreaming={false}
+        {...(actions.onOpenThread ? { onOpenThread: actions.onOpenThread } : {})}
+      />
+    </span>
+  );
+}
+
 function ListBlock({
   block,
   stateKey,
+  actions,
 }: {
   readonly block: BlockOf<"list">;
   readonly stateKey: string;
+  readonly actions: InlineVisualBlocksActions;
 }) {
   const { t } = useTranslation();
 
@@ -524,7 +552,9 @@ function ListBlock({
             <div className="min-w-0 pt-0.5">
               <div className={cn(item.status === "current" && "font-medium")}>{item.title}</div>
               {item.detail ? (
-                <div className="text-chat-sm text-muted-foreground">{item.detail}</div>
+                <div className="text-chat-sm text-muted-foreground">
+                  <InlineVisualDetail text={item.detail} actions={actions} />
+                </div>
               ) : null}
             </div>
           </li>
@@ -554,7 +584,9 @@ function ListBlock({
                   {item.title}
                 </span>
                 {item.detail ? (
-                  <span className="block text-chat-sm text-muted-foreground">{item.detail}</span>
+                  <span className="block text-chat-sm text-muted-foreground">
+                    <InlineVisualDetail text={item.detail} actions={actions} />
+                  </span>
                 ) : null}
               </span>
             </label>
@@ -588,7 +620,9 @@ function ListBlock({
                 {item.title}
               </span>
               {item.detail ? (
-                <span className="block text-chat-sm text-muted-foreground">{item.detail}</span>
+                <span className="block text-chat-sm text-muted-foreground">
+                  <InlineVisualDetail text={item.detail} actions={actions} />
+                </span>
               ) : null}
             </span>
           </li>

@@ -431,7 +431,7 @@ export function ProjectPanel({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1.5 px-2.5")}>
+      <header className={cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "gap-1 px-2")}>
         {configured ? (
           <HubRightPaneTabBar
             ariaLabel={projectName}
@@ -518,15 +518,20 @@ export function ProjectPanel({
         </p>
       ) : null}
       {agent.error ? (
-        <p
-          className="px-2.5 pt-2 pb-1 text-ui-sm leading-normal text-pretty text-destructive"
+        <div
+          className="mx-2 mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-ui-xs leading-snug text-destructive shadow-[0_0_0_1px_oklch(0.62_0.2_25/0.18)]"
           role="alert"
         >
-          {agent.error}{" "}
-          <Button size="sm" variant="ghost" onClick={() => void agent.load()}>
+          <span className="min-w-0 truncate">{agent.error}</span>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="h-5 shrink-0 px-1.5 text-ui-xs text-destructive hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
+            onClick={() => void agent.load()}
+          >
             {t("workspace:hubRetry")}
           </Button>
-        </p>
+        </div>
       ) : null}
 
       <div
@@ -699,7 +704,7 @@ export function ProjectPanel({
                   onOpenThreadSplit={onOpenThreadSplit}
                 />
 
-                <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+                <div className="mt-1 flex flex-col gap-0.5 border-t border-[var(--app-surface-divider)] pt-2">
                   {GROUP_PANEL_SECTIONS.map((section) => {
                     const isOpen = openSection === section.id;
                     const regionId = `${sectionsRegionId}-${section.id}`;
@@ -708,22 +713,26 @@ export function ProjectPanel({
                       <div key={section.id} className="flex flex-col">
                         <EnvironmentRow
                           icon={
-                            <section.icon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />
+                            <section.icon
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                              aria-hidden
+                            />
                           }
                           label={section.label}
                           aria-expanded={isOpen}
                           aria-controls={regionId}
+                          className="text-muted-foreground hover:text-foreground"
                           onClick={() => setOpenSection(isOpen ? null : section.id)}
                           trailing={
                             <>
                               {count > 0 ? (
-                                <span className="text-ui-sm tabular-nums text-muted-foreground">
+                                <span className="text-ui-xs tabular-nums text-muted-foreground">
                                   {count}
                                 </span>
                               ) : null}
                               <DisclosureChevron
                                 open={isOpen}
-                                className="size-3 shrink-0 text-muted-foreground"
+                                className="size-3 shrink-0 text-muted-foreground/75"
                               />
                             </>
                           }
@@ -763,7 +772,7 @@ export function ProjectPanel({
 
   return (
     <>
-      <SidePanelOverlay open={open} variant={variant} cardClassName="max-h-full w-72">
+      <SidePanelOverlay open={open} variant={variant} cardClassName="max-h-full w-80">
         {content}
       </SidePanelOverlay>
       {projectId !== null ? (

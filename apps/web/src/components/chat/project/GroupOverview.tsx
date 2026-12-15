@@ -158,11 +158,11 @@ export function GroupThreadsSection({
   const hasCustomView = groupBy !== "status" || sortBy !== "last_activity";
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-1 px-0.5">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-1.5 px-0.5">
         <div className="relative flex min-w-0 flex-1 items-center">
           <SearchIcon
-            className="pointer-events-none absolute start-2 size-3.5 text-muted-foreground"
+            className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground/80"
             aria-hidden
           />
           <input
@@ -172,18 +172,23 @@ export function GroupThreadsSection({
             placeholder={t("workspace:hubSearchThreads")}
             aria-label={t("workspace:hubSearchThreads")}
             data-testid="hub-threads-search"
-            className="h-7 w-full min-w-0 rounded-lg bg-muted/50 ps-7 pe-6 text-ui-sm text-foreground placeholder:text-muted-foreground outline-hidden transition-colors focus-visible:bg-muted/80 focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+            className="h-7 w-full min-w-0 rounded-lg bg-foreground/[0.04] ps-7.5 pe-6 text-ui-sm text-foreground placeholder:text-muted-foreground/75 shadow-[0_0_0_1px_oklch(0_0_0/0.06)] outline-hidden transition-[background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:bg-background focus-visible:shadow-[0_0_0_1px_var(--ring)] dark:bg-foreground/[0.05] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)] dark:hover:bg-foreground/[0.08] [&::-webkit-search-cancel-button]:hidden"
           />
-          {searchQuery.length > 0 ? (
-            <button
-              type="button"
-              aria-label={t("workspace:hubClearSearch")}
-              onClick={() => setSearchQuery("")}
-              className="absolute end-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <XIcon className="size-3" aria-hidden />
-            </button>
-          ) : null}
+          <button
+            type="button"
+            aria-label={t("workspace:hubClearSearch")}
+            tabIndex={searchQuery.length > 0 ? 0 : -1}
+            aria-hidden={searchQuery.length === 0}
+            onClick={() => setSearchQuery("")}
+            className={cn(
+              "absolute end-1 inline-flex size-5 items-center justify-center rounded-md text-muted-foreground transition-[opacity,transform,filter,color,background-color] duration-150 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+              searchQuery.length > 0
+                ? "scale-100 opacity-100 blur-0"
+                : "pointer-events-none scale-[0.25] opacity-0 blur-[4px]",
+            )}
+          >
+            <XIcon className="size-3" aria-hidden />
+          </button>
         </div>
         <Menu>
           <MenuTrigger
@@ -196,7 +201,7 @@ export function GroupThreadsSection({
                 title={t("workspace:hubDisplayOptions")}
                 data-testid="hub-threads-display-menu"
                 className={cn(
-                  "shrink-0",
+                  "relative shrink-0 transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]",
                   hasCustomView &&
                     "bg-[var(--color-background-button-secondary-hover)] text-foreground",
                 )}
@@ -204,6 +209,12 @@ export function GroupThreadsSection({
             }
           >
             <ActivityFilterIcon className="size-3.5" aria-hidden />
+            {hasCustomView ? (
+              <span
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground"
+                aria-hidden
+              />
+            ) : null}
           </MenuTrigger>
           <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
             <MenuSub>
@@ -245,57 +256,71 @@ export function GroupThreadsSection({
       </div>
 
       {groups.length === 0 ? (
-        <div className="flex flex-col items-start gap-1.5 px-2 py-1">
+        <div className="flex flex-col items-start gap-1.5 px-2 py-2">
           <p className="text-ui-sm text-muted-foreground">{t("workspace:hubNoMatchingThreads")}</p>
           {searchQuery.length > 0 ? (
-            <Button type="button" size="xs" variant="ghost" onClick={() => setSearchQuery("")}>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="motion-safe:active:scale-[0.96]"
+              onClick={() => setSearchQuery("")}
+            >
               {t("workspace:hubClearSearch")}
             </Button>
           ) : null}
         </div>
       ) : (
-        groups.map((group) => {
-          const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
-          const list = (
-            <div className="flex flex-col">
-              {orderedEntries.map(({ row, depth }) => (
-                <GroupThreadRow
-                  key={row.thread.id}
-                  row={row}
-                  depth={depth}
-                  agent={agent}
-                  active={activeThreadId === row.thread.id}
-                  onOpenThread={onOpenThread}
-                  onOpenFullThread={onOpenFullThread}
-                  onOpenThreadSplit={onOpenThreadSplit}
-                />
-              ))}
-            </div>
-          );
-          if (group.label === null) {
-            return (
-              <section key={group.id} className="flex flex-col">
+        <div className="flex flex-col gap-3">
+          {groups.map((group) => {
+            const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
+            const list = (
+              <div className="flex flex-col gap-0.5">
+                {orderedEntries.map(({ row, depth }) => (
+                  <GroupThreadRow
+                    key={row.thread.id}
+                    row={row}
+                    depth={depth}
+                    agent={agent}
+                    active={activeThreadId === row.thread.id}
+                    onOpenThread={onOpenThread}
+                    onOpenFullThread={onOpenFullThread}
+                    onOpenThreadSplit={onOpenThreadSplit}
+                  />
+                ))}
+              </div>
+            );
+            if (group.label === null) {
+              return (
+                <section key={group.id} className="flex flex-col">
+                  {list}
+                </section>
+              );
+            }
+            const label = (
+              <span className="flex items-center gap-1.5">
+                <span className="font-medium text-muted-foreground">{group.label}</span>
+                <span className="text-ui-xs tabular-nums text-muted-foreground/70">
+                  {group.rows.length}
+                </span>
+              </span>
+            );
+            return group.defaultOpen ? (
+              <section
+                key={group.id}
+                data-hub-thread-bucket={group.id}
+                className="flex flex-col gap-0.5"
+              >
+                <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
                 {list}
               </section>
+            ) : (
+              <EnvironmentCollapsibleSection key={group.id} defaultOpen={false} label={label}>
+                {list}
+              </EnvironmentCollapsibleSection>
             );
-          }
-          const label = (
-            <span className="flex items-center gap-1.5">
-              <span>{group.label}</span>
-              <span className="tabular-nums">{group.rows.length}</span>
-            </span>
-          );
-          return group.defaultOpen ? (
-            <section key={group.id} data-hub-thread-bucket={group.id} className="flex flex-col">
-              <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
-              {list}
-            </section>
-          ) : (
-            <EnvironmentCollapsibleSection key={group.id} defaultOpen={false} label={label}>
-              {list}
-            </EnvironmentCollapsibleSection>
-          );
-        })
+          })}
+        </div>
       )}
     </div>
   );
@@ -404,8 +429,6 @@ export function GroupThreadRow({
     undefined,
     formatLocale,
   );
-  // One line per thread: state dot, title, and a quiet trailing meta that gives
-  // way to the actions button on hover. The task line rides in the tooltip.
   const answerable = canSessionAnswerPendingRequests(row.thread.session);
   const action =
     row.state !== "waiting"
@@ -415,7 +438,8 @@ export function GroupThreadRow({
         : answerable && row.thread.hasPendingUserInput
           ? t("workspace:hubAnswerQuestion")
           : t("workspace:hubReviewThread");
-  const subtitle = action ?? row.projectName;
+  const secondaryMeta = action ?? row.thread.branch ?? row.projectName ?? row.taskLine ?? null;
+  const hasSecondaryLine = secondaryMeta !== null || row.pullRequest !== null;
   const nestedClassName =
     depth >= 2
       ? "ml-6 border-l border-border/60 pl-2"
@@ -426,16 +450,17 @@ export function GroupThreadRow({
     <div
       data-thread-depth={depth}
       className={cn(
-        "group/grouprow flex min-h-7 items-center gap-2 rounded-lg px-2 py-0.5 transition-colors hover:bg-[var(--color-background-elevated-secondary)]",
+        "group/grouprow flex min-h-8 items-start gap-1.5 rounded-lg px-2 py-1.5 transition-[background-color,box-shadow] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)]",
         nestedClassName,
-        active && "bg-[var(--color-background-elevated-secondary)]",
+        active &&
+          "bg-[var(--color-background-elevated-secondary)] shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]",
       )}
       onContextMenu={onContextMenu}
     >
       <button
         type="button"
         aria-current={active ? "true" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left outline-hidden focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
         title={
           row.taskLine
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
@@ -445,47 +470,71 @@ export function GroupThreadRow({
       >
         <span
           className={cn(
-            "block size-1.5 shrink-0 rounded-full",
+            "mt-[7px] block size-1.5 shrink-0 rounded-full",
             dotClassName,
-            pulse && "animate-pulse",
+            pulse && "motion-safe:animate-pulse",
           )}
           aria-hidden
         />
-        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>
-          {threadTitle}
-          {subtitle ? (
-            <span className="block truncate text-ui-xs text-muted-foreground">{subtitle}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span
+            className={cn(
+              GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME,
+              "leading-snug",
+              active && "font-medium",
+              row.state === "resolved" && "text-muted-foreground",
+            )}
+          >
+            {threadTitle}
+          </span>
+          {hasSecondaryLine ? (
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-tight">
+              {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
+              {secondaryMeta ? (
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    action
+                      ? "font-medium text-amber-700 dark:text-amber-300"
+                      : "text-muted-foreground/85",
+                  )}
+                >
+                  {secondaryMeta}
+                </span>
+              ) : null}
+            </span>
           ) : null}
         </span>
-        {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
       </button>
-      <span className="max-w-16 shrink-0 truncate text-ui-xs tabular-nums text-muted-foreground group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
+      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs leading-snug tabular-nums text-muted-foreground/80 group-focus-within/grouprow:hidden group-hover/grouprow:hidden">
         {updatedLabel}
       </span>
-      {row.state === "resolved" ? (
+      <span className="-me-0.5 hidden shrink-0 items-center gap-0.5 group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex">
+        {row.state === "resolved" ? (
+          <IconButton
+            type="button"
+            label={t("git:reopen")}
+            tooltip={t("git:reopen")}
+            data-testid="hub-thread-reopen"
+            className="transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
+            onClick={reopen}
+          >
+            <RotateCcwIcon className="size-3.5" aria-hidden />
+          </IconButton>
+        ) : null}
         <IconButton
           type="button"
-          label={t("git:reopen")}
-          tooltip={t("git:reopen")}
-          data-testid="hub-thread-reopen"
-          className="hidden group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex"
-          onClick={reopen}
+          label={t("workspace:threadActionsFor", { value0: threadTitle })}
+          tooltip={t("workspace:threadActions")}
+          className="transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            void showRowMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
+          }}
         >
-          <RotateCcwIcon className="size-3.5" aria-hidden />
+          <EllipsisIcon className="size-3.5" />
         </IconButton>
-      ) : null}
-      <IconButton
-        type="button"
-        label={t("workspace:threadActionsFor", { value0: threadTitle })}
-        tooltip={t("workspace:threadActions")}
-        className="hidden group-focus-within/grouprow:inline-flex group-hover/grouprow:inline-flex"
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          void showRowMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
-        }}
-      >
-        <EllipsisIcon className="size-3.5" />
-      </IconButton>
+      </span>
     </div>
   );
 }

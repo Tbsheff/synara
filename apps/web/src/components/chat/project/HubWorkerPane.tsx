@@ -28,9 +28,11 @@ import { useTranslation } from "~/i18n";
 import { hubWorkerPaneScopeId, SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronsUpDownIcon,
+  GitBranchIcon,
   OpenFullSizeIcon,
   RotateCcwIcon,
   XIcon,
@@ -49,12 +51,14 @@ import { useStore } from "~/store";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
 
-import { PrStateChip } from "../../pullRequest/PrStateChip";
+import { PrStateCountChip } from "../../pullRequest/PrStateChip";
 import {
   PR_STATE_LABEL_KEYS,
+  PR_STATE_PRESENTATION_ICONS,
   resolvePrStatePresentation,
 } from "../../pullRequest/pullRequestStatePresentation";
 import { resolveActivityRowPullRequests } from "../../SidebarActivityView.logic";
+import { ComposerCapsule } from "../ComposerCapsule";
 import {
   CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
   DOCK_HEADER_ICON_BUTTON_CLASS,
@@ -481,7 +485,7 @@ export function HubWorkerPane({
             aria-label="Resize thread pane"
             aria-valuemin={HUB_WORKER_PANE_MIN_WIDTH_PX}
             aria-valuenow={Math.round(paneWidth)}
-            className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize bg-transparent focus-visible:bg-ring/35 focus-visible:outline-hidden"
+            className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"
             onPointerDown={startResize}
             onKeyDown={handleResizeKeyDown}
           />
@@ -497,6 +501,7 @@ export function HubWorkerPane({
           threadsPanelId={threadsPanelId}
           statusBadge={activeStatusBadge}
           waitingThreadCount={waitingThreadCount}
+          activeBranch={activeWorkerSummary?.branch ?? null}
           activeProjectName={activeRow?.projectName ?? null}
           switchGroups={switchGroups}
           totalSwitchableThreads={totalSwitchableThreads}
@@ -527,6 +532,11 @@ export function HubWorkerPane({
                 ? t("workspace:hubReplyToReopenThread")
                 : t("workspace:hubReplyInThread")
             }
+            composerHeaderSlot={
+              linkedPullRequests.length > 0 ? (
+                <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
+              ) : null
+            }
             panelState={EMBEDDED_CHAT_PANEL_STATE}
             onToggleDiff={noopChatSurfaceAction}
             onToggleBrowser={noopChatSurfaceAction}
@@ -534,9 +544,6 @@ export function HubWorkerPane({
             onOpenTurnDiff={openWorkerTurnDiff}
             onOpenLinkedThread={handleWorkerLinkedThread}
           />
-          {linkedPullRequests.length > 0 ? (
-            <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
-          ) : null}
         </div>
       </aside>
     </>
@@ -549,39 +556,62 @@ function HubWorkerPullRequestFooter({
   readonly pullRequests: readonly OrchestrationThreadPullRequest[];
 }) {
   const { t } = useTranslation();
+  const primary = pullRequests[0];
+  if (!primary) return null;
+
+  const openPullRequest = (url: string) => {
+    void readNativeApi()?.shell.openExternal(url);
+  };
+
+  if (pullRequests.length > 1) {
+    const nonEmptyPullRequests: readonly [
+      OrchestrationThreadPullRequest,
+      ...OrchestrationThreadPullRequest[],
+    ] = [primary, ...pullRequests.slice(1)];
+    return (
+      <ComposerCapsule
+        testId="hub-worker-pr-footer"
+        className="ps-2 pe-2.5 text-ui-xs"
+        icon={
+          <PrStateCountChip
+            pullRequests={nonEmptyPullRequests}
+            onOpen={(_event, pr) => openPullRequest(pr.url)}
+          />
+        }
+      >
+        <span className="text-muted-foreground">{primary.title}</span>
+      </ComposerCapsule>
+    );
+  }
+
+  const presentation = resolvePrStatePresentation(primary);
+  const PrIcon = PR_STATE_PRESENTATION_ICONS[presentation.iconKind];
+  const stateLabel = t(PR_STATE_LABEL_KEYS[presentation.label]);
 
   return (
-    <footer
-      data-testid="hub-worker-pr-footer"
-      className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--app-surface-divider)] px-3 py-1.5"
+    <ComposerCapsule
+      testId="hub-worker-pr-footer"
+      title={`#${primary.number} ${stateLabel} · ${primary.title}`}
+      ariaLabel={`#${primary.number} ${primary.title}`}
+      onClick={() => openPullRequest(primary.url)}
+      className="ps-2 pe-2 text-ui-xs transition-[transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
+      icon={
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 font-medium tabular-nums",
+            presentation.colorClass,
+          )}
+        >
+          <PrIcon className="size-3 shrink-0" aria-hidden />
+          <span>#{primary.number}</span>
+        </span>
+      }
     >
-      {pullRequests.map((pr) => {
-        const presentation = resolvePrStatePresentation(pr);
-        return (
-          <div
-            key={pr.url}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 text-ui-xs"
-          >
-            <PrStateChip
-              pr={pr}
-              onOpen={() => {
-                void readNativeApi()?.shell.openExternal(pr.url);
-              }}
-            />
-            <button
-              type="button"
-              title={pr.title}
-              onClick={() => {
-                void readNativeApi()?.shell.openExternal(pr.url);
-              }}
-              className="min-w-0 max-w-44 cursor-pointer truncate text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {t(PR_STATE_LABEL_KEYS[presentation.label])}
-            </button>
-          </div>
-        );
-      })}
-    </footer>
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span className="min-w-0 max-w-52 truncate text-foreground/90">{primary.title}</span>
+        <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground/75" aria-hidden />
+      </span>
+    </ComposerCapsule>
   );
 }
 
@@ -595,6 +625,7 @@ function HubWorkerPaneHeader({
   threadsPanelId,
   statusBadge,
   waitingThreadCount,
+  activeBranch,
   activeProjectName,
   switchGroups,
   totalSwitchableThreads,
@@ -614,6 +645,7 @@ function HubWorkerPaneHeader({
   readonly threadsPanelId: string;
   readonly statusBadge: HubThreadStatusBadgeSpec;
   readonly waitingThreadCount: number;
+  readonly activeBranch: string | null;
   readonly activeProjectName: string | null;
   readonly switchGroups: readonly HubWorkerSwitchGroup[];
   readonly totalSwitchableThreads: number;
@@ -627,6 +659,10 @@ function HubWorkerPaneHeader({
   const { t } = useTranslation();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
   const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
+  const headerButtonClassName = cn(
+    DOCK_HEADER_ICON_BUTTON_CLASS,
+    "transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]",
+  );
 
   const statusDot = (
     <span
@@ -674,7 +710,7 @@ function HubWorkerPaneHeader({
             variant="chrome"
             label={t("workspace:hubOpenFull")}
             tooltip={t("workspace:hubOpenFull")}
-            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            className={headerButtonClassName}
             onClick={() => onOpenFullThread(workerThreadId)}
           >
             <OpenFullSizeIcon className="size-3.5" aria-hidden />
@@ -685,7 +721,7 @@ function HubWorkerPaneHeader({
             variant="chrome"
             label={t("workspace:hubCloseThreadPane")}
             tooltip={t("common:app_close")}
-            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            className={headerButtonClassName}
             onClick={onClose}
           >
             <XIcon className="size-3.5" aria-hidden />
@@ -693,14 +729,14 @@ function HubWorkerPaneHeader({
         </div>
       </header>
 
-      <div className="flex min-h-9 shrink-0 items-center gap-1.5 border-b border-[var(--app-surface-divider)] px-2.5 py-1">
+      <div className="@container/workerheader flex min-h-9 shrink-0 items-center gap-1.5 border-b border-[var(--app-surface-divider)] px-2.5 py-1">
         <IconButton
           type="button"
           size="icon-xs"
           variant="chrome"
           label={backToThreadsLabel}
           tooltip={backToThreadsLabel}
-          className={DOCK_HEADER_ICON_BUTTON_CLASS}
+          className={headerButtonClassName}
           onClick={onBackToThreads}
         >
           <ChevronLeftIcon className="size-3.5 rtl:-scale-x-100" aria-hidden />
@@ -711,13 +747,15 @@ function HubWorkerPaneHeader({
               <MenuTrigger
                 aria-label={`${workerTitle}, ${t("workspace:hubSwitchThread")}`}
                 title={workerTitle}
-                className="inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg squircle ps-2 pe-1.5 py-0.5 text-left transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                className="inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg squircle ps-2 pe-1.5 py-0.5 text-left transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)] motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
               >
-                {statusDot}
                 <span className="min-w-0 truncate text-ui font-medium text-foreground">
                   {workerTitle}
                 </span>
-                <ChevronsUpDownIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                <ChevronsUpDownIcon
+                  className="size-3 shrink-0 text-muted-foreground/80"
+                  aria-hidden
+                />
               </MenuTrigger>
               <ComposerPickerMenuPopup align="start" side="bottom" className="w-72">
                 {switchGroups.map((group, groupIndex) => (
@@ -766,25 +804,32 @@ function HubWorkerPaneHeader({
               </ComposerPickerMenuPopup>
             </Menu>
           ) : (
-            <div className="flex min-w-0 items-center gap-2 px-1" title={workerTitle}>
-              {statusDot}
+            <div className="flex min-w-0 items-center gap-1.5 px-1" title={workerTitle}>
               <span className="min-w-0 truncate text-ui font-medium text-foreground">
                 {workerTitle}
               </span>
-              {activeProjectName ? (
-                <span className="hidden max-w-28 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-ui-xs text-muted-foreground sm:inline-block">
-                  {activeProjectName}
-                </span>
-              ) : null}
             </div>
           )}
+          {activeBranch ? (
+            <span
+              title={activeBranch}
+              className="hidden max-w-28 shrink-0 items-center gap-1 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[30rem]/workerheader:inline-flex"
+            >
+              <GitBranchIcon className="size-3 shrink-0 opacity-75" aria-hidden />
+              <span className="truncate">{activeBranch}</span>
+            </span>
+          ) : activeProjectName ? (
+            <span className="hidden max-w-24 shrink-0 truncate rounded-md bg-foreground/[0.04] px-1.5 py-0.5 text-ui-xs text-muted-foreground @[30rem]/workerheader:inline-block">
+              {activeProjectName}
+            </span>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <span
             data-testid="hub-worker-status-pill"
             data-hub-worker-status={statusBadge.id}
             className={cn(
-              "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-ui-xs font-medium whitespace-nowrap",
+              "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full ps-2 pe-2.5 text-ui-xs font-medium whitespace-nowrap",
               statusBadge.pillClassName,
             )}
           >
@@ -799,7 +844,7 @@ function HubWorkerPaneHeader({
               label={t("git:reopen")}
               tooltip={t("git:reopen")}
               data-testid="hub-worker-reopen"
-              className={DOCK_HEADER_ICON_BUTTON_CLASS}
+              className={headerButtonClassName}
               onClick={onReopen}
             >
               <RotateCcwIcon className="size-3.5" aria-hidden />

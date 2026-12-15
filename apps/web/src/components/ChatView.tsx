@@ -705,6 +705,7 @@ interface ChatViewProps {
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
   /** The composer's resting placeholder in place of "Do anything in Synara" (a mate's chat). */
   composerPlaceholder?: string;
+  composerHeaderSlot?: ReactNode;
   /**
    * Mates (Beta): the mate whose chat this is. Its composer's model picker is the mate's engine:
    * every provider is offered, and a pick is saved on the mate (its chat, check-ins and next
@@ -766,6 +767,7 @@ export default function ChatView({
   renderPendingApproval,
   renderHubApprovals,
   composerPlaceholder,
+  composerHeaderSlot,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
   mateEngine,
@@ -6074,7 +6076,9 @@ export default function ChatView({
     !environmentUsesFloatingOverlay;
   const environmentOverlayVariant = environmentUsesFloatingOverlay ? "floating" : "docked";
   const environmentInsetPx = environmentAppliesContentInset
-    ? ENVIRONMENT_DOCKED_CONTENT_INSET_PX
+    ? projectPanelVisible
+      ? 344
+      : ENVIRONMENT_DOCKED_CONTENT_INSET_PX
     : 0;
   // The preview tracks its capped budget so column width alone does not trigger renders.
   const previewBudgetPx = useComputerPreviewBudgetPx({
@@ -6749,6 +6753,7 @@ export default function ChatView({
             {/* Activity above the input floats as capsules; only queued follow-ups keep
                 the stacked rail fused onto the input. */}
             <ComposerCapsuleRow>
+              {composerHeaderSlot ?? null}
               <ComposerTransportNotice />
               <ComposerUsageLimitCapsules
                 {...usageLimitInputs}
@@ -7207,13 +7212,15 @@ export default function ChatView({
                               : t("chat:orTypeYourOwnAnswer")
                           : showPlanFollowUpPrompt && activeProposedPlan
                             ? t("chat:placeholder_refinePlan")
-                            : activeThread?.parentThreadId
-                              ? t("chat:messageThisSubagent")
-                              : (hasLiveTurn || steerInFlight) && !isMateChat
-                                ? t("chat:placeholder_followUp")
-                                : standaloneSidechatContext
-                                  ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
-                                  : (composerPlaceholder ?? t("chat:doAnythingInSynara"))
+                            : composerPlaceholder !== undefined
+                              ? composerPlaceholder
+                              : activeThread?.parentThreadId
+                                ? t("chat:messageThisSubagent")
+                                : (hasLiveTurn || steerInFlight) && !isMateChat
+                                  ? t("chat:placeholder_followUp")
+                                  : standaloneSidechatContext
+                                    ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
+                                    : t("chat:doAnythingInSynara")
                   }
                   prediction={composerPrediction.ghost}
                   disabled={

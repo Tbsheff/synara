@@ -19,6 +19,7 @@ export function StreamingInlineVisual({
     () => ({
       cwd: contextActions?.cwd ?? cwd,
       onSendChoice: contextActions?.onSendChoice,
+      onOpenThread: contextActions?.onOpenThread,
     }),
     [contextActions, cwd],
   );

@@ -21,14 +21,16 @@ export const HUB_THREAD_STATUS_BADGES: Record<GroupThreadSectionId, HubThreadSta
     id: "waiting",
     label: "Waiting on you",
     dotClass: "bg-amber-500 dark:bg-amber-300/90",
-    pillClassName: "bg-amber-500/12 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
+    pillClassName:
+      "bg-amber-500/12 text-amber-700 shadow-[0_0_0_1px_oklch(0.75_0.16_75/0.2)] dark:bg-amber-400/14 dark:text-amber-300 dark:shadow-[0_0_0_1px_oklch(0.82_0.15_80/0.24)]",
     pulse: false,
   },
   working: {
     id: "working",
     label: "Working",
     dotClass: "bg-sky-500 dark:bg-sky-300/80",
-    pillClassName: "bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
+    pillClassName:
+      "bg-sky-500/12 text-sky-700 shadow-[0_0_0_1px_oklch(0.66_0.14_235/0.2)] dark:bg-sky-400/14 dark:text-sky-300 dark:shadow-[0_0_0_1px_oklch(0.76_0.13_235/0.24)]",
     pulse: true,
   },
   review: {
@@ -36,21 +38,23 @@ export const HUB_THREAD_STATUS_BADGES: Record<GroupThreadSectionId, HubThreadSta
     label: "Ready for review",
     dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
     pillClassName:
-      "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+      "bg-emerald-500/12 text-emerald-700 shadow-[0_0_0_1px_oklch(0.65_0.15_160/0.2)] dark:bg-emerald-400/14 dark:text-emerald-300 dark:shadow-[0_0_0_1px_oklch(0.75_0.14_160/0.24)]",
     pulse: false,
   },
   idle: {
     id: "idle",
     label: "Idle",
     dotClass: "bg-muted-foreground/50",
-    pillClassName: "bg-muted text-muted-foreground",
+    pillClassName:
+      "bg-foreground/[0.05] text-muted-foreground shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:bg-foreground/[0.07] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]",
     pulse: false,
   },
   resolved: {
     id: "resolved",
     label: "Resolved",
     dotClass: "bg-muted-foreground/40",
-    pillClassName: "bg-muted/80 text-muted-foreground",
+    pillClassName:
+      "bg-foreground/[0.04] text-muted-foreground shadow-[0_0_0_1px_oklch(0_0_0/0.05)] dark:bg-foreground/[0.06] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.07)]",
     pulse: false,
   },
 };
