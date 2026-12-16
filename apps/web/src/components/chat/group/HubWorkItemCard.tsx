@@ -2,7 +2,6 @@ import type { HubWorkItem, ThreadId } from "@synara/contracts";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
-import { Button } from "~/components/ui/button";
 import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { TaskProgressSteps } from "../TaskProgressSteps";
@@ -76,13 +75,14 @@ export function HubWorkItemCard({
   const statePresentation = STATE_PRESENTATION[item.state];
   return (
     <article
-      className="rounded-xl border border-border bg-card px-3 py-2 shadow-[var(--app-elevated-shadow)]"
+      className="rounded-xl border border-border bg-card p-1 shadow-[var(--app-elevated-shadow)]"
       aria-label={t("workspace:work", { value0: item.title })}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-0.5">
         {hasDetails ? (
           <IconButton
-            className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+            size="icon-sm"
+            className="size-7 shrink-0 rounded-lg text-muted-foreground sm:size-7"
             onClick={() => setExpanded(!expanded)}
             label={t("workspace:progressFor", {
               value0: expanded ? t("chat:hide") : t("chat:show"),
@@ -90,24 +90,25 @@ export function HubWorkItemCard({
             })}
             aria-expanded={expanded}
           >
-            <DisclosureChevron open={expanded} className="size-3" />
+            <DisclosureChevron open={expanded} className="size-3.5" />
           </IconButton>
         ) : null}
         {workerThreadId && onOpenThread ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-auto min-w-0 flex-1 justify-start truncate p-0 text-left text-ui font-medium hover:bg-transparent hover:underline"
+          <button
+            type="button"
+            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center rounded-lg px-2 py-1 text-left text-ui leading-tight font-medium text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
             onClick={() => onOpenThread(workerThreadId)}
           >
-            {item.title}
-          </Button>
+            <span className="min-w-0 truncate">{item.title}</span>
+          </button>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-ui font-medium">{item.title}</p>
+          <p className="flex min-h-7 min-w-0 flex-1 items-center px-2 py-1 text-ui leading-tight font-medium text-foreground">
+            <span className="min-w-0 truncate">{item.title}</span>
+          </p>
         )}
         <span
           className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 text-ui-xs font-medium",
+            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-ui-xs font-medium",
             statePresentation.textClass,
           )}
         >
@@ -123,18 +124,25 @@ export function HubWorkItemCard({
         </span>
       </div>
       {item.state === "queued" && item.queueReason ? (
-        <p className="mt-1 text-ui-sm text-muted-foreground">{item.queueReason}</p>
+        <p className="px-2 pt-0.5 pb-1.5 text-ui-sm text-muted-foreground">{item.queueReason}</p>
       ) : null}
       <DisclosureRegion open={hasDetails && expanded}>
-        {item.progress?.summary ? (
-          <p className="mt-2 text-ui-sm text-muted-foreground">{item.progress.summary}</p>
-        ) : null}
-        {item.progress?.steps.length ? (
-          <TaskProgressSteps steps={item.progress.steps} className="mt-1" />
-        ) : null}
+        <div className="mt-1 border-t border-[var(--app-surface-divider)] px-2 pt-2 pb-1">
+          {item.progress?.summary ? (
+            <p className="text-ui-sm text-muted-foreground">{item.progress.summary}</p>
+          ) : null}
+          {item.progress?.steps.length ? (
+            <TaskProgressSteps
+              steps={item.progress.steps}
+              {...(item.progress?.summary ? { className: "mt-1.5" } : {})}
+            />
+          ) : null}
+        </div>
       </DisclosureRegion>
       {item.resultSummary ? (
-        <p className="mt-1 whitespace-pre-wrap text-ui-sm">{item.resultSummary}</p>
+        <p className="px-2 pt-1 pb-1.5 whitespace-pre-wrap text-ui-sm text-foreground">
+          {item.resultSummary}
+        </p>
       ) : null}
     </article>
   );
