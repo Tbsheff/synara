@@ -943,8 +943,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     (row: MessagesTimelineRow) =>
       canRememberTimelineRowHeight(row, {
         forkDividerBeforeRowId,
-        firstUserMessageId,
-        hasOriginHeader: crossTaskOrigin !== null || subagentThread !== null,
         hasToolGroupSummaryOverrides,
         expandedWorkGroupsState,
         expandedUserMessagesById,
@@ -957,26 +955,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         expandedFileListByTurnId,
       }),
     [
-      crossTaskOrigin,
       editingUserMessageId,
       expandedCollapsedWork,
       expandedFileChangesByTurnId,
       expandedFileListByTurnId,
       expandedUserMessagesById,
       expandedWorkGroupsState,
-      firstUserMessageId,
       forkDividerBeforeRowId,
       hasToolGroupSummaryOverrides,
       hubWorkItemsByMessageId,
       settledTurnCollapseTransitions,
-      subagentThread,
       submittingEditedUserMessageId,
     ],
   );
+  const resolvedHeightCacheScope = heightCacheScope
+    ? `${heightCacheScope}:${crossTaskOrigin ? "c" : ""}${subagentThread ? "s" : ""}`
+    : undefined;
   const rowHeightHints = useTimelineRowHeightHints(
     resolvedListRef,
     normalizedChatFontSizePx,
-    heightCacheScope,
+    resolvedHeightCacheScope,
     canRememberRowHeight,
   );
   const enteringMessageRowIds = useMessageSendEnterAnimations(
@@ -3104,8 +3102,6 @@ const CACHEABLE_NON_MESSAGE_ROW_KINDS: ReadonlySet<MessagesTimelineRow["kind"]> 
 
 interface RowHeightRememberGuardState {
   readonly forkDividerBeforeRowId: string | null;
-  readonly firstUserMessageId: MessageId | null;
-  readonly hasOriginHeader: boolean;
   readonly hasToolGroupSummaryOverrides: boolean;
   readonly expandedWorkGroupsState: Record<string, boolean>;
   readonly expandedUserMessagesById: Record<string, boolean>;
@@ -3132,9 +3128,6 @@ function hasTransientMessageRowState(
     state.settledTurnCollapseTransitions[messageId] !== undefined ||
     state.hubWorkItemsByMessageId?.has(messageId)
   ) {
-    return true;
-  }
-  if (messageId === state.firstUserMessageId && state.hasOriginHeader) {
     return true;
   }
   if (row.leadingWorkGroupId && state.expandedWorkGroupsState[row.leadingWorkGroupId]) {

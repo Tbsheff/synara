@@ -17,11 +17,20 @@ function resolvePositionedContainer(row: HTMLElement): HTMLElement | null {
   return null;
 }
 
+function readEntryBlockSize(entry: ResizeObserverEntry): number {
+  const borderBox = entry.borderBoxSize;
+  if (borderBox && borderBox.length > 0 && borderBox[0]!.blockSize > 0) {
+    return borderBox[0]!.blockSize;
+  }
+  return entry.contentRect.height;
+}
+
 export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (() => void) | void {
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRowsRef = useRef(new Set<HTMLElement>());
   const positionObserversRef = useRef(new Set<MutationObserver>());
   const containerTopsRef = useRef(new WeakMap<HTMLElement, number>());
+  const containerHeightsRef = useRef(new WeakMap<HTMLElement, number>());
   const containerByRowRef = useRef(new WeakMap<HTMLElement, HTMLElement>());
   const pendingMutationCheckRef = useRef(false);
   const disposedRef = useRef(false);
@@ -42,6 +51,23 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
 
   const closeOverlaps = useCallback(
     (entries?: readonly ResizeObserverEntry[]) => {
+      if (entries !== undefined) {
+        for (const entry of entries) {
+          const target = entry.target;
+          if (!(target instanceof HTMLElement) || !target.isConnected) {
+            continue;
+          }
+          const container = resolveCachedContainer(target);
+          if (!container) {
+            continue;
+          }
+          const height = readEntryBlockSize(entry);
+          if (height > 0) {
+            containerHeightsRef.current.set(container, height);
+          }
+        }
+      }
+
       const containerTops = new Map<HTMLElement, number>();
       for (const row of observedRowsRef.current) {
         if (!row.isConnected) {
@@ -101,7 +127,13 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
 
       const placed: { container: HTMLElement; top: number; height: number }[] = [];
       for (const [container, top] of containerTops) {
-        const height = container.getBoundingClientRect().height;
+        let height = containerHeightsRef.current.get(container);
+        if (height === undefined || height <= 0) {
+          height = container.getBoundingClientRect().height;
+          if (height > 0) {
+            containerHeightsRef.current.set(container, height);
+          }
+        }
         if (height <= 0) {
           continue;
         }
@@ -112,11 +144,19 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
       for (let index = 1; index < placed.length; index += 1) {
         const previous = placed[index - 1]!;
         const current = placed[index]!;
-        const minTop = previous.top + previous.height;
+        let minTop = previous.top + previous.height;
         if (current.top < minTop - OVERLAP_EPSILON_PX) {
-          current.top = minTop;
-          current.container.style.top = `${minTop}px`;
-          containerTopsRef.current.set(current.container, minTop);
+          const liveHeight = previous.container.getBoundingClientRect().height;
+          if (liveHeight > 0) {
+            previous.height = liveHeight;
+            containerHeightsRef.current.set(previous.container, liveHeight);
+          }
+          minTop = previous.top + previous.height;
+          if (current.top < minTop - OVERLAP_EPSILON_PX) {
+            current.top = minTop;
+            current.container.style.top = `${minTop}px`;
+            containerTopsRef.current.set(current.container, minTop);
+          }
         }
       }
     },
