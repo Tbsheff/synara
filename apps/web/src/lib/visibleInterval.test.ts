@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { startVisibleInterval } from "./visibleInterval";
+import { startVisibleInterval, subscribeSharedVisibleClock } from "./visibleInterval";
 
 let visibility: DocumentVisibilityState;
 let target: EventTarget;
@@ -100,6 +100,59 @@ describe("startVisibleInterval", () => {
     setVisibility("visible");
     vi.advanceTimersByTime(300_000);
     expect(tick).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("subscribeSharedVisibleClock", () => {
+  it("coalesces many subscribers with the same cadence into one interval", () => {
+    const callbacks = Array.from({ length: 20 }, () => vi.fn());
+    const stops = callbacks.map((cb) => subscribeSharedVisibleClock(15_000, cb));
+    try {
+      vi.advanceTimersByTime(0);
+      expect(vi.getTimerCount()).toBe(1);
+      for (const cb of callbacks) expect(cb).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(15_000);
+      for (const cb of callbacks) expect(cb).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const stop of stops) stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("pauses when unfocused and refreshes immediately on focus", () => {
+    let focused = true;
+    const win = new EventTarget();
+    Object.defineProperty(target, "hasFocus", { configurable: true, value: () => focused });
+    vi.stubGlobal(
+      "window",
+      Object.assign(win, {
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+        setInterval: globalThis.setInterval.bind(globalThis),
+        clearInterval: globalThis.clearInterval.bind(globalThis),
+      }),
+    );
+
+    const tick = vi.fn();
+    const stop = subscribeSharedVisibleClock(1_000, tick, { pauseWhenUnfocused: true });
+    try {
+      vi.advanceTimersByTime(0);
+      expect(tick).toHaveBeenCalledTimes(1);
+
+      focused = false;
+      win.dispatchEvent(new Event("blur"));
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(30_000);
+      expect(tick).toHaveBeenCalledTimes(1);
+
+      focused = true;
+      win.dispatchEvent(new Event("focus"));
+      vi.advanceTimersByTime(0);
+      expect(tick).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -9,19 +9,17 @@ export interface EndpointReporterOptions {
 }
 
 export function networkFingerprint(): string {
-  return JSON.stringify(
-    Object.entries(networkInterfaces())
-      .flatMap(([name, addresses]) =>
-        (addresses ?? []).map((address) => [
-          name,
-          address.address,
-          address.family,
-          address.internal,
-          address.scopeid,
-        ]),
-      )
-      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-  );
+  const entries: string[] = [];
+  for (const [name, addresses] of Object.entries(networkInterfaces())) {
+    if (!addresses) continue;
+    for (const address of addresses) {
+      entries.push(
+        `${name}\0${address.address}\0${address.family}\0${address.internal ? "1" : "0"}\0${address.scopeid ?? ""}`,
+      );
+    }
+  }
+  entries.sort();
+  return entries.join("\n");
 }
 
 export function startEndpointReporter(options: EndpointReporterOptions): () => void {

@@ -10,7 +10,7 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import { isGenericChatThreadTitle } from "@synara/shared/chatThreads";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadPrimarySurface } from "../../types";
 import GitActionsControl from "../GitActionsControl";
 import {
@@ -143,26 +143,49 @@ interface ChatHeaderProps {
 
 const EDITOR_CHAT_HISTORY_LIMIT = 30;
 
+const EMPTY_DISPLAY_THREADS: readonly ReturnType<
+  ReturnType<typeof createSidebarDisplayThreadsSelector>
+>[number][] = [];
+
 function EditorChatHistoryMenu(props: {
   projectId: ProjectId;
   activeThreadId: ThreadId;
   onNavigateToThread: (threadId: ThreadId) => void;
 }) {
   const { t, formatLocale } = useTranslation();
+  const [open, setOpen] = useState(false);
 
   const { settings } = useAppSettings();
-  const selectDisplayThreads = createSidebarDisplayThreadsSelector({
-    hideAutomationRunThreads: !settings.showAutomationRunThreads,
-  });
-  const displayThreads = useStore(selectDisplayThreads);
-  const historyThreads = sortThreadsForSidebar(
-    displayThreads.filter((thread) => thread.projectId === props.projectId),
-    settings.sidebarThreadSortOrder,
-    { attentionFirst: settings.sidebarThreadAttentionFirst },
-  ).slice(0, EDITOR_CHAT_HISTORY_LIMIT);
+  const selectDisplayThreads = useMemo(
+    () =>
+      createSidebarDisplayThreadsSelector({
+        hideAutomationRunThreads: !settings.showAutomationRunThreads,
+      }),
+    [settings.showAutomationRunThreads],
+  );
+  const displayThreads = useStore((state) =>
+    open ? selectDisplayThreads(state) : EMPTY_DISPLAY_THREADS,
+  );
+  const historyThreads = useMemo(
+    () =>
+      open
+        ? sortThreadsForSidebar(
+            displayThreads.filter((thread) => thread.projectId === props.projectId),
+            settings.sidebarThreadSortOrder,
+            { attentionFirst: settings.sidebarThreadAttentionFirst },
+          ).slice(0, EDITOR_CHAT_HISTORY_LIMIT)
+        : EMPTY_DISPLAY_THREADS,
+    [
+      displayThreads,
+      open,
+      props.projectId,
+      settings.sidebarThreadAttentionFirst,
+      settings.sidebarThreadSortOrder,
+    ],
+  );
 
   return (
-    <Menu modal={false}>
+    <Menu modal={false} open={open} onOpenChange={setOpen}>
       <MenuTrigger
         render={
           <IconButton

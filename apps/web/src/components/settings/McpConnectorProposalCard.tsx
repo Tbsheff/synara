@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { ProposalActions } from "~/components/ui/proposal-actions";
 import { MCP_CONNECTORS_QUERY_KEY } from "~/lib/mcpConnectorsReactQuery";
+import { isWindowFocused } from "~/lib/visibleInterval";
 import { ensureNativeApi } from "~/nativeApi";
 import {
   MCP_CONNECTOR_CARD_CLASS_NAME,
@@ -14,12 +15,20 @@ import {
 
 export const MCP_CONNECTOR_PROPOSALS_QUERY_KEY = ["server", "mcpConnectorProposals"] as const;
 export function mcpConnectorProposalsQueryOptions() {
-  return {
+  return queryOptions({
     queryKey: MCP_CONNECTOR_PROPOSALS_QUERY_KEY,
     queryFn: () => ensureNativeApi().server.listMcpConnectorProposals(),
-    refetchInterval: 5_000,
+    refetchInterval: (query) => {
+      if (!isWindowFocused()) return false;
+      const data = query.state.data;
+      if (data !== undefined && !data.some((entry) => entry.state === "pending")) {
+        return false;
+      }
+      return 5_000;
+    },
+    refetchIntervalInBackground: false,
     retry: false,
-  } as const;
+  });
 }
 
 export function McpConnectorProposalCard({ proposalId }: { proposalId: string }) {

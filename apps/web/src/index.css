@@ -4029,6 +4029,14 @@ diffs-container {
   animation: ultrathink-rainbow 10s linear infinite;
 }
 
+:root[data-window-inactive="true"] .ultrathink-frame,
+:root[data-window-inactive="true"] .ultrathink-chroma,
+:root[data-window-inactive="true"] .ultrathink-pill,
+:root[data-window-inactive="true"] .ultrathink-word,
+:root[data-window-inactive="true"] .terminal-running-indicator__dot {
+  animation-play-state: paused;
+}
+
 [data-dock-maximized="true"] .editor-markdown-preview__body {
   max-width: 1120px;
 }

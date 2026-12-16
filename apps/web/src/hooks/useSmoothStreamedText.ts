@@ -2,6 +2,7 @@
 
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "./useMediaQuery";
+import { isDocumentVisible, isWindowFocused } from "../lib/visibleInterval";
 
 // Kept above the ~100ms network flush so a small backlog cushion remains and the reveal does not run dry.
 const DRAIN_WINDOW_SECONDS = 0.16;
@@ -71,7 +72,14 @@ export function stepSmoothReveal(
   return { emitCount: emitDue ? nextCount : null, done };
 }
 
-function cancelRevealFrame(rafRef: RefObject<number | null>): void {
+function cancelRevealFrame(
+  rafRef: RefObject<number | null>,
+  timerRef: RefObject<number | null>,
+): void {
+  if (timerRef.current != null) {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }
   if (rafRef.current != null) {
     cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
@@ -80,9 +88,21 @@ function cancelRevealFrame(rafRef: RefObject<number | null>): void {
 
 function scheduleRevealFrame(
   rafRef: RefObject<number | null>,
+  timerRef: RefObject<number | null>,
   tickRef: RefObject<(now: number) => void>,
+  delayMs = 0,
 ): void {
-  if (rafRef.current != null) {
+  if (rafRef.current != null || timerRef.current != null) {
+    return;
+  }
+  if (delayMs > 12) {
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      rafRef.current = requestAnimationFrame((now) => {
+        rafRef.current = null;
+        tickRef.current(now);
+      });
+    }, delayMs);
     return;
   }
   rafRef.current = requestAnimationFrame((now) => {
@@ -109,19 +129,30 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
   const stateRef = useRef<SmoothRevealState>(initialRevealState);
   const emittedRef = useRef(text.length);
   const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
   const tickRef = useRef<(now: number) => void>(() => undefined);
 
   // Installed in an effect: a render-time write would make the whole hook ineligible for React Compiler.
   useEffect(() => {
     tickRef.current = (now: number) => {
       const target = targetRef.current;
+      if (!isDocumentVisible() || !isWindowFocused()) {
+        stateRef.current = createSmoothRevealState(target.length);
+        emittedRef.current = target.length;
+        setRevealed(target);
+        return;
+      }
       const step = stepSmoothReveal(stateRef.current, now, target.length, emittedRef.current);
       if (step.emitCount !== null) {
         emittedRef.current = step.emitCount;
         setRevealed(step.emitCount >= target.length ? target : target.slice(0, step.emitCount));
       }
       if (!step.done) {
-        scheduleRevealFrame(rafRef, tickRef);
+        const untilNextEmit =
+          stateRef.current.lastEmitAt > 0
+            ? Math.max(0, MIN_EMIT_INTERVAL_MS - (now - stateRef.current.lastEmitAt))
+            : 0;
+        scheduleRevealFrame(rafRef, timerRef, tickRef, untilNextEmit);
       }
     };
   }, []);
@@ -131,8 +162,8 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
     const isAppendOnly = text.length >= previousTarget.length && text.startsWith(previousTarget);
     targetRef.current = text;
 
-    if (!animate || !isAppendOnly) {
-      cancelRevealFrame(rafRef);
+    if (!animate || !isAppendOnly || !isDocumentVisible() || !isWindowFocused()) {
+      cancelRevealFrame(rafRef, timerRef);
       stateRef.current = createSmoothRevealState(text.length);
       emittedRef.current = text.length;
       setRevealed(text);
@@ -140,11 +171,11 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
     }
 
     if (text.length > stateRef.current.shown) {
-      scheduleRevealFrame(rafRef, tickRef);
+      scheduleRevealFrame(rafRef, timerRef, tickRef);
     }
   }, [animate, text]);
 
-  useEffect(() => () => cancelRevealFrame(rafRef), []);
+  useEffect(() => () => cancelRevealFrame(rafRef, timerRef), []);
 
   return animate ? revealed : text;
 }

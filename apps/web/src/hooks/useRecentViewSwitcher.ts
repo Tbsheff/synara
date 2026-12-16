@@ -34,6 +34,8 @@ import { isSidechatThread } from "@synara/shared/sidechatThread";
 type NewThreadContext = ReturnType<typeof useHandleNewThread>;
 
 const EMPTY_RECENT_VIEW_ENTRIES: RecentViewDisplayEntry[] = [];
+const EMPTY_SIDEBAR_SUMMARIES: Readonly<Record<string, never>> = {};
+const EMPTY_TERMINAL_STATES: Readonly<Record<string, never>> = {};
 
 interface RecentViewSwitcherState {
   selectedIndex: number;
@@ -64,8 +66,13 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
     useThreadDetailPrewarm();
   const persistedPinnedThreadIds = usePinnedThreadsStore((state) => state.pinnedThreadIds);
   const draftThreadsByThreadId = useComposerDraftStore((state) => state.draftThreadsByThreadId);
-  const sidebarThreadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
-  const terminalStateByThreadId = useTerminalStateStore((state) => state.terminalStateByThreadId);
+  const switcherOpen = recentSwitcherState !== null;
+  const sidebarThreadSummaryById = useStore((state) =>
+    switcherOpen ? state.sidebarThreadSummaryById : EMPTY_SIDEBAR_SUMMARIES,
+  );
+  const terminalStateByThreadId = useTerminalStateStore((state) =>
+    switcherOpen ? state.terminalStateByThreadId : EMPTY_TERMINAL_STATES,
+  );
   const openChatThreadPage = useTerminalStateStore((state) => state.openChatThreadPage);
   const openTerminalThreadPage = useTerminalStateStore((state) => state.openTerminalThreadPage);
   const threadsHydrated = useStore((state) => state.threadsHydrated);
@@ -83,7 +90,6 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
   const recentThreadIds = recentViews.flatMap((view) =>
     view.kind === "thread" ? [view.threadId] : [],
   );
-  const switcherOpen = recentSwitcherState !== null;
   let recentViewEntries: RecentViewDisplayEntry[] = EMPTY_RECENT_VIEW_ENTRIES;
   if (switcherOpen) {
     const terminalVisualIdentityByThreadId = new Map<ThreadId, ResolvedTerminalVisualIdentity>();

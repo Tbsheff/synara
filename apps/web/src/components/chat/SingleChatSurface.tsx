@@ -903,10 +903,8 @@ export function SingleChatSurface(props: {
 
   // Use the coarse sidebar-summary selector: the full thread selector re-emits on every streaming token of any thread.
   const threadSummaries = useStore(useMemo(() => createSidebarThreadSummariesSelector(), []));
-  const existingThreadIds = useMemo(
-    () => new Set(threadSummaries.map((thread) => thread.id)),
-    [threadSummaries],
-  );
+  const threadIds = useStore((state) => state.threadIds);
+  const existingThreadIds = useMemo(() => new Set(threadIds), [threadIds]);
   const { summariesByProjectId, loaded: hubSummariesLoaded } = useProjectAgentSummaries();
   const baseHubCoordinatorContext = useMemo(
     () =>

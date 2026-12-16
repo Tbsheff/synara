@@ -16,6 +16,7 @@ import { AppSnapPermissionGuide } from "./AppSnapPermissionGuide";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
+import { startVisibleInterval } from "~/lib/visibleInterval";
 
 export interface AppSnapPermissionPaneDescriptor {
   readonly pane: DesktopAppSnapSettingsPane;
@@ -183,11 +184,10 @@ export function AppSnapPermissionSection({
         })
         .catch(() => undefined);
     };
-    poll();
-    const interval = setInterval(poll, 2_000);
+    const stop = startVisibleInterval(poll, 2_000);
     return () => {
       disposed = true;
-      clearInterval(interval);
+      stop();
     };
   }, [guidePane, permissionKinds]);
 

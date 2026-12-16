@@ -217,6 +217,12 @@
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
+:root[data-window-inactive="true"] .hb-mate--alive .hb-mate__body,
+:root[data-window-inactive="true"] .hb-mate--alive .hb-mate__bob,
+:root[data-window-inactive="true"] .hb-mate--alive .hb-mate__eyes,
+:root[data-window-inactive="true"] .hb-mate--alive .hb-mate__eye {
+  animation-play-state: paused;
+}
 .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
   animation-name: hb-mate-blink, hb-mate-turn;
   animation-duration: 4.2s, 6s;

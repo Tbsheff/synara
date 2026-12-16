@@ -303,6 +303,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     model: OrchestrationReadModel,
     events: ReadonlyArray<OrchestrationEvent>,
   ): OrchestrationReadModel => {
+    if (
+      events.length === 1 &&
+      events[0]!.type === "thread.message-sent" &&
+      events[0]!.payload.streaming &&
+      !detailThreadOrder.has(events[0]!.payload.threadId)
+    ) {
+      return model;
+    }
     const touchedThreadIds = new Set<ThreadId>();
     for (const event of events) {
       if (event.aggregateKind === "thread") {

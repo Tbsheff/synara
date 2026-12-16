@@ -111,17 +111,33 @@ export function startRemoteAuthorization(options: {
     !permanentlyDenied &&
     now() < validUntil &&
     performance.now() < monotonicValidUntil;
-  const expiry = setInterval(() => {
-    if (!expired && !available()) {
-      expired = true;
-      if (active()) {
-        interrupted = true;
-        log("Remote authorization lease expired; remote connections are paused.");
-      }
-      void options.unavailable(false).catch(() => {});
+  const expiryCheckIntervalMs = options.now ? 1_000 : 15_000;
+  let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  const clearExpiryTimer = () => {
+    if (expiryTimer !== null) {
+      clearInterval(expiryTimer);
+      expiryTimer = null;
     }
-  }, 1_000);
-  expiry.unref();
+  };
+  const scheduleExpiryTimer = () => {
+    if (expiryTimer !== null || options.signal.aborted || permanentlyDenied || expired) return;
+    expiryTimer = setInterval(() => {
+      if (options.signal.aborted || expired) {
+        clearExpiryTimer();
+        return;
+      }
+      if (!available()) {
+        expired = true;
+        clearExpiryTimer();
+        if (active()) {
+          interrupted = true;
+          log("Remote authorization lease expired; remote connections are paused.");
+        }
+        void options.unavailable(false).catch(() => {});
+      }
+    }, expiryCheckIntervalMs);
+    expiryTimer.unref();
+  };
   const failed = (reason: string) => {
     interrupted = true;
     if (reason === lastFailure) return;
@@ -137,6 +153,7 @@ export function startRemoteAuthorization(options: {
     validUntil = 0;
     monotonicValidUntil = 0;
     expired = true;
+    clearExpiryTimer();
     if (
       denial.count < REMOTE_PERMANENT_DENIAL_CONFIRMATIONS ||
       at - denial.since < REMOTE_PERMANENT_DENIAL_MS
@@ -175,6 +192,7 @@ export function startRemoteAuthorization(options: {
           monotonicValidUntil = performance.now() + REMOTE_AUTHORIZATION_LEASE_MS;
           lastLeaseWasPaid = snapshot.remoteBillingEnforced === true;
           expired = false;
+          scheduleExpiryTimer();
         }
       } catch (error) {
         if (options.signal.aborted) return;
@@ -196,6 +214,7 @@ export function startRemoteAuthorization(options: {
           validUntil = 0;
           monotonicValidUntil = 0;
           expired = true;
+          clearExpiryTimer();
           await options.unavailable(false);
         } else if (
           error instanceof AccountApiError &&
@@ -245,7 +264,7 @@ export function startRemoteAuthorization(options: {
         await sleepUntilDue();
       }
     } finally {
-      clearInterval(expiry);
+      clearExpiryTimer();
     }
   })();
   void done.catch(() => {

@@ -290,6 +290,7 @@ export default function GitActionsControl({
   const [createBranchName, setCreateBranchName] = useState("");
   const [createPrDialog, setCreatePrDialog] = useState<CreatePrDialogState | null>(null);
   const activeGitActionProgressRef = useRef<ActiveGitActionProgress | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
 
   const updateActiveProgressToast = useCallback(() => {
     const progress = activeGitActionProgressRef.current;
@@ -502,18 +503,27 @@ export default function GitActionsControl({
     return api.git.onActionProgress(applyProgressEvent);
   }, [gitCwd, updateActiveProgressToast]);
 
-  useEffect(() => {
-    const interval = window.setInterval(() => {
+  const stopProgressTimer = useCallback(() => {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  }, []);
+
+  const startProgressTimer = useCallback(() => {
+    if (progressTimerRef.current !== null) {
+      return;
+    }
+    progressTimerRef.current = window.setInterval(() => {
       if (!activeGitActionProgressRef.current) {
+        stopProgressTimer();
         return;
       }
       updateActiveProgressToast();
     }, 1000);
+  }, [stopProgressTimer, updateActiveProgressToast]);
 
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [updateActiveProgressToast]);
+  useEffect(() => stopProgressTimer, [stopProgressTimer]);
 
   const openExistingPr = useCallback(async () => {
     const api = readNativeApi();
@@ -752,6 +762,7 @@ export default function GitActionsControl({
         phase: null,
       };
       activeGitActionProgressRef.current = actionProgress;
+      startProgressTimer();
 
       if (progressToastId) {
         toastManager.update(progressToastId, {
@@ -780,6 +791,7 @@ export default function GitActionsControl({
         const result = await promise;
         if (activeGitActionProgressRef.current === actionProgress) {
           activeGitActionProgressRef.current = null;
+          stopProgressTimer();
         }
         const resultToast = summarizeGitResult(result);
         const existingOpenPrUrl =
@@ -876,6 +888,7 @@ export default function GitActionsControl({
       } catch (err) {
         if (activeGitActionProgressRef.current === actionProgress) {
           activeGitActionProgressRef.current = null;
+          stopProgressTimer();
         }
         const failureToast = buildGitActionFailureToast({
           message:

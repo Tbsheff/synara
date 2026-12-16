@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { startVisibleInterval } from "../lib/visibleInterval";
+import { subscribeSharedVisibleClock } from "../lib/visibleInterval";
 
-/** Pauses with the page unless `whileHidden` says something outside it shows the time. */
 export function useNowMs(
   enabled: boolean,
   intervalMs = 1_000,
@@ -17,13 +16,10 @@ export function useNowMs(
     const tick = () => {
       setNowMs(Date.now());
     };
-    if (!whileHidden) return startVisibleInterval(tick, intervalMs);
-    const refreshId = window.setTimeout(tick, 0);
-    const intervalId = window.setInterval(tick, intervalMs);
-    return () => {
-      window.clearTimeout(refreshId);
-      window.clearInterval(intervalId);
-    };
+    return subscribeSharedVisibleClock(intervalMs, tick, {
+      whileHidden,
+      pauseWhenUnfocused: !whileHidden,
+    });
   }, [enabled, intervalMs, whileHidden]);
 
   return nowMs;

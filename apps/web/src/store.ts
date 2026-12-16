@@ -293,6 +293,7 @@ interface AppStore extends AppState {
   ) => void;
   syncServerReadModel: (readModel: OrchestrationReadModel) => void;
   applyShellEvent: (event: OrchestrationShellStreamEvent) => void;
+  applyShellEvents: (events: ReadonlyArray<OrchestrationShellStreamEvent>) => void;
   applyOrchestrationEvents: (events: ReadonlyArray<OrchestrationEvent>) => void;
   applyOrchestrationEventsHotPath: (events: ReadonlyArray<OrchestrationEvent>) => void;
   evictThreadDetail: (threadId: ThreadId) => void;
@@ -328,6 +329,14 @@ export const useStore = create<AppStore>((set) => ({
     ),
   syncServerReadModel: (readModel) => set((state) => syncServerReadModel(state, readModel)),
   applyShellEvent: (event) => set((state) => applyShellEvent(state, event)),
+  applyShellEvents: (events) =>
+    set((state) => {
+      let nextState: AppState = state;
+      for (const event of events) {
+        nextState = applyShellEvent(nextState, event);
+      }
+      return nextState;
+    }),
   applyOrchestrationEvents: (events) => set((state) => applyOrchestrationEvents(state, events)),
   applyOrchestrationEventsHotPath: (events) =>
     set((state) =>

@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
         if (active) yield* mates.shipFinishedTasks();
         yield* mates.evaluateDelegations({});
         if (active) yield* mates.evaluateOwnTasks();
-        yield* sleepOrWake(SWEEP_INTERVAL_MS, wakeSweep);
+        yield* sleepOrWake(nextSweepDelayMs(active, SWEEP_INTERVAL_MS), wakeSweep);
       }),
     ).pipe(Effect.forkScoped);
     // Memory capture calls a model, so it sweeps on its own fiber; one mate after another, never two reviews of one mate.

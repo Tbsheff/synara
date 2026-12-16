@@ -9,7 +9,7 @@ import {
 } from "@synara/contracts";
 import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 import {
@@ -53,7 +53,7 @@ export interface InlineVisualBlocksActions {
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
 
-export function InlineVisualSpecView({
+export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   visualId,
   title,
   spec,
@@ -92,7 +92,7 @@ export function InlineVisualSpecView({
       )}
     </VisualFigure>
   );
-}
+});
 
 export function InlineVisualBlocks({
   threadId,

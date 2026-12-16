@@ -215,16 +215,37 @@ const SUMMARIES_POLL_INTERVAL_MS = 30_000;
 function retainSummariesRefresh(): () => void {
   summariesRefreshConsumers += 1;
   if (summariesRefreshConsumers === 1) {
-    const stopInterval = startVisibleInterval(() => {
-      const { loaded, summariesByProjectId } = useProjectAgentSummariesStore.getState();
-      if (!loaded || summariesByProjectId.size > 0) {
-        void loadProjectAgentSummaries();
-      }
-    }, SUMMARIES_POLL_INTERVAL_MS);
+    const stopInterval = startVisibleInterval(
+      () => {
+        const { loaded, summariesByProjectId } = useProjectAgentSummariesStore.getState();
+        if (!loaded || summariesByProjectId.size > 0) {
+          void loadProjectAgentSummaries();
+        }
+      },
+      SUMMARIES_POLL_INTERVAL_MS,
+      { pauseWhenUnfocused: true },
+    );
     const stopWindowReturn = subscribeToWindowReturn(loadProjectAgentSummaries);
+    const api = readNativeApi();
+    const unsubscribeProjectAgent =
+      api?.projectAgent?.onEvent((event) => {
+        useProjectAgentSummariesStore.getState().applyEvent(event);
+      }) ?? (() => {});
+    const unsubscribeAutomation =
+      api?.automation?.onEvent((event) => {
+        if (
+          event.type === "snapshot" ||
+          event.type === "definition-upserted" ||
+          event.type === "run-upserted"
+        ) {
+          scheduleProjectAgentSummariesRefresh();
+        }
+      }) ?? (() => {});
     stopSummariesRefresh = () => {
       stopInterval();
       stopWindowReturn();
+      unsubscribeProjectAgent();
+      unsubscribeAutomation();
     };
   }
   return () => {
@@ -305,32 +326,12 @@ export function useProjectAgentSummaries() {
   const loaded = useProjectAgentSummariesStore((state) => state.loaded);
   const membersLoaded = useProjectAgentSummariesStore((state) => state.membersLoaded);
   const applyOverview = useProjectAgentSummariesStore((state) => state.applyOverview);
-  const applyEvent = useProjectAgentSummariesStore((state) => state.applyEvent);
 
   useEffect(() => {
     const releaseRefresh = retainSummariesRefresh();
     void loadProjectAgentSummaries();
-    const api = readNativeApi();
-    if (!api?.projectAgent) return releaseRefresh;
-    const unsubscribe = api.projectAgent.onEvent((event) => {
-      applyEvent(event);
-    });
-    const unsubscribeAutomation =
-      api.automation?.onEvent((event) => {
-        if (
-          event.type === "snapshot" ||
-          event.type === "definition-upserted" ||
-          event.type === "run-upserted"
-        ) {
-          scheduleProjectAgentSummariesRefresh();
-        }
-      }) ?? (() => {});
-    return () => {
-      releaseRefresh();
-      unsubscribe();
-      unsubscribeAutomation();
-    };
-  }, [applyEvent]);
+    return releaseRefresh;
+  }, []);
 
   return {
     summariesByProjectId,

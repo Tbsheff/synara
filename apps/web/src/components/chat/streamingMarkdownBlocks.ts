@@ -161,6 +161,9 @@ class BlockScanner {
     return (
       lineClass.type === "heading" ||
       lineClass.type === "break" ||
+      lineClass.type === "quote" ||
+      (lineClass.type === "text" && !line.startsWith("[") && !line.startsWith("$")) ||
+      (lineClass.type === "list" && this.stack.length === 0) ||
       (lineClass.type === "fence" && lineClass.splittable)
     );
   }

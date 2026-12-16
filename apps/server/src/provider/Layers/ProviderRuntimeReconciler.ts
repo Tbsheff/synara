@@ -330,7 +330,13 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
             const liveSessions = yield* providerService
               .listSessions()
               .pipe(Effect.catch(() => Effect.succeed([])));
-            const hasActivity = lastReconcileFoundCandidates || liveSessions.length > 0;
+            const hasActiveSession = liveSessions.some(
+              (session) =>
+                session.status === "connecting" ||
+                session.status === "running" ||
+                session.activeTurnId !== undefined,
+            );
+            const hasActivity = lastReconcileFoundCandidates || hasActiveSession;
             idleStreak = hasActivity
               ? 0
               : Math.min(idleStreak + 1, IDLE_RECONCILIATION_STREAK_THRESHOLD);

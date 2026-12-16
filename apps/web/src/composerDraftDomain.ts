@@ -860,9 +860,16 @@ export function withThreadDraft(
   threadId: ThreadId,
   draft: ComposerThreadDraftState,
 ) {
+  if (shouldRemoveDraft(draft)) {
+    if (!(threadId in state.draftsByThreadId)) {
+      return state;
+    }
+    const draftsByThreadId = { ...state.draftsByThreadId };
+    delete draftsByThreadId[threadId];
+    return { draftsByThreadId };
+  }
   const draftsByThreadId = { ...state.draftsByThreadId };
-  if (shouldRemoveDraft(draft)) delete draftsByThreadId[threadId];
-  else draftsByThreadId[threadId] = draft;
+  draftsByThreadId[threadId] = draft;
   return { draftsByThreadId };
 }
 

@@ -1760,14 +1760,23 @@ const MARKDOWN_COMPONENTS: Components = {
     if (
       rawFenceInfo.toLowerCase() === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
       !isUserVariant &&
-      !insideInlineVisual &&
-      (isStreaming || parseStreamingInlineVisual(codeBlock.code, false) !== null)
+      !insideInlineVisual
     ) {
-      return (
-        <div className="my-4 first:mt-0 last:mb-0">
-          <StreamingInlineVisual code={codeBlock.code} isStreaming={isStreaming} cwd={cwd} />
-        </div>
-      );
+      const settledParsed = isStreaming
+        ? undefined
+        : parseStreamingInlineVisual(codeBlock.code, false);
+      if (isStreaming || settledParsed !== null) {
+        return (
+          <div className="my-4 first:mt-0 last:mb-0">
+            <StreamingInlineVisual
+              code={codeBlock.code}
+              isStreaming={isStreaming}
+              cwd={cwd}
+              {...(settledParsed !== undefined ? { settledParsed } : {})}
+            />
+          </div>
+        );
+      }
     }
 
     const fence = parseCodeFenceInfo(rawFenceInfo);
@@ -2079,10 +2088,15 @@ function ChatMarkdown({
     return [...new Set([...(knownAbsoluteFilePathsProp ?? []), ...extractedAbsoluteFilePaths])];
   }, [extractedAbsoluteFilePaths, knownAbsoluteFilePathsProp]);
   const smoothedText = useSmoothStreamedText(text, isStreaming);
+  const normalizedFindQuery = normalizeFindQuery(findQuery);
+  const needsSourceRepairNow =
+    !isUserVariant &&
+    text.includes("|") &&
+    (!isStreaming || smoothedText === text || normalizedFindQuery.length > 0);
   // The user variant has no math, so its text stays byte-for-byte as typed; table repair runs first so find offsets match.
   const sourceText = useMemo(
-    () => (isUserVariant || !text.includes("|") ? text : repairMarkdownTableDelimiters(text)),
-    [isUserVariant, text],
+    () => (needsSourceRepairNow ? repairMarkdownTableDelimiters(text) : text),
+    [needsSourceRepairNow, text],
   );
   const normalizedMarkdown = useMemo(() => {
     if (isUserVariant) return { text: smoothedText, hasMath: false };
@@ -2128,10 +2142,14 @@ function ChatMarkdown({
       cancelled = true;
     };
   }, [parseHtml, isUserVariant, authoredHtmlPlugins]);
-  // Without a find query keep the provider value stable instead of recomputing it per streamed token.
-  const normalizedFindQuery = normalizeFindQuery(findQuery);
   const findSourceText = normalizedFindQuery.length > 0 ? sourceText : "";
-  const readSourceText = useStableCallback(() => sourceText);
+  const readSourceText = useStableCallback(() =>
+    isUserVariant || !text.includes("|")
+      ? text
+      : needsSourceRepairNow
+        ? sourceText
+        : repairMarkdownTableDelimiters(text),
+  );
   const hasCustomComposerChips =
     isUserVariant && ((mentionReferences?.length ?? 0) > 0 || (terminalContexts?.length ?? 0) > 0);
   const composerChipsRemarkPlugin = useMemo(

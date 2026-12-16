@@ -5,6 +5,7 @@ import {
   remoteAccessErrorMessage,
   type RemoteHostState,
 } from "~/lib/hosts/remoteAccess";
+import { startVisibleInterval } from "~/lib/visibleInterval";
 
 const POLL_INTERVAL_MS = 3_000;
 
@@ -36,28 +37,16 @@ export function useRemoteHostState(): {
 
   useEffect(() => {
     mounted.current = true;
-    const pollIfVisible = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        return;
-      }
-      void refresh();
-    };
-    const handleVisibilityChange = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+    const stop = startVisibleInterval(
+      () => {
         void refresh();
-      }
-    };
-    pollIfVisible();
-    const timer = setInterval(pollIfVisible, POLL_INTERVAL_MS);
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange);
-    }
+      },
+      POLL_INTERVAL_MS,
+      { unfocusedIntervalMs: 15_000 },
+    );
     return () => {
       mounted.current = false;
-      clearInterval(timer);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
+      stop();
     };
   }, [refresh]);
 

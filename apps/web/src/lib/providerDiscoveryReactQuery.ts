@@ -541,10 +541,9 @@ export function providerModelsQueryOptions(input: {
           : input.provider === "omp"
             ? 30_000
             : 15 * 60_000,
-    // Devin returns a static catalog when discovery fails, so retry while observed; Droid must not refetch on focus; OMP is cheap and may poll.
     ...(input.provider === "droid" ? { refetchOnWindowFocus: false } : {}),
     ...(input.provider === "omp"
-      ? { refetchOnWindowFocus: true, refetchIntervalInBackground: true }
+      ? { refetchOnWindowFocus: true, refetchIntervalInBackground: false }
       : {}),
     gcTime: 24 * 60 * 60_000,
     ...(input.provider !== "omp"
