@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 const EDITOR_SELECTOR = '[data-testid="composer-editor"]';
 const PREDICTION_LINE_SELECTOR = '[data-testid="composer-prediction"] [data-prediction-line]';
@@ -40,7 +40,8 @@ export function useComposerSingleRow(input: {
 }): boolean {
   const { formRef, eligible, prompt, prediction = null } = input;
   const [fits, setFits] = useState(true);
-  const singleRow = eligible && fits;
+  const isEmptyInput = prompt.length === 0 && !prediction;
+  const singleRow = eligible && (isEmptyInput || fits);
   const rowChromeWidthRef = useRef<number | null>(null);
   const promptRef = useRef(prompt);
   const predictionRef = useRef(prediction);
@@ -84,6 +85,9 @@ export function useComposerSingleRow(input: {
       const currentPrediction = predictionRef.current;
       if (currentPrompt.includes("\n")) {
         setFits(false);
+        return;
+      }
+      if (currentPrompt.length === 0 && !currentPrediction && rowChromeWidthRef.current !== null) {
         return;
       }
       // Fractional widths: a rounded clientWidth leaves a sub-pixel band where the row wraps while the block measures the line as fitting.
@@ -144,6 +148,14 @@ export function useComposerSingleRow(input: {
     if (!eligible) return;
     attachmentRef.current?.sync();
   }, [eligible, prediction, prompt, singleRow]);
+
+  useEffect(() => {
+    if (!isEmptyInput) return;
+    rowRejectedInputRef.current = null;
+    if (!fits) {
+      setFits(true);
+    }
+  }, [fits, isEmptyInput]);
 
   useLayoutEffect(
     () => () => {

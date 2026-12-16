@@ -150,8 +150,16 @@ export function useThreadDraftPreviewText(threadId: ThreadId): string | null {
   );
 }
 
-export function useThreadIdsWithPendingDraft(): ReadonlySet<ThreadId> {
-  const threadIds = useComposerDraftStore(useShallow(selectThreadIdsWithPendingDraft));
+export function useThreadIdsWithPendingDraft(
+  excludeThreadId?: ThreadId | null,
+): ReadonlySet<ThreadId> {
+  const threadIds = useComposerDraftStore(
+    useShallow((state) => {
+      const ids = selectThreadIdsWithPendingDraft(state);
+      if (excludeThreadId == null) return ids;
+      return ids.filter((id) => id !== excludeThreadId);
+    }),
+  );
   return useMemo(() => new Set(threadIds), [threadIds]);
 }
 

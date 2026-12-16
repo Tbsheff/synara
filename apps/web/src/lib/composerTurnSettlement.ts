@@ -138,6 +138,25 @@ export function hasUnsettledComposerTurn(threadId: ThreadId): boolean {
   }
 }
 
+export function needsPendingComposerTurnSettlement(
+  threadId: ThreadId,
+  queuedTurnId?: string,
+): boolean {
+  if (activeClaims.has(executionKey(storageKey(threadId)))) {
+    return true;
+  }
+  if (queuedTurnId !== undefined) {
+    try {
+      if (executionStorage.getItem(acceptedQueueKey(threadId, queuedTurnId)) !== null) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return hasUnsettledComposerTurn(threadId);
+}
+
 export function ownsUnsettledComposerTurn(threadId: ThreadId, messageId: MessageId): boolean {
   try {
     return readPendingComposerTurn(threadId, messageId) !== null;
@@ -165,14 +184,19 @@ function commitAcceptedComposerTurn(threadId: ThreadId, pending: PendingComposer
   const draftStore = useComposerDraftStore.getState();
   const draft = draftStore.draftsByThreadId[threadId];
   try {
+    let mutatedDraft = false;
     if (queuedTurnId !== undefined) {
       // A second window may still hold an earlier snapshot of this queue item.
       executionStorage.setItem(acceptedQueueKey(threadId, queuedTurnId), command.message.messageId);
       draftStore.removeQueuedTurn(threadId, queuedTurnId);
+      mutatedDraft = true;
     } else if (draft && restoredDraft === draftSignature(draft)) {
       draftStore.clearComposerContent(threadId);
+      mutatedDraft = true;
     }
-    flushComposerDraftStorage();
+    if (mutatedDraft) {
+      flushComposerDraftStorage();
+    }
     writePendingComposerTurn(threadId, pending, true);
   } catch {}
 }

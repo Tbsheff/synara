@@ -1,6 +1,6 @@
 import { withQuote } from "~/lib/replyQuote";
 import type { ThreadId } from "@synara/contracts";
-import { flushWorkspaceEditors } from "~/lib/workspaceEditorSession";
+import { flushWorkspaceEditors, hasUnsavedWorkspaceEditors } from "~/lib/workspaceEditorSession";
 import { resolveComputerInvocationMode } from "@synara/shared/computerInvocation";
 import { resolveComputerControlDefault } from "~/computerControlMode";
 import { projectFoldersSessionIssue } from "@synara/shared/projectFolders";
@@ -11,12 +11,22 @@ import {
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { hasActiveComposerSend } from "~/lib/composerSendOwnership";
 import { hasActiveDraftThreadDispatch } from "~/lib/draftThreadDispatch";
-import { COMPOSER_TURN_UNCERTAIN, settlePendingComposerTurn } from "~/lib/composerTurnSettlement";
+import {
+  COMPOSER_TURN_UNCERTAIN,
+  needsPendingComposerTurnSettlement,
+  settlePendingComposerTurn,
+} from "~/lib/composerTurnSettlement";
 import {
   filterPromptProviderMentionReferences,
   filterPromptSkillReferences,
 } from "~/lib/composerMentions";
-import { resolveProviderSendAvailabilityWithRefresh } from "~/lib/providerAvailability";
+import {
+  resolveProviderSendAvailability,
+  resolveProviderSendAvailabilityWithRefresh,
+} from "~/lib/providerAvailability";
+import { hasPotentialChatAutomationInvocation } from "~/lib/composerAutomation";
+import { promptLooksLikeInternalBrowserTask } from "~/lib/browserPromptContext";
+import { promptLooksLikeDeviceTask } from "~/lib/devicePromptContext";
 import { newMessageId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { cloneComposerImageAttachment } from "../../composerDraftDomain";
@@ -62,7 +72,10 @@ import {
 import { toastManager } from "../ui/toast";
 import type { ChatTurnSubmissionInput } from "./chatSendTypes";
 import { handleChatAutomationSend } from "./handleChatAutomationSend";
-import { prepareChatSendWorkspace } from "./prepareChatSendWorkspace";
+import {
+  prepareChatSendWorkspace,
+  tryPrepareChatSendWorkspaceSync,
+} from "./prepareChatSendWorkspace";
 import {
   buildQueuedComposerPreviewText,
   composerPromptStillMatchesRestoredQueuedDraft,
@@ -140,6 +153,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
     settings,
     isVoiceTranscribing,
     waitForPendingComposerImages,
+    resolvePendingComposerImagesIfIdle,
     turnDispatchSettings,
     computerControlChangeSequence,
     armTranscriptAutoFollow,
@@ -256,21 +270,23 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         }
         return false;
       }
-      sendPreflightInFlightRef.current = true;
-      const previous = await settlePendingComposerTurn(
-        api,
-        activeThread.id,
-        queuedTurn?.id,
-      ).finally(() => {
-        sendPreflightInFlightRef.current = false;
-      });
-      if (previous.status === "unknown") {
-        setThreadError(activeThread.id, COMPOSER_TURN_UNCERTAIN);
-        return false;
-      }
-      if (previous.status === "accepted") {
-        setThreadError(activeThread.id, null);
-        return queuedTurn !== undefined && previous.queuedTurnId === queuedTurn.id;
+      if (needsPendingComposerTurnSettlement(activeThread.id, queuedTurn?.id)) {
+        sendPreflightInFlightRef.current = true;
+        const previous = await settlePendingComposerTurn(
+          api,
+          activeThread.id,
+          queuedTurn?.id,
+        ).finally(() => {
+          sendPreflightInFlightRef.current = false;
+        });
+        if (previous.status === "unknown") {
+          setThreadError(activeThread.id, COMPOSER_TURN_UNCERTAIN);
+          return false;
+        }
+        if (previous.status === "accepted") {
+          setThreadError(activeThread.id, null);
+          return queuedTurn !== undefined && previous.queuedTurnId === queuedTurn.id;
+        }
       }
       const hasPendingCacheReview = () =>
         getThreadFromState(useStore.getState(), activeThread.id)?.claudeCacheReview != null;
@@ -279,24 +295,32 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         !queuedTurn || dispatchMode === "steer"
           ? prepareQueuedComposerResumeAfterSend(activeThread.id)
           : undefined;
-      sendPreflightInFlightRef.current = true;
-      const editorSaved = await flushWorkspaceEditors(
-        queryClient,
-        threadWorkspaceCwd ?? chatWorkspaceRoot,
-      ).catch(() => false);
-      sendPreflightInFlightRef.current = false;
-      if (!editorSaved) {
-        setThreadError(
-          threadId,
-          "Could not save editor changes. Resolve the save error before sending; your prompt and file draft are preserved.",
+      const editorFlushCwd = threadWorkspaceCwd ?? chatWorkspaceRoot;
+      if (hasUnsavedWorkspaceEditors(queryClient, editorFlushCwd)) {
+        sendPreflightInFlightRef.current = true;
+        const editorSaved = await flushWorkspaceEditors(queryClient, editorFlushCwd).catch(
+          () => false,
         );
-        return false;
+        sendPreflightInFlightRef.current = false;
+        if (!editorSaved) {
+          setThreadError(
+            threadId,
+            "Could not save editor changes. Resolve the save error before sending; your prompt and file draft are preserved.",
+          );
+          return false;
+        }
       }
       if (!queuedTurn) {
-        sendPreflightInFlightRef.current = true;
-        const imagesReady = await waitForPendingComposerImages();
-        sendPreflightInFlightRef.current = false;
-        if (!imagesReady) return false;
+        const syncImagesReady = resolvePendingComposerImagesIfIdle?.() ?? null;
+        if (syncImagesReady === false) {
+          return false;
+        }
+        if (syncImagesReady === null) {
+          sendPreflightInFlightRef.current = true;
+          const imagesReady = await waitForPendingComposerImages();
+          sendPreflightInFlightRef.current = false;
+          if (!imagesReady) return false;
+        }
       }
       if (
         !activePendingProgress &&
@@ -500,17 +524,19 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         sendableComposerPastedTexts.length === 0 &&
         selectedComposerMentionsForSend.length === 0;
       const hasPromptOnlySendableContent = hasNoStructuredComposerContext;
-      const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
-        trimmedPromptForSend,
-        { promptOnly: hasPromptOnlySendableContent },
-      );
-      if (typeof handledSlashCommand === "object") {
-        promptForSend = handledSlashCommand.prompt;
-        trimmedPromptForSend = handledSlashCommand.prompt.trim();
-      } else if (handledSlashCommand) {
-        pendingAutomationConversationRef.current = null;
-        setPendingAutomationConversation(null);
-        return true;
+      if (trimmedPromptForSend.startsWith("/")) {
+        const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
+          trimmedPromptForSend,
+          { promptOnly: hasPromptOnlySendableContent },
+        );
+        if (typeof handledSlashCommand === "object") {
+          promptForSend = handledSlashCommand.prompt;
+          trimmedPromptForSend = handledSlashCommand.prompt.trim();
+        } else if (handledSlashCommand) {
+          pendingAutomationConversationRef.current = null;
+          setPendingAutomationConversation(null);
+          return true;
+        }
       }
       const sourceProposedPlanForSend =
         queuedChatTurn?.sourceProposedPlan ??
@@ -540,7 +566,12 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         if (queuedChatTurn === null) notifyBlockedComposerSend(activeThread.id, "no-project");
         return false;
       }
-      if (queuedChatTurn === null && !isLivePlanFollowUpSubmission) {
+      if (
+        queuedChatTurn === null &&
+        !isLivePlanFollowUpSubmission &&
+        (pendingAutomationConversation !== null ||
+          hasPotentialChatAutomationInvocation(trimmedPromptForSend))
+      ) {
         const handled = await handleChatAutomationSend({
           threadId,
           pendingAutomationConversation,
@@ -603,21 +634,28 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           });
         if (!ready) return false;
       }
-      sendPreflightInFlightRef.current = true;
-      const sendProviderAvailability = await resolveProviderSendAvailabilityWithRefresh({
+      const initialProviderAvailability = resolveProviderSendAvailability({
         provider: selectedModelSelectionForSend.provider,
         instanceId: selectedModelSelectionForSend.instanceId,
         statuses: providerStatuses,
-        refreshStatuses: () => refreshProviderStatuses({ silent: true }),
-      }).finally(() => {
-        sendPreflightInFlightRef.current = false;
       });
-      if (!sendProviderAvailability.usable) {
-        toastManager.add({
-          type: "error",
-          title: sendProviderAvailability.unavailableReason,
+      if (!initialProviderAvailability.usable) {
+        sendPreflightInFlightRef.current = true;
+        const sendProviderAvailability = await resolveProviderSendAvailabilityWithRefresh({
+          provider: selectedModelSelectionForSend.provider,
+          instanceId: selectedModelSelectionForSend.instanceId,
+          statuses: providerStatuses,
+          refreshStatuses: () => refreshProviderStatuses({ silent: true }),
+        }).finally(() => {
+          sendPreflightInFlightRef.current = false;
         });
-        return false;
+        if (!sendProviderAvailability.usable) {
+          toastManager.add({
+            type: "error",
+            title: sendProviderAvailability.unavailableReason,
+          });
+          return false;
+        }
       }
       const projectFolderIssue =
         (activeProject.additionalFolders?.length ?? 0) > 0
@@ -629,16 +667,21 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
       }
       if (hasPendingCacheReview()) return false;
 
-      const captures = await resolveChatPromptCaptures({
-        api,
-        activeThread,
-        promptForSend,
-        composerImagesForSend,
-        composerFilesForSend,
-        composerAssistantSelectionsForSend,
-      });
-      composerImagesForSend = captures.composerImagesForSend;
-      if (hasPendingCacheReview()) return false;
+      if (
+        promptLooksLikeInternalBrowserTask(promptForSend) ||
+        promptLooksLikeDeviceTask(promptForSend)
+      ) {
+        const captures = await resolveChatPromptCaptures({
+          api,
+          activeThread,
+          promptForSend,
+          composerImagesForSend,
+          composerFilesForSend,
+          composerAssistantSelectionsForSend,
+        });
+        composerImagesForSend = captures.composerImagesForSend;
+        if (hasPendingCacheReview()) return false;
+      }
 
       if (canQueueFollowUp && dispatchMode === "queue" && queuedChatTurn === null) {
         if (sendPreflightInFlightRef.current) return false;
@@ -708,8 +751,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         }
         return true;
       }
-      sendPreflightInFlightRef.current = true;
-      const workspace = await prepareChatSendWorkspace({
+      const workspaceInput = {
         activeThread,
         isServerThread,
         hasNativeUserMessages,
@@ -740,9 +782,17 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         gitBranchSourceCwd,
         setStoreThreadError,
         queryClient,
-      }).finally(() => {
-        sendPreflightInFlightRef.current = false;
-      });
+      };
+      const syncWorkspace = tryPrepareChatSendWorkspaceSync(workspaceInput);
+      let workspace: Awaited<ReturnType<typeof prepareChatSendWorkspace>>;
+      if (syncWorkspace !== null) {
+        workspace = syncWorkspace;
+      } else {
+        sendPreflightInFlightRef.current = true;
+        workspace = await prepareChatSendWorkspace(workspaceInput).finally(() => {
+          sendPreflightInFlightRef.current = false;
+        });
+      }
       if (workspace === false) return false;
       if (sendInFlightRef.current || hasActiveComposerSend(activeThread.id)) return false;
       if (hasPendingCacheReview()) return false;
@@ -931,8 +981,9 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         setComposerHighlightedItemId(null);
         setComposerCursor(0);
         setComposerTrigger(null);
-        // A clicked submit button steals focus; return it after the controlled draft reset.
-        scheduleComposerFocus();
+        if (!composerEditorRef.current?.isFocused()) {
+          scheduleComposerFocus();
+        }
       }
 
       const sent = await executePreparedTurn({
@@ -1024,6 +1075,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
       beginLocalDispatch,
       isVoiceTranscribing,
       waitForPendingComposerImages,
+      resolvePendingComposerImagesIfIdle,
       activePendingProgress,
       activePendingUserInputKey,
       pendingUserInputAnswersByRequestIdRef,

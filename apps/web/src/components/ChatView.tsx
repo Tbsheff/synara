@@ -567,6 +567,7 @@ const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_THREAD_SOURCES = [] as const;
 const selectNoThreadSources = () => EMPTY_THREAD_SOURCES;
 const EMPTY_PINNED_MESSAGES: readonly PinnedMessage[] = [];
+const EMPTY_MESSAGE_ID_SET: ReadonlySet<MessageId> = new Set();
 const EMPTY_GOAL_ACHIEVEMENTS: readonly ThreadGoalAchievement[] = [];
 const EMPTY_PINNED_TEXT: ReadonlyMap<MessageId, string> = new Map();
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -2212,7 +2213,10 @@ export default function ChatView({
     ],
   );
   const enteringUserMessageIds = useMemo<ReadonlySet<MessageId>>(
-    () => new Set(optimisticUserMessages.map((message) => message.id)),
+    () =>
+      optimisticUserMessages.length === 0
+        ? EMPTY_MESSAGE_ID_SET
+        : new Set(optimisticUserMessages.map((message) => message.id)),
     [optimisticUserMessages],
   );
   // Kept after the turn settles: collapsing the tail spacer would visibly yank the settled transcript.
@@ -3012,6 +3016,7 @@ export default function ChatView({
     isPreparingImages: isPreparingComposerImages,
     pendingImageCount: pendingComposerImageCount,
     waitForPending: waitForPendingComposerImages,
+    resolvePendingIfIdle: resolvePendingComposerImagesIfIdle,
   } = useComposerImageIntake({
     threadId,
     existingAttachmentCount: composerImageAttachmentCount,
@@ -4846,6 +4851,7 @@ export default function ChatView({
     settings,
     isVoiceTranscribing,
     waitForPendingComposerImages,
+    resolvePendingComposerImagesIfIdle,
     armTranscriptAutoFollow,
     tailAnchorScrollInFlightRef,
     providerStatuses,

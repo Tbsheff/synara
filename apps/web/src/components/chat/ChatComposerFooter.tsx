@@ -1,6 +1,6 @@
 import { useTranslation } from "~/i18n";
 import { ProviderInteractionMode } from "@synara/contracts";
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useRef } from "react";
 import { GoTasklist } from "react-icons/go";
 import {
   BugIcon,
@@ -97,7 +97,7 @@ function SendButtonSpinner() {
   );
 }
 
-export function ChatComposerFooter({
+export const ChatComposerFooter = memo(function ChatComposerFooter({
   layout: layoutProp,
   isComposerFooterCompact,
   leadingControls,
@@ -464,4 +464,4 @@ export function ChatComposerFooter({
       </div>
     </div>
   );
-}
+});

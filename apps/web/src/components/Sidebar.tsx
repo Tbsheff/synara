@@ -80,10 +80,7 @@ import {
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import {
-  getActiveComposerSendThreadIds,
-  subscribeComposerSends,
-} from "~/lib/composerSendOwnership";
+import { useWorktreeComposerSendThreadIds } from "~/hooks/useWorktreeComposerSendThreadIds";
 import { autoAnimate } from "@formkit/auto-animate";
 import {
   useCallback,
@@ -187,7 +184,6 @@ import { reconcileDeletedThreadsFromClient } from "../lib/deletedThreadClientRec
 import { deleteProjectFromClient } from "../lib/projectDelete";
 import { persistAppStateNow, useStore } from "../store";
 import { deepEqualJson } from "../storeNormalization";
-import { useThreadIdsWithPendingDraft } from "../composerDraftStore";
 import { getThreadFromState } from "../threadDerivation";
 import {
   resolveShortcutCommand,
@@ -1547,11 +1543,7 @@ export default function Sidebar() {
   const openTerminalThreadPage = useTerminalStateStore((state) => state.openTerminalThreadPage);
   const clearProjectDraftThreads = useComposerDraftStore((store) => store.clearProjectDraftThreads);
   const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
-  const activeComposerSendThreadIds = useSyncExternalStore(
-    subscribeComposerSends,
-    getActiveComposerSendThreadIds,
-    getActiveComposerSendThreadIds,
-  );
+  const activeComposerSendThreadIds = useWorktreeComposerSendThreadIds();
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
   const persistedPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
@@ -2326,7 +2318,6 @@ export default function Sidebar() {
       studioWorkspaceRoot,
     ],
   );
-  const draftThreadIdSet = useThreadIdsWithPendingDraft();
   const [projectRunDiscoveryReady, setProjectRunDiscoveryReady] = useState(false);
   useEffect(() => {
     if (!threadsHydrated || projectRunDiscoveryReady) return;
@@ -6250,7 +6241,6 @@ export default function Sidebar() {
         isSettled={false}
         isPinned={pinnedThreadIdSet.has(thread.id)}
         threadJumpLabel={visibleThreadJumpLabelByThreadId.get(thread.id) ?? null}
-        hasPendingDraft={draftThreadIdSet.has(thread.id)}
         pr={
           prByThreadId.has(thread.id)
             ? (prByThreadId.get(thread.id) ?? null)

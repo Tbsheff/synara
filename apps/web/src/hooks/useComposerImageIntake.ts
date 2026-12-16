@@ -90,6 +90,18 @@ export class ComposerImageIntakeQueue {
     return task;
   }
 
+  resolvePendingIfIdle(): boolean | null {
+    if (this.#pendingCount > 0) {
+      return null;
+    }
+    const generation = this.#generation;
+    const failureCount = this.#batchFailureCount ?? this.#failureCount;
+    if (!this.#isStale(generation)) {
+      this.#batchFailureCount = null;
+    }
+    return !this.#isStale(generation) && this.#failureCount === failureCount;
+  }
+
   async waitForPending(): Promise<boolean> {
     const generation = this.#generation;
     const failureCount = this.#batchFailureCount ?? this.#failureCount;
@@ -157,11 +169,13 @@ export function useComposerImageIntake(input: {
   );
 
   const waitForPending = useCallback(() => queue.waitForPending(), [queue]);
+  const resolvePendingIfIdle = useCallback(() => queue.resolvePendingIfIdle(), [queue]);
 
   return {
     addImages,
     isPreparingImages: pendingCount > 0,
     pendingImageCount: pendingCount,
     waitForPending,
+    resolvePendingIfIdle,
   };
 }

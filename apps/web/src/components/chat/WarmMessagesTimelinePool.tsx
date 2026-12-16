@@ -215,6 +215,18 @@ function mapsHaveSameSizeAndEntries<K, V>(
   return true;
 }
 
+function hasAddedSetMembers<T>(
+  previous: ReadonlySet<T> | undefined,
+  next: ReadonlySet<T> | undefined,
+): boolean {
+  if (previous === next || !next || next.size === 0) return false;
+  if (!previous || previous.size === 0) return true;
+  for (const value of next) {
+    if (!previous.has(value)) return true;
+  }
+  return false;
+}
+
 function setsHaveSameMembers<T>(
   left: ReadonlySet<T> | undefined,
   right: ReadonlySet<T> | undefined,
@@ -287,7 +299,7 @@ export function areWarmTimelinePropsEquivalent(
   if (
     !expandedWorkGroupsEqual(previous.expandedWorkGroups, next.expandedWorkGroups) ||
     !setsHaveSameMembers(previous.pinnedMessageIds, next.pinnedMessageIds) ||
-    !setsHaveSameMembers(previous.enteringUserMessageIds, next.enteringUserMessageIds) ||
+    hasAddedSetMembers(previous.enteringUserMessageIds, next.enteringUserMessageIds) ||
     !setsHaveSameMembers(previous.liveSubagentRunEntryIds, next.liveSubagentRunEntryIds) ||
     !turnDiffSummariesEqual(
       previous.turnDiffSummaryByAssistantMessageId,
