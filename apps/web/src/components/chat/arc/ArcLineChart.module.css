@@ -1,0 +1,379 @@
+.figure {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  color: var(--foreground);
+}
+
+.topBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 22px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.readoutValue {
+  color: var(--foreground);
+  font-size: var(--app-font-size-chat);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.readoutLabel {
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  white-space: nowrap;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  margin-inline: -6px;
+}
+
+.toggle {
+  position: relative;
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.toggle::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+  min-height: 40px;
+}
+
+.toggle:active {
+  transform: scale(0.96);
+}
+
+.toggle[aria-pressed="false"] {
+  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
+}
+
+.toggleLabel {
+  white-space: nowrap;
+  transition: opacity 150ms ease-out;
+}
+
+.toggle[aria-pressed="false"] .toggleLabel {
+  opacity: 0.65;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.swatch {
+  position: relative;
+  width: 12px;
+  height: 10px;
+  flex: none;
+}
+
+.swatch::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--series);
+  content: "";
+  transform: translateY(-50%) scaleX(1);
+  transform-origin: left;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease-out;
+}
+
+.toggle[aria-pressed="false"] .swatch::before {
+  opacity: 0.4;
+  transform: translateY(-50%) scaleX(0.35);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toggle:hover {
+    background: var(--visual-surface-hover);
+    color: var(--foreground);
+  }
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.unitTag {
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  opacity: 0.8;
+}
+
+.chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px;
+  grid-template-rows: auto 24px;
+  min-width: 0;
+}
+
+.plot {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.svg {
+  display: block;
+  overflow: visible;
+  outline: none;
+  border-radius: var(--radius-md);
+}
+
+.svg:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.baseline {
+  stroke: var(--rule);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.crosshair {
+  stroke: color-mix(in srgb, var(--foreground) 24%, transparent);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.chart[data-scrubbing] .crosshair {
+  opacity: 1;
+}
+
+.line {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.area {
+  fill: color-mix(in srgb, var(--series) 11%, transparent);
+  stroke: none;
+}
+
+.dot {
+  fill: var(--series);
+  stroke: var(--background);
+  stroke-width: 2;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.chart[data-scrubbing] .dot:not([data-hidden]) {
+  opacity: 1;
+}
+
+.tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  display: grid;
+  min-width: 128px;
+  max-width: min(220px, 100%);
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--popover) 96%, transparent);
+  box-shadow: var(--visual-popover-shadow);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  scale: 0.96;
+  transition:
+    opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chart[data-scrubbing] .tooltip {
+  opacity: 1;
+  scale: 1;
+}
+
+.tipTitle {
+  margin: 0 0 2px;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tipRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: var(--text-chat-sm);
+  line-height: 1.35;
+}
+
+.tipSwatch {
+  width: 9px;
+  height: 2.5px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--series);
+}
+
+.tipName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tipValue {
+  flex: none;
+  margin-inline-start: 6px;
+  color: var(--foreground);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-chat-sm);
+  pointer-events: none;
+}
+
+.gutter {
+  position: relative;
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+
+.tick {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  display: block;
+  height: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tickText {
+  display: block;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.axis {
+  position: relative;
+  grid-area: 2 / 1;
+  min-width: 0;
+}
+
+.axisLabel {
+  position: absolute;
+  top: 7px;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: color 100ms ease-out;
+}
+
+.axisLabelActive {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .swatch::before,
+  .tooltip,
+  .crosshair,
+  .dot,
+  .axisLabel {
+    transition: none;
+  }
+  .toggle:active {
+    transform: none;
+  }
+}

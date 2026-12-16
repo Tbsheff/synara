@@ -1,0 +1,156 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.lead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lead + .strip {
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.leadRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 4px;
+  min-width: 0;
+}
+
+.strip {
+  --stat-per-row: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 24px;
+  row-gap: 16px;
+  min-width: 0;
+}
+
+@container visual (width >= 20rem) {
+  .strip:not([data-count="1"]) {
+    --stat-per-row: 2;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .strip:is([data-count="3"], [data-count="5"]) > :last-child {
+    grid-column: span 2;
+  }
+}
+
+@container visual (width >= 32rem) {
+  .strip:is([data-count="3"], [data-count="6"]) {
+    --stat-per-row: 3;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .strip[data-count="3"] > :last-child {
+    grid-column: auto;
+  }
+  .strip[data-count="5"] {
+    --stat-per-row: 3;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .strip[data-count="5"] > * {
+    grid-column: span 2;
+  }
+  .strip[data-count="5"] > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@container visual (width >= 42rem) {
+  .strip[data-count="4"] {
+    --stat-per-row: 4;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.tile {
+  display: grid;
+  grid-template-rows: subgrid;
+  row-gap: 4px;
+  min-width: 0;
+  align-content: start;
+}
+
+.label {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  text-wrap: pretty;
+  align-self: end;
+}
+
+.value {
+  font-size: clamp(
+    calc(var(--app-font-size-chat) * 1.2),
+    calc(100cqi / var(--stat-per-row) * 0.1),
+    calc(var(--app-font-size-chat) * 1.44)
+  );
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  align-self: baseline;
+}
+
+.leadValue {
+  font-size: clamp(
+    calc(var(--app-font-size-chat) * 2.1),
+    8cqi,
+    calc(var(--app-font-size-chat) * 2.6)
+  );
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.032em;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--app-font-size-ui-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.detailBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.badgeSuccess {
+  background: color-mix(in srgb, var(--success) 11%, transparent);
+}
+
+.badgeDanger {
+  background: color-mix(in srgb, var(--destructive) 11%, transparent);
+}
+
+.badgeWarning {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}

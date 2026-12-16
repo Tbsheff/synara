@@ -27,6 +27,27 @@ const BLOCK_TYPE_ALIASES: Readonly<Record<string, BlockTypeAliasResolution>> = {
   bar_chart: { type: "bar-chart" },
   linechart: { type: "line-chart" },
   line_chart: { type: "line-chart" },
+  donut: { type: "donut-chart" },
+  donutchart: { type: "donut-chart" },
+  donut_chart: { type: "donut-chart" },
+  pie: { type: "donut-chart" },
+  "pie-chart": { type: "donut-chart" },
+  slope: { type: "slope-chart" },
+  slopechart: { type: "slope-chart" },
+  slope_chart: { type: "slope-chart" },
+  meter: { type: "gauge" },
+  score: { type: "gauge" },
+  heatmap: { type: "activity-heatmap" },
+  activity_heatmap: { type: "activity-heatmap" },
+  activityheatmap: { type: "activity-heatmap" },
+  json: { type: "json-viewer" },
+  json_viewer: { type: "json-viewer" },
+  jsonviewer: { type: "json-viewer" },
+  image_compare: { type: "image-compare" },
+  imagecompare: { type: "image-compare" },
+  "before-after": { type: "image-compare" },
+  tree_table: { type: "tree-table" },
+  treetable: { type: "tree-table" },
   checklist: { type: "list", listStyleFallback: "checklist" },
   steps: { type: "list", listStyleFallback: "steps" },
   alert: { type: "callout" },
@@ -345,39 +366,51 @@ function normalizeCompareOption(raw: unknown): Record<string, unknown> | null {
   };
 }
 
+function normalizeStatItem(item: unknown): Record<string, unknown> | null {
+  if (!isRecord(item)) return null;
+  const label = firstOptionalText([item.label, item.title, item.name, item.metric], 60);
+  const value = firstOptionalText([item.value, item.stat, item.figure, item.count], 40);
+  if (!label || !value) return null;
+  const detail = firstOptionalText(
+    [
+      item.detail,
+      item.description,
+      item.sublabel,
+      item.subtitle,
+      item.delta,
+      item.change,
+      item.caption,
+    ],
+    80,
+  );
+  const trend = lookupLower(TREND_MAP, item.trend);
+  const tone = normalizeTone(item.tone ?? item.color ?? item.variant);
+  const lead = typeof item.lead === "boolean" ? item.lead : undefined;
+  const rawSpark = Array.isArray(item.sparkline)
+    ? item.sparkline
+        .slice(0, 48)
+        .map(toFiniteNumber)
+        .filter((entry): entry is number => entry !== undefined)
+    : undefined;
+  const sparkline = rawSpark && rawSpark.length >= 2 ? rawSpark : undefined;
+  return {
+    label,
+    value,
+    ...(detail !== undefined ? { detail } : {}),
+    ...(trend !== undefined ? { trend } : {}),
+    ...(tone !== undefined ? { tone } : {}),
+    ...(lead !== undefined ? { lead } : {}),
+    ...(sparkline !== undefined ? { sparkline } : {}),
+  };
+}
+
 function normalizeStatsBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
   const rawItems = raw.items ?? raw.stats ?? raw.metrics;
   if (!Array.isArray(rawItems)) return null;
-  const items: Array<Record<string, unknown>> = [];
-  for (const item of rawItems.slice(0, 6)) {
-    if (!isRecord(item)) continue;
-    const label = firstOptionalText([item.label, item.title, item.name, item.metric], 60);
-    const value = firstOptionalText([item.value, item.stat, item.figure, item.count], 40);
-    if (!label || !value) continue;
-    const detail = firstOptionalText(
-      [
-        item.detail,
-        item.description,
-        item.sublabel,
-        item.subtitle,
-        item.delta,
-        item.change,
-        item.caption,
-      ],
-      80,
-    );
-    const trend = lookupLower(TREND_MAP, item.trend);
-    const tone = normalizeTone(item.tone ?? item.color ?? item.variant);
-    const lead = typeof item.lead === "boolean" ? item.lead : undefined;
-    items.push({
-      label,
-      value,
-      ...(detail !== undefined ? { detail } : {}),
-      ...(trend !== undefined ? { trend } : {}),
-      ...(tone !== undefined ? { tone } : {}),
-      ...(lead !== undefined ? { lead } : {}),
-    });
-  }
+  const items = rawItems
+    .slice(0, 6)
+    .map(normalizeStatItem)
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
   return items.length > 0 ? { type: "stats", items } : null;
 }
 
@@ -958,37 +991,327 @@ function normalizeDiagramBlock(raw: Record<string, unknown>): Record<string, unk
   };
 }
 
+function normalizeDonutChartBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawItems = raw.items ?? raw.slices ?? raw.data ?? raw.segments;
+  if (!Array.isArray(rawItems)) return null;
+  const items: Array<Record<string, unknown>> = [];
+  for (const entry of rawItems.slice(0, 12)) {
+    if (!isRecord(entry)) continue;
+    const label = firstOptionalText([entry.label, entry.name, entry.title], 60);
+    const value = toFiniteNumber(entry.value ?? entry.count ?? entry.amount);
+    if (!label || value === undefined || value < 0) continue;
+    const tone = normalizeTone(entry.tone ?? entry.color ?? entry.variant);
+    const detail = firstOptionalText([entry.detail, entry.description, entry.sublabel], 80);
+    items.push({
+      label,
+      value,
+      ...(tone !== undefined ? { tone } : {}),
+      ...(detail !== undefined ? { detail } : {}),
+    });
+  }
+  if (items.length < 2) return null;
+  const title = toOptionalText(raw.title, 120);
+  const unit = toOptionalText(raw.unit, 12);
+  const centerLabel = firstOptionalText([raw.centerLabel, raw.totalLabel], 40);
+  return {
+    type: "donut-chart",
+    ...(title !== undefined ? { title } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    ...(centerLabel !== undefined ? { centerLabel } : {}),
+    items,
+  };
+}
+
+function normalizeSlopeItem(entry: unknown): Record<string, unknown> | null {
+  if (!isRecord(entry)) return null;
+  const label = firstOptionalText([entry.label, entry.name, entry.title], 60);
+  const from = toFiniteNumber(entry.from ?? entry.before ?? entry.start ?? entry.baseline);
+  const to = toFiniteNumber(entry.to ?? entry.after ?? entry.end ?? entry.value);
+  if (!label || from === undefined || to === undefined) return null;
+  const highlight = typeof entry.highlight === "boolean" ? entry.highlight : undefined;
+  return {
+    label,
+    from,
+    to,
+    ...(highlight !== undefined ? { highlight } : {}),
+  };
+}
+
+function normalizeSlopeChartBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawItems = raw.items ?? raw.series ?? raw.data ?? raw.rows;
+  if (!Array.isArray(rawItems)) return null;
+  const items = rawItems
+    .slice(0, 12)
+    .map(normalizeSlopeItem)
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+  if (items.length < 2) return null;
+  const title = toOptionalText(raw.title, 120);
+  const unit = toOptionalText(raw.unit, 12);
+  const fromLabel =
+    firstOptionalText([raw.fromLabel, raw.beforeLabel, raw.leftLabel], 40) ?? "Before";
+  const toLabel = firstOptionalText([raw.toLabel, raw.afterLabel, raw.rightLabel], 40) ?? "After";
+  const better = raw.better === "lower" || raw.better === "higher" ? raw.better : undefined;
+  return {
+    type: "slope-chart",
+    ...(title !== undefined ? { title } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    fromLabel,
+    toLabel,
+    ...(better !== undefined ? { better } : {}),
+    items,
+  };
+}
+
+function normalizeGaugeThresholds(raw: unknown): Record<string, number> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const warn = toFiniteNumber(raw.warn ?? raw.warning);
+  const danger = toFiniteNumber(raw.danger ?? raw.critical);
+  if (warn === undefined && danger === undefined) return undefined;
+  return {
+    ...(warn !== undefined ? { warn } : {}),
+    ...(danger !== undefined ? { danger } : {}),
+  };
+}
+
+function normalizeGaugeBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const value = toFiniteNumber(raw.value ?? raw.score ?? raw.current);
+  if (value === undefined) return null;
+  const label = firstOptionalText([raw.label, raw.title, raw.name], 60) ?? "Score";
+  const title = toOptionalText(raw.title, 120);
+  const min = toFiniteNumber(raw.min);
+  const max = toFiniteNumber(raw.max);
+  const unit = toOptionalText(raw.unit, 12);
+  const detail = firstOptionalText([raw.detail, raw.subtitle, raw.description], 120);
+  const tone = normalizeTone(raw.tone ?? raw.color ?? raw.variant);
+  const thresholds = normalizeGaugeThresholds(raw.thresholds);
+  return {
+    type: "gauge",
+    ...(title !== undefined ? { title } : {}),
+    label,
+    value,
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(tone !== undefined ? { tone } : {}),
+    ...(thresholds !== undefined ? { thresholds } : {}),
+  };
+}
+
+function normalizeActivityHeatmapBlock(
+  raw: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const rawItems = raw.items ?? raw.data ?? raw.days ?? raw.cells;
+  if (!Array.isArray(rawItems)) return null;
+  const items: Array<Record<string, unknown>> = [];
+  for (const entry of rawItems.slice(0, 371)) {
+    if (!isRecord(entry)) continue;
+    const date = firstOptionalText([entry.date, entry.day, entry.key, entry.label], 24);
+    const value = toFiniteNumber(entry.value ?? entry.count ?? entry.level);
+    if (!date || value === undefined || value < 0) continue;
+    const label = toOptionalText(entry.label, 80);
+    items.push({
+      date,
+      value,
+      ...(label !== undefined && label !== date ? { label } : {}),
+    });
+  }
+  if (items.length < 7) return null;
+  const title = toOptionalText(raw.title, 120);
+  const unit = toOptionalText(raw.unit, 24);
+  return {
+    type: "activity-heatmap",
+    ...(title !== undefined ? { title } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+    items,
+  };
+}
+
+function normalizeTimelineItem(entry: unknown): Record<string, unknown> | null {
+  if (!isRecord(entry)) return null;
+  const title = firstOptionalText([entry.title, entry.label, entry.name, entry.summary], 160);
+  if (!title) return null;
+  const timestamp = firstOptionalText([entry.timestamp, entry.time, entry.date, entry.when], 40);
+  const detail = firstOptionalText([entry.detail, entry.description, entry.body, entry.note], 400);
+  const status = normalizeListStatus(entry.status ?? entry.state);
+  const tone = normalizeTone(entry.tone ?? entry.color ?? entry.variant);
+  const meta = firstOptionalText([entry.meta, entry.tag, entry.actor, entry.duration], 80);
+  return {
+    title,
+    ...(timestamp !== undefined ? { timestamp } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(tone !== undefined ? { tone } : {}),
+    ...(meta !== undefined ? { meta } : {}),
+  };
+}
+
+function normalizeTimelineBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawItems = raw.items ?? raw.events ?? raw.entries ?? raw.steps;
+  if (!Array.isArray(rawItems)) return null;
+  const items = rawItems
+    .slice(0, 30)
+    .map(normalizeTimelineItem)
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+  if (items.length === 0) return null;
+  const title = toOptionalText(raw.title, 120);
+  return {
+    type: "timeline",
+    ...(title !== undefined ? { title } : {}),
+    items,
+  };
+}
+
+function normalizeJsonViewerBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const data = raw.data !== undefined ? raw.data : raw.value !== undefined ? raw.value : raw.json;
+  if (data === undefined) return null;
+  const title = toOptionalText(raw.title, 120);
+  const defaultExpandDepth =
+    typeof raw.defaultExpandDepth === "number" &&
+    Number.isInteger(raw.defaultExpandDepth) &&
+    raw.defaultExpandDepth >= 0 &&
+    raw.defaultExpandDepth <= 6
+      ? raw.defaultExpandDepth
+      : undefined;
+  return {
+    type: "json-viewer",
+    ...(title !== undefined ? { title } : {}),
+    data,
+    ...(defaultExpandDepth !== undefined ? { defaultExpandDepth } : {}),
+  };
+}
+
+function normalizeImageCompareSide(
+  raw: unknown,
+): { readonly src: string; readonly label?: string; readonly alt?: string } | null {
+  if (typeof raw === "string") {
+    const src = clampText(raw, 4_000);
+    return src ? { src } : null;
+  }
+  if (!isRecord(raw)) return null;
+  const src = firstOptionalText([raw.src, raw.url, raw.image], 4_000);
+  if (!src) return null;
+  const label = toOptionalText(raw.label, 40);
+  const alt = toOptionalText(raw.alt, 120);
+  return {
+    src,
+    ...(label !== undefined ? { label } : {}),
+    ...(alt !== undefined ? { alt } : {}),
+  };
+}
+
+function normalizeImageCompareBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const before = normalizeImageCompareSide(raw.before ?? raw.left);
+  const after = normalizeImageCompareSide(raw.after ?? raw.right);
+  if (!before || !after) return null;
+  const title = toOptionalText(raw.title, 120);
+  const initialPosition = toFiniteNumber(raw.initialPosition ?? raw.position);
+  const clampedPosition =
+    initialPosition !== undefined ? Math.min(100, Math.max(0, initialPosition)) : undefined;
+  return {
+    type: "image-compare",
+    ...(title !== undefined ? { title } : {}),
+    before,
+    after,
+    ...(clampedPosition !== undefined ? { initialPosition: clampedPosition } : {}),
+  };
+}
+
+function normalizeTreeTableRow(
+  rawRow: unknown,
+  columnsWithKeys: readonly NormalizedTableColumnEntry[],
+  depth: number,
+  fallbackId: string,
+): Record<string, unknown> | null {
+  if (!isRecord(rawRow)) return null;
+  const id = firstOptionalText([rawRow.id, rawRow.key], 64) ?? fallbackId;
+  const rawCells = rawRow.cells ?? rawRow.values;
+  const cells = Array.isArray(rawCells)
+    ? columnsWithKeys.map((_, index) => normalizeTableCell(rawCells[index]))
+    : normalizeObjectTableRow(rawRow, columnsWithKeys);
+  if (cells.length === 0) return null;
+  const expanded = typeof rawRow.expanded === "boolean" ? rawRow.expanded : undefined;
+  const rawChildren = depth < 2 && Array.isArray(rawRow.children) ? rawRow.children : undefined;
+  const children = rawChildren
+    ?.slice(0, 50)
+    .map((child, index) =>
+      normalizeTreeTableRow(child, columnsWithKeys, depth + 1, `${id}-${index}`),
+    )
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+  return {
+    id,
+    cells,
+    ...(depth < 2 && expanded !== undefined ? { expanded } : {}),
+    ...(children && children.length > 0 ? { children } : {}),
+  };
+}
+
+function normalizeTreeTableBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawRows = Array.isArray(raw.rows) ? raw.rows : Array.isArray(raw.data) ? raw.data : null;
+  if (!rawRows || rawRows.length === 0) return null;
+  const rawCols = Array.isArray(raw.columns)
+    ? raw.columns
+    : Array.isArray(raw.headers)
+      ? raw.headers
+      : null;
+  if (!rawCols || rawCols.length === 0) return null;
+  const columnsWithKeys = rawCols
+    .slice(0, 8)
+    .map(normalizeTableColumn)
+    .filter((entry): entry is NormalizedTableColumnEntry => entry !== null);
+  if (columnsWithKeys.length === 0) return null;
+  const rows = rawRows
+    .slice(0, 100)
+    .map((row, index) => normalizeTreeTableRow(row, columnsWithKeys, 0, `row-${index}`))
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+  if (rows.length === 0) return null;
+  const title = toOptionalText(raw.title, 120);
+  return {
+    type: "tree-table",
+    ...(title !== undefined ? { title } : {}),
+    columns: columnsWithKeys.map((entry) => entry.column),
+    rows,
+  };
+}
+
+const LEAF_NORMALIZERS: Readonly<
+  Record<
+    Exclude<(typeof INLINE_VISUAL_BLOCK_TYPES)[number], "tabs">,
+    (
+      raw: Record<string, unknown>,
+      styleFallback?: "checklist" | "steps",
+    ) => Record<string, unknown> | null
+  >
+> = {
+  markdown: (raw) => {
+    const text = firstOptionalText([raw.text, raw.content, raw.body], 8_000);
+    return text ? { type: "markdown", text } : null;
+  },
+  stats: normalizeStatsBlock,
+  "bar-chart": normalizeBarChartBlock,
+  "line-chart": normalizeLineChartBlock,
+  table: normalizeTableBlock,
+  list: normalizeListBlock,
+  callout: normalizeCalloutBlock,
+  compare: normalizeCompareBlock,
+  calculator: normalizeCalculatorBlock,
+  choices: normalizeChoicesBlock,
+  diagram: normalizeDiagramBlock,
+  "donut-chart": normalizeDonutChartBlock,
+  "slope-chart": normalizeSlopeChartBlock,
+  gauge: normalizeGaugeBlock,
+  "activity-heatmap": normalizeActivityHeatmapBlock,
+  timeline: normalizeTimelineBlock,
+  "json-viewer": normalizeJsonViewerBlock,
+  "image-compare": normalizeImageCompareBlock,
+  "tree-table": normalizeTreeTableBlock,
+};
+
 function normalizeLeafBlock(raw: unknown): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
   const resolved = resolveBlockType(raw.type);
   if (!resolved || resolved.type === "tabs") return null;
-
-  switch (resolved.type) {
-    case "markdown": {
-      const text = firstOptionalText([raw.text, raw.content, raw.body], 8_000);
-      return text ? { type: "markdown", text } : null;
-    }
-    case "stats":
-      return normalizeStatsBlock(raw);
-    case "bar-chart":
-      return normalizeBarChartBlock(raw);
-    case "line-chart":
-      return normalizeLineChartBlock(raw);
-    case "table":
-      return normalizeTableBlock(raw);
-    case "list":
-      return normalizeListBlock(raw, resolved.listStyleFallback);
-    case "callout":
-      return normalizeCalloutBlock(raw);
-    case "compare":
-      return normalizeCompareBlock(raw);
-    case "calculator":
-      return normalizeCalculatorBlock(raw);
-    case "choices":
-      return normalizeChoicesBlock(raw);
-    case "diagram":
-      return normalizeDiagramBlock(raw);
-  }
+  return LEAF_NORMALIZERS[resolved.type](raw, resolved.listStyleFallback);
 }
 
 function normalizeTabEntry(

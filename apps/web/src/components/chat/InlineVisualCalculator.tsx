@@ -2,13 +2,12 @@ import type { InlineVisualBlock } from "@synara/contracts";
 import { compileInlineVisualFormula } from "@synara/shared/inlineVisualFormula";
 import { useMemo } from "react";
 
-import { cn } from "~/lib/utils";
-
-import { Input } from "../ui/input";
-import { Slider } from "../ui/slider";
-import { formatVisualNumber, useInlineVisualState } from "./inlineVisualBlocks.logic";
-import { InlineVisualSurface } from "./InlineVisualSurface";
 import { useTranslation } from "~/i18n";
+import { cn } from "~/lib/utils";
+import { ArcAnimatedCounter } from "./arc/ArcAnimatedCounter";
+import { ArcRulerSlider, ArcScrubInput } from "./arc/ArcScrubInput";
+import { useInlineVisualState } from "./inlineVisualBlocks.logic";
+import { InlineVisualSurface } from "./InlineVisualSurface";
 
 type CalculatorBlock = Extract<InlineVisualBlock, { type: "calculator" }>;
 
@@ -76,51 +75,41 @@ export function InlineVisualCalculator({
           {block.inputs.map((input) => {
             const value = values[input.id] ?? input.value;
             const bounded = input.min !== undefined && input.max !== undefined;
-            const label = t("common:symbol6", {
+            const ariaLabel = t("common:symbol6", {
               value0: input.label,
               value1: input.unit ? ` (${input.unit})` : "",
             });
-            return (
-              <label key={input.id} className="flex min-w-0 flex-col gap-1.5">
-                <span className="flex items-baseline justify-between gap-3 text-chat-sm">
-                  <span className="min-w-0 text-pretty text-muted-foreground">
-                    {bounded || !input.unit ? input.label : label}
-                  </span>
-                  {bounded ? (
-                    <span className="shrink-0 font-medium whitespace-nowrap text-foreground tabular-nums">
-                      {formatVisualNumber(value, { unit: input.unit }, formatLocale)}
-                    </span>
-                  ) : null}
-                </span>
-                {bounded ? (
-                  <Slider
-                    value={value}
-                    min={input.min!}
-                    max={input.max!}
-                    step={input.step ?? defaultStep(input.min!, input.max!)}
-                    aria-label={label}
-                    onValueChange={(next) => setValue(input.id, next)}
-                  />
-                ) : (
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    aria-label={label}
-                    value={Number.isFinite(value) ? value : ""}
-                    {...(input.min !== undefined ? { min: input.min } : {})}
-                    {...(input.max !== undefined ? { max: input.max } : {})}
-                    {...(input.step !== undefined ? { step: input.step } : {})}
-                    className="tabular-nums"
-                    onChange={(event) => setValue(input.id, event.currentTarget.valueAsNumber)}
-                  />
-                )}
-              </label>
+            return bounded ? (
+              <ArcRulerSlider
+                key={input.id}
+                label={input.label}
+                ariaLabel={ariaLabel}
+                value={value}
+                min={input.min!}
+                max={input.max!}
+                step={input.step ?? defaultStep(input.min!, input.max!)}
+                unit={input.unit}
+                onChange={(next) => setValue(input.id, next)}
+              />
+            ) : (
+              <ArcScrubInput
+                key={input.id}
+                label={input.label}
+                ariaLabel={ariaLabel}
+                value={value}
+                min={input.min}
+                max={input.max}
+                step={input.step ?? 1}
+                unit={input.unit}
+                onChange={(next) => setValue(input.id, next)}
+              />
             );
           })}
         </div>
-        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 rounded-lg bg-[var(--surface)] px-4 py-3.5">
+        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 border-t border-[var(--rule)] pt-3 @lg/visual:border-t-0 @lg/visual:border-s @lg/visual:ps-5 @lg/visual:pt-0">
           {block.outputs.map((output, index) => {
             const result = results[index] ?? Number.NaN;
+            const unitSuffix = output.unit ? (output.unit === "%" ? "%" : ` ${output.unit}`) : "";
             return (
               <div
                 key={`${output.label}:${index}`}
@@ -142,15 +131,13 @@ export function InlineVisualCalculator({
                   )}
                   aria-live="polite"
                 >
-                  {formatVisualNumber(
-                    result,
-                    {
-                      decimals: output.decimals,
-                      prefix: output.prefix,
-                      unit: output.unit,
-                    },
-                    formatLocale,
-                  )}
+                  <ArcAnimatedCounter
+                    value={result}
+                    prefix={output.prefix}
+                    suffix={unitSuffix}
+                    decimals={output.decimals}
+                    locale={formatLocale}
+                  />
                 </dd>
               </div>
             );

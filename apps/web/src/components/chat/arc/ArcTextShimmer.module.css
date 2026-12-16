@@ -1,0 +1,29 @@
+.shimmer {
+  --ts-highlight: var(--foreground);
+  --ts-base: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--text-chat-sm);
+  line-height: 1.4;
+}
+
+.label {
+  display: inline-block;
+  max-width: 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.label::selection {
+  -webkit-text-fill-color: currentColor;
+}
+
+@media (forced-colors: active) {
+  .label {
+    background: none !important;
+    -webkit-text-fill-color: currentColor;
+  }
+}

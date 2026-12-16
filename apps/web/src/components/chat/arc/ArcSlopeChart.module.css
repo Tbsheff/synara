@@ -1,0 +1,68 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.colHeader {
+  fill: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+}
+
+.axisLine {
+  stroke: var(--rule);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.slopeGroup {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 140ms ease-out;
+}
+
+.slopeLine {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-width 140ms ease-out;
+}
+
+.slopeLabel {
+  fill: var(--foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: 500;
+}
+
+.slopeValue {
+  fill: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slopeGroup,
+  .slopeLine {
+    transition: none;
+  }
+}

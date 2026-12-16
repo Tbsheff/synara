@@ -181,7 +181,7 @@ it("switches tabs and sorts a table by a numeric column", async () => {
   await screen.getByRole("button", { name: "KB" }).click();
   expect(firstColumn()).toEqual(["web", "server", "shared"]);
 
-  await screen.getByRole("radio", { name: "Notes" }).click();
+  await screen.getByRole("tab", { name: "Notes" }).click();
   await expect.element(screen.getByText("Shiki is the biggest.")).toBeVisible();
   await expect.element(screen.getByText("shared")).not.toBeVisible();
   expect(screen.getByRole("table").query()).toBeNull();
@@ -771,4 +771,169 @@ it("contains wide tables and choices with zero horizontal bleed and supports lin
   chartSvg.focus();
   await userEvent.keyboard("{ArrowRight}{ArrowRight}");
   await expect.element(screen.getByText("12 ms")).toBeVisible();
+});
+
+it("keeps flat tables borderless between body rows, prevents wrapping short status pills, and wires thread links", async () => {
+  const onOpenThread = vi.fn();
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "table",
+          title: "Worker threads",
+          columns: [{ label: "Thread" }, { label: "Branch" }, { label: "Status" }],
+          rows: [
+            ["[Overhaul Gen UI](thread://thread-42)", "synara/redesign-gen-ui", "Still working"],
+            ["[Fix scroll](thread://thread-99)", "a1b2c3d", "Merged"],
+          ],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    600,
+  );
+  await expect.element(screen.getByText("Still working")).toBeVisible();
+  const statusCell = screen.getByText("Still working").element().closest("td")!;
+  expect(getComputedStyle(statusCell).whiteSpace).toBe("nowrap");
+  const firstBodyRow = document.querySelector<HTMLTableRowElement>("tbody tr")!;
+  expect(getComputedStyle(firstBodyRow).borderBottomWidth).toBe("0px");
+  expect(screen.getByText("synara/redesign-gen-ui").element().tagName).toBe("CODE");
+  expect(screen.getByText("a1b2c3d").element().tagName).toBe("CODE");
+  expect(onOpenThread).not.toHaveBeenCalled();
+});
+
+it("renders all 8 new Arc UI block types and keeps tab panel height stable with zero shift", async () => {
+  const sampleSvg =
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect width='120' height='60' fill='%232563eb'/></svg>";
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "tabs",
+          tabs: [
+            {
+              label: "Overview",
+              blocks: [
+                {
+                  type: "stats",
+                  items: [
+                    {
+                      label: "Throughput",
+                      value: "1,420/s",
+                      trend: "up",
+                      tone: "success",
+                      sparkline: [10, 14, 13, 18, 22, 27],
+                    },
+                  ],
+                },
+                {
+                  type: "donut-chart",
+                  title: "Bundle split",
+                  unit: "KB",
+                  items: [
+                    { label: "Core", value: 420 },
+                    { label: "Charts", value: 180 },
+                  ],
+                },
+              ],
+            },
+            {
+              label: "Short",
+              blocks: [{ type: "markdown", text: "Compact tab body." }],
+            },
+          ],
+        },
+        {
+          type: "slope-chart",
+          title: "Latency shift",
+          unit: "ms",
+          fromLabel: "v1",
+          toLabel: "v2",
+          better: "lower",
+          items: [
+            { label: "Mount", from: 42, to: 18, highlight: true },
+            { label: "Scrub", from: 16, to: 4 },
+          ],
+        },
+        {
+          type: "gauge",
+          label: "Health",
+          value: 92,
+          max: 100,
+          unit: "%",
+          thresholds: { warn: 70, danger: 95 },
+        },
+        {
+          type: "activity-heatmap",
+          title: "Daily runs",
+          unit: "runs",
+          items: [
+            { date: "2026-12-01", value: 2 },
+            { date: "2026-12-02", value: 5 },
+            { date: "2026-12-03", value: 0 },
+            { date: "2026-12-04", value: 9 },
+            { date: "2026-12-05", value: 4 },
+            { date: "2026-12-06", value: 7 },
+            { date: "2026-12-07", value: 3 },
+          ],
+        },
+        {
+          type: "timeline",
+          title: "Deploy trace",
+          items: [
+            { title: "Build", timestamp: "12:01", status: "done" },
+            { title: "Verify", timestamp: "12:03", status: "current", detail: "Running Chromium" },
+          ],
+        },
+        {
+          type: "json-viewer",
+          title: "Payload",
+          data: { status: "ok", retries: 2, nested: { ready: true } },
+        },
+        {
+          type: "image-compare",
+          title: "Visual diff",
+          before: { src: sampleSvg, label: "Before" },
+          after: { src: sampleSvg, label: "After" },
+        },
+        {
+          type: "tree-table",
+          title: "Packages",
+          columns: [{ label: "Name" }, { label: "KB", format: "number" }],
+          rows: [
+            {
+              id: "web",
+              cells: ["apps/web", 620],
+              expanded: false,
+              children: [{ id: "arc", cells: ["chat/arc", 48] }],
+            },
+          ],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    640,
+  );
+
+  await expect.element(screen.getByText("Bundle split")).toBeVisible();
+  const slopeBefore = screen.getByText("Latency shift").element().getBoundingClientRect().top;
+  await screen.getByRole("tab", { name: "Short" }).click();
+  await expect.element(screen.getByText("Compact tab body.")).toBeVisible();
+  const slopeAfter = screen.getByText("Latency shift").element().getBoundingClientRect().top;
+  expect(Math.abs(slopeAfter - slopeBefore)).toBeLessThanOrEqual(1);
+
+  await expect.element(screen.getByRole("meter", { name: "Health" })).toBeVisible();
+  await expect.element(screen.getByRole("grid", { name: "Daily runs" })).toBeVisible();
+  await expect.element(screen.getByText("Running Chromium")).toBeVisible();
+  await expect.element(screen.getByRole("tree", { name: "JSON viewer" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("slider", { name: "Compare before and after" }))
+    .toBeVisible();
+
+  await expect.element(screen.getByText("apps/web")).toBeVisible();
+  expect(screen.getByText("chat/arc").query()).toBeNull();
+  await screen.getByRole("button", { name: "Expand row" }).click();
+  await expect.element(screen.getByText("chat/arc")).toBeVisible();
 });

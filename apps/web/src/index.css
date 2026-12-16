@@ -180,9 +180,9 @@
   .dark .inline-visual-blocks {
     --chart-muted: color-mix(in srgb, var(--foreground) 18%, var(--background));
     --chart-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
-    --rule: color-mix(in srgb, var(--foreground) 10%, transparent);
+    --rule: color-mix(in srgb, var(--foreground) 9%, transparent);
     --surface: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
-    --visual-surface-hover: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+    --visual-surface-hover: rgb(255 255 255 / 0.035);
     --visual-panel-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
     --visual-card-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
     --visual-popover-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 10px 28px -4px rgb(0 0 0 / 0.45);
