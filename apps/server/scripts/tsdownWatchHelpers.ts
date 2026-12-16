@@ -13,6 +13,11 @@ import * as path from "node:path";
 export const MIGRATION_DIGEST_PLACEHOLDER = "__SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__";
 export const MIGRATIONS_SOURCE_RELATIVE_PATH = "apps/server/src/persistence/Migrations.ts";
 
+const MIGRATION_DIGEST_REPLACE_PATTERN = new RegExp(
+  `(declare\\s+(?:const|let|var)\\s+${MIGRATION_DIGEST_PLACEHOLDER}\\b)|\\b${MIGRATION_DIGEST_PLACEHOLDER}\\b`,
+  "gu",
+);
+
 export const SERVER_FULL_ENTRIES = {
   index: "src/index.ts",
   restoreMigrationBackup: "src/restoreMigrationBackup.ts",
@@ -76,8 +81,16 @@ export function createDynamicMigrationDigestPlugin(
       if (!code.includes(MIGRATION_DIGEST_PLACEHOLDER)) {
         return null;
       }
+      const nextCode = code.replace(
+        MIGRATION_DIGEST_REPLACE_PATTERN,
+        (match, ambientDeclaration: string | undefined) =>
+          ambientDeclaration ? match : JSON.stringify(currentDigest),
+      );
+      if (nextCode === code) {
+        return null;
+      }
       return {
-        code: code.replaceAll(MIGRATION_DIGEST_PLACEHOLDER, JSON.stringify(currentDigest)),
+        code: nextCode,
         map: null,
       };
     },

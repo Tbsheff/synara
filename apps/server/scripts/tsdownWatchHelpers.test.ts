@@ -68,10 +68,17 @@ describe("tsdownWatchHelpers", () => {
     const digestV1 = computeMigrationRuntimeSourceDigest(repoRoot);
     expect(plugin.getCurrentDigest()).toBe(digestV1);
 
-    const sampleCode = `export const digest = ${MIGRATION_DIGEST_PLACEHOLDER};`;
+    const sampleCode = [
+      `declare const ${MIGRATION_DIGEST_PLACEHOLDER}: string;`,
+      `export const digest = typeof ${MIGRATION_DIGEST_PLACEHOLDER} === "string" ? ${MIGRATION_DIGEST_PLACEHOLDER} : null;`,
+    ].join("\n");
     expect(plugin.transform(sampleCode)?.code).toBe(
-      `export const digest = ${JSON.stringify(digestV1)};`,
+      [
+        `declare const ${MIGRATION_DIGEST_PLACEHOLDER}: string;`,
+        `export const digest = typeof ${JSON.stringify(digestV1)} === "string" ? ${JSON.stringify(digestV1)} : null;`,
+      ].join("\n"),
     );
+    expect(plugin.transform(`declare const ${MIGRATION_DIGEST_PLACEHOLDER}: string;`)).toBeNull();
     expect(plugin.transform("export const unrelated = 1;")).toBeNull();
 
     // Simulate switching branches where Migrations.ts changes on disk.
@@ -81,7 +88,10 @@ describe("tsdownWatchHelpers", () => {
     expect(digestV2).not.toBe(digestV1);
     expect(plugin.getCurrentDigest()).toBe(digestV2);
     expect(plugin.transform(sampleCode)?.code).toBe(
-      `export const digest = ${JSON.stringify(digestV2)};`,
+      [
+        `declare const ${MIGRATION_DIGEST_PLACEHOLDER}: string;`,
+        `export const digest = typeof ${JSON.stringify(digestV2)} === "string" ? ${JSON.stringify(digestV2)} : null;`,
+      ].join("\n"),
     );
   });
 
