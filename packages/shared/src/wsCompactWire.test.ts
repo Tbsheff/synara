@@ -1,6 +1,7 @@
 import {
   EventId,
   MessageId,
+  OrchestrationCompactWireItem,
   ProjectId,
   ThreadId,
   TurnId,
@@ -11,6 +12,7 @@ import {
   type OrchestrationThreadShell,
   type OrchestrationThreadStreamItem,
 } from "@synara/contracts";
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -466,5 +468,14 @@ describe("wsCompactWire", () => {
     };
     const roundTripped = decoder.decode(JSON.parse(JSON.stringify(encoder.encode(item))));
     expect(roundTripped).toStrictEqual(item);
+  });
+
+  it("preserves compact payload through Effect Schema.toCodecJson without nulling d", () => {
+    const codec = Schema.toCodecJson(OrchestrationCompactWireItem);
+    const wire = { kind: "c" as const, d: { t: "s", s: 42, w: { hasOlderMessages: true } } };
+    const encoded = Schema.encodeSync(codec)(wire);
+    expect(encoded).toStrictEqual(wire);
+    const decoded = Schema.decodeUnknownSync(codec)(encoded);
+    expect(decoded).toStrictEqual(wire);
   });
 });

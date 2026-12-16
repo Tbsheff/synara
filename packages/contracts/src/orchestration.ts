@@ -1260,7 +1260,7 @@ export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.T
 
 export const OrchestrationCompactWireItem = Schema.Struct({
   kind: Schema.Literal("c"),
-  d: Schema.Unknown,
+  d: Schema.Any,
 });
 export type OrchestrationCompactWireItem = typeof OrchestrationCompactWireItem.Type;
 
