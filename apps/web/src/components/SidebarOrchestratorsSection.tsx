@@ -146,6 +146,7 @@ export function SidebarOrchestratorsSection({
   const { t } = useTranslation();
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const mates = useMatesStore((state) => state.data.mates);
+  const sidebarThreadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
   const { summariesByProjectId } = useProjectAgentSummaries();
   const { prewarmThreadDetail, prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
   const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -216,8 +217,9 @@ export function SidebarOrchestratorsSection({
         groupProjects,
         hubSummariesByProjectId: summariesByProjectId,
         activeThreadId,
+        threadsById: sidebarThreadSummaryById,
       }),
-    [mates, groupProjects, summariesByProjectId, activeThreadId],
+    [mates, groupProjects, summariesByProjectId, activeThreadId, sidebarThreadSummaryById],
   );
 
   if (rows.length === 0 && !showWhenEmpty) {
@@ -426,6 +428,30 @@ function OrchestratorTileAvatar({
   );
 }
 
+function buildOrchestratorMetaParts(input: {
+  readonly row: SidebarOrchestratorRow;
+  readonly statusLabel: string | null;
+  readonly needsYouThreadsLabel: string | null;
+  readonly runningThreadsLabel: string | null;
+  readonly totalThreadsLabel: string | null;
+}): string[] {
+  const parts: string[] = [];
+  if (input.needsYouThreadsLabel) {
+    parts.push(input.needsYouThreadsLabel);
+  } else if (input.statusLabel && input.row.needsYou) {
+    parts.push(input.statusLabel);
+  }
+  if (input.runningThreadsLabel) {
+    parts.push(input.runningThreadsLabel);
+  } else if (input.statusLabel && !input.row.needsYou) {
+    parts.push(input.statusLabel);
+  }
+  if (input.totalThreadsLabel) {
+    parts.push(input.totalThreadsLabel);
+  }
+  return parts;
+}
+
 function OrchestratorTile({
   row,
   onHover,
@@ -451,10 +477,22 @@ function OrchestratorTile({
     unread: t("mates:unread"),
   };
   const statusLabel = status ? statusLabels[status] : null;
-  const countLabel =
-    row.threadCount > 0 ? t("chat:delegatedThreads_count", { count: row.threadCount }) : null;
-  const accessibleLabel = [row.name, statusLabel, countLabel].filter(Boolean).join(", ");
-  const tooltipMeta = [statusLabel, countLabel].filter(Boolean).join(" · ");
+  const metaParts = buildOrchestratorMetaParts({
+    row,
+    statusLabel,
+    needsYouThreadsLabel:
+      row.needsYouThreadCount > 0
+        ? t("chat:delegatedThreads_needsYou", { count: row.needsYouThreadCount })
+        : null,
+    runningThreadsLabel:
+      row.runningThreadCount > 0
+        ? t("chat:delegatedThreads_running", { count: row.runningThreadCount })
+        : null,
+    totalThreadsLabel:
+      row.threadCount > 0 ? t("chat:delegatedThreads_count", { count: row.threadCount }) : null,
+  });
+  const accessibleLabel = [row.name, ...metaParts].join(", ");
+  const tooltipMeta = metaParts.join(" · ");
 
   return (
     <Tooltip>
@@ -483,7 +521,7 @@ function OrchestratorTile({
           />
         }
       >
-        <OrchestratorTileCountBadge id={row.id} count={row.threadCount} active={row.active} />
+        <OrchestratorTileCountBadge id={row.id} count={row.activeThreadCount} active={row.active} />
         <OrchestratorTileAvatar row={row} status={status} />
         <span
           className={cn(
