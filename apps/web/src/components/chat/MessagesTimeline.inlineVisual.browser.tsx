@@ -419,3 +419,221 @@ it("keeps a reader at the end when a turn with a visual settles", async () => {
   await expect.poll(distanceFromEnd).toBeLessThanOrEqual(4);
   expect(followState()).toBe("following");
 });
+
+async function waitAnimationFrames(count = 6) {
+  for (let i = 0; i < count; i += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+}
+
+it("keeps scrollTop, card height, tab bar, and surrounding messages stable across 4-tab switches", async () => {
+  const fourTabVisual = JSON.stringify({
+    title: "Timeline tabs",
+    subtitle: "Four views with different heights",
+    blocks: [
+      {
+        type: "tabs",
+        tabs: [
+          { label: "Overview", blocks: [{ type: "markdown", text: "One short summary line." }] },
+          {
+            label: "Breakdown",
+            blocks: [
+              {
+                type: "table",
+                columns: [
+                  { label: "Package" },
+                  { label: "KB", format: "number" },
+                  { label: "Notes" },
+                ],
+                rows: [
+                  ["shared", 402, "Core utilities and schemas shared across surfaces"],
+                  ["web", 1840, "React app with chat timeline, canvas, and inline visuals"],
+                  ["server", 1120, "SQLite store, RPC bridge, and provider adapters"],
+                  ["desktop", 980, "Electron shell, auto-updater, and native menus"],
+                  ["contracts", 215, "Effect schemas for cross-process RPC contracts"],
+                  ["cli", 310, "Command line runner and local daemon tooling"],
+                ],
+              },
+            ],
+          },
+          {
+            label: "Metrics",
+            blocks: [
+              {
+                type: "stats",
+                items: [
+                  { label: "Cold start", value: "380 ms", detail: "-42% vs baseline", lead: true },
+                  { label: "CLS", value: "0.000" },
+                  { label: "Frame p95", value: "6.4 ms" },
+                ],
+              },
+              {
+                type: "bar-chart",
+                unit: "ms",
+                better: "lower",
+                items: [
+                  { label: "Initial mount", value: 14, baseline: 28 },
+                  { label: "Tab switch", value: 2, baseline: 19 },
+                ],
+              },
+            ],
+          },
+          {
+            label: "Checklist",
+            blocks: [
+              {
+                type: "callout",
+                tone: "info",
+                title: "Stability goal",
+                text: "Switching tabs should never shift card height or timeline scroll position.",
+              },
+              {
+                type: "list",
+                style: "steps",
+                items: [
+                  { title: "Measure baseline", detail: "Record height and CLS.", status: "done" },
+                  {
+                    title: "Stabilize panels",
+                    detail: "Use a shared grid stack.",
+                    status: "current",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  const entries: TimelineEntry[] = [
+    {
+      id: "tabs-user-1",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:00.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-u1"),
+        role: "user",
+        text: "Show earlier summary.",
+        createdAt: "2026-10-12T12:00:00.000Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "tabs-assistant-1",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:01.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-a1"),
+        role: "assistant",
+        text: "Earlier context line.\n\n".repeat(16),
+        createdAt: "2026-10-12T12:00:01.000Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "tabs-user-2",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:04.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-u2"),
+        role: "user",
+        text: "Show the 4-tab visual.",
+        createdAt: "2026-10-12T12:00:04.000Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "tabs-assistant-2",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:05.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-a2"),
+        role: "assistant",
+        text: `Here is the breakdown:\n\n\`\`\`synara-ui\n${fourTabVisual}\n\`\`\`\n\nSummary text right after the visual.`,
+        createdAt: "2026-10-12T12:00:05.000Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "tabs-user-3",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:09.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-u3"),
+        role: "user",
+        text: "Follow-up prompt.",
+        createdAt: "2026-10-12T12:00:09.000Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "tabs-assistant-3",
+      kind: "message",
+      createdAt: "2026-10-12T12:00:10.000Z",
+      message: {
+        id: MessageId.makeUnsafe("tabs-a3"),
+        role: "assistant",
+        text: "Follow-up message below the tabs visual.",
+        createdAt: "2026-10-12T12:00:10.000Z",
+        streaming: false,
+      },
+    },
+  ];
+
+  const client = new QueryClient();
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <Transcript turn={{ timelineEntries: entries }} />
+    </QueryClientProvider>,
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+
+  await expect.element(screen.getByRole("radio", { name: "Overview" })).toBeVisible();
+  await waitAnimationFrames(8);
+
+  const list = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
+  const labels = ["Overview", "Breakdown", "Metrics", "Checklist"] as const;
+
+  const assertStablePass = async () => {
+    await waitAnimationFrames(6);
+    const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+    const tabBar = screen.getByRole("radiogroup", { name: "Views" }).element();
+    const afterText = screen.getByText("Follow-up message below the tabs visual.").element();
+    const initialCardHeight = card.getBoundingClientRect().height;
+    const initialTabBarTop = tabBar.getBoundingClientRect().top;
+    const initialAfterTop = afterText.getBoundingClientRect().top;
+    const initialScrollTop = list.scrollTop;
+
+    const shifts: Array<PerformanceEntry & { value: number }> = [];
+    const observer = new PerformanceObserver((entryList) => {
+      for (const entry of entryList.getEntries()) {
+        shifts.push(entry as PerformanceEntry & { value: number });
+      }
+    });
+    observer.observe({ type: "layout-shift", buffered: false });
+
+    try {
+      for (const label of [...labels.slice(1), labels[0]]) {
+        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        await waitAnimationFrames(6);
+        expect(card.getBoundingClientRect().height).toBeCloseTo(initialCardHeight, 2);
+        expect(tabBar.getBoundingClientRect().top).toBeCloseTo(initialTabBarTop, 2);
+        expect(afterText.getBoundingClientRect().top).toBeCloseTo(initialAfterTop, 2);
+        expect(list.scrollTop).toBeCloseTo(initialScrollTop, 2);
+      }
+      expect(shifts.reduce((sum, entry) => sum + entry.value, 0)).toBe(0);
+    } finally {
+      observer.disconnect();
+    }
+  };
+
+  await assertStablePass();
+
+  await userEvent.wheel(list, { delta: { y: -120 } });
+  await expect.poll(followState).toBe("detached");
+  await assertStablePass();
+});
