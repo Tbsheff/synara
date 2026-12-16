@@ -183,7 +183,207 @@ it("switches tabs and sorts a table by a numeric column", async () => {
 
   await screen.getByRole("radio", { name: "Notes" }).click();
   await expect.element(screen.getByText("Shiki is the biggest.")).toBeVisible();
-  expect(document.querySelector("table")).toBeNull();
+  await expect.element(screen.getByText("shared")).not.toBeVisible();
+  expect(screen.getByRole("table").query()).toBeNull();
+});
+
+interface LayoutShiftPerformanceEntry extends PerformanceEntry {
+  readonly value: number;
+}
+
+async function waitAnimationFrames(count = 6) {
+  for (let i = 0; i < count; i += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+}
+
+it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", async () => {
+  const fourTabSpec: InlineVisualSpec = {
+    subtitle: "Four views with different heights",
+    footnote: "Measured in Chromium",
+    blocks: [
+      {
+        type: "tabs",
+        tabs: [
+          { label: "Overview", blocks: [{ type: "markdown", text: "One short summary line." }] },
+          {
+            label: "Breakdown",
+            blocks: [
+              {
+                type: "table",
+                columns: [
+                  { label: "Package" },
+                  { label: "KB", format: "number" },
+                  { label: "Notes" },
+                ],
+                rows: [
+                  ["shared", 402, "Core utilities and schemas shared across surfaces"],
+                  ["web", 1840, "React app with chat timeline, canvas, and inline visuals"],
+                  ["server", 1120, "SQLite store, RPC bridge, and provider adapters"],
+                  ["desktop", 980, "Electron shell, auto-updater, and native menus"],
+                  ["contracts", 215, "Effect schemas for cross-process RPC contracts"],
+                  ["cli", 310, "Command line runner and local daemon tooling"],
+                ],
+              },
+            ],
+          },
+          {
+            label: "Metrics",
+            blocks: [
+              {
+                type: "stats",
+                items: [
+                  { label: "Cold start", value: "380 ms", detail: "-42% vs baseline", lead: true },
+                  { label: "CLS", value: "0.000" },
+                  { label: "Frame p95", value: "6.4 ms" },
+                ],
+              },
+              {
+                type: "bar-chart",
+                unit: "ms",
+                better: "lower",
+                items: [
+                  { label: "Initial mount", value: 14, baseline: 28 },
+                  { label: "Tab switch", value: 2, baseline: 19 },
+                ],
+              },
+            ],
+          },
+          {
+            label: "Checklist",
+            blocks: [
+              {
+                type: "callout",
+                tone: "info",
+                title: "Stability goal",
+                text: "Switching tabs should never shift card height or sibling tab labels.",
+              },
+              {
+                type: "list",
+                style: "steps",
+                items: [
+                  { title: "Measure baseline", detail: "Record height and CLS.", status: "done" },
+                  {
+                    title: "Stabilize panels",
+                    detail: "Use a shared grid stack.",
+                    status: "current",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const compactThreeTabSpec: InlineVisualSpec = {
+    blocks: [
+      {
+        type: "tabs",
+        tabs: [
+          { label: "Summary", blocks: [{ type: "markdown", text: "Short." }] },
+          {
+            label: "Details",
+            blocks: [
+              {
+                type: "list",
+                style: "bullets",
+                items: [
+                  { title: "Item one", detail: "First detail line with extra context" },
+                  { title: "Item two", detail: "Second detail line with extra context" },
+                  { title: "Item three", detail: "Third detail line with extra context" },
+                  { title: "Item four", detail: "Fourth detail line with extra context" },
+                ],
+              },
+            ],
+          },
+          { label: "Notes", blocks: [{ type: "markdown", text: "Just a brief note." }] },
+        ],
+      },
+    ],
+  };
+
+  for (const [spec, labels] of [
+    [fourTabSpec, ["Overview", "Breakdown", "Metrics", "Checklist"]],
+    [compactThreeTabSpec, ["Summary", "Details", "Notes"]],
+  ] as const) {
+    visualCount += 1;
+    const visualId = `vis_${String(visualCount).padStart(32, "0")}`;
+    vi.stubGlobal("nativeApi", {
+      orchestration: {
+        getInlineVisual: vi.fn(async () => ({ visualId, html: JSON.stringify(spec) })),
+      },
+    } as unknown as NativeApi);
+    const client = new QueryClient();
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <div style={{ width: 640, "--app-font-size-chat": "14px" } as CSSProperties}>
+          <InlineVisualBlocks
+            threadId={THREAD_ID}
+            visual={{
+              visualId,
+              format: "components",
+              title: "Tab stability",
+              height: 200,
+              byteLength: 10,
+              sha256: "a".repeat(64),
+            }}
+            actions={{ cwd: undefined }}
+          />
+          <div data-testid="after-visual">Following sibling content</div>
+        </div>
+      </QueryClientProvider>,
+    );
+    cleanup = async () => {
+      await screen.unmount();
+      client.clear();
+    };
+
+    await expect.element(screen.getByRole("radio", { name: labels[0] })).toBeVisible();
+    await waitAnimationFrames();
+
+    const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+    const below = document.querySelector<HTMLElement>('[data-testid="after-visual"]')!;
+    const buttons = labels.map(
+      (label) => screen.getByRole("radio", { name: label }).element() as HTMLButtonElement,
+    );
+    const initialHeight = card.getBoundingClientRect().height;
+    const initialBelowTop = below.getBoundingClientRect().top;
+    const initialButtons = buttons.map((button) => {
+      const rect = button.getBoundingClientRect();
+      return { x: rect.x, width: rect.width };
+    });
+
+    const shifts: LayoutShiftPerformanceEntry[] = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        shifts.push(entry as LayoutShiftPerformanceEntry);
+      }
+    });
+    observer.observe({ type: "layout-shift", buffered: false });
+
+    try {
+      for (const label of [...labels.slice(1), labels[0]]) {
+        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        await waitAnimationFrames();
+
+        expect(card.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
+        expect(below.getBoundingClientRect().top).toBeCloseTo(initialBelowTop, 2);
+        buttons.forEach((button, index) => {
+          const rect = button.getBoundingClientRect();
+          expect(rect.x).toBeCloseTo(initialButtons[index]!.x, 2);
+          expect(rect.width).toBeCloseTo(initialButtons[index]!.width, 2);
+        });
+      }
+      const clsTotal = shifts.reduce((sum, entry) => sum + entry.value, 0);
+      expect(clsTotal).toBe(0);
+    } finally {
+      observer.disconnect();
+    }
+
+    await unmountBlocks();
+  }
 });
 
 it("says so when the stored spec is not one this client can draw", async () => {

@@ -900,25 +900,48 @@ function TabsBlock({
   const { t } = useTranslation();
 
   const [active, setActive] = useInlineVisualState(stateKey, "0");
-  const tab = block.tabs[Number(active)] ?? block.tabs[0]!;
+  const parsedActive = Number(active);
+  const activeIndex =
+    Number.isInteger(parsedActive) && parsedActive >= 0 && parsedActive < block.tabs.length
+      ? parsedActive
+      : 0;
+  const activeValue = String(activeIndex);
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
       <SegmentedPicker
-        value={active}
+        value={activeValue}
         options={block.tabs.map((entry, index) => ({ value: String(index), label: entry.label }))}
         onValueChange={setActive}
         ariaLabel={t("chat:views")}
         {...(compactTabs(block.tabs) ? { className: "max-w-md" } : { variant: "buttons" as const })}
       />
-      <div className="flex min-w-0 flex-col gap-4 [contain:layout_style]">
-        {tab.blocks.map((child, index) => (
-          <LeafBlock
-            key={`${active}:${index}`}
-            block={child}
-            stateKey={`${stateKey}:${active}:${index}`}
-            actions={actions}
-          />
-        ))}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start [contain:layout_style]">
+        {block.tabs.map((tab, tabIndex) => {
+          const isActive = tabIndex === activeIndex;
+          return (
+            <div
+              key={tabIndex}
+              role={isActive ? "tabpanel" : undefined}
+              aria-hidden={!isActive || undefined}
+              inert={!isActive}
+              data-tab-panel={tabIndex}
+              data-active={isActive ? "true" : "false"}
+              className={cn(
+                "col-start-1 row-start-1 flex min-w-0 flex-col gap-4",
+                isActive ? "visible" : "invisible pointer-events-none opacity-0 select-none",
+              )}
+            >
+              {tab.blocks.map((child, index) => (
+                <LeafBlock
+                  key={`${tabIndex}:${index}`}
+                  block={child}
+                  stateKey={`${stateKey}:${tabIndex}:${index}`}
+                  actions={actions}
+                />
+              ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
