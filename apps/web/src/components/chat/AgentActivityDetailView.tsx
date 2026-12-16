@@ -58,7 +58,7 @@ export function AgentActivityDetailView({
       data-agent-activity-detail="true"
       data-chat-scroll-container="true"
       className={cn(
-        "h-full overflow-x-hidden overflow-y-auto overscroll-y-contain py-3 [scrollbar-gutter:stable] sm:py-4",
+        "h-full overflow-x-hidden overflow-y-auto overscroll-contain py-3 [scrollbar-gutter:stable] sm:py-4",
         ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
         CHAT_COLUMN_GUTTER_CLASS_NAME,
       )}

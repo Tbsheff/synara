@@ -45,6 +45,10 @@ function makeForkOwnedEntry() {
   };
 }
 
+const capturedLegendListProps = vi.hoisted(() => ({
+  latest: null as Record<string, unknown> | null,
+}));
+
 vi.mock("@legendapp/list/react", async () => {
   const React = await import("react");
 
@@ -54,9 +58,13 @@ vi.mock("@legendapp/list/react", async () => {
       keyExtractor: (item: { id: string }) => string;
       renderItem: (args: { item: { id: string } }) => React.ReactNode;
       ListFooterComponent?: React.ReactNode;
+      drawDistance?: number;
+      className?: string;
+      maintainVisibleContentPosition?: unknown;
     },
     _ref: React.ForwardedRef<unknown>,
   ) {
+    capturedLegendListProps.latest = props;
     return (
       <div data-testid="legend-list">
         {props.data.map((item) => (
@@ -1889,5 +1897,50 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("Gamma page");
     expect(markup).toContain("needs your approval");
     expect(markup.match(/<button/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("configures LegendList scroll anchoring, overscroll containment, drawDistance, and row containment", async () => {
+    const { MessagesTimeline } = await import("./MessagesTimeline");
+    const entry: TimelineEntry = {
+      id: "scroll-cfg-msg",
+      kind: "message",
+      createdAt: "2026-03-17T19:12:28.000Z",
+      message: {
+        id: MessageId.makeUnsafe("scroll-cfg-msg"),
+        role: "assistant",
+        text: "Steady scrolling.",
+        createdAt: "2026-03-17T19:12:28.000Z",
+        streaming: false,
+      },
+    };
+
+    const followingMarkup = renderToStaticMarkup(
+      <MessagesTimeline {...makeTimelineBaseProps()} followLiveOutput timelineEntries={[entry]} />,
+    );
+    expect(followingMarkup).toContain("[contain:layout_style]");
+    expect(capturedLegendListProps.latest?.drawDistance).toBe(750);
+    expect(String(capturedLegendListProps.latest?.className)).toContain("overscroll-contain");
+    expect(capturedLegendListProps.latest?.maintainVisibleContentPosition).toEqual({
+      data: false,
+      size: true,
+    });
+
+    renderToStaticMarkup(
+      <MessagesTimeline
+        {...makeTimelineBaseProps()}
+        followLiveOutput={false}
+        timelineEntries={[entry]}
+      />,
+    );
+    expect(capturedLegendListProps.latest?.maintainVisibleContentPosition).toBe(true);
+
+    renderToStaticMarkup(
+      <MessagesTimeline
+        {...makeTimelineBaseProps()}
+        tailAnchorMessageId={MessageId.makeUnsafe("scroll-cfg-msg")}
+        timelineEntries={[entry]}
+      />,
+    );
+    expect(capturedLegendListProps.latest?.maintainVisibleContentPosition).toBe(false);
   });
 });

@@ -32,7 +32,7 @@ export function ScrollToBottomButton({
         aria-hidden={!visible}
         tabIndex={visible ? 0 : -1}
         className={cn(
-          "flex size-8 items-center justify-center rounded-full border border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] text-[var(--color-text-foreground)] backdrop-blur-md hover:cursor-pointer",
+          "flex size-8 items-center justify-center rounded-full border border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] text-[var(--color-text-foreground)] hover:cursor-pointer",
           // The hover tint is layered over the opaque fill: the shared hover is a thin ink wash that would let the transcript show through.
           "hover:bg-[image:linear-gradient(var(--color-background-elevated-secondary),var(--color-background-elevated-secondary))]",
           visible ? "pointer-events-auto" : "pointer-events-none",

@@ -690,6 +690,11 @@ it("keeps previews, huge messages and streaming text out of the shared parse cac
 
   renderWithQueryClient(<ChatMarkdown text="settled transcript reply" cwd="/repo" shareParse />);
   expect(getSharedParseCacheSizeForTests()).toBe(before + 1);
+
+  renderWithQueryClient(
+    <ChatMarkdown text="settled user message" cwd="/repo" variant="user" shareParse />,
+  );
+  expect(getSharedParseCacheSizeForTests()).toBe(before + 2);
 });
 
 it.each(["\n", "\r\n"])("keeps wiki links on the first line of a GitHub alert (%j)", (eol) => {

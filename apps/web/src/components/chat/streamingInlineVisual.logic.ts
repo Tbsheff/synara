@@ -1243,7 +1243,11 @@ export function parseStreamingInlineVisual(
 ): ParsedStreamingInlineVisual | null {
   if (!isStreaming) {
     const cached = settledVisualCache.get(code);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      settledVisualCache.delete(code);
+      settledVisualCache.set(code, cached);
+      return cached;
+    }
   }
   const trimmed = code.trim();
   const commentStrippedStart = stripJsonComments(trimmed).trimStart();

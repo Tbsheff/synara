@@ -43,4 +43,19 @@ describe("layoutInlineVisualDiagram", () => {
     expect(layout.width).toBeGreaterThan(0);
     expect(layout.height).toBeGreaterThan(0);
   });
+
+  it("reuses the cached layout for identical diagram block objects across remounts", () => {
+    const block = {
+      type: "diagram" as const,
+      direction: "LR" as const,
+      nodes: [
+        { id: "a", label: "Start" },
+        { id: "b", label: "End" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    };
+    const first = layoutInlineVisualDiagram(block);
+    const second = layoutInlineVisualDiagram(block);
+    expect(second).toBe(first);
+  });
 });

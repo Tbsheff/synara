@@ -42,8 +42,8 @@ export function useTimelineRowHeightHints(
   const [initialFontKey] = useState(readTimelineFontKey);
   const fontKeyRef = useRef(initialFontKey);
   useLayoutEffect(() => {
-    fontKeyRef.current = initialFontKey;
-  }, [initialFontKey]);
+    fontKeyRef.current = readTimelineFontKey();
+  }, [chatFontSizePx, initialFontKey]);
 
   const measureRowWidth = useCallback(() => {
     const node = readLegendListScrollableNode(listRef.current);
@@ -92,7 +92,6 @@ export function useTimelineRowHeightHints(
       // LegendList can measure a mounted row after it left `data`, since its index map is rebuilt after render.
       if (itemData?.id !== itemKey) return;
       if (!rowWidthMeasuredRef.current) measureRowWidth();
-      fontKeyRef.current = readTimelineFontKey();
       rememberTimelineRowHeight(
         itemKey,
         { rowWidthPx: rowWidthPxRef.current, chatFontSizePx, fontKey: fontKeyRef.current },

@@ -238,6 +238,9 @@ const FIND_FINE_SCROLL_MAX_RETRY_FRAMES = 90;
 const MESSAGE_SEND_ENTER_ANIMATION_MS = 180;
 const MESSAGE_SEND_ENTER_CLEANUP_BUFFER_MS = 60;
 const TRAIL_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 } as const;
+const MAINTAIN_VISIBLE_CONTENT_SIZE_ONLY = { data: false, size: true } as const;
+const TIMELINE_DRAW_DISTANCE_PX = 750;
+const SCROLLBAR_HIDE_DELAY_MS = 900;
 const EMPTY_GOAL_ACHIEVEMENTS: readonly ThreadGoalAchievement[] = [];
 const EMPTY_GOAL_ACHIEVEMENTS_BY_TURN_ID = new Map<TurnId, ThreadGoalAchievement>();
 const EMPTY_MESSAGE_ID_SET: ReadonlySet<MessageId> = new Set();
@@ -745,32 +748,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     activeFindMatchRef.current = findHighlight?.activeMatch ?? null;
   }, [findHighlight]);
   const observeTimelineRow = useTimelineRowOverlapGuard();
-  const canRememberRowHeight = useCallback(
-    (row: MessagesTimelineRow) =>
-      row.kind === "message" &&
-      !expandedUserMessagesById[row.message.id] &&
-      editingUserMessageId !== row.message.id &&
-      submittingEditedUserMessageId !== row.message.id &&
-      !forkSource &&
-      !crossTaskOrigin &&
-      !subagentThread &&
-      !hubWorkItemsByMessageId?.has(row.message.id),
-    [
-      expandedUserMessagesById,
-      editingUserMessageId,
-      submittingEditedUserMessageId,
-      forkSource,
-      crossTaskOrigin,
-      subagentThread,
-      hubWorkItemsByMessageId,
-    ],
-  );
-  const rowHeightHints = useTimelineRowHeightHints(
-    resolvedListRef,
-    normalizedChatFontSizePx,
-    heightCacheScope,
-    canRememberRowHeight,
-  );
   useTailAnchorScroll({
     listRef: resolvedListRef,
     timelineRootRef,
@@ -961,6 +938,47 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     setsEqual,
   );
   const settledTurnCollapseTransitions = useSettledTurnCollapseTransitions(structuralRows);
+  const hasToolGroupSummaryOverrides = Object.keys(toolGroupSummaryOverrides).length > 0;
+  const canRememberRowHeight = useCallback(
+    (row: MessagesTimelineRow) =>
+      canRememberTimelineRowHeight(row, {
+        forkDividerBeforeRowId,
+        firstUserMessageId,
+        hasOriginHeader: crossTaskOrigin !== null || subagentThread !== null,
+        hasToolGroupSummaryOverrides,
+        expandedWorkGroupsState,
+        expandedUserMessagesById,
+        editingUserMessageId,
+        submittingEditedUserMessageId,
+        expandedCollapsedWork,
+        settledTurnCollapseTransitions,
+        hubWorkItemsByMessageId,
+        expandedFileChangesByTurnId,
+        expandedFileListByTurnId,
+      }),
+    [
+      crossTaskOrigin,
+      editingUserMessageId,
+      expandedCollapsedWork,
+      expandedFileChangesByTurnId,
+      expandedFileListByTurnId,
+      expandedUserMessagesById,
+      expandedWorkGroupsState,
+      firstUserMessageId,
+      forkDividerBeforeRowId,
+      hasToolGroupSummaryOverrides,
+      hubWorkItemsByMessageId,
+      settledTurnCollapseTransitions,
+      subagentThread,
+      submittingEditedUserMessageId,
+    ],
+  );
+  const rowHeightHints = useTimelineRowHeightHints(
+    resolvedListRef,
+    normalizedChatFontSizePx,
+    heightCacheScope,
+    canRememberRowHeight,
+  );
   const enteringMessageRowIds = useMessageSendEnterAnimations(
     structuralRows,
     enteringUserMessageIds,
@@ -1208,20 +1226,35 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   useLayoutEffect(() => {
     userMessageAnchorsRef.current = userMessageAnchors;
   }, [userMessageAnchors]);
+  const lastTrailViewportRef = useRef<{
+    anchors: MessageTrailAnchor[];
+    top: number;
+    bottom: number;
+  } | null>(null);
   const emitTrailHighlightsForViewport = useCallback(
     (topRowIndex: number, bottomRowIndex: number) => {
       if (!onTrailHighlightsChange || !Number.isFinite(topRowIndex)) {
         return;
       }
-      onTrailHighlightsChange(
-        resolveActiveTrailSnapshot(userMessageAnchorsRef.current, topRowIndex, bottomRowIndex),
-      );
+      const anchors = userMessageAnchorsRef.current;
+      const last = lastTrailViewportRef.current;
+      if (
+        last &&
+        last.anchors === anchors &&
+        last.top === topRowIndex &&
+        last.bottom === bottomRowIndex
+      ) {
+        return;
+      }
+      lastTrailViewportRef.current = { anchors, top: topRowIndex, bottom: bottomRowIndex };
+      onTrailHighlightsChange(resolveActiveTrailSnapshot(anchors, topRowIndex, bottomRowIndex));
     },
     [onTrailHighlightsChange],
   );
   // At-end ownership stays synchronous: auto-follow reads it in the same frame, and deferring could let scrollToEnd override a user scroll.
   const listScrollFrameRef = useRef<number | null>(null);
   const scrollbarHideTimerRef = useRef<number | null>(null);
+  const scrollbarHideDeadlineRef = useRef(0);
   const scrollbarElementRef = useRef<HTMLElement | null>(null);
   const revealChatScrollbar = useCallback((element: HTMLElement | null) => {
     if (!element) return;
@@ -1229,13 +1262,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!element.hasAttribute("data-chat-scrollbar-active")) {
       element.setAttribute("data-chat-scrollbar-active", "true");
     }
+    scrollbarHideDeadlineRef.current = getMonotonicTimeMs() + SCROLLBAR_HIDE_DELAY_MS;
     if (scrollbarHideTimerRef.current !== null) {
-      window.clearTimeout(scrollbarHideTimerRef.current);
+      return;
     }
-    scrollbarHideTimerRef.current = window.setTimeout(() => {
-      scrollbarHideTimerRef.current = null;
-      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
-    }, 900);
+    const scheduleHide = (delayMs: number) => {
+      scrollbarHideTimerRef.current = window.setTimeout(() => {
+        const remainingMs = scrollbarHideDeadlineRef.current - getMonotonicTimeMs();
+        if (remainingMs > 16) {
+          scheduleHide(remainingMs);
+          return;
+        }
+        scrollbarHideTimerRef.current = null;
+        scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
+      }, delayMs);
+    };
+    scheduleHide(SCROLLBAR_HIDE_DELAY_MS);
   }, []);
   useEffect(() => {
     return () => {
@@ -1691,7 +1733,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       ref={observeTimelineRow}
       className={cn(
         CHAT_COLUMN_FRAME_CLASS_NAME,
-        "px-1 transition-colors duration-500",
+        "px-1 transition-colors duration-500 [contain:layout_style]",
         row.kind === "working"
           ? "pb-1"
           : isWorkRowYieldedToLiveToolCall(row, liveToolCallClaim)
@@ -2994,6 +3036,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             keyExtractor={(row) => row.id}
             renderItem={({ item }) => renderRowContent(item)}
             estimatedItemSize={90}
+            drawDistance={TIMELINE_DRAW_DISTANCE_PX}
             getEstimatedItemSize={rowHeightHints.getEstimatedItemSize}
             onItemSizeChanged={rowHeightHints.onItemSizeChanged}
             // LegendList caches rendered rows, so every local expansion map that changes row content must go through extraData.
@@ -3005,11 +3048,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             maintainScrollAtEndThreshold={
               followLiveOutput && !tailAnchorSlideInFlight ? Number.POSITIVE_INFINITY : 0.1
             }
-            {...(tailAnchorMessageId !== null
-              ? { maintainVisibleContentPosition: false }
-              : !followLiveOutput
-                ? { maintainVisibleContentPosition: true }
-                : {})}
+            maintainVisibleContentPosition={
+              tailAnchorMessageId !== null
+                ? false
+                : followLiveOutput
+                  ? MAINTAIN_VISIBLE_CONTENT_SIZE_ONLY
+                  : true
+            }
             onClickCapture={onMessagesClickCapture}
             onMouseUp={onMessagesMouseUp}
             onPointerCancel={handleMessagesPointerCancel}
@@ -3032,7 +3077,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             ListFooterComponent={listFooter}
             ListHeaderComponent={historyHeader}
             className={cn(
-              "scroll-edge-fade h-full overscroll-y-contain py-3 [scrollbar-gutter:stable] sm:py-4",
+              "scroll-edge-fade h-full overscroll-contain py-3 [scrollbar-gutter:stable] sm:py-4",
               ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
               CHAT_COLUMN_GUTTER_CLASS_NAME,
             )}
@@ -3049,6 +3094,77 @@ type SettledTurnCollapseTransition = {
   open: boolean;
   items: readonly CollapsedTurnItem[];
 };
+
+const CACHEABLE_NON_MESSAGE_ROW_KINDS: ReadonlySet<MessagesTimelineRow["kind"]> = new Set([
+  "message-segment",
+  "proposed-plan",
+  "user-input",
+  "inline-visual",
+]);
+
+interface RowHeightRememberGuardState {
+  readonly forkDividerBeforeRowId: string | null;
+  readonly firstUserMessageId: MessageId | null;
+  readonly hasOriginHeader: boolean;
+  readonly hasToolGroupSummaryOverrides: boolean;
+  readonly expandedWorkGroupsState: Record<string, boolean>;
+  readonly expandedUserMessagesById: Record<string, boolean>;
+  readonly editingUserMessageId: MessageId | null;
+  readonly submittingEditedUserMessageId: MessageId | null;
+  readonly expandedCollapsedWork: Record<string, boolean>;
+  readonly settledTurnCollapseTransitions: Record<string, SettledTurnCollapseTransition>;
+  readonly hubWorkItemsByMessageId: ReadonlyMap<MessageId, readonly HubWorkItem[]> | undefined;
+  readonly expandedFileChangesByTurnId: Record<string, boolean>;
+  readonly expandedFileListByTurnId: Record<string, boolean>;
+}
+
+function hasTransientMessageRowState(
+  row: Extract<MessagesTimelineRow, { kind: "message" }>,
+  state: RowHeightRememberGuardState,
+): boolean {
+  const messageId = row.message.id;
+  if (
+    state.hasToolGroupSummaryOverrides ||
+    state.expandedUserMessagesById[messageId] ||
+    state.editingUserMessageId === messageId ||
+    state.submittingEditedUserMessageId === messageId ||
+    state.expandedCollapsedWork[messageId] ||
+    state.settledTurnCollapseTransitions[messageId] !== undefined ||
+    state.hubWorkItemsByMessageId?.has(messageId)
+  ) {
+    return true;
+  }
+  if (messageId === state.firstUserMessageId && state.hasOriginHeader) {
+    return true;
+  }
+  if (row.leadingWorkGroupId && state.expandedWorkGroupsState[row.leadingWorkGroupId]) {
+    return true;
+  }
+  if (row.inlineWorkGroupId && state.expandedWorkGroupsState[row.inlineWorkGroupId]) {
+    return true;
+  }
+  const turnId = row.assistantTurnDiffSummary?.turnId;
+  return Boolean(
+    turnId &&
+    (state.expandedFileChangesByTurnId[turnId] === false || state.expandedFileListByTurnId[turnId]),
+  );
+}
+
+function canRememberTimelineRowHeight(
+  row: MessagesTimelineRow,
+  state: RowHeightRememberGuardState,
+): boolean {
+  if (row.id === state.forkDividerBeforeRowId) {
+    return false;
+  }
+  if (row.kind === "work") {
+    return !state.expandedWorkGroupsState[row.id] && !state.hasToolGroupSummaryOverrides;
+  }
+  if (row.kind === "message") {
+    return !hasTransientMessageRowState(row, state);
+  }
+  return CACHEABLE_NON_MESSAGE_ROW_KINDS.has(row.kind);
+}
 type SettledTurnCollapseTimer = {
   closeFrame: number | null;
   cleanupTimeout: number | null;
@@ -3827,6 +3943,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       cwd={props.markdownCwd}
       directionMode="auto-blocks"
       isStreaming={false}
+      shareParse
       mentionReferences={props.mentionReferences}
       className="font-system-ui"
       style={props.chatTypographyStyle}

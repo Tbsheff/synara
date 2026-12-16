@@ -436,6 +436,12 @@ const BASE_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [
   remarkImageRows,
 ];
 const USER_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [remarkGfm, remarkBreaks];
+const DEFAULT_USER_COMPOSER_CHIPS_PLUGIN = createComposerChipsRemarkPlugin([], []);
+const DEFAULT_USER_MARKDOWN_REMARK_PLUGINS: MarkdownRemarkPlugins = [
+  ...USER_MARKDOWN_REMARK_PLUGINS,
+  DEFAULT_USER_COMPOSER_CHIPS_PLUGIN,
+  remarkFindableText,
+];
 const USER_MARKDOWN_REHYPE_PLUGINS: MarkdownRehypePlugins = [rehypeTableLayout];
 const LITERAL_DOLLAR_PLACEHOLDER = "\uE000";
 // `\$` is two source characters that render as one `$`; a two-character placeholder keeps find offsets aligned.
@@ -2126,9 +2132,11 @@ function ChatMarkdown({
   const normalizedFindQuery = normalizeFindQuery(findQuery);
   const findSourceText = normalizedFindQuery.length > 0 ? sourceText : "";
   const readSourceText = useStableCallback(() => sourceText);
+  const hasCustomComposerChips =
+    isUserVariant && ((mentionReferences?.length ?? 0) > 0 || (terminalContexts?.length ?? 0) > 0);
   const composerChipsRemarkPlugin = useMemo(
     () =>
-      isUserVariant
+      hasCustomComposerChips
         ? createComposerChipsRemarkPlugin(
             mentionReferences ?? [],
             (terminalContexts ?? []).map((context, index) => ({
@@ -2137,12 +2145,15 @@ function ChatMarkdown({
             })),
           )
         : null,
-    [isUserVariant, mentionReferences, terminalContexts],
+    [hasCustomComposerChips, mentionReferences, terminalContexts],
   );
   const activeMathPlugin = needsMathPlugins ? mathPlugins : null;
   const remarkPlugins = useMemo<MarkdownRemarkPlugins>(() => {
-    if (composerChipsRemarkPlugin) {
-      return [...USER_MARKDOWN_REMARK_PLUGINS, composerChipsRemarkPlugin, remarkFindableText];
+    if (isUserVariant) {
+      if (composerChipsRemarkPlugin) {
+        return [...USER_MARKDOWN_REMARK_PLUGINS, composerChipsRemarkPlugin, remarkFindableText];
+      }
+      return DEFAULT_USER_MARKDOWN_REMARK_PLUGINS;
     }
     return [
       ...(activeMathPlugin
@@ -2157,7 +2168,7 @@ function ChatMarkdown({
       [remarkWikiLinks, { root: wikiLinkRoot ?? cwd }],
       remarkFindableText,
     ];
-  }, [composerChipsRemarkPlugin, activeMathPlugin, wikiLinkRoot, cwd]);
+  }, [isUserVariant, composerChipsRemarkPlugin, activeMathPlugin, wikiLinkRoot, cwd]);
   const activeAuthoredHtmlPlugins =
     !isUserVariant && parseHtml ? (authoredHtmlPlugins?.plugins ?? null) : null;
   const rehypePlugins = useMemo<MarkdownRehypePlugins>(() => {
@@ -2177,9 +2188,11 @@ function ChatMarkdown({
     return usesAutomaticBlockDirection ? [...basePlugins, rehypeBidiBlockDirection] : basePlugins;
   }, [isUserVariant, activeAuthoredHtmlPlugins, activeMathPlugin, usesAutomaticBlockDirection]);
   const parseCacheScope =
-    !shareParseProp || isStreaming || composerChipsRemarkPlugin
+    !shareParseProp || isStreaming || hasCustomComposerChips
       ? null
-      : `${activeAuthoredHtmlPlugins ? 1 : 0}${activeMathPlugin ? 1 : 0}${usesAutomaticBlockDirection ? 1 : 0}:${wikiLinkRoot ?? cwd ?? ""}`;
+      : isUserVariant
+        ? `u:${usesAutomaticBlockDirection ? 1 : 0}`
+        : `${activeAuthoredHtmlPlugins ? 1 : 0}${activeMathPlugin ? 1 : 0}${usesAutomaticBlockDirection ? 1 : 0}:${wikiLinkRoot ?? cwd ?? ""}`;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hadFindHighlightRef = useRef(false);
   useLayoutEffect(() => {

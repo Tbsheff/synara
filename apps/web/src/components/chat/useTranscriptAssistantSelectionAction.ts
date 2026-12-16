@@ -78,6 +78,7 @@ export function useTranscriptAssistantSelectionAction(
     threadId: typeof threadId;
     action: PendingTranscriptSelectionAction;
   } | null>(null);
+  const hasPendingActionRef = useRef(false);
   const pendingActionThreadIdRef = useRef(threadId);
   useEffect(() => {
     pendingActionThreadIdRef.current = threadId;
@@ -86,12 +87,15 @@ export function useTranscriptAssistantSelectionAction(
     enabled && pendingActionState !== null && pendingActionState.threadId === threadId
       ? pendingActionState.action
       : null;
-  const setPendingTranscriptSelectionAction = (action: PendingTranscriptSelectionAction | null) =>
+  const setPendingTranscriptSelectionAction = (action: PendingTranscriptSelectionAction | null) => {
+    hasPendingActionRef.current = action !== null;
     setPendingActionState(
       action === null ? null : { threadId: pendingActionThreadIdRef.current, action },
     );
+  };
 
   const dismissTranscriptSelectionAction = () => {
+    if (!hasPendingActionRef.current) return;
     setPendingTranscriptSelectionAction(null);
   };
 

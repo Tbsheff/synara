@@ -181,8 +181,15 @@ export function useChatTranscriptScroll({
   });
   const onIsAtEndChange = useCallback(
     (isAtEnd: boolean) => {
-      const container = getScrollContainer(legendListRef);
       const pending = pendingScrollGestureRef.current;
+      if (
+        pending === null &&
+        ((!isAtEnd && !isAtEndRef.current && isUserScrollDetachedRef.current) ||
+          (isAtEnd && isAtEndRef.current && !isUserScrollDetachedRef.current))
+      ) {
+        return;
+      }
+      const container = getScrollContainer(legendListRef);
       if (pending?.keyboard && container === pending.container) {
         // Native key scrolling can begin after keyup and after multiple frames.
         if (container.scrollTop >= pending.scrollTop || isScrollContainerNearBottom(container, 1))
@@ -322,6 +329,16 @@ export function useChatTranscriptScroll({
   );
   const onMessagesScrollGesture = useCallback(
     (upward: boolean) => {
+      if (
+        isUserScrollDetachedRef.current &&
+        autoFollowThreadIdRef.current === null &&
+        !settledScrollInFlightRef.current &&
+        !tailAnchorScrollInFlightRef.current &&
+        pendingFollowCorrectionTimerRef.current === null &&
+        pendingScrollGestureRef.current === null
+      ) {
+        return;
+      }
       const container = getScrollContainer(legendListRef);
       if (!container) return;
       if (!upward && isAtEndRef.current && isScrollContainerNearBottom(container, 1)) return;

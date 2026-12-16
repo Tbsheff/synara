@@ -1,3 +1,4 @@
+import { fnv1a32 } from "../../lib/diffTheme";
 import { getChatTranscriptUserMessageLineHeightPx } from "./chatTypography";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { USER_MESSAGE_COLLAPSED_MAX_LINES } from "./userMessageCollapse";
@@ -16,10 +17,15 @@ const PROSE_LINE_HEIGHT_EM = 1.7;
 const PARAGRAPH_GAP_EM = 1.4;
 const CODE_LINE_HEIGHT_EM = 1.55;
 const CODE_BLOCK_CHROME_PX = 72;
+const MERMAID_BLOCK_BASE_PX = 240;
+const MERMAID_LINE_HEIGHT_PX = 18;
+const MERMAID_BLOCK_MAX_PX = 440;
 const TABLE_CHROME_PX = 24;
 const TABLE_ROW_HEIGHT_EM = 2.85;
 const SYNARA_UI_CARD_CHROME_PX = 92;
 const SYNARA_UI_DEFAULT_HEIGHT_PX = 240;
+const INLINE_VISUAL_DEFAULT_HEIGHT_PX = 240;
+const INLINE_VISUAL_CHROME_PX = 16;
 const USER_BUBBLE_WIDTH_RATIO = 0.75;
 const USER_CHROME_PX = 64;
 const USER_SHOW_MORE_EM = 1.625;
@@ -107,8 +113,11 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
   let tableRows = 0;
   let tableBlocks = 0;
   let synaraUiHeight = 0;
+  let mermaidHeight = 0;
   let inCode = false;
   let inSynaraUi = false;
+  let inMermaid = false;
+  let mermaidLines = 0;
   let synaraUiStart = 0;
   let inTable = false;
   let start = 0;
@@ -130,6 +139,9 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
         if (fenceInfo === "synara-ui") {
           inSynaraUi = true;
           synaraUiStart = newline === -1 ? sample.length : newline + 1;
+        } else if (fenceInfo === "mermaid") {
+          inMermaid = true;
+          mermaidLines = 0;
         } else {
           codeBlocks += 1;
         }
@@ -137,12 +149,30 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
         if (inSynaraUi) {
           synaraUiHeight += estimateSynaraUiBlockHeight(sample.slice(synaraUiStart, lineStart));
           inSynaraUi = false;
+        } else if (inMermaid) {
+          mermaidHeight +=
+            CODE_BLOCK_CHROME_PX +
+            Math.min(
+              MERMAID_BLOCK_MAX_PX,
+              MERMAID_BLOCK_BASE_PX + mermaidLines * MERMAID_LINE_HEIGHT_PX,
+            );
+          inMermaid = false;
         }
         inCode = false;
       }
     } else if (inSynaraUi) {
       if (newline === -1) {
         synaraUiHeight += estimateSynaraUiBlockHeight(sample.slice(synaraUiStart));
+      }
+    } else if (inMermaid) {
+      mermaidLines += 1;
+      if (newline === -1) {
+        mermaidHeight +=
+          CODE_BLOCK_CHROME_PX +
+          Math.min(
+            MERMAID_BLOCK_MAX_PX,
+            MERMAID_BLOCK_BASE_PX + mermaidLines * MERMAID_LINE_HEIGHT_PX,
+          );
       }
     } else if (inCode) {
       codeLines += 1;
@@ -171,7 +201,8 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
     codeBlocks * CODE_BLOCK_CHROME_PX +
     tableRows * fontSizePx * TABLE_ROW_HEIGHT_EM +
     tableBlocks * TABLE_CHROME_PX +
-    synaraUiHeight;
+    synaraUiHeight +
+    mermaidHeight;
   return sampledHeight * (sample.length > 0 ? text.length / sample.length : 1);
 }
 
@@ -247,6 +278,11 @@ export function estimateTimelineRowHeight(
     case "worktree-setup":
       height = WORKTREE_SETUP_ROW_PX + WORKTREE_SETUP_STEP_PX * row.steps.length;
       break;
+    case "inline-visual":
+      height =
+        (row.visual.height > 0 ? row.visual.height : INLINE_VISUAL_DEFAULT_HEIGHT_PX) +
+        INLINE_VISUAL_CHROME_PX;
+      break;
     default:
       height = 90;
   }
@@ -254,46 +290,89 @@ export function estimateTimelineRowHeight(
 }
 
 const MAX_REMEMBERED_ROW_HEIGHTS = 20_000;
-type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
-const rememberedRowHeights = new Map<
-  string,
-  { height: number; message: WeakRef<MessageRow["message"]>; copyButton: boolean }
->();
-const plainMessageContent = new WeakMap<MessageRow["message"], boolean>();
+
+interface RememberedRowHeightEntry {
+  readonly height: number;
+  readonly contentKey: string;
+}
+
+const rememberedRowHeights = new Map<string, RememberedRowHeightEntry>();
+const textHashByObject = new WeakMap<object, string>();
 
 export interface TimelineRowHeightCacheOptions {
   readonly namespace?: string | undefined;
   readonly canRememberRow?: (row: MessagesTimelineRow) => boolean;
 }
 
-function isPlainSettledMessage(row: MessagesTimelineRow): row is MessageRow {
-  if (
-    row.kind !== "message" ||
-    row.message.streaming ||
-    row.assistantCopyStreaming ||
-    row.assistantTurnInProgress ||
-    row.turnHeader ||
-    row.turnEndMarker ||
-    row.assistantTurnDiffSummary ||
-    row.leadingWorkEntries?.length ||
-    row.inlineWorkEntries?.length ||
-    row.collapsedTurnItems?.length ||
-    row.message.attachments?.length
-  )
-    return false;
-  let plain = plainMessageContent.get(row.message);
-  if (plain === undefined) {
-    const text = row.message.text;
-    plain =
-      text.length <= MAX_TEXT_SAMPLE_CHARS &&
-      !text.includes("`") &&
-      !text.includes("~~~") &&
-      !text.includes("![") &&
-      !text.includes("<") &&
-      (row.message.role !== "user" || !text.includes("\n"));
-    plainMessageContent.set(row.message, plain);
+function stableTextDigest(owner: object, text: string): string {
+  const cached = textHashByObject.get(owner);
+  if (cached !== undefined) return cached;
+  const digest = `${text.length}:${fnv1a32(text).toString(36)}`;
+  textHashByObject.set(owner, digest);
+  return digest;
+}
+
+function messageRowContentKey(
+  row: Extract<MessagesTimelineRow, { kind: "message" }>,
+): string | null {
+  if (row.message.streaming || row.assistantCopyStreaming || row.assistantTurnInProgress) {
+    return null;
   }
-  return plain;
+  const diffSummary = row.assistantTurnDiffSummary;
+  const diffKey = diffSummary ? `${diffSummary.turnId}:${diffSummary.files.length}` : "";
+  return [
+    "m",
+    row.message.role,
+    stableTextDigest(row.message, row.message.text),
+    row.message.updatedAt ?? "",
+    row.message.attachments?.length ?? 0,
+    row.showAssistantCopyButton ? 1 : 0,
+    row.turnHeader ? 1 : 0,
+    row.turnEndMarker ? 1 : 0,
+    diffKey,
+    row.leadingWorkEntries?.length ?? 0,
+    row.inlineWorkEntries?.length ?? 0,
+    row.collapsedTurnItems?.length ?? 0,
+    row.connectorProposalIds?.length ?? 0,
+  ].join("|");
+}
+
+function workRowContentKey(row: Extract<MessagesTimelineRow, { kind: "work" }>): string | null {
+  if (row.groupedEntries.length === 0) {
+    return null;
+  }
+  let signature = `w|${row.groupedEntries.length}`;
+  for (const entry of row.groupedEntries) {
+    if (entry.toolStatus === "running") {
+      return null;
+    }
+    signature += `|${entry.id}:${entry.toolStatus ?? ""}:${entry.label.length}:${entry.detail?.length ?? 0}:${entry.preview?.length ?? 0}`;
+  }
+  return signature;
+}
+
+function resolveCacheableRowContentKey(row: MessagesTimelineRow): string | null {
+  switch (row.kind) {
+    case "message":
+      return messageRowContentKey(row);
+    case "message-segment": {
+      if (row.message.streaming) {
+        return null;
+      }
+      const segmentText = row.message.textSegments?.[row.segmentIndex]?.text ?? row.message.text;
+      return `ms|${row.segmentIndex}|${segmentText.length}:${fnv1a32(segmentText).toString(36)}`;
+    }
+    case "work":
+      return workRowContentKey(row);
+    case "proposed-plan":
+      return `pp|${stableTextDigest(row.proposedPlan, row.proposedPlan.planMarkdown)}|${row.proposedPlan.updatedAt ?? ""}|${row.proposedPlan.implementedAt ?? ""}`;
+    case "user-input":
+      return `ui|${row.entry.id}|${row.entry.userInputExchange.length}`;
+    case "inline-visual":
+      return `iv|${row.visual.visualId}|${row.visual.format}|${row.visual.height}`;
+    default:
+      return null;
+  }
 }
 
 function rowHeightCacheKey(
@@ -310,19 +389,14 @@ export function rememberTimelineRowHeight(
   heightPx: number,
   options: { namespace?: string | undefined; row: MessagesTimelineRow; allowed?: boolean },
 ): void {
-  if (
-    !(heightPx > 0) ||
-    !options.namespace ||
-    options.allowed === false ||
-    !isPlainSettledMessage(options.row)
-  )
-    return;
+  if (!(heightPx > 0) || !options.namespace || options.allowed === false) return;
+  const contentKey = resolveCacheableRowContentKey(options.row);
+  if (contentKey === null) return;
   const key = rowHeightCacheKey(options.namespace, rowId, layout);
   rememberedRowHeights.delete(key);
   rememberedRowHeights.set(key, {
     height: heightPx,
-    message: new WeakRef(options.row.message),
-    copyButton: options.row.showAssistantCopyButton,
+    contentKey,
   });
   if (rememberedRowHeights.size > MAX_REMEMBERED_ROW_HEIGHTS) {
     const oldest = rememberedRowHeights.keys().next().value;
@@ -337,19 +411,17 @@ export function createTimelineRowHeightEstimator(
   const estimates = new WeakMap<MessagesTimelineRow, { layoutKey: string; height: number }>();
   return (row) => {
     const layout = getLayout();
-    if (
-      options.namespace &&
-      (options.canRememberRow?.(row) ?? true) &&
-      isPlainSettledMessage(row)
-    ) {
-      const remembered = rememberedRowHeights.get(
-        rowHeightCacheKey(options.namespace, row.id, layout),
-      );
-      if (
-        remembered?.message.deref() === row.message &&
-        remembered.copyButton === row.showAssistantCopyButton
-      )
-        return remembered.height;
+    if (options.namespace && (options.canRememberRow?.(row) ?? true)) {
+      const contentKey = resolveCacheableRowContentKey(row);
+      if (contentKey !== null) {
+        const key = rowHeightCacheKey(options.namespace, row.id, layout);
+        const remembered = rememberedRowHeights.get(key);
+        if (remembered && remembered.contentKey === contentKey) {
+          rememberedRowHeights.delete(key);
+          rememberedRowHeights.set(key, remembered);
+          return remembered.height;
+        }
+      }
     }
     const layoutKey = `${Math.round(layout.rowWidthPx)}:${layout.chatFontSizePx}:${layout.fontKey ?? ""}`;
     const cached = estimates.get(row);

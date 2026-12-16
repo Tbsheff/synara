@@ -100,7 +100,11 @@ function assignNodeLayers(block: InlineVisualDiagramBlock): Map<string, number> 
   return layerById;
 }
 
+const diagramLayoutCache = new WeakMap<InlineVisualDiagramBlock, DiagramLayout>();
+
 export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): DiagramLayout {
+  const cached = diagramLayoutCache.get(block);
+  if (cached) return cached;
   const direction = block.direction ?? "LR";
   const nodeWidth = direction === "TD" ? 236 : 204;
   const layerById = assignNodeLayers(block);
@@ -305,5 +309,7 @@ export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): Diag
     });
   });
 
-  return { width, height, nodes: positionedNodes, edges: positionedEdges };
+  const layout: DiagramLayout = { width, height, nodes: positionedNodes, edges: positionedEdges };
+  diagramLayoutCache.set(block, layout);
+  return layout;
 }

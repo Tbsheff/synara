@@ -1,4 +1,4 @@
-import { MessageId } from "@synara/contracts";
+import { MessageId, TurnId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -85,6 +85,37 @@ describe("estimateTimelineRowHeight", () => {
     expect(tableHeight).toBeGreaterThan(plain + 160);
     expect(visualHeight).toBeGreaterThan(360);
   });
+
+  it("estimates mermaid fences and inline-visual rows near their rendered height", () => {
+    const mermaid = [
+      "Diagram:",
+      "```mermaid",
+      "flowchart TD",
+      "  A --> B",
+      "  B --> C",
+      "  C --> D",
+      "```",
+    ].join("\n");
+    const mermaidHeight = estimateTimelineRowHeight(
+      messageRow("mmd", "assistant", mermaid),
+      LAYOUT,
+    );
+    const visualRow: MessagesTimelineRow = {
+      kind: "inline-visual",
+      id: "visual-row-1",
+      createdAt: "2026-10-11T12:00:00.000Z",
+      visual: {
+        visualId: "vis-1",
+        title: "Chart",
+        format: "components",
+        height: 420,
+        byteLength: 128,
+        sha256: "0".repeat(64),
+      },
+    };
+    expect(mermaidHeight).toBeGreaterThan(320);
+    expect(estimateTimelineRowHeight(visualRow, LAYOUT)).toBeGreaterThanOrEqual(420);
+  });
 });
 
 describe("createTimelineRowHeightEstimator", () => {
@@ -144,5 +175,93 @@ describe("createTimelineRowHeightEstimator", () => {
     expect(estimateTimelineRowHeight(prose, LAYOUT)).toBe(
       estimateTimelineRowHeight(breaks, LAYOUT),
     );
+  });
+
+  it("remembers measured heights for rich settled rows with code, synara-ui, work entries, and diffs", () => {
+    const richAssistant: Extract<MessagesTimelineRow, { kind: "message" }> = {
+      kind: "message",
+      id: "rich-assistant-1",
+      createdAt: "2026-10-11T12:00:00.000Z",
+      message: {
+        id: MessageId.makeUnsafe("rich-assistant-1"),
+        role: "assistant",
+        text: 'Summary with `inline.ts` and code:\n\n```ts\nconst x = 1;\n```\n\n```synara-ui\n{"blocks":[]}\n```',
+        createdAt: "2026-10-11T12:00:00.000Z",
+        streaming: false,
+      },
+      durationStart: "2026-10-11T12:00:00.000Z",
+      showAssistantCopyButton: true,
+      assistantCopyStreaming: false,
+      turnHeader: {
+        elapsed: "5s",
+        endedAt: "2026-10-11T12:00:05.000Z",
+        outcome: "completed",
+        reason: null,
+        resumedBy: null,
+      },
+      assistantTurnDiffSummary: {
+        turnId: TurnId.makeUnsafe("turn-rich-1"),
+        completedAt: "2026-10-11T12:00:05.000Z",
+        files: [{ path: "apps/web/src/a.ts", additions: 10, deletions: 2 }],
+      },
+    };
+    const settledWorkRow: MessagesTimelineRow = {
+      kind: "work",
+      id: "settled-work-1",
+      createdAt: "2026-10-11T12:00:00.000Z",
+      groupedEntries: [
+        {
+          id: "cmd-1",
+          createdAt: "2026-10-11T12:00:00.000Z",
+          label: "Ran tests",
+          tone: "tool",
+          toolStatus: "completed",
+        },
+      ],
+    };
+    const runningWorkRow: MessagesTimelineRow = {
+      kind: "work",
+      id: "running-work-1",
+      createdAt: "2026-10-11T12:00:00.000Z",
+      groupedEntries: [
+        {
+          id: "cmd-2",
+          createdAt: "2026-10-11T12:00:00.000Z",
+          label: "Running tests",
+          tone: "tool",
+          toolStatus: "running",
+        },
+      ],
+    };
+
+    rememberTimelineRowHeight(richAssistant.id, LAYOUT, 987, {
+      namespace: "rich-thread",
+      row: richAssistant,
+    });
+    rememberTimelineRowHeight(settledWorkRow.id, LAYOUT, 144, {
+      namespace: "rich-thread",
+      row: settledWorkRow,
+    });
+    rememberTimelineRowHeight(runningWorkRow.id, LAYOUT, 222, {
+      namespace: "rich-thread",
+      row: runningWorkRow,
+    });
+
+    const estimator = createTimelineRowHeightEstimator(() => LAYOUT, { namespace: "rich-thread" });
+    expect(estimator(richAssistant)).toBe(987);
+    expect(estimator(settledWorkRow)).toBe(144);
+    expect(estimator(runningWorkRow)).not.toBe(222);
+
+    const changedFilesGrew: MessagesTimelineRow = {
+      ...richAssistant,
+      assistantTurnDiffSummary: {
+        ...richAssistant.assistantTurnDiffSummary!,
+        files: [
+          ...richAssistant.assistantTurnDiffSummary!.files,
+          { path: "apps/web/src/b.ts", additions: 5, deletions: 0 },
+        ],
+      },
+    };
+    expect(estimator(changedFilesGrew)).not.toBe(987);
   });
 });

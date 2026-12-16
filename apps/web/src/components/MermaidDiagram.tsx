@@ -7,6 +7,7 @@
 import mermaid from "mermaid";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
+import { LRUCache } from "../lib/lruCache";
 import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
 
 // Mermaid keeps its configuration in module state, so initialization and rendering
@@ -21,7 +22,25 @@ interface DiagramImage {
   theme: MermaidTheme;
   url: string;
   widthEm: number;
+  aspectRatio: number | undefined;
   title: string;
+}
+
+const MERMAID_CACHE_MAX_ENTRIES = 64;
+const MERMAID_CACHE_MAX_BYTES = 6 * 1024 * 1024;
+const mermaidImageCache = new LRUCache<DiagramImage>(
+  MERMAID_CACHE_MAX_ENTRIES,
+  MERMAID_CACHE_MAX_BYTES,
+);
+
+function readMermaidFontKey(): string {
+  if (typeof document === "undefined") return "";
+  const style = document.documentElement?.style;
+  return `${style?.getPropertyValue?.("--theme-font-ui-family") ?? ""}:${style?.getPropertyValue?.("--app-font-size-ui") ?? ""}`;
+}
+
+function mermaidCacheKey(theme: MermaidTheme, code: string): string {
+  return `${theme}:${readMermaidFontKey()}:${code}`;
 }
 
 // Mermaid loads images during layout, before we turn the SVG into a passive image.
@@ -91,16 +110,28 @@ export default function MermaidDiagram({
     return () => observer.disconnect();
   }, []);
 
+  const cacheKey = mermaidCacheKey(theme, code);
+  const cachedImage = visible ? mermaidImageCache.get(cacheKey) : null;
+
   useEffect(() => {
-    if (!visible || !code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
+    if (
+      !visible ||
+      cachedImage !== null ||
+      !code.trim() ||
+      code.length > MAX_MERMAID_DIAGRAM_LENGTH
+    ) {
       return;
     }
     let cancelled = false;
-    let objectUrl: string | undefined;
 
     const renderDiagram = async () => {
       const host = hostRef.current;
       if (cancelled || !host) {
+        return;
+      }
+      const existing = mermaidImageCache.get(cacheKey);
+      if (existing) {
+        setImage(existing);
         return;
       }
       const style = getComputedStyle(host);
@@ -143,18 +174,23 @@ export default function MermaidDiagram({
         }
         const svgDocument = new DOMParser().parseFromString(svg, "image/svg+xml");
         const root = svgDocument.documentElement;
-        const width = Number(root.getAttribute("viewBox")?.trim().split(/\s+/)[2]);
+        const viewBoxParts = root.getAttribute("viewBox")?.trim().split(/\s+/);
+        const width = Number(viewBoxParts?.[2]);
+        const height = Number(viewBoxParts?.[3]);
         if (root.localName !== "svg" || !Number.isFinite(width) || width <= 0) {
           return;
         }
-        objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        setImage({
+        const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+        const rendered: DiagramImage = {
           code,
           theme,
-          url: objectUrl,
+          url: dataUrl,
           widthEm: width / fontSize,
+          aspectRatio: Number.isFinite(height) && height > 0 ? width / height : undefined,
           title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
-        });
+        };
+        mermaidImageCache.set(cacheKey, rendered, dataUrl.length * 2);
+        setImage(rendered);
       } finally {
         container.remove();
       }
@@ -164,13 +200,11 @@ export default function MermaidDiagram({
     renderQueue = renderQueue.then(renderDiagram).catch(() => undefined);
     return () => {
       cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
     };
-  }, [code, theme, visible]);
+  }, [cacheKey, cachedImage, code, theme, visible]);
 
-  const currentImage = image?.code === code && image.theme === theme ? image : null;
+  const currentImage =
+    cachedImage ?? (image?.code === code && image.theme === theme ? image : null);
   return (
     <div ref={hostRef}>
       {currentImage ? (
@@ -180,7 +214,10 @@ export default function MermaidDiagram({
             src={currentImage.url}
             alt={currentImage.title}
             className="block h-auto max-w-full"
-            style={{ width: `${currentImage.widthEm}em` }}
+            style={{
+              width: `${currentImage.widthEm}em`,
+              ...(currentImage.aspectRatio ? { aspectRatio: currentImage.aspectRatio } : {}),
+            }}
             onError={() => setImage(null)}
           />
         </div>
