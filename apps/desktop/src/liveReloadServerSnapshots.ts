@@ -10,6 +10,7 @@
 //          stageServerDistSnapshotAsync, pruneServerDistSnapshots,
 //          pruneServerDistSnapshotsAsync, isServerDistSnapshotDir
 
+import { createHash } from "node:crypto";
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
@@ -130,16 +131,17 @@ export function computeServerDistFingerprint(
   }
   const parts: string[] = [];
   for (const entry of entries) {
-    let stats: FS.Stats;
+    let bytes: Buffer;
     try {
-      stats = FS.statSync(Path.join(distDir, entry.relativePath));
+      bytes = FS.readFileSync(Path.join(distDir, entry.relativePath));
     } catch {
       return null;
     }
-    if (entry.relativePath === entryFileName && stats.size === 0) {
+    if (entry.relativePath === entryFileName && bytes.length === 0) {
       return null;
     }
-    parts.push(`${entry.relativePath}:${stats.size}:${Math.trunc(stats.mtimeMs)}`);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    parts.push(`${entry.relativePath}:${bytes.length}:${digest}`);
   }
   return parts.join("\n");
 }
@@ -154,16 +156,17 @@ export async function computeServerDistFingerprintAsync(
   }
   const parts: string[] = [];
   for (const entry of entries) {
-    let stats: FS.Stats;
+    let bytes: Buffer;
     try {
-      stats = await FS.promises.stat(Path.join(distDir, entry.relativePath));
+      bytes = await FS.promises.readFile(Path.join(distDir, entry.relativePath));
     } catch {
       return null;
     }
-    if (entry.relativePath === entryFileName && stats.size === 0) {
+    if (entry.relativePath === entryFileName && bytes.length === 0) {
       return null;
     }
-    parts.push(`${entry.relativePath}:${stats.size}:${Math.trunc(stats.mtimeMs)}`);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    parts.push(`${entry.relativePath}:${bytes.length}:${digest}`);
   }
   return parts.join("\n");
 }

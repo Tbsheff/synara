@@ -4,6 +4,7 @@ import * as Path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  computeServerDistFingerprint,
   computeServerDistFingerprintAsync,
   LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX,
   LIVE_RELOAD_SERVER_STAGE_PREFIX,
@@ -100,5 +101,25 @@ describe("liveReloadServerSnapshots async staging & subdirectories", () => {
     expect(FS.existsSync(orphanDist)).toBe(false);
     expect(FS.existsSync(orphanStage)).toBe(false);
     expect(FS.existsSync(keepDist)).toBe(true);
+  });
+
+  it("keeps the same fingerprint when tsdown rewrites identical bytes with a newer mtime", async () => {
+    const repoRoot = makeTempDir("synara-snapshot-content-hash-");
+    const distDir = Path.join(repoRoot, "apps/server/dist");
+    FS.mkdirSync(distDir, { recursive: true });
+    const entryPath = Path.join(distDir, "index.mjs");
+    FS.writeFileSync(entryPath, "export const version = 1;\n");
+
+    const syncBefore = computeServerDistFingerprint(distDir);
+    const asyncBefore = await computeServerDistFingerprintAsync(distDir);
+    expect(syncBefore).toBe(asyncBefore);
+
+    const futureDate = new Date(Date.now() + 60_000);
+    FS.utimesSync(entryPath, futureDate, futureDate);
+    expect(computeServerDistFingerprint(distDir)).toBe(syncBefore);
+    expect(await computeServerDistFingerprintAsync(distDir)).toBe(asyncBefore);
+
+    FS.writeFileSync(entryPath, "export const version = 2;\n");
+    expect(await computeServerDistFingerprintAsync(distDir)).not.toBe(asyncBefore);
   });
 });
