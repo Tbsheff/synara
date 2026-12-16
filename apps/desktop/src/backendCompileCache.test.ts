@@ -40,6 +40,18 @@ describe("backend compile cache", () => {
     ).toEqual({ [BACKEND_COMPILE_CACHE_ENV]: undefined });
   });
 
+  it("disables compile cache for ephemeral Live Reload server snapshot paths while preserving user overrides", () => {
+    expect(backendCompileCacheEnv({}, "/cache/1.5.4", { disableForLiveReload: true })).toEqual({
+      NODE_COMPILE_CACHE: undefined,
+      [BACKEND_COMPILE_CACHE_ENV]: undefined,
+    });
+    expect(
+      backendCompileCacheEnv({ NODE_COMPILE_CACHE: "/users/own" }, "/cache/1.5.4", {
+        disableForLiveReload: true,
+      }),
+    ).toEqual({ [BACKEND_COMPILE_CACHE_ENV]: undefined });
+  });
+
   it("removes other versions' caches and keeps the current one", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "synara-compile-cache-"));
     tempDirs.push(stateDir);

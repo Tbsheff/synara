@@ -7,12 +7,21 @@ import { afterEach, describe, expect, it } from "vitest";
 import { migrationRuntimeSourceDigest } from "@synara/shared/migrationRecovery";
 
 import {
+  DEV_PROMPT_OVERRIDE_KEYS,
+  findAvailableLoopbackPort,
   inspectLiveReloadServerMigrationCompatibility,
+  listDevPromptOverrides,
   normalizeLoopbackDevOrigin,
   probeLoopbackWebDevUrl,
+  probeSynaraViteServer,
   readLiveReloadConfig,
   resolveBackendEntryPath,
   resolveBunExecutable,
+  resolveDevPromptOverrideFilePath,
+  resolvePackagedNodeModulesDir,
+  resolveTrustedDevOriginForBackend,
+  shouldFallbackToBundledUiOnLoadFailure,
+  validateSynaraRepoLayout,
   writeLiveReloadConfig,
 } from "./liveReloadConfig";
 
@@ -363,31 +372,237 @@ describe("resolveBunExecutable", () => {
   });
 });
 
-describe("probeLoopbackWebDevUrl", () => {
-  it("returns true for a reachable loopback HTTP server and false otherwise", async () => {
-    const server = Http.createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/html" });
+describe("probeSynaraViteServer and probeLoopbackWebDevUrl", () => {
+  it("distinguishes verified Synara Vite servers from foreign 404/non-Synara servers and unreachable ports", async () => {
+    // 1. Verified via X-Synara-Vite header
+    const synaraHeaderServer = Http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html", "x-synara-vite": "synara-web" });
       res.end("<html></html>");
     });
-
-    await new Promise<void>((resolve) => {
-      server.listen(0, "127.0.0.1", () => resolve());
+    // 2. Verified via Vite HTML fallback markers (/@vite/client + Synara)
+    const synaraHtmlServer = Http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        '<html><head><title>Synara</title><script type="module" src="/@vite/client"></script></head></html>',
+      );
+    });
+    // 3. Foreign 404 server on port
+    const foreign404Server = Http.createServer((_req, res) => {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("Not found");
+    });
+    // 4. Foreign 200 app on port
+    const foreignAppServer = Http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<html><body>Some other local dev app</body></html>");
     });
 
-    const address = server.address();
-    if (!address || typeof address === "string") {
-      server.close();
-      throw new Error("Expected ephemeral TCP port");
-    }
-    const url = `http://127.0.0.1:${address.port}`;
+    const listen = (srv: Http.Server) =>
+      new Promise<string>((resolve) => {
+        srv.listen(0, "127.0.0.1", () => {
+          const addr = srv.address();
+          if (!addr || typeof addr === "string") throw new Error("Expected TCP port");
+          resolve(`http://127.0.0.1:${addr.port}`);
+        });
+      });
+
+    const [urlHeader, urlHtml, url404, urlOther] = await Promise.all([
+      listen(synaraHeaderServer),
+      listen(synaraHtmlServer),
+      listen(foreign404Server),
+      listen(foreignAppServer),
+    ]);
 
     try {
-      expect(await probeLoopbackWebDevUrl(url)).toBe(true);
-      expect(await probeLoopbackWebDevUrl("https://evil.test")).toBe(false);
+      expect(await probeSynaraViteServer(urlHeader)).toBe("synara");
+      expect(await probeLoopbackWebDevUrl(urlHeader)).toBe(true);
+      expect(await probeSynaraViteServer(urlHtml)).toBe("synara");
+      expect(await probeLoopbackWebDevUrl(urlHtml)).toBe(true);
+
+      expect(await probeSynaraViteServer(url404)).toBe("foreign");
+      expect(await probeLoopbackWebDevUrl(url404)).toBe(false);
+      expect(await probeSynaraViteServer(urlOther)).toBe("foreign");
+      expect(await probeLoopbackWebDevUrl(urlOther)).toBe(false);
+
+      expect(await probeSynaraViteServer("https://evil.test")).toBe("unreachable");
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await Promise.all([
+        new Promise<void>((r) => synaraHeaderServer.close(() => r())),
+        new Promise<void>((r) => synaraHtmlServer.close(() => r())),
+        new Promise<void>((r) => foreign404Server.close(() => r())),
+        new Promise<void>((r) => foreignAppServer.close(() => r())),
+      ]);
     }
 
-    expect(await probeLoopbackWebDevUrl(url, { timeoutMs: 300 })).toBe(false);
+    expect(await probeSynaraViteServer(urlHeader, { timeoutMs: 300 })).toBe("unreachable");
+    expect(await probeLoopbackWebDevUrl(urlHeader, { timeoutMs: 300 })).toBe(false);
+  });
+
+  it("allocates a free loopback port via findAvailableLoopbackPort", async () => {
+    const port = await findAvailableLoopbackPort();
+    expect(port).toBeGreaterThan(0);
+    expect(port).toBeLessThan(65536);
+  });
+});
+
+describe("SYNARA_TRUSTED_DEV_ORIGIN gating, did-fail-load, repo layout, prompt overrides & packaged native addons", () => {
+  it("gates SYNARA_TRUSTED_DEV_ORIGIN strictly on liveReloadConfig.enabled", () => {
+    // Disabled config with persisted webDevUrl MUST return null!
+    expect(
+      resolveTrustedDevOriginForBackend({
+        isDevelopment: false,
+        liveReloadConfig: {
+          enabled: false,
+          autoStart: false,
+          repoRoot: "/repo",
+          webDevUrl: "http://localhost:5733",
+          serverEntry: undefined,
+        },
+        activeLiveReloadUrl: null,
+      }),
+    ).toBeNull();
+
+    // Enabled config returns activeLiveReloadUrl (e.g. auto-picked port) or configured webDevUrl.
+    expect(
+      resolveTrustedDevOriginForBackend({
+        isDevelopment: false,
+        liveReloadConfig: {
+          enabled: true,
+          autoStart: true,
+          repoRoot: "/repo",
+          webDevUrl: "http://localhost:5733",
+          serverEntry: undefined,
+        },
+        activeLiveReloadUrl: "http://localhost:5999",
+      }),
+    ).toBe("http://localhost:5999");
+
+    expect(
+      resolveTrustedDevOriginForBackend({
+        isDevelopment: true,
+        liveReloadConfig: {
+          enabled: true,
+          autoStart: true,
+          repoRoot: "/repo",
+          webDevUrl: "http://localhost:5733",
+          serverEntry: undefined,
+        },
+        activeLiveReloadUrl: "http://localhost:5733",
+      }),
+    ).toBeNull();
+  });
+
+  it("triggers did-fail-load fallback only for main-frame non-aborted failures on the active Live Reload URL", () => {
+    expect(
+      shouldFallbackToBundledUiOnLoadFailure({
+        isMainFrame: true,
+        errorCode: -102,
+        validatedURL: "http://localhost:5733/",
+        activeLiveReloadUrl: "http://localhost:5733",
+      }),
+    ).toBe(true);
+
+    // Ignore ERR_ABORTED (-3), subframes, and unrelated URLs.
+    expect(
+      shouldFallbackToBundledUiOnLoadFailure({
+        isMainFrame: true,
+        errorCode: -3,
+        validatedURL: "http://localhost:5733/",
+        activeLiveReloadUrl: "http://localhost:5733",
+      }),
+    ).toBe(false);
+    expect(
+      shouldFallbackToBundledUiOnLoadFailure({
+        isMainFrame: false,
+        errorCode: -102,
+        validatedURL: "http://localhost:5733/iframe",
+        activeLiveReloadUrl: "http://localhost:5733",
+      }),
+    ).toBe(false);
+    expect(
+      shouldFallbackToBundledUiOnLoadFailure({
+        isMainFrame: true,
+        errorCode: -102,
+        validatedURL: "https://example.com/",
+        activeLiveReloadUrl: "http://localhost:5733",
+      }),
+    ).toBe(false);
+  });
+
+  it("validates Synara monorepo layout and persists watchMode + hibernationMinutes", () => {
+    const dir = makeTempDir("synara-repo-layout-");
+    expect(validateSynaraRepoLayout(dir).ok).toBe(false);
+
+    FS.mkdirSync(Path.join(dir, "apps/web"), { recursive: true });
+    FS.mkdirSync(Path.join(dir, "apps/server"), { recursive: true });
+    FS.writeFileSync(Path.join(dir, "package.json"), "{}");
+    FS.writeFileSync(Path.join(dir, "apps/web/package.json"), "{}");
+    FS.writeFileSync(Path.join(dir, "apps/server/package.json"), "{}");
+    expect(validateSynaraRepoLayout(dir)).toEqual({ ok: true });
+
+    const configPath = Path.join(dir, "live-reload.json");
+    const saved = writeLiveReloadConfig(configPath, {
+      enabled: true,
+      autoStart: true,
+      repoRoot: dir,
+      webDevUrl: "http://localhost:5733",
+      serverEntry: undefined,
+      watchMode: "web-only",
+      hibernationMinutes: 30,
+    });
+    expect(saved.watchMode).toBe("web-only");
+    expect(saved.hibernationMinutes).toBe(30);
+    expect(readLiveReloadConfig(configPath)).toMatchObject({
+      status: "loaded",
+      config: { watchMode: "web-only", hibernationMinutes: 30 },
+    });
+
+    // web-only mode skips server entry override.
+    const distEntry = Path.join(dir, "apps/server/dist/index.mjs");
+    FS.mkdirSync(Path.dirname(distEntry), { recursive: true });
+    FS.writeFileSync(distEntry, "export {};\n");
+    expect(
+      resolveBackendEntryPath({
+        defaultEntry: "/app.asar/apps/server/dist/index.mjs",
+        liveReloadConfig: saved,
+      }),
+    ).toEqual({
+      entry: "/app.asar/apps/server/dist/index.mjs",
+      overridden: false,
+      fallbackReason: null,
+    });
+  });
+
+  it("lists Tier 2a prompt overrides and resolves packaged node_modules for Electron-ABI addons", () => {
+    const dir = makeTempDir("synara-prompts-");
+    const promptPath = resolveDevPromptOverrideFilePath(dir, "mate-chat-style");
+    expect(promptPath).toBe(Path.join(Path.resolve(dir), ".synara-dev/prompts/mate-chat-style.md"));
+    expect(resolveDevPromptOverrideFilePath(dir, "../escape")).toBeNull();
+
+    FS.mkdirSync(Path.dirname(promptPath!), { recursive: true });
+    FS.writeFileSync(promptPath!, "Custom mate style\n", "utf8");
+
+    const listed = listDevPromptOverrides(dir);
+    expect(listed).toHaveLength(DEV_PROMPT_OVERRIDE_KEYS.length);
+    const active = listed.find((item) => item.key === "mate-chat-style");
+    expect(active?.exists).toBe(true);
+    expect(active?.sizeBytes).toBeGreaterThan(0);
+
+    expect(
+      resolvePackagedNodeModulesDir({
+        isPackaged: true,
+        resourcesPath: "/App/Resources",
+        appRoot: "/App/Resources/app.asar",
+        existsSync: (p) => p === Path.join("/App/Resources", "app.asar.unpacked", "node_modules"),
+      }),
+    ).toBe(Path.join("/App/Resources", "app.asar.unpacked", "node_modules"));
+    expect(
+      resolvePackagedNodeModulesDir({
+        isPackaged: false,
+        resourcesPath: "/App/Resources",
+        appRoot: "/repo",
+        existsSync: () => true,
+      }),
+    ).toBeNull();
   });
 });

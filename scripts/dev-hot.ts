@@ -114,7 +114,7 @@ function main(): void {
   };
 
   launch("web (vite)", ["run", "--cwd", "apps/web", "dev"], { PORT: port });
-  launch("server (tsdown)", ["run", "--cwd", "apps/server", "watch", "--no-clean"]);
+  launch("server (tsdown)", ["run", "--cwd", "apps/server", "watch"]);
 
   process.on("SIGINT", () => shutdown(0));
   process.on("SIGTERM", () => shutdown(0));

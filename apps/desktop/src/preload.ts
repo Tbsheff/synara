@@ -6,6 +6,8 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopLiveReloadConfirmationRequest,
+  DesktopLiveReloadConfirmationResponse,
   DesktopLiveReloadState,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
@@ -369,7 +371,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   liveReload: {
     getState: () => ipcRenderer.invoke(IPC.liveReload.getState),
     updateConfig: (input) => ipcRenderer.invoke(IPC.liveReload.updateConfig, input),
-    reloadBackend: () => ipcRenderer.invoke(IPC.liveReload.reloadBackend),
+    reloadBackend: (options) => ipcRenderer.invoke(IPC.liveReload.reloadBackend, options),
+    clearLogs: () => ipcRenderer.invoke(IPC.liveReload.clearLogs),
+    wakeWatchers: () => ipcRenderer.invoke(IPC.liveReload.wakeWatchers),
+    clearPromptOverrideCache: () => ipcRenderer.invoke(IPC.liveReload.clearPromptOverrideCache),
+    openPromptOverridesDir: () => ipcRenderer.invoke(IPC.liveReload.openPromptOverridesDir),
+    openPromptOverrideFile: (key) => ipcRenderer.invoke(IPC.liveReload.openPromptOverrideFile, key),
     onState: (listener) => {
       const wrappedListener = (
         _event: Electron.IpcRendererEvent,
@@ -381,6 +388,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () => {
         ipcRenderer.removeListener(IPC.liveReload.state, wrappedListener);
       };
+    },
+    onReloadConfirmationRequest: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        request: DesktopLiveReloadConfirmationRequest,
+      ) => {
+        listener(request);
+      };
+      ipcRenderer.on(IPC.liveReload.reloadConfirmationRequest, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.liveReload.reloadConfirmationRequest, wrappedListener);
+      };
+    },
+    replyReloadConfirmation: (response: DesktopLiveReloadConfirmationResponse) => {
+      ipcRenderer.send(IPC.liveReload.reloadConfirmationResponse, response);
     },
   },
   computerPreview: {

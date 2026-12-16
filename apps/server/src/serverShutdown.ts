@@ -8,6 +8,18 @@ import { isLoopbackHost } from "./startupAccess";
 export const DESKTOP_SHUTDOWN_ROUTE_PATH = "/api/desktop/shutdown";
 
 /**
+ * Loopback-only route the desktop uses to query active turn and background-task
+ * counts before auto-reloading or prompting for a Live Reload backend restart.
+ */
+export const DESKTOP_ACTIVITY_ROUTE_PATH = "/api/desktop/activity";
+
+/**
+ * Loopback-only route the desktop uses to clear the in-memory Tier 2a prompt
+ * override cache without restarting the backend.
+ */
+export const DESKTOP_CLEAR_PROMPT_CACHE_ROUTE_PATH = "/api/desktop/clear-prompt-cache";
+
+/**
  * Loopback-only route the desktop uses to relay a physical Escape press into
  * the computer manager's host-wide kill. It shares the desktop-owner shutdown
  * credential: the same trust domain that may stop the backend may also stop

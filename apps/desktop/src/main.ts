@@ -7,15 +7,27 @@ import {
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "./remoteResourceBroker";
 import {
   DEFAULT_LIVE_RELOAD_WEB_URL,
+  DEV_PROMPTS_RELATIVE_DIR,
   LIVE_RELOAD_CONFIG_FILENAME,
+  normalizeLoopbackDevOrigin,
   probeLoopbackWebDevUrl,
   readLiveReloadConfig,
   resolveBackendEntryPath,
+  resolveDevPromptOverrideFilePath,
+  resolvePackagedNodeModulesDir,
+  resolveTrustedDevOriginForBackend,
+  shouldFallbackToBundledUiOnLoadFailure,
+  validateSynaraRepoLayout,
   writeLiveReloadConfig,
   type BackendEntryResolution,
   type LiveReloadConfig,
 } from "./liveReloadConfig";
 import { createLiveReloadSupervisor, type LiveReloadApplyResult } from "./liveReloadSupervisor";
+import {
+  createLiveReloadBackendReloadController,
+  fetchDesktopServerActivity,
+  postClearPromptOverrideCache,
+} from "./liveReloadBackendReload";
 import { showDiagnosticStartupDialog } from "./startupDiagnosticDialog";
 import { t } from "./i18n";
 import { attachAppSubframeNavigationGuard } from "./subframeNavigationGuard";
@@ -488,9 +500,21 @@ let backendTrustedDevOrigin: string | null = null;
 let backendReloadInFlight = false;
 const intentionalBackendStops = new WeakSet<ChildProcess.ChildProcess>();
 
-function activateLiveReloadServerFallback(reason: string): void {
+const LIVE_RELOAD_WATCHER_LOG_PATH = Path.join(STATE_DIR, "logs", "live-reload-watchers.log");
+
+function appendLiveReloadWatcherLogFile(line: string): void {
+  void FS.promises
+    .mkdir(Path.dirname(LIVE_RELOAD_WATCHER_LOG_PATH), { recursive: true })
+    .then(() => FS.promises.appendFile(LIVE_RELOAD_WATCHER_LOG_PATH, `${line}\n`, "utf8"))
+    .catch(() => undefined);
+}
+
+function activateLiveReloadServerFallback(
+  reason: string,
+  options?: { readonly isMigrationMismatch?: boolean },
+): void {
   liveReloadServerFallbackReason = reason;
-  liveReloadSupervisor.setServerFallback(reason);
+  liveReloadSupervisor.setServerFallback(reason, options);
   writeDesktopLogHeader(`live-reload server fallback activated: ${reason}`);
 }
 
@@ -510,8 +534,68 @@ function emitLiveReloadState(state: DesktopLiveReloadState): void {
 
 const liveReloadSupervisor = createLiveReloadSupervisor({
   initialConfig: liveReloadConfig,
+  expectedMigrationDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
   onStateChange: (state) => emitLiveReloadState(state),
   onLog: (message) => writeDesktopLogHeader(message),
+  onWatcherLog: (entry) => {
+    appendLiveReloadWatcherLogFile(
+      `${entry.timestamp} [${entry.source}:${entry.stream}] ${entry.line}`,
+    );
+  },
+  onViteReady: (url) => {
+    if (!liveReloadConfig?.enabled || isDesktopShuttingDown()) return;
+    void syncMainWindowToLiveReloadUrl(url);
+  },
+  onNewServerSnapshot: () => {
+    if (!liveReloadConfig?.enabled || liveReloadServerFallbackReason !== null) return;
+    liveReloadBackendReload.notifyPendingSnapshot();
+  },
+  onGitHeadChanged: ({ migrationCompatible }) => {
+    if (migrationCompatible === true && liveReloadServerFallbackReason !== null) {
+      liveReloadServerFallbackReason = null;
+      writeDesktopLogHeader("live-reload cleared server fallback after compatible branch switch");
+    }
+  },
+});
+
+const liveReloadBackendReload = createLiveReloadBackendReloadController({
+  queryActivity: async () => {
+    if (!backendProcess || backendPort === 0) return null;
+    return fetchDesktopServerActivity({
+      baseUrl: backendHttpUrl,
+      shutdownToken: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
+    });
+  },
+  executeReload: async () => reloadBackendInPlace({ skipConfirm: true }),
+  isReloadAllowedNow: () =>
+    !isDesktopShuttingDown() && !backendReloadInFlight && !runningChatsQuitGuard.hasPendingAsk(),
+  onActivityUpdate: (activity) => liveReloadSupervisor.setServerActivity(activity),
+  sendConfirmationRequest: (request) => {
+    const window = mainWindow;
+    if (!isMainRendererAvailable() || !window) {
+      return false;
+    }
+    window.webContents.send(IPC.liveReload.reloadConfirmationRequest, request);
+    focusMainWindow({ stealAppFocus: true });
+    return true;
+  },
+  confirmWithNativeDialog: async (activity) => {
+    const detail =
+      activity && activity.busy
+        ? `${activity.activeTurnCount} active turn(s) and ${activity.backgroundTaskCount} background task(s) are still running.`
+        : "Any active agent turns will be stopped while the backend restarts.";
+    const response = await showDesktopDialog({
+      type: "warning",
+      title: "Reload Backend Server",
+      message: "Reload the Synara backend server in place?",
+      detail,
+      buttons: ["Reload Now", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    return response.response === 0;
+  },
 });
 function translateAutoUpdateDisabledReason(reason: string): string {
   const keys: Readonly<Record<string, string>> = {
@@ -4750,11 +4834,11 @@ function backendEnv(): NodeJS.ProcessEnv {
     : stableAccountUrl
       ? __SYNARA_STABLE_ACCOUNT_ISSUER__
       : undefined;
-  const trustedDevOrigin = !isDevelopment
-    ? (activeLiveReloadUrl ??
-      liveReloadConfig?.webDevUrl ??
-      (liveReloadConfig?.enabled ? DEFAULT_LIVE_RELOAD_WEB_URL : null))
-    : null;
+  const trustedDevOrigin = resolveTrustedDevOriginForBackend({
+    isDevelopment,
+    liveReloadConfig,
+    activeLiveReloadUrl,
+  });
   const devRepoRoot = liveReloadConfig?.enabled ? (liveReloadConfig.repoRoot ?? null) : null;
   backendTrustedDevOrigin = trustedDevOrigin;
   const env: NodeJS.ProcessEnv = {
@@ -5371,7 +5455,9 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     resolvedBackend.fallbackReason &&
     resolvedBackend.fallbackReason !== liveReloadServerFallbackReason
   ) {
-    activateLiveReloadServerFallback(resolvedBackend.fallbackReason);
+    activateLiveReloadServerFallback(resolvedBackend.fallbackReason, {
+      isMigrationMismatch: /migration/iu.test(resolvedBackend.fallbackReason),
+    });
   }
   const usingLiveReloadServerOverride = resolvedBackend.overridden;
   const backendEntry = usingLiveReloadServerOverride
@@ -5383,6 +5469,13 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     return;
   }
   liveReloadSupervisor.pinActiveServerEntry(usingLiveReloadServerOverride ? backendEntry : null);
+  const packagedNodeModulesDir = usingLiveReloadServerOverride
+    ? resolvePackagedNodeModulesDir({
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appRoot: resolveAppRoot(),
+      })
+    : null;
 
   const child = ChildProcess.spawn(process.execPath, [...backendNodeArgs(), backendEntry], {
     cwd: resolveBackendCwd(),
@@ -5391,7 +5484,14 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     env: {
       ...backendEnv(),
       // Most of a backend boot is compiling its modules; Node keeps the result on disk.
-      ...backendCompileCacheEnv(process.env, backendCompileCacheDir()),
+      // Disable compile cache for ephemeral Live Reload snapshot paths so unique
+      // per-generation directories do not grow the version cache unboundedly.
+      ...backendCompileCacheEnv(process.env, backendCompileCacheDir(), {
+        disableForLiveReload: usingLiveReloadServerOverride,
+      }),
+      ...(packagedNodeModulesDir
+        ? { SYNARA_PACKAGED_NODE_MODULES_DIR: packagedNodeModulesDir }
+        : {}),
       // A file read stuck behind a macOS privacy prompt holds a libuv worker. More
       // workers keep DNS and crypto, and so remote authorization, moving meanwhile.
       UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || "16",
@@ -5755,6 +5855,43 @@ async function connectLiveReloadUi(): Promise<void> {
   }
 }
 
+function resolveUpdatedWebDevUrl(
+  rawUrl: string | null | undefined,
+  currentUrl: string | undefined,
+): string {
+  if (rawUrl === null) return DEFAULT_LIVE_RELOAD_WEB_URL;
+  if (typeof rawUrl !== "string") return currentUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
+  const normalized = normalizeLoopbackDevOrigin(rawUrl);
+  if (!normalized) {
+    throw new Error(
+      "Web dev URL must be a loopback HTTP origin (for example http://localhost:5733).",
+    );
+  }
+  return normalized;
+}
+
+function resolveUpdatedRepoRoot(
+  rawRepo: string | null | undefined,
+  currentRepo: string | undefined,
+): string | undefined {
+  if (rawRepo === null) return undefined;
+  const trimmed = typeof rawRepo === "string" ? rawRepo.trim() : "";
+  if (trimmed.length === 0) return currentRepo;
+  const layout = validateSynaraRepoLayout(trimmed);
+  if (!layout.ok) throw new Error(layout.reason);
+  return trimmed;
+}
+
+function resolveUpdatedHibernationMinutes(
+  rawMinutes: number | undefined,
+  currentMinutes: number | undefined,
+): number | undefined {
+  if (typeof rawMinutes !== "number" || !Number.isFinite(rawMinutes)) {
+    return currentMinutes;
+  }
+  return Math.max(0, Math.min(24 * 60, Math.round(rawMinutes)));
+}
+
 function mergeLiveReloadUpdate(
   rawInput: unknown,
   current: LiveReloadConfig | null,
@@ -5763,20 +5900,29 @@ function mergeLiveReloadUpdate(
     rawInput !== null && typeof rawInput === "object"
       ? (rawInput as DesktopLiveReloadUpdateInput)
       : {};
-  const trimmedRepo = typeof input.repoRoot === "string" ? input.repoRoot.trim() : "";
-  const repoRoot =
-    input.repoRoot === null ? undefined : trimmedRepo.length > 0 ? trimmedRepo : current?.repoRoot;
+  const repoRoot = resolveUpdatedRepoRoot(input.repoRoot, current?.repoRoot);
   const enabled = typeof input.enabled === "boolean" ? input.enabled : (current?.enabled ?? false);
   const autoStart =
     typeof input.autoStart === "boolean"
       ? input.autoStart
       : (current?.autoStart ?? (enabled && repoRoot !== undefined));
+  const watchMode =
+    input.watchMode === "web-only" || input.watchMode === "web-and-server"
+      ? input.watchMode
+      : current?.watchMode;
+  const hibernationMinutes = resolveUpdatedHibernationMinutes(
+    input.hibernationMinutes,
+    current?.hibernationMinutes,
+  );
+
   return {
     enabled,
     autoStart,
     repoRoot,
-    webDevUrl: current?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
+    webDevUrl: resolveUpdatedWebDevUrl(input.webDevUrl, current?.webDevUrl),
     serverEntry: current?.serverEntry,
+    ...(watchMode !== undefined ? { watchMode } : {}),
+    ...(hibernationMinutes !== undefined ? { hibernationMinutes } : {}),
   };
 }
 
@@ -5819,59 +5965,29 @@ async function updateLiveReloadSettings(rawInput: unknown): Promise<DesktopLiveR
   return liveReloadSupervisor.getState();
 }
 
-async function confirmBackendReloadAllowed(): Promise<boolean> {
-  const window = mainWindow;
-  if (!isMainRendererAvailable() || !window) {
-    const response = await showDesktopDialog({
-      type: "warning",
-      title: "Reload Backend Server",
-      message: "Reload the Synara backend server in place?",
-      detail: "Any active agent turns will be stopped while the backend restarts.",
-      buttons: ["Reload", "Cancel"],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true,
-    });
-    return response.response === 0;
-  }
-
-  const allowed = await runningChatsQuitGuard.askRenderer({
-    send: (request) => {
-      if (!isMainRendererAvailable() || !window) {
-        throw new Error("Renderer unavailable.");
-      }
-      window.webContents.send(IPC.quitConfirmationRequest, request);
-    },
-    isRendererAvailable: isMainRendererAvailable,
-    onReady: () => focusMainWindow({ stealAppFocus: true }),
-    withdraw: (requestId) => {
-      if (isMainRendererAvailable() && mainWindow) {
-        mainWindow.webContents.send(IPC.quitConfirmationWithdrawn, { requestId });
-      }
-    },
-    latchAllow: false,
-  });
-  if (!allowed) {
-    writeDesktopLogHeader("dev-reload backend reload cancelled (active chats running)");
-  }
-  return allowed;
-}
-
 function isDesktopShuttingDown(): boolean {
   return isQuitting || desktopShutdownPromise !== null || desktopShutdownComplete;
 }
 
-async function reloadBackendInPlace(): Promise<boolean> {
+async function reloadBackendInPlace(options?: {
+  readonly skipConfirm?: boolean;
+  readonly force?: boolean;
+}): Promise<boolean> {
   if (isDesktopShuttingDown() || backendReloadInFlight || runningChatsQuitGuard.hasPendingAsk()) {
     return false;
   }
 
   backendReloadInFlight = true;
   try {
-    if (!(await confirmBackendReloadAllowed()) || isDesktopShuttingDown()) {
+    if (
+      !options?.skipConfirm &&
+      (!(await liveReloadBackendReload.confirmManualReload({ force: options?.force === true })) ||
+        isDesktopShuttingDown())
+    ) {
       return false;
     }
 
+    liveReloadBackendReload.clearPendingSnapshot();
     liveReloadConfig = loadLiveReloadConfig("reload-backend");
     clearLiveReloadServerFallback();
     if (backendProcess) {
@@ -6007,6 +6123,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       clearUpdateCheckTimeoutTimer();
       clearUpdatePollTimer();
       cancelBackendReadinessWait();
+      liveReloadBackendReload.dispose();
       liveReloadSupervisor.dispose();
       appSnapManager?.dispose();
       appSnapManager = null;
@@ -6545,7 +6662,9 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   );
 
   ipcMain.removeHandler(IPC.liveReload.getState);
-  ipcMain.handle(IPC.liveReload.getState, async () => liveReloadSupervisor.getState());
+  ipcMain.handle(IPC.liveReload.getState, async () =>
+    liveReloadSupervisor.refreshPromptOverrides(),
+  );
 
   ipcMain.removeHandler(IPC.liveReload.updateConfig);
   ipcMain.handle(IPC.liveReload.updateConfig, async (_event, rawInput: unknown) =>
@@ -6553,7 +6672,67 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   );
 
   ipcMain.removeHandler(IPC.liveReload.reloadBackend);
-  ipcMain.handle(IPC.liveReload.reloadBackend, async () => reloadBackendInPlace());
+  ipcMain.handle(IPC.liveReload.reloadBackend, async (_event, rawOptions: unknown) => {
+    const force =
+      rawOptions !== null &&
+      typeof rawOptions === "object" &&
+      (rawOptions as { readonly force?: unknown }).force === true;
+    return reloadBackendInPlace({ force });
+  });
+
+  ipcMain.removeHandler(IPC.liveReload.clearLogs);
+  ipcMain.handle(IPC.liveReload.clearLogs, async () => liveReloadSupervisor.clearLogs());
+
+  ipcMain.removeHandler(IPC.liveReload.wakeWatchers);
+  ipcMain.handle(IPC.liveReload.wakeWatchers, async () => {
+    const result = await liveReloadSupervisor.wakeWatchers();
+    await syncMainWindowToLiveReloadUrl(result.connectedUrl);
+    return liveReloadSupervisor.getState();
+  });
+
+  ipcMain.removeHandler(IPC.liveReload.clearPromptOverrideCache);
+  ipcMain.handle(IPC.liveReload.clearPromptOverrideCache, async () => {
+    liveReloadSupervisor.refreshPromptOverrides();
+    if (!backendProcess || backendPort === 0) return false;
+    return postClearPromptOverrideCache({
+      baseUrl: backendHttpUrl,
+      shutdownToken: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
+    });
+  });
+
+  ipcMain.removeHandler(IPC.liveReload.openPromptOverridesDir);
+  ipcMain.handle(IPC.liveReload.openPromptOverridesDir, async () => {
+    const repoRoot = liveReloadConfig?.repoRoot;
+    if (!repoRoot) return false;
+    const promptsDir = Path.join(repoRoot, DEV_PROMPTS_RELATIVE_DIR);
+    await FS.promises.mkdir(promptsDir, { recursive: true });
+    const openError = await shell.openPath(promptsDir);
+    liveReloadSupervisor.refreshPromptOverrides();
+    return openError === "";
+  });
+
+  ipcMain.removeHandler(IPC.liveReload.openPromptOverrideFile);
+  ipcMain.handle(IPC.liveReload.openPromptOverrideFile, async (_event, rawKey: unknown) => {
+    const repoRoot = liveReloadConfig?.repoRoot;
+    if (!repoRoot || typeof rawKey !== "string") return false;
+    const filePath = resolveDevPromptOverrideFilePath(repoRoot, rawKey);
+    if (!filePath) return false;
+    await FS.promises.mkdir(Path.dirname(filePath), { recursive: true });
+    if (!FS.existsSync(filePath)) {
+      await FS.promises.writeFile(filePath, "", "utf8");
+    }
+    const openError = await shell.openPath(filePath);
+    liveReloadSupervisor.refreshPromptOverrides();
+    return openError === "";
+  });
+
+  ipcMain.removeAllListeners(IPC.liveReload.reloadConfirmationResponse);
+  ipcMain.on(IPC.liveReload.reloadConfirmationResponse, (event, payload: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      return;
+    }
+    liveReloadBackendReload.receiveConfirmationResponse(payload);
+  });
 
   ipcMain.removeHandler(IPC.customTitleBarRelaunch);
   ipcMain.handle(IPC.customTitleBarRelaunch, async () => {
@@ -7130,6 +7309,46 @@ function createWindow(): BrowserWindow {
     }
   });
 
+  // If Vite dies or refuses connections mid-session, fall back immediately to
+  // the bundled app.asar UI instead of stranding the user on a blank error page.
+  window.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (
+        !shouldFallbackToBundledUiOnLoadFailure({
+          isMainFrame,
+          errorCode,
+          validatedURL,
+          activeLiveReloadUrl,
+        })
+      ) {
+        return;
+      }
+      const failedUrl = activeLiveReloadUrl;
+      activeLiveReloadUrl = null;
+      const reason = `Vite dev server load failed at ${failedUrl} (${errorDescription || `code ${errorCode}`}); fell back to bundled UI.`;
+      liveReloadSupervisor.setWebTierFallback(reason);
+      writeDesktopLogHeader(`live-reload did-fail-load fallback: ${reason}`);
+      if (desktopShellSetupStarted) {
+        configureApplicationMenu();
+      }
+      if (!window.isDestroyed()) {
+        void window.loadURL(desktopIdentity.entryUrl);
+      }
+    },
+  );
+
+  window.on("focus", () => {
+    liveReloadSupervisor.recordActivity();
+    if (liveReloadSupervisor.getState().hibernated) {
+      void liveReloadSupervisor.wakeWatchers().then((result) => {
+        if (result.connectedUrl) {
+          void syncMainWindowToLiveReloadUrl(result.connectedUrl);
+        }
+      });
+    }
+  });
+
   if (isDevelopment) {
     void window.loadURL(process.env.VITE_DEV_SERVER_URL as string);
     window.webContents.openDevTools({ mode: "detach" });
@@ -7146,7 +7365,11 @@ function createWindow(): BrowserWindow {
         return;
       }
       activeLiveReloadUrl = null;
-      writeDesktopLogHeader("live-reload falling back to bundled UI");
+      writeDesktopLogHeader(
+        result.pendingViteUpgrade
+          ? "live-reload painting bundled UI while Vite cold-starts asynchronously"
+          : "live-reload falling back to bundled UI",
+      );
       if (desktopShellSetupStarted) configureApplicationMenu();
       void window.loadURL(desktopIdentity.entryUrl);
     });
@@ -7165,6 +7388,7 @@ function createWindow(): BrowserWindow {
 
   window.on("closed", () => {
     runningChatsQuitGuard.cancelPending();
+    liveReloadBackendReload.cancelPendingConfirmation();
     if (mainWindow === window) {
       mainWindow = null;
     }
@@ -7623,10 +7847,17 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     browserOsKeyStore,
   );
   app.once("will-quit", () => browserSessionRestore?.dispose());
-  app.once("will-quit", () => liveReloadSupervisor.dispose());
-  if (!isDevelopment && liveReloadConfig?.enabled) {
+  app.once("will-quit", () => {
+    liveReloadBackendReload.dispose();
+    liveReloadSupervisor.dispose();
+  });
+  if (!isDevelopment && liveReloadConfig?.enabled && !liveReloadBootPromise) {
     liveReloadBootPromise = liveReloadSupervisor.applyConfig(liveReloadConfig);
   }
+  powerMonitor.on("on-battery", () => liveReloadSupervisor.setPowerState({ onBattery: true }));
+  powerMonitor.on("on-ac", () => liveReloadSupervisor.setPowerState({ onBattery: false }));
+  powerMonitor.on("suspend", () => liveReloadSupervisor.setPowerState({ suspended: true }));
+  powerMonitor.on("resume", () => liveReloadSupervisor.setPowerState({ suspended: false }));
   // Saved cookies feed neither the backend nor the app-shell window, so they restore
   // asynchronously while the backend and shell start. Both browser tools and renderer
   // browser-open/navigation IPC handlers wait on browserToolsReady below so no page in
@@ -7757,6 +7988,12 @@ app.on("before-quit", (event) => {
 });
 
 if (hasSingleInstanceLock) {
+  // Start Live Reload supervisor BEFORE early backend boot so orphan snapshot
+  // cleanup, watcher startup, and initial staging run before startBackend()
+  // resolves the server entry or latches fallback.
+  if (!isDevelopment && liveReloadConfig?.enabled) {
+    liveReloadBootPromise = liveReloadSupervisor.applyConfig(liveReloadConfig);
+  }
   // Spawn the backend child in parallel with Chromium/AppKit `whenReady()` so
   // server startup overlaps with Electron shell initialization (~130-160 ms).
   startEarlyBackendIfEligible();
