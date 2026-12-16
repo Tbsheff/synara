@@ -128,7 +128,7 @@ export function PullRequestDetailPanel({
   const layout = layoutProp ?? "dock";
   const pollingEnabled = pollingEnabledProp ?? true;
   const queryClient = useQueryClient();
-  const panelKey = `${input.projectId}\u0000${input.repository}\u0000${input.number}\u0000${initialTab}`;
+  const panelKey = `${input.projectId ?? ""}\u0000${input.repository}\u0000${input.number}\u0000${initialTab}`;
   const [panelState, setPanelState] = useState<{
     key: string;
     tab: DetailTab;
@@ -165,22 +165,27 @@ export function PullRequestDetailPanel({
   const editTitleMutation = useMutation(pullRequestEditTitleMutationOptions(queryClient));
   const detail = detailQuery.data;
   const detailErrorState = pullRequestQueryErrorState(detailQuery);
+  const effectiveProjectId = detail?.projectId ?? input.projectId ?? null;
+  const pullRequestUrl =
+    detail?.url ?? `https://github.com/${input.repository}/pull/${input.number}`;
   const { start: startItemThread, pendingAction: preparingThread } = useStartGitHubItemThread({
     workspaceRoot: detail?.workspaceRoot ?? null,
   });
   const sendTargets: ReadonlyArray<GitHubItemSendTarget> =
     sendTargetsProp && sendTargetsProp.length > 0
       ? sendTargetsProp
-      : detail
+      : detail?.projectId && detail.projectTitle
         ? [{ projectId: detail.projectId, projectTitle: detail.projectTitle }]
         : [];
 
   const runAction = (action: PullRequestAction, method?: PullRequestMergeMethod) => {
-    if (actionInFlightRef.current) return;
+    if (actionInFlightRef.current || !effectiveProjectId) return;
     actionInFlightRef.current = true;
     void actionMutation
       .mutateAsync({
-        ...input,
+        projectId: effectiveProjectId,
+        repository: input.repository,
+        number: input.number,
         action,
         ...(method ? { mergeMethod: method } : {}),
       })
@@ -207,23 +212,31 @@ export function PullRequestDetailPanel({
       });
   };
 
-  const renameTitle = (title: string) => {
-    editTitleMutation.mutate(
-      { projectId: input.projectId, repository: input.repository, number: input.number, title },
-      {
-        onSuccess: () => {
-          toastManager.add({ type: "success", title: t("git:pullRequestTitleUpdated") });
-        },
-        onError: (error) => {
-          toastManager.add({
-            type: "error",
-            title: t("git:couldNotRenameThePullRequest"),
-            description: error instanceof Error ? error.message : t("git:gitHubCLIActionFailed"),
-          });
-        },
-      },
-    );
-  };
+  const renameTitle = effectiveProjectId
+    ? (title: string) => {
+        editTitleMutation.mutate(
+          {
+            projectId: effectiveProjectId,
+            repository: input.repository,
+            number: input.number,
+            title,
+          },
+          {
+            onSuccess: () => {
+              toastManager.add({ type: "success", title: t("git:pullRequestTitleUpdated") });
+            },
+            onError: (error) => {
+              toastManager.add({
+                type: "error",
+                title: t("git:couldNotRenameThePullRequest"),
+                description:
+                  error instanceof Error ? error.message : t("git:gitHubCLIActionFailed"),
+              });
+            },
+          },
+        );
+      }
+    : undefined;
 
   const sendToAgent = (projectId: GitHubItemSendTarget["projectId"]) => {
     if (!detail) return;
@@ -236,18 +249,19 @@ export function PullRequestDetailPanel({
       errorTitle: t("git:couldNotSendThePullRequestToAnAgent"),
     });
   };
-  const ask = onAsk
-    ? () => {
-        if (detail)
-          onAsk({
-            projectId: input.projectId,
-            source: githubItemCardSourceFromPullRequest(detail),
-          });
-      }
-    : undefined;
+  const ask =
+    onAsk && effectiveProjectId
+      ? () => {
+          if (detail)
+            onAsk({
+              projectId: effectiveProjectId,
+              source: githubItemCardSourceFromPullRequest(detail),
+            });
+        }
+      : undefined;
 
   const fixFindings = () => {
-    if (!detail) return;
+    if (!detail || !detail.projectId) return;
     const card = createPullRequestContextDraft({
       scope: "everything",
       pr: detail,
@@ -275,7 +289,7 @@ export function PullRequestDetailPanel({
   };
 
   const resolveConflicts = () => {
-    if (!detail) return;
+    if (!detail || !detail.projectId) return;
     const card = createPullRequestContextDraft({
       scope: "conflicts",
       pr: detail,
@@ -310,13 +324,15 @@ export function PullRequestDetailPanel({
   const stackAssessment = detail?.stack ? assessPullRequestStack(detail.stack) : null;
   const stackMergeTargetCount = stackAssessment?.mergeTargetCount ?? 0;
   const mergeBlocker = detail ? pullRequestMergeBlocker(detail, stackAssessment) : null;
-  const primaryAction = detail
-    ? resolvePullRequestPrimaryAction(detail, {
-        mergeBlocker,
-        allowedMethodCount: allowedMethods.length,
-        stackCount: stackAssessment?.mergeTargetCount ?? null,
-      })
-    : null;
+  const canMutate = effectiveProjectId !== null;
+  const primaryAction =
+    detail && canMutate
+      ? resolvePullRequestPrimaryAction(detail, {
+          mergeBlocker,
+          allowedMethodCount: allowedMethods.length,
+          stackCount: stackAssessment?.mergeTargetCount ?? null,
+        })
+      : null;
   const primaryBlocked = isPullRequestPrimaryActionBlocked(primaryAction);
   const changeDraftState = (next: "draft" | "ready") => void runAction(next);
   const primaryButton = (
@@ -403,19 +419,20 @@ export function PullRequestDetailPanel({
   );
 
   const host = pageHost ?? DETACHED_GITHUB_ITEM_PAGE_HOST;
-  const composer = detail ? (
-    <GitHubItemAskComposer
-      noun="pull request"
-      defaultProjectId={detail.projectId}
-      sendTargets={sendTargets}
-      buildTarget={(projectId) => ({
-        projectId,
-        source: githubItemCardSourceFromPullRequest(detail),
-      })}
-      host={host}
-      onSendToAgent={sendToAgent}
-    />
-  ) : null;
+  const composer =
+    detail && detail.projectId ? (
+      <GitHubItemAskComposer
+        noun="pull request"
+        defaultProjectId={detail.projectId}
+        sendTargets={sendTargets}
+        buildTarget={(projectId) => ({
+          projectId,
+          source: githubItemCardSourceFromPullRequest(detail),
+        })}
+        host={host}
+        onSendToAgent={sendToAgent}
+      />
+    ) : null;
   const pageTabs: ReadonlyArray<GitHubItemTabOption<DetailTab>> = [
     { value: "summary", label: t("chat:timeline_summaryLabel") },
     {
@@ -432,7 +449,7 @@ export function PullRequestDetailPanel({
     },
     { value: "timeline", label: t("git:timeline") },
   ];
-  const canApprove = detail?.state === "open" && !detail.isDraft;
+  const canApprove = canMutate && detail?.state === "open" && !detail.isDraft;
   const approveLeads = canApprove && detail?.reviewDecision !== "APPROVED";
   const mergeVariant = primaryBlocked || approveLeads ? "subtle" : "default";
   const approving = pendingAction === "approve";
@@ -499,15 +516,15 @@ export function PullRequestDetailPanel({
       {children}
     </MenuTrigger>
   );
-  const actions = detail ? (
+  const actions = (
     <>
       {stackPopover}
       <GitHubItemPageIconActions
-        url={detail.url}
-        itemLabel={`pull request #${detail.number}`}
-        pin={layout === "page" ? host.pin : undefined}
+        url={pullRequestUrl}
+        itemLabel={`pull request #${detail?.number ?? input.number}`}
+        pin={detail && layout === "page" ? host.pin : undefined}
       />
-      {layout === "page" ? (
+      {detail && layout === "page" && sendTargets.length > 0 ? (
         <GitHubItemAgentActions
           sendTargets={sendTargets}
           sending={preparingThread === "send"}
@@ -516,33 +533,35 @@ export function PullRequestDetailPanel({
         />
       ) : null}
       {approveControl}
-      <Menu>
-        {primaryAction ? (
-          <ChatHeaderSplitGroup label={t("git:mergeActions")}>
-            {primaryButton(
-              "default",
-              cn(CHAT_HEADER_SPLIT_LEADING_CLASS_NAME, TOP_BAR_PILL_CLASS_NAME),
-              TOP_BAR_NARROW_LABEL_CLASS_NAME,
-              { shape: "capsule", variant: mergeVariant },
-            )}
-            {menuTrigger(
-              <ChevronDownIcon aria-hidden className="size-3.5" />,
-              cn(
-                CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
-                PAGE_SPLIT_CHEVRON_CLASS_NAME,
-                mergeVariant === "subtle" ? "border-s-border" : "border-s-primary-foreground/20",
-              ),
-            )}
-          </ChatHeaderSplitGroup>
-        ) : (
-          menuTrigger(<EllipsisIcon aria-hidden className="size-4" />, "size-8 px-0 sm:size-8")
-        )}
-        <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
-          {actionsMenu}
-        </ComposerPickerMenuPopup>
-      </Menu>
+      {detail && canMutate ? (
+        <Menu>
+          {primaryAction ? (
+            <ChatHeaderSplitGroup label={t("git:mergeActions")}>
+              {primaryButton(
+                "default",
+                cn(CHAT_HEADER_SPLIT_LEADING_CLASS_NAME, TOP_BAR_PILL_CLASS_NAME),
+                TOP_BAR_NARROW_LABEL_CLASS_NAME,
+                { shape: "capsule", variant: mergeVariant },
+              )}
+              {menuTrigger(
+                <ChevronDownIcon aria-hidden className="size-3.5" />,
+                cn(
+                  CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
+                  PAGE_SPLIT_CHEVRON_CLASS_NAME,
+                  mergeVariant === "subtle" ? "border-s-border" : "border-s-primary-foreground/20",
+                ),
+              )}
+            </ChatHeaderSplitGroup>
+          ) : (
+            menuTrigger(<EllipsisIcon aria-hidden className="size-4" />, "size-8 px-0 sm:size-8")
+          )}
+          <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
+            {actionsMenu}
+          </ComposerPickerMenuPopup>
+        </Menu>
+      ) : null}
     </>
-  ) : null;
+  );
   const closeControl = onClose ? (
     <IconButton
       variant="ghost"
@@ -584,6 +603,7 @@ export function PullRequestDetailPanel({
         title: t("git:pullRequestNotFound"),
         description: t("git:theSelectedPullRequestCouldNotBeLoaded"),
       }}
+      externalUrl={pullRequestUrl}
       banners={banners}
       overlay={confirmDialog}
     >
@@ -593,7 +613,7 @@ export function PullRequestDetailPanel({
             <GitHubItemHeader
               item={{ kind: "pullRequest", ...detail }}
               onRenameTitle={renameTitle}
-              {...(detail.state === "open"
+              {...(canMutate && detail.state === "open"
                 ? {
                     stateMenu: (
                       <PullRequestDraftStateItems
@@ -633,7 +653,7 @@ export function PullRequestDetailPanel({
             <PullRequestTimelineTab detail={detail} />
           ) : (
             <Suspense fallback={<PullRequestDetailSkeleton />}>
-              <PullRequestCodeTab input={input} detail={detail} />
+              <PullRequestCodeTab input={input} detail={detail} layout={layout} />
             </Suspense>
           )}
         </GitHubItemTabBody>

@@ -1,4 +1,5 @@
-import type { OrchestrationProject, PullRequestDetail } from "@synara/contracts";
+import os from "node:os";
+import type { OrchestrationProject, ProjectId, PullRequestDetail } from "@synara/contracts";
 import { githubAvatarUrlForLogin } from "@synara/shared/githubAvatar";
 import { Effect } from "effect";
 
@@ -12,12 +13,24 @@ type PullRequestOperations = Pick<
   "detail" | "diff" | "action" | "comment" | "editTitle" | "setPinned" | "updateBranch"
 >;
 
+const READ_ONLY_MERGE_CAPABILITIES: PullRequestDetail["mergeCapabilities"] = {
+  merge: false,
+  squash: false,
+  rebase: false,
+  deleteBranchOnMerge: false,
+};
+
 export function makePullRequestOperations(dependencies: {
   github: GitHubCliShape;
   pins: ProjectPullRequestPinsShape;
-  findProject: (
-    projectId: Parameters<PullRequestServiceShape["detail"]>[0]["projectId"],
-  ) => Effect.Effect<OrchestrationProject, unknown>;
+  findProject: (projectId: ProjectId) => Effect.Effect<OrchestrationProject, unknown>;
+  findProjectByRepository?: (
+    repository: string,
+  ) => Effect.Effect<
+    { readonly project: OrchestrationProject | null; readonly repository: string },
+    unknown
+  >;
+  fallbackCwd?: string;
   validateRepository: (repository: string) => Effect.Effect<string, Error>;
   validateProjectRepository: (
     project: OrchestrationProject,
@@ -29,7 +42,12 @@ export function makePullRequestOperations(dependencies: {
   ) => Effect.Effect<PullRequestDetail["mergeCapabilities"], unknown>;
   withGitHubRead: GitHubCliShape["withRead"];
   cacheDetail: (
-    input: { projectId: string; repository: string; number: number; forceRefresh: boolean },
+    input: {
+      projectId: ProjectId | null;
+      repository: string;
+      number: number;
+      forceRefresh: boolean;
+    },
     load: Effect.Effect<PullRequestDetail, unknown>,
   ) => Effect.Effect<PullRequestDetail, unknown>;
   finalizeMutationCaches: (
@@ -38,24 +56,61 @@ export function makePullRequestOperations(dependencies: {
     options: { readonly wholeRepository: boolean },
   ) => Effect.Effect<void, never>;
 }): PullRequestOperations {
-  const loadDetail = (project: OrchestrationProject, repositoryInput: string, number: number) =>
+  const fallbackCwd = dependencies.fallbackCwd ?? os.homedir();
+
+  const resolveReadTarget = (input: {
+    projectId?: ProjectId | null | undefined;
+    repository: string;
+  }) =>
     Effect.gen(function* () {
-      const repository = yield* dependencies.validateProjectRepository(project, repositoryInput);
+      if (input.projectId != null) {
+        const project = yield* dependencies.findProject(input.projectId);
+        const repository = yield* dependencies.validateProjectRepository(project, input.repository);
+        return { project, repository, cwd: project.workspaceRoot };
+      }
+      const resolved = dependencies.findProjectByRepository
+        ? yield* dependencies.findProjectByRepository(input.repository)
+        : {
+            project: null,
+            repository: yield* dependencies.validateRepository(input.repository),
+          };
+      return {
+        project: resolved.project,
+        repository: resolved.repository,
+        cwd: resolved.project?.workspaceRoot ?? fallbackCwd,
+      };
+    });
+
+  const loadDetail = (
+    target: {
+      readonly project: OrchestrationProject | null;
+      readonly repository: string;
+      readonly cwd: string;
+    },
+    number: number,
+  ) =>
+    Effect.gen(function* () {
+      const { project, repository, cwd } = target;
       const [owner = "", repo = ""] = repository.split("/");
+      const mergeCapabilitiesEffect = project
+        ? dependencies.loadMergeCapabilities(cwd, repository)
+        : dependencies
+            .loadMergeCapabilities(cwd, repository)
+            .pipe(Effect.catch(() => Effect.succeed(READ_ONLY_MERGE_CAPABILITIES)));
       const [detail, mergeCapabilities, reviewCommentsResult, stackResult] = yield* Effect.all(
         [
           dependencies.withGitHubRead(
             dependencies.github.getPullRequestDetail({
-              cwd: project.workspaceRoot,
+              cwd,
               repository,
               number,
             }),
           ),
-          dependencies.loadMergeCapabilities(project.workspaceRoot, repository),
+          mergeCapabilitiesEffect,
           dependencies
             .withGitHubRead(
               dependencies.github.getPullRequestReviewComments({
-                cwd: project.workspaceRoot,
+                cwd,
                 host: "github.com",
                 owner,
                 repo,
@@ -71,7 +126,7 @@ export function makePullRequestOperations(dependencies: {
           dependencies
             .withGitHubRead(
               dependencies.github.getPullRequestStack({
-                cwd: project.workspaceRoot,
+                cwd,
                 repository,
                 number,
               }),
@@ -105,9 +160,9 @@ export function makePullRequestOperations(dependencies: {
         })),
       ].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
       return {
-        projectId: project.id,
-        projectTitle: project.title,
-        workspaceRoot: project.workspaceRoot,
+        projectId: project?.id ?? null,
+        projectTitle: project?.title ?? null,
+        workspaceRoot: project?.workspaceRoot ?? null,
         repository,
         ...detail,
         comments,
@@ -121,28 +176,26 @@ export function makePullRequestOperations(dependencies: {
 
   const detail: PullRequestServiceShape["detail"] = (input) =>
     Effect.gen(function* () {
-      const project = yield* dependencies.findProject(input.projectId);
       // Validate before touching the cache so a crafted repository never reads a cached entry.
-      const repository = yield* dependencies.validateProjectRepository(project, input.repository);
+      const target = yield* resolveReadTarget(input);
       return yield* dependencies.cacheDetail(
         {
-          projectId: project.id,
-          repository,
+          projectId: target.project?.id ?? null,
+          repository: target.repository,
           number: input.number,
           forceRefresh: input.forceRefresh === true,
         },
-        loadDetail(project, repository, input.number),
+        loadDetail(target, input.number),
       );
     });
 
   const diff: PullRequestServiceShape["diff"] = (input) =>
     Effect.gen(function* () {
-      const project = yield* dependencies.findProject(input.projectId);
-      const repository = yield* dependencies.validateProjectRepository(project, input.repository);
+      const target = yield* resolveReadTarget(input);
       return yield* dependencies.withGitHubRead(
         dependencies.github.getPullRequestDiff({
-          cwd: project.workspaceRoot,
-          repository,
+          cwd: target.cwd,
+          repository: target.repository,
           number: input.number,
         }),
       );
@@ -269,6 +322,9 @@ export function makePullRequestOperations(dependencies: {
 
   const updateBranch: PullRequestServiceShape["updateBranch"] = (input) =>
     Effect.gen(function* () {
+      if (input.projectId == null) {
+        return yield* Effect.fail(new Error("Project not found."));
+      }
       const project = yield* dependencies.findProject(input.projectId);
       const repository = yield* dependencies.validateProjectRepository(project, input.repository);
       yield* dependencies.github

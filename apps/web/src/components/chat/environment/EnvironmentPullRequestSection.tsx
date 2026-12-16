@@ -5,7 +5,6 @@ import type {
   OrchestrationThreadPullRequestLink,
   ProjectId,
   PullRequestAction,
-  PullRequestDetailInput,
   PullRequestMergeMethod,
   PullRequestAutoFixState,
   ThreadId,
@@ -424,7 +423,7 @@ export function EnvironmentPullRequestSection({
   const repositoryBelongsToProject = configuredRepositories.some(
     (repository) => repository.nameWithOwner.toLowerCase() === pullRequestRepository?.toLowerCase(),
   );
-  const actionInput: PullRequestDetailInput | null =
+  const actionInput: { projectId: ProjectId; repository: string; number: number } | null =
     displayPr && projectId && pullRequestRepository && repositoryBelongsToProject
       ? { projectId, repository: pullRequestRepository, number: displayPr.number }
       : null;
@@ -550,11 +549,11 @@ export function EnvironmentPullRequestSection({
   const StateIcon = PR_STATE_PRESENTATION_ICONS[statePresentation.iconKind];
 
   const openPullRequest = (initialTab: "summary" | "code" = "summary") => {
-    if (activeThreadId && actionInput) {
+    if (activeThreadId && pullRequestRepository) {
       openPane(activeThreadId, {
         kind: "pullRequest",
-        pullRequestProjectId: actionInput.projectId,
-        pullRequestRepository: actionInput.repository,
+        pullRequestProjectId: actionInput?.projectId ?? null,
+        pullRequestRepository: actionInput?.repository ?? pullRequestRepository,
         pullRequestNumber: displayPr.number,
         pullRequestInitialTab: initialTab,
       });
@@ -569,11 +568,11 @@ export function EnvironmentPullRequestSection({
     const ownedRepository = configuredRepositories.find(
       (candidate) => candidate.nameWithOwner.toLowerCase() === repository?.toLowerCase(),
     );
-    if (activeThreadId && projectId && ownedRepository) {
+    if (activeThreadId && repository) {
       openPane(activeThreadId, {
         kind: "pullRequest",
-        pullRequestProjectId: projectId,
-        pullRequestRepository: ownedRepository.nameWithOwner,
+        pullRequestProjectId: projectId && ownedRepository ? projectId : null,
+        pullRequestRepository: ownedRepository?.nameWithOwner ?? repository,
         pullRequestNumber: target.number,
         pullRequestInitialTab: "summary",
       });

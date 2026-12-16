@@ -312,4 +312,105 @@ describe("PullRequestService", () => {
 
     expect(detailReads).toEqual([1, 2, 1, 2, 2, 1, 2]);
   });
+
+  it("resolves a matching local project when detail or diff is requested without projectId", async () => {
+    const project = makeProject("project-auto", "Synara", "/tmp/synara");
+    const observedCwds: string[] = [];
+    const { github } = countingGitHub({
+      getPullRequestDetail: (input) =>
+        Effect.sync(() => {
+          observedCwds.push(input.cwd);
+          return makeDetail(input.number, input.repository);
+        }),
+      getPullRequestDiff: (input) =>
+        Effect.sync(() => {
+          observedCwds.push(input.cwd);
+          return { patch: "diff --git a/a.ts b/a.ts\n", truncated: false };
+        }),
+    });
+
+    const result = await runServices(
+      { projects: [project], repositories: new Map([[project.id, "Tbsheff/synara"]]), github },
+      ({ pullRequests }) =>
+        Effect.gen(function* () {
+          const detail = yield* pullRequests.detail({
+            repository: "tbsheff/synara",
+            number: 77,
+          });
+          const diff = yield* pullRequests.diff({
+            projectId: null,
+            repository: "tbsheff/synara",
+            number: 77,
+          });
+          return { detail, diff };
+        }),
+    );
+
+    expect(result.detail.projectId).toBe(project.id);
+    expect(result.detail.projectTitle).toBe("Synara");
+    expect(result.detail.workspaceRoot).toBe("/tmp/synara");
+    expect(result.detail.repository).toBe("Tbsheff/synara");
+    expect(result.diff.patch).toContain("diff --git");
+    expect(observedCwds).toEqual(["/tmp/synara", "/tmp/synara"]);
+  });
+
+  it("loads an external repository pull request detail and diff without a local project", async () => {
+    const project = makeProject("project-local", "Synara", "/tmp/synara");
+    const { github } = countingGitHub({
+      getRepositoryMergeCapabilities: () =>
+        Effect.fail(
+          new GitHubCliError({
+            operation: "getRepositoryMergeCapabilities",
+            detail: "Repository settings are restricted.",
+          }),
+        ),
+      getPullRequestDiff: () =>
+        Effect.succeed({ patch: "diff --git a/ext.ts b/ext.ts\n", truncated: false }),
+    });
+
+    const result = await runServices(
+      { projects: [project], repositories: new Map([[project.id, "Tbsheff/synara"]]), github },
+      ({ pullRequests }) =>
+        Effect.gen(function* () {
+          const detail = yield* pullRequests.detail({
+            repository: "openai/codex",
+            number: 12,
+          });
+          const diff = yield* pullRequests.diff({
+            repository: "openai/codex",
+            number: 12,
+          });
+          return { detail, diff };
+        }),
+    );
+
+    expect(result.detail.projectId).toBeNull();
+    expect(result.detail.projectTitle).toBeNull();
+    expect(result.detail.workspaceRoot).toBeNull();
+    expect(result.detail.repository).toBe("openai/codex");
+    expect(result.detail.mergeCapabilities).toEqual({
+      merge: false,
+      squash: false,
+      rebase: false,
+      deleteBranchOnMerge: false,
+    });
+    expect(result.diff.patch).toContain("ext.ts");
+  });
+
+  it("rejects invalid repository identities when projectId is omitted", async () => {
+    const { github } = countingGitHub();
+
+    const exit = await runServices(
+      { projects: [], repositories: new Map(), github },
+      ({ pullRequests }) =>
+        Effect.exit(
+          pullRequests.detail({
+            repository: "../bad/repo",
+            number: 1,
+          }),
+        ),
+    );
+
+    expect(exit._tag).toBe("Failure");
+  });
 });

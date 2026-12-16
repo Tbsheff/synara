@@ -1,5 +1,5 @@
 import { GLASS_RAISED_SURFACE_CLASS_NAME } from "~/surfaceStyles";
-import type { PullRequestDetailInput } from "@synara/contracts";
+import type { ProjectId, PullRequestDetailInput } from "@synara/contracts";
 import { useRef, useState } from "react";
 
 import { toastManager } from "~/components/ui/toast";
@@ -8,10 +8,9 @@ import { PR_BODY_TEXT_CLASS_NAME } from "./pullRequestText";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
-export type GitHubCommentTarget = Pick<
-  PullRequestDetailInput,
-  "projectId" | "repository" | "number"
->;
+export type GitHubCommentTarget = Pick<PullRequestDetailInput, "repository" | "number"> & {
+  projectId: ProjectId;
+};
 
 export interface GitHubCommentMutation {
   mutateAsync: (input: GitHubCommentTarget & { body: string }) => Promise<unknown>;

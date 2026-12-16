@@ -30,7 +30,7 @@ export function PullRequestCommentCard({
 }: {
   comment: PullRequestComment;
   prUrl: string;
-  workspaceRoot: string;
+  workspaceRoot: string | null;
   defaultOpen?: boolean;
 }) {
   const { t, formatLocale } = useTranslation();
@@ -89,7 +89,7 @@ export function PullRequestCommentCard({
           <PullRequestMarkdown
             text={finding ? finding.body : comment.body}
             fallback="_No review body._"
-            cwd={workspaceRoot}
+            cwd={workspaceRoot ?? undefined}
           />
           <div className="mt-2 flex justify-end">
             <button

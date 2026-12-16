@@ -62,5 +62,36 @@ export function makeProjectRepositoryAccess(dependencies: {
       return matched.nameWithOwner;
     });
 
-  return { findProject, validateRepository, validateProjectRepository };
+  const findProjectByRepository = (repositoryInput: string) =>
+    Effect.gen(function* () {
+      const repository = yield* validateRepository(repositoryInput);
+      const allProjects = yield* dependencies.listProjects();
+      const liveProjects = allProjects.filter(isLiveRepositoryProject);
+      const targetKey = repository.toLowerCase();
+      const resolutions = yield* Effect.forEach(
+        liveProjects,
+        (project) =>
+          dependencies.resolveProjectRepositories(project).pipe(
+            Effect.map((inventory) => ({ project, inventory })),
+            Effect.catch(() =>
+              Effect.succeed({
+                project,
+                inventory: { repositories: [], authoritative: false },
+              }),
+            ),
+          ),
+        { concurrency: 6 },
+      );
+      for (const { project, inventory } of resolutions) {
+        const matched = inventory.repositories.find(
+          (candidate) => candidate.nameWithOwner.toLowerCase() === targetKey,
+        );
+        if (matched) {
+          return { project, repository: matched.nameWithOwner };
+        }
+      }
+      return { project: null, repository };
+    });
+
+  return { findProject, findProjectByRepository, validateRepository, validateProjectRepository };
 }

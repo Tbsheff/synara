@@ -105,6 +105,7 @@ export interface HubWorkerPaneProps {
   readonly onOpenFullThread: (threadId: ThreadId) => void;
   readonly onOpenTurnDiff?: ((turnId: TurnId, filePath?: string) => void) | undefined;
   readonly onOpenBrowserUrl?: ((url?: string) => void) | undefined;
+  readonly onOpenPullRequest?: ((url: string) => void) | undefined;
   readonly onToggleZoom?: (() => void) | undefined;
   readonly onCreateThread?: (() => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
@@ -132,6 +133,7 @@ export function HubWorkerPane({
   onOpenFullThread,
   onOpenTurnDiff,
   onOpenBrowserUrl,
+  onOpenPullRequest,
   onToggleZoom,
   onCreateThread,
   onBackToThreads,
@@ -482,13 +484,17 @@ export function HubWorkerPane({
           }
           composerHeaderSlot={
             linkedPullRequests.length > 0 ? (
-              <HubWorkerPullRequestFooter pullRequests={linkedPullRequests} />
+              <HubWorkerPullRequestFooter
+                pullRequests={linkedPullRequests}
+                onOpenPullRequest={onOpenPullRequest}
+              />
             ) : null
           }
           panelState={EMBEDDED_CHAT_PANEL_STATE}
           onToggleDiff={noopChatSurfaceAction}
           onToggleBrowser={noopChatSurfaceAction}
           onOpenBrowserUrl={openWorkerBrowserUrl}
+          {...(onOpenPullRequest ? { onOpenPullRequest } : {})}
           onOpenTurnDiff={openWorkerTurnDiff}
           onOpenLinkedThread={handleWorkerLinkedThread}
         />
@@ -516,15 +522,24 @@ export function HubWorkerPane({
 
 function HubWorkerPullRequestFooter({
   pullRequests,
+  onOpenPullRequest,
 }: {
   readonly pullRequests: readonly OrchestrationThreadPullRequest[];
+  readonly onOpenPullRequest?: ((url: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const primary = pullRequests[0];
   if (!primary) return null;
 
-  const openPullRequest = (url: string) => {
-    void readNativeApi()?.shell.openExternal(url);
+  const openPullRequest = (
+    url: string,
+    event?: { metaKey?: boolean; ctrlKey?: boolean; button?: number },
+  ) => {
+    if (!onOpenPullRequest || event?.metaKey || event?.ctrlKey || event?.button === 1) {
+      void readNativeApi()?.shell.openExternal(url);
+      return;
+    }
+    onOpenPullRequest(url);
   };
 
   if (pullRequests.length > 1) {
@@ -539,7 +554,7 @@ function HubWorkerPullRequestFooter({
       >
         <PrStateCountChip
           pullRequests={nonEmptyPullRequests}
-          onOpen={(_event, pr) => openPullRequest(pr.url)}
+          onOpen={(event, pr) => openPullRequest(pr.url, event)}
         />
         <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]" aria-hidden>
           ·
@@ -564,7 +579,12 @@ function HubWorkerPullRequestFooter({
       data-testid="hub-worker-pr-footer"
       title={`#${primary.number} ${fullStateLabel} · ${primary.title}`}
       aria-label={`#${primary.number} ${primary.title}`}
-      onClick={() => openPullRequest(primary.url)}
+      onClick={(event) => openPullRequest(primary.url, event)}
+      onAuxClick={(event) => {
+        if (event.button === 1) {
+          openPullRequest(primary.url, event);
+        }
+      }}
       className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-2.5 text-left text-ui-xs ring-1 ring-[var(--color-border)] shadow-[var(--app-elevated-shadow)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)] hover:ring-[var(--color-border-heavy)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
     >
       <span
@@ -579,7 +599,7 @@ function HubWorkerPullRequestFooter({
       <span className="min-w-0 flex-1 truncate text-foreground">{primary.title}</span>
       <span className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-foreground-tertiary)]">
         <span>{formattedStateLabel}</span>
-        <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
+        {onOpenPullRequest ? null : <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />}
       </span>
     </button>
   );

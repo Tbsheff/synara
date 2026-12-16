@@ -190,7 +190,7 @@ export const PullRequestListEntry = Schema.Struct({
 export type PullRequestListEntry = typeof PullRequestListEntry.Type;
 
 export const PullRequestDetailInput = Schema.Struct({
-  projectId: ProjectId,
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   forceRefresh: Schema.optional(Schema.Boolean),
@@ -198,9 +198,9 @@ export const PullRequestDetailInput = Schema.Struct({
 export type PullRequestDetailInput = typeof PullRequestDetailInput.Type;
 
 export const PullRequestDetail = Schema.Struct({
-  projectId: ProjectId,
-  projectTitle: TrimmedNonEmptyString,
-  workspaceRoot: TrimmedNonEmptyString,
+  projectId: Schema.NullOr(ProjectId),
+  projectTitle: Schema.NullOr(TrimmedNonEmptyString),
+  workspaceRoot: Schema.NullOr(TrimmedNonEmptyString),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,

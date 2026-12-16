@@ -4452,9 +4452,10 @@ export default function Sidebar() {
       event.preventDefault();
       event.stopPropagation();
       activateThreadFromSidebarIntent(thread.id);
+      const threadProject = projectByIdRef.current.get(thread.projectId);
       openRightDockPane(thread.id, {
         kind: "pullRequest",
-        pullRequestProjectId: thread.projectId,
+        pullRequestProjectId: threadProject?.kind === "project" ? thread.projectId : null,
         pullRequestRepository: repository,
         pullRequestNumber: pr.number,
         pullRequestInitialTab: "summary",

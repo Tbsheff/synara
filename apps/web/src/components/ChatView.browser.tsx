@@ -3638,7 +3638,7 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it.each([
     { kind: "forked", repository: "acme/widgets", opens: "the host chat dock" },
-    { kind: "forked", repository: "other/repo", opens: "the external browser" },
+    { kind: "forked", repository: "other/repo", opens: "the host chat dock" },
     { kind: "standalone", repository: "acme/widgets", opens: "Code review" },
   ] as const)(
     "opens a $repository pull request link from a $kind side chat in $opens",
@@ -3726,10 +3726,18 @@ describe("ChatView transcript geometry (full app)", () => {
               selectedRepo: "acme/widgets",
               number: 41,
             });
-          } else if (linkedRepository === "acme/widgets") {
-            expect(pullRequestNumbers(THREAD_ID)).toEqual([41]);
           } else {
-            expect(openedExternally).toEqual([url]);
+            expect(pullRequestNumbers(THREAD_ID)).toEqual([41]);
+            expect(useRightDockStore.getState().dockStateByThreadId[THREAD_ID]?.panes).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  kind: "pullRequest",
+                  pullRequestRepository: linkedRepository,
+                  pullRequestNumber: 41,
+                }),
+              ]),
+            );
+            expect(openedExternally).toEqual([]);
           }
         });
         expect(pullRequestNumbers(sidechatId)).toEqual([]);

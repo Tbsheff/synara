@@ -68,7 +68,7 @@ export function MiddleTruncatedText({ text, className }: { text: string; classNa
 }
 
 const TITLE_TEXT_CLASS_NAME =
-  "text-[1.5rem] leading-[1.25] font-semibold tracking-tight break-words";
+  "text-[1.5rem] leading-[1.25] font-semibold tracking-tight text-balance break-words";
 
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
@@ -215,7 +215,10 @@ export function GitHubItemHeader({
           <span className={pillClassName}>{pillContent}</span>
         )}
         <span
-          className={cn(PR_BODY_TEXT_CLASS_NAME, "min-w-0 truncate text-muted-foreground")}
+          className={cn(
+            PR_BODY_TEXT_CLASS_NAME,
+            "min-w-0 truncate tabular-nums text-muted-foreground",
+          )}
           title={item.repository}
         >
           {repositoryName} #{item.number}

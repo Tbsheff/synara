@@ -81,7 +81,7 @@ function matchesPullRequestRemoteIdentity(
 
 function matchesPullRequestPinIdentity(
   entry: PullRequestListCacheEntry,
-  input: Pick<PullRequestDetailInput, "projectId" | "repository" | "number">,
+  input: { readonly projectId: ProjectId; readonly repository: string; readonly number: number },
 ): boolean {
   return (
     matchesPullRequestRemoteIdentity(entry, input) &&
@@ -118,7 +118,7 @@ function scopeKey(scope: PullRequestListQueryScope): string {
 
 export function listScopesContainingPullRequest(
   queryClient: QueryClient,
-  input: Pick<PullRequestDetailInput, "projectId" | "repository" | "number">,
+  input: { readonly projectId: ProjectId; readonly repository: string; readonly number: number },
 ): PullRequestListQueryScope[] {
   const scopes = new Map<string, PullRequestListQueryScope>();
   for (const [queryKey, data] of queryClient.getQueriesData<PullRequestListCache>({

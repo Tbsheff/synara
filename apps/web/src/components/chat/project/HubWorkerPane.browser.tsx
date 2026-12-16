@@ -378,6 +378,8 @@ describe("HubWorkerPane", () => {
       },
     }));
 
+    const onOpenPullRequest = vi.fn();
+
     await render(
       <div className="relative flex h-[600px] w-[1100px]">
         <HubWorkerPane
@@ -392,6 +394,7 @@ describe("HubWorkerPane", () => {
           onFocus={vi.fn()}
           onSelectThread={vi.fn()}
           onOpenFullThread={vi.fn()}
+          onOpenPullRequest={onOpenPullRequest}
           onClose={vi.fn()}
         />
       </div>,
@@ -400,7 +403,11 @@ describe("HubWorkerPane", () => {
     await expect
       .element(page.getByTestId("hub-worker-status-pill"))
       .toHaveTextContent("Ready for review");
-    await expect.element(page.getByTestId("hub-worker-pr-footer")).toHaveTextContent("#42");
+    const prFooter = page.getByTestId("hub-worker-pr-footer");
+    await expect.element(prFooter).toHaveTextContent("#42");
+    await prFooter.click();
+    expect(onOpenPullRequest).toHaveBeenCalledWith(pr.url);
+    expect(mockNativeApi.shell.openExternal).not.toHaveBeenCalled();
   });
 
   it("wires + to onCreateThread and marks the active worker resolved in one click", async () => {

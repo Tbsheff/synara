@@ -141,6 +141,7 @@ export function DeferredChatView(props: {
   onToggleBrowser: () => void;
   onToggleDevice?: () => void;
   onOpenBrowserUrl: (url: string) => void;
+  onOpenPullRequest?: (url: string) => void;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   onSplitSurface?: () => void;
   viewModeAction?: {
@@ -205,6 +206,7 @@ export function DeferredChatView(props: {
       onToggleBrowserPanel={props.onToggleBrowser}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}
       onOpenBrowserUrl={props.onOpenBrowserUrl}
+      {...(props.onOpenPullRequest ? { onOpenPullRequest: props.onOpenPullRequest } : {})}
       onOpenTurnDiffPanel={props.onOpenTurnDiff}
       {...(props.onSplitSurface ? { onSplitSurface: props.onSplitSurface } : {})}
       {...(props.viewModeAction !== undefined ? { viewModeAction: props.viewModeAction } : {})}

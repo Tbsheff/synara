@@ -5,7 +5,6 @@ import type {
   GitHubInboxRepositoryBatch,
   GitHubInboxState,
   GitHubInboxSort,
-  PullRequestDetailInput,
   ProjectId,
 } from "@synara/contracts";
 import {
@@ -130,10 +129,10 @@ export const CLEARED_GITHUB_INBOX_SELECTION = {
   number: undefined,
 } as const satisfies GitHubInboxSearchPatch;
 
-export interface GitHubInboxSelection extends Pick<
-  PullRequestDetailInput,
-  "projectId" | "repository" | "number"
-> {
+export interface GitHubInboxSelection {
+  projectId: ProjectId;
+  repository: string;
+  number: number;
   kind: GitHubInboxItemKind;
 }
 

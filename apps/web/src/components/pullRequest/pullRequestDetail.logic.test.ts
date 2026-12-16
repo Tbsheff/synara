@@ -150,6 +150,13 @@ describe("pullRequestDetailInputFromPane", () => {
     });
   });
 
+  it("builds the detail input from a pull request pane without a local project", () => {
+    expect(pullRequestDetailInputFromPane({ ...basePane, pullRequestProjectId: null })).toEqual({
+      repository: "acme/widgets",
+      number: 350,
+    });
+  });
+
   it("returns null for empty pull request panes and other pane kinds", () => {
     expect(pullRequestDetailInputFromPane({ ...basePane, pullRequestNumber: null })).toBeNull();
     expect(pullRequestDetailInputFromPane({ ...basePane, kind: "diff" })).toBeNull();

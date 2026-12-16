@@ -23,7 +23,7 @@ export function GitHubItemPageSummary({
   children,
 }: {
   body: string;
-  workspaceRoot: string;
+  workspaceRoot: string | null;
   commentCount: number;
   children: ReactNode;
 }) {
@@ -34,7 +34,7 @@ export function GitHubItemPageSummary({
       <PullRequestMarkdown
         text={body}
         fallback="_No description provided._"
-        cwd={workspaceRoot}
+        cwd={workspaceRoot ?? undefined}
         appearance="page"
       />
       <div className="mt-6">
@@ -56,9 +56,9 @@ export function GitHubItemComments({
 }: {
   comments: ReadonlyArray<PullRequestComment>;
   itemUrl: string;
-  workspaceRoot: string;
+  workspaceRoot: string | null;
   warning: string | null;
-  target: GitHubCommentTarget;
+  target: GitHubCommentTarget | null;
   mutation: GitHubCommentMutation;
 }) {
   const { t } = useTranslation();
@@ -83,13 +83,16 @@ export function GitHubItemComments({
           ))}
         </div>
       )}
-      <PullRequestCommentComposer target={target} mutation={mutation} />
+      {target ? <PullRequestCommentComposer target={target} mutation={mutation} /> : null}
     </div>
   );
 }
 
 function PullRequestComments({ detail }: { detail: PullRequestDetail }) {
   const commentMutation = usePullRequestCommentMutation();
+  const commentTarget: GitHubCommentTarget | null = detail.projectId
+    ? { projectId: detail.projectId, repository: detail.repository, number: detail.number }
+    : null;
   return (
     <GitHubItemComments
       comments={detail.comments}
@@ -102,7 +105,7 @@ function PullRequestComments({ detail }: { detail: PullRequestDetail }) {
             ? "More unresolved review comments may be available on GitHub."
             : null
       }
-      target={detail}
+      target={commentTarget}
       mutation={commentMutation}
     />
   );
