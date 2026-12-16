@@ -28,6 +28,9 @@ import {
   HIBERNATION_OPTIONS,
   overallStatusPresentation,
   promptTierPresentation,
+  resolveServerTierStatus,
+  resolveWebTierStatus,
+  resolveWebTierUrl,
   serverTierPresentation,
   validateLoopbackUrlDraft,
   WATCH_MODE_OPTIONS,
@@ -39,22 +42,27 @@ function serverTierSubtitle(state: DesktopLiveReloadState | null): string {
   if (!state) return "Bundled server";
   const server = state.tiers?.server;
   if (server?.pendingReload) {
-    const turns = server.activeTurnCount;
-    const bg = server.backgroundTaskCount;
+    const turns = server.activeTurnCount ?? 0;
+    const bg = server.backgroundTaskCount ?? 0;
     return turns > 0 || bg > 0 ? `Waiting on ${turns} turn(s)` : "Auto-reloading on idle";
   }
   if (server?.lastError) return "Fallback / build issue";
   if (state.watchMode === "web-only") return "Web-only mode";
   if (server?.lastBuildAt) return "Snapshot synced";
+  if (!state.tiers && state.enabled) {
+    if (state.mode === "fallback" && state.lastError) return "Fallback / build issue";
+    if (state.serverWatcherManaged) return "Snapshot synced";
+  }
   return "Bundled server";
 }
 
 function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | null }) {
   const { state } = props;
-  const webTier = webTierPresentation(state?.tiers?.web?.status ?? "off");
+  const webTier = webTierPresentation(resolveWebTierStatus(state));
+  const webTierUrl = resolveWebTierUrl(state);
   const promptTier = promptTierPresentation(state);
-  const serverTier = serverTierPresentation(state?.tiers?.server?.status ?? "off");
-  const warnings = state?.warnings ?? [];
+  const serverTier = serverTierPresentation(resolveServerTierStatus(state));
+  const warnings = Array.isArray(state?.warnings) ? state.warnings : [];
 
   return (
     <div className={SETTINGS_CARD_ROW_CLASS_NAME} data-testid="live-reload-tiers">
@@ -73,7 +81,7 @@ function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | n
             </span>
           </div>
           <div className="mt-1 truncate font-mono text-ui-xs tabular-nums text-foreground">
-            {state?.tiers?.web?.url ?? "Bundled UI"}
+            {webTierUrl ?? "Bundled UI"}
           </div>
         </div>
 
@@ -142,7 +150,8 @@ function LiveReloadPromptOverridesDrawer(props: {
 }) {
   const [open, setOpen] = useState(false);
   const promptTier = promptTierPresentation(props.state);
-  const overrides = props.state?.tiers?.prompts?.activeOverrides ?? [];
+  const rawOverrides = props.state?.tiers?.prompts?.activeOverrides;
+  const overrides = Array.isArray(rawOverrides) ? rawOverrides : [];
 
   return (
     <div className={SETTINGS_CARD_ROW_CLASS_NAME}>
@@ -215,13 +224,14 @@ function LiveReloadPromptOverridesDrawer(props: {
 }
 
 function LiveReloadWatcherLogsDrawer(props: {
-  readonly logs: DesktopLiveReloadState["recentLogs"];
+  readonly logs: DesktopLiveReloadState["recentLogs"] | undefined;
   readonly onClear: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const logs = useMemo(() => (Array.isArray(props.logs) ? props.logs : []), [props.logs]);
   const errorCount = useMemo(
-    () => props.logs.filter((entry) => entry.stream === "stderr").length,
-    [props.logs],
+    () => logs.filter((entry) => entry.stream === "stderr").length,
+    [logs],
   );
 
   return (
@@ -236,7 +246,7 @@ function LiveReloadWatcherLogsDrawer(props: {
           <DisclosureChevron open={open} />
           <span>Watcher logs</span>
           <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-ui-xs font-normal tabular-nums text-muted-foreground">
-            {props.logs.length}
+            {logs.length}
           </span>
           {errorCount > 0 ? (
             <span className="rounded-full border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-ui-xs font-medium tabular-nums text-destructive">
@@ -244,12 +254,7 @@ function LiveReloadWatcherLogsDrawer(props: {
             </span>
           ) : null}
         </button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={props.logs.length === 0}
-          onClick={props.onClear}
-        >
+        <Button size="xs" variant="ghost" disabled={logs.length === 0} onClick={props.onClear}>
           Clear
         </Button>
       </div>
@@ -258,11 +263,11 @@ function LiveReloadWatcherLogsDrawer(props: {
           data-testid="live-reload-logs"
           className="mt-3 max-h-56 overflow-y-auto rounded-lg border border-border/70 bg-muted/40 p-2.5 font-mono text-ui-xs tabular-nums"
         >
-          {props.logs.length === 0 ? (
+          {logs.length === 0 ? (
             <p className="text-muted-foreground">No watcher output captured yet.</p>
           ) : (
             <div className="space-y-1">
-              {props.logs.map((entry) => (
+              {logs.map((entry) => (
                 <div
                   key={entry.id}
                   className={cn(
@@ -292,7 +297,10 @@ function LiveReloadUrlRow(props: {
 }) {
   const configuredUrl =
     props.state?.configuredWebDevUrl ?? props.state?.webDevUrl ?? "http://localhost:5733";
-  const urlDirty = props.urlDraft.trim() !== configuredUrl;
+  const urlDirty = (props.urlDraft ?? "").trim() !== configuredUrl;
+  const activeSessionUrl = props.state?.tiers?.web?.portAutoPicked
+    ? props.state?.tiers?.web?.url
+    : null;
 
   return (
     <SettingsListRow
@@ -303,9 +311,9 @@ function LiveReloadUrlRow(props: {
           <span>
             Loopback origin for Vite HMR (auto-picks a free port if occupied by another process).
           </span>
-          {props.state?.tiers?.web?.portAutoPicked && props.state.tiers.web.url ? (
+          {activeSessionUrl ? (
             <span className="block font-mono text-ui-xs text-amber-600 dark:text-amber-400">
-              Active session URL: {props.state.tiers.web.url}
+              Active session URL: {activeSessionUrl}
             </span>
           ) : null}
           {props.urlError ? (
@@ -407,8 +415,9 @@ function LiveReloadScopeRow(props: {
   );
 }
 
-export function LiveReloadSettingsSection() {
-  const liveReloadBridge = window.desktopBridge?.liveReload;
+type DesktopLiveReloadBridge = NonNullable<NonNullable<typeof window.desktopBridge>["liveReload"]>;
+
+function useLiveReloadSettingsController(liveReloadBridge: DesktopLiveReloadBridge | undefined) {
   const [state, setState] = useState<DesktopLiveReloadState | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isReloadingBackend, setIsReloadingBackend] = useState(false);
@@ -420,30 +429,32 @@ export function LiveReloadSettingsSection() {
     if (!liveReloadBridge) return;
     let active = true;
     void liveReloadBridge
-      .getState()
-      .then((initial) => {
-        if (!active) return;
+      .getState?.()
+      ?.then((initial) => {
+        if (!active || !initial) return;
         setState(initial);
-        setUrlDraft(initial.configuredWebDevUrl ?? initial.webDevUrl);
+        setUrlDraft(initial.configuredWebDevUrl ?? initial.webDevUrl ?? "");
       })
       .catch(() => undefined);
-    const unsubscribe = liveReloadBridge.onState((next) => {
-      if (active) setState(next);
+    const unsubscribe = liveReloadBridge.onState?.((next) => {
+      if (active && next) setState(next);
     });
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribe?.();
     };
   }, [liveReloadBridge]);
 
   const applyUpdate = useCallback(
     async (input: DesktopLiveReloadUpdateInput) => {
-      if (!liveReloadBridge || isUpdating) return;
+      if (!liveReloadBridge?.updateConfig || isUpdating) return;
       setIsUpdating(true);
       try {
         const next = await liveReloadBridge.updateConfig(input);
-        setState(next);
-        setUrlDraft(next.configuredWebDevUrl ?? next.webDevUrl);
+        if (next) {
+          setState(next);
+          setUrlDraft(next.configuredWebDevUrl ?? next.webDevUrl ?? "");
+        }
         setUrlError(null);
       } catch (error) {
         toastManager.add({
@@ -474,7 +485,7 @@ export function LiveReloadSettingsSection() {
   }, [applyUpdate, urlDraft]);
 
   const reloadBackendNow = useCallback(async () => {
-    if (!liveReloadBridge || isReloadingBackend) return;
+    if (!liveReloadBridge?.reloadBackend || isReloadingBackend) return;
     setIsReloadingBackend(true);
     try {
       const reloaded = await liveReloadBridge.reloadBackend();
@@ -500,7 +511,14 @@ export function LiveReloadSettingsSection() {
     if (!liveReloadBridge?.wakeWatchers || isUpdating) return;
     setIsUpdating(true);
     try {
-      setState(await liveReloadBridge.wakeWatchers());
+      const next = await liveReloadBridge.wakeWatchers();
+      if (next) setState(next);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Failed to wake watchers",
+        description: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setIsUpdating(false);
     }
@@ -518,59 +536,148 @@ export function LiveReloadSettingsSection() {
           ? "Next turn will re-read .synara-dev/prompts/*.md from disk."
           : "Start or reload the backend before clearing its in-memory cache.",
       });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Failed to clear prompt override cache",
+        description: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setIsClearingPromptCache(false);
     }
   }, [isClearingPromptCache, liveReloadBridge]);
 
   const refreshState = useCallback(async () => {
-    const refreshed = await liveReloadBridge?.getState();
-    if (refreshed) setState(refreshed);
+    try {
+      const refreshed = await liveReloadBridge?.getState?.();
+      if (refreshed) setState(refreshed);
+    } catch {
+      return;
+    }
   }, [liveReloadBridge]);
+
+  const handleUrlDraftChange = useCallback(
+    (value: string) => {
+      setUrlDraft(value);
+      if (urlError) setUrlError(null);
+    },
+    [urlError],
+  );
+
+  const openPromptOverridesDir = useCallback(() => {
+    void liveReloadBridge
+      ?.openPromptOverridesDir?.()
+      .then(() => refreshState())
+      .catch(() => undefined);
+  }, [liveReloadBridge, refreshState]);
+
+  const openPromptOverrideFile = useCallback(
+    (key: string) => {
+      void liveReloadBridge
+        ?.openPromptOverrideFile?.(key)
+        .then(() => refreshState())
+        .catch(() => undefined);
+    },
+    [liveReloadBridge, refreshState],
+  );
+
+  const clearLogs = useCallback(() => {
+    void liveReloadBridge
+      ?.clearLogs?.()
+      .then((next) => {
+        if (next) setState(next);
+      })
+      .catch(() => undefined);
+  }, [liveReloadBridge]);
+
+  return {
+    state,
+    isUpdating,
+    isReloadingBackend,
+    isClearingPromptCache,
+    urlDraft,
+    urlError,
+    applyUpdate,
+    chooseRepoFolder,
+    saveWebDevUrl,
+    reloadBackendNow,
+    wakeWatchersNow,
+    clearPromptCacheNow,
+    handleUrlDraftChange,
+    openPromptOverridesDir,
+    openPromptOverrideFile,
+    clearLogs,
+  };
+}
+
+function LiveReloadMasterRow(props: {
+  readonly state: DesktopLiveReloadState | null;
+  readonly isUpdating: boolean;
+  readonly onWakeWatchers: () => void;
+  readonly onToggleEnabled: (enabled: boolean) => void;
+}) {
+  const badge = overallStatusPresentation(
+    props.state?.mode ?? "off",
+    props.state?.hibernated ?? false,
+  );
+  return (
+    <SettingsListRow
+      title={
+        <span className="inline-flex items-center gap-2">
+          <span>Enable Live Reload</span>
+          <StatusChip
+            variant="pill"
+            dotClassName={badge.dotClassName}
+            pulse={badge.pulse ?? false}
+            className={cn("border", badge.badgeClassName)}
+          >
+            <span data-testid="live-reload-status">{badge.label}</span>
+          </StatusChip>
+        </span>
+      }
+      description="Live-reload Web HMR, prompt overrides, and server snapshots from your local checkout with automatic fallback to the bundled app."
+      actions={
+        <div className="flex items-center gap-2">
+          {props.state?.hibernated ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={props.isUpdating}
+              onClick={props.onWakeWatchers}
+            >
+              Wake Watchers
+            </Button>
+          ) : null}
+          <Switch
+            checked={props.state?.enabled ?? false}
+            disabled={props.isUpdating || props.state === null}
+            aria-label="Enable Live Reload"
+            onCheckedChange={(checked) => props.onToggleEnabled(Boolean(checked))}
+          />
+        </div>
+      }
+    />
+  );
+}
+
+export function LiveReloadSettingsSection() {
+  const liveReloadBridge = window.desktopBridge?.liveReload;
+  const controller = useLiveReloadSettingsController(liveReloadBridge);
 
   if (!liveReloadBridge) {
     return null;
   }
 
-  const badge = overallStatusPresentation(state?.mode ?? "off", state?.hibernated ?? false);
+  const { state } = controller;
+  const pendingReload = Boolean(state?.tiers?.server?.pendingReload);
 
   return (
     <SettingsSection title="Live Reload" translateTitle={false}>
-      <SettingsListRow
-        title={
-          <span className="inline-flex items-center gap-2">
-            <span>Enable Live Reload</span>
-            <StatusChip
-              variant="pill"
-              dotClassName={badge.dotClassName}
-              pulse={badge.pulse ?? false}
-              className={cn("border", badge.badgeClassName)}
-            >
-              <span data-testid="live-reload-status">{badge.label}</span>
-            </StatusChip>
-          </span>
-        }
-        description="Live-reload Web HMR, prompt overrides, and server snapshots from your local checkout with automatic fallback to the bundled app."
-        actions={
-          <div className="flex items-center gap-2">
-            {state?.hibernated ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={isUpdating}
-                onClick={() => void wakeWatchersNow()}
-              >
-                Wake Watchers
-              </Button>
-            ) : null}
-            <Switch
-              checked={state?.enabled ?? false}
-              disabled={isUpdating || state === null}
-              aria-label="Enable Live Reload"
-              onCheckedChange={(checked) => void applyUpdate({ enabled: Boolean(checked) })}
-            />
-          </div>
-        }
+      <LiveReloadMasterRow
+        state={state}
+        isUpdating={controller.isUpdating}
+        onWakeWatchers={() => void controller.wakeWatchersNow()}
+        onToggleEnabled={(enabled) => void controller.applyUpdate({ enabled })}
       />
 
       <LiveReloadTierStrip state={state} />
@@ -592,8 +699,8 @@ export function LiveReloadSettingsSection() {
           <Button
             size="xs"
             variant="outline"
-            disabled={isUpdating}
-            onClick={() => void chooseRepoFolder()}
+            disabled={controller.isUpdating}
+            onClick={() => void controller.chooseRepoFolder()}
           >
             Choose folder
           </Button>
@@ -606,70 +713,58 @@ export function LiveReloadSettingsSection() {
         actions={
           <Switch
             checked={state?.autoStart ?? false}
-            disabled={isUpdating || state === null || !state.enabled}
+            disabled={controller.isUpdating || state === null || !state.enabled}
             aria-label="Auto-start watchers"
-            onCheckedChange={(checked) => void applyUpdate({ autoStart: Boolean(checked) })}
+            onCheckedChange={(checked) =>
+              void controller.applyUpdate({ autoStart: Boolean(checked) })
+            }
           />
         }
       />
 
       <LiveReloadUrlRow
         state={state}
-        isUpdating={isUpdating}
-        urlDraft={urlDraft}
-        urlError={urlError}
-        onUrlDraftChange={(value) => {
-          setUrlDraft(value);
-          if (urlError) setUrlError(null);
-        }}
-        onSave={() => void saveWebDevUrl()}
+        isUpdating={controller.isUpdating}
+        urlDraft={controller.urlDraft}
+        urlError={controller.urlError}
+        onUrlDraftChange={controller.handleUrlDraftChange}
+        onSave={() => void controller.saveWebDevUrl()}
       />
 
       <LiveReloadScopeRow
         state={state}
-        isUpdating={isUpdating}
-        onApplyUpdate={(input) => void applyUpdate(input)}
+        isUpdating={controller.isUpdating}
+        onApplyUpdate={(input) => void controller.applyUpdate(input)}
       />
 
       <SettingsListRow
         title="Backend server"
         description={
-          state?.tiers?.server?.pendingReload
+          pendingReload
             ? "A newer server snapshot is staged and waiting to apply."
             : "Auto-reloads on idle after rebuilds, or restart immediately without losing open drafts."
         }
         actions={
           <Button
             size="xs"
-            variant={state?.tiers?.server?.pendingReload ? "default" : "outline"}
-            disabled={isReloadingBackend}
-            onClick={() => void reloadBackendNow()}
+            variant={pendingReload ? "default" : "outline"}
+            disabled={controller.isReloadingBackend}
+            onClick={() => void controller.reloadBackendNow()}
           >
-            {isReloadingBackend ? "Reloading…" : "Reload Backend Now"}
+            {controller.isReloadingBackend ? "Reloading…" : "Reload Backend Now"}
           </Button>
         }
       />
 
       <LiveReloadPromptOverridesDrawer
         state={state}
-        isClearingCache={isClearingPromptCache}
-        onOpenFolder={() => {
-          void liveReloadBridge.openPromptOverridesDir?.().then(() => refreshState());
-        }}
-        onClearCache={() => void clearPromptCacheNow()}
-        onOpenFile={(key) => {
-          void liveReloadBridge.openPromptOverrideFile?.(key).then(() => refreshState());
-        }}
+        isClearingCache={controller.isClearingPromptCache}
+        onOpenFolder={controller.openPromptOverridesDir}
+        onClearCache={() => void controller.clearPromptCacheNow()}
+        onOpenFile={controller.openPromptOverrideFile}
       />
 
-      <LiveReloadWatcherLogsDrawer
-        logs={state?.recentLogs ?? []}
-        onClear={() => {
-          void liveReloadBridge.clearLogs?.().then((next) => {
-            if (next) setState(next);
-          });
-        }}
-      />
+      <LiveReloadWatcherLogsDrawer logs={state?.recentLogs} onClear={controller.clearLogs} />
     </SettingsSection>
   );
 }
