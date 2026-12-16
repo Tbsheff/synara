@@ -9,6 +9,7 @@ import {
   isWorkerAlertEvent,
   lastAssistantTextFromMessages,
   shouldMaterializeWorkerSettlementReport,
+  summarizeWorkerReply,
 } from "./workerHealth.ts";
 
 describe("worker health", () => {
@@ -60,7 +61,7 @@ describe("worker health", () => {
     expect(isWorkerAlertEvent("thread.session-set")).toBe(false);
   });
 
-  it("formats roll-up entries with results, PR links, and no-result notes", () => {
+  it("formats roll-up entries with results, PR links, and clean completion markers", () => {
     expect(
       formatWorkerBatchRollup({
         threads: [
@@ -75,7 +76,7 @@ describe("worker health", () => {
         ],
       }),
     ).toBe(
-      "All 3 threads are done: Alpha: Shipped the migration — 12 files — https://github.com/diliprt/synara/pull/42, Beta \u2713 — no result filed, Gamma \u26a0 needs approval",
+      "All 3 threads are done: Alpha: Shipped the migration — 12 files — https://github.com/diliprt/synara/pull/42, Beta \u2713, Gamma \u26a0 needs approval",
     );
     expect(
       formatWorkerBatchRollup({
@@ -84,7 +85,43 @@ describe("worker health", () => {
           { title: "Beta", outcome: "stopped" },
         ],
       }),
-    ).toBe("All 2 threads finished: Alpha \u2713 — no result filed, Beta \u2713");
+    ).toBe("All 2 threads finished: Alpha \u2713, Beta \u2713");
+  });
+
+  it("extracts a clean one-line summary from an assistant reply", () => {
+    expect(summarizeWorkerReply(null)).toBeNull();
+    expect(summarizeWorkerReply("   \n\n  ")).toBeNull();
+    expect(summarizeWorkerReply('```json\n{"ok":true}\n```')).toBeNull();
+    expect(
+      summarizeWorkerReply(
+        [
+          "```synara-ui",
+          '{"title":"Done","blocks":[]}',
+          "```",
+          "",
+          "![Proof](/tmp/proof.png)",
+          "---",
+          "> - [x] **Updated** `worker_health` in [workerHealth.ts](file:///repo/workerHealth.ts)",
+          "",
+          "Second paragraph.",
+        ].join("\n"),
+      ),
+    ).toBe("Updated worker_health in workerHealth.ts");
+    expect(summarizeWorkerReply("## Redesigned sidebar Orchestrators as big bot icon tiles")).toBe(
+      "Redesigned sidebar Orchestrators as big bot icon tiles",
+    );
+    expect(
+      summarizeWorkerReply(
+        "Redesigned the sidebar orchestrators as big bot icon tiles. Verified layout, hover states, dark mode contrast, and ran the full web unit test suite across all packages.",
+      ),
+    ).toBe("Redesigned the sidebar orchestrators as big bot icon tiles.");
+    const longLine =
+      "Implemented the fallback completion summary extractor across server worker settlement events and batch rollups without truncating mid word in long lines";
+    const truncated = summarizeWorkerReply(longLine);
+    expect(truncated).not.toBeNull();
+    expect(truncated!.length).toBeLessThanOrEqual(140);
+    expect(truncated!.endsWith("...")).toBe(true);
+    expect(truncated).not.toContain("in lo...");
   });
 
   it("materializes reports from settle and health events, not approval prompts", () => {

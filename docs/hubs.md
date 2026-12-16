@@ -200,8 +200,8 @@ remembering to check.
   session, or starts waiting for your approval or input, a short line appears in the coordinator
   conversation, for example "Mars rocket research finished", "… is waiting for your approval",
   "… needs your input", or "… was interrupted". A finished thread shows the first line of the
-  result it filed, plus its pull request link when it has one. If it filed no result, the line says
-  "finished — no result filed".
+  result it filed, plus its pull request link when it has one. If it filed no result, Synara falls
+  back to a one-line summary of its final reply, or "finished" when none is available.
 - **Late Library handbacks.** A managed Git worker can deliver a report in a later provider turn
   after the Hub has already reported an earlier settlement. If the later turn finishes successfully
   without a ready checkpoint, the health scan can wake the coordinator for that report. Files

@@ -217,6 +217,7 @@ import {
   isWorkerAlertEvent,
   lastAssistantTextFromMessages,
   shouldMaterializeWorkerSettlementReport,
+  summarizeWorkerReply,
   WORKER_DISCONNECT_GRACE_MS,
   WORKER_NEVER_STARTED_MS,
   WORKER_RECOVERY_MAX_ATTEMPTS,
@@ -364,6 +365,7 @@ const WorkerSettlementDelivery = Schema.Struct({
   failed: Schema.optional(Schema.Literal(true)),
   completedAt: Schema.String,
   report: Schema.String,
+  lastAssistantText: Schema.optional(Schema.NullOr(Schema.String)),
   goalId: Schema.NullOr(ProjectGoalId),
   prUrl: Schema.NullOr(Schema.String),
   worker: Schema.Struct({
@@ -655,6 +657,28 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return persistedWorker;
     });
 
+  const loadLastAssistantText = (
+    threadId: ThreadId,
+    detailOption?: Option.Option<{
+      readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
+    }>,
+  ) =>
+    Effect.gen(function* () {
+      const detail =
+        detailOption ??
+        (yield* snapshotQuery
+          .getThreadDetailById(threadId)
+          .pipe(Effect.catch(() => Effect.succeed(Option.none()))));
+      if (Option.isSome(detail)) {
+        const text = lastAssistantTextFromMessages(detail.value.messages);
+        if (text !== null) return text;
+      }
+      const messages = yield* projectionMessages
+        .listByThreadId({ threadId })
+        .pipe(Effect.catch(() => Effect.succeed([])));
+      return lastAssistantTextFromMessages(messages);
+    });
+
   const recordWorkerMonitorEvent = (input: {
     readonly worker: ProjectManagedWorker;
     readonly eventType: string;
@@ -669,6 +693,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     readonly settledWorker?: ProjectManagedWorker;
     readonly replayDelivery?: boolean | undefined;
     readonly lastKnownPr?: { readonly url: string } | null;
+    readonly lastAssistantText?: string | null;
   }) =>
     Effect.gen(function* () {
       const notice = workerMonitorNoticeForEvent(input.eventType);
@@ -690,10 +715,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
       ) {
         return;
       }
+      const fallbackResult =
+        !worker.resultSummary?.trim() && notice.outcome === "completed"
+          ? summarizeWorkerReply(input.lastAssistantText)
+          : null;
+      const effectiveResult = worker.resultSummary?.trim() ? worker.resultSummary : fallbackResult;
       const resultPhrase = (() => {
-        const line = worker.resultSummary?.split("\n")[0]?.trim();
+        const line = effectiveResult?.split("\n")[0]?.trim();
         if (line) return line.length > 140 ? `${line.slice(0, 137)}...` : line;
-        if (notice.outcome === "completed") return `${notice.phrase} — no result filed`;
         return notice.phrase;
       })();
       const prUrl = input.lastKnownPr?.url ?? null;
@@ -702,7 +731,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         title: worker.title,
         outcome: notice.outcome,
         projectId: worker.projectId,
-        ...(worker.resultSummary ? { result: worker.resultSummary } : {}),
+        ...(effectiveResult ? { result: effectiveResult } : {}),
         ...(prUrl !== null ? { pr: prUrl } : {}),
       };
       const rowPhrase =
@@ -776,6 +805,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         suppressRows: input.suppressRows,
         taskId: input.taskId,
         prUrl,
+        ...(notice.outcome === "completed" ? { fallbackResult } : {}),
         replayDelivery: input.replayDelivery,
       });
     });
@@ -788,6 +818,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     readonly suppressRows?: boolean | undefined;
     readonly taskId?: ProjectTaskId | null;
     readonly prUrl?: string | null;
+    readonly fallbackResult?: string | null;
     readonly replayDelivery?: boolean | undefined;
     readonly retryWakeOrder?: true;
   }) =>
@@ -932,16 +963,27 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const prByThread = new Map(
             peerShells.map((peer) => [peer.id, peer.lastKnownPr?.url ?? null]),
           );
-          const threads = peers.map((row) => ({
-            threadId: row.threadId,
-            title: row.title,
-            outcome: row.settleOutcome ?? "failed",
-            result: row.resultSummary,
-            pr:
-              row.threadId === worker.threadId && input.prUrl !== undefined
-                ? prUrl
-                : (prByThread.get(row.threadId) ?? null),
-          }));
+          const threads = yield* Effect.forEach(peers, (row) =>
+            Effect.gen(function* () {
+              const result = row.resultSummary?.trim()
+                ? row.resultSummary
+                : row.settleOutcome === "completed"
+                  ? row.threadId === worker.threadId && input.fallbackResult !== undefined
+                    ? input.fallbackResult
+                    : summarizeWorkerReply(yield* loadLastAssistantText(row.threadId))
+                  : null;
+              return {
+                threadId: row.threadId,
+                title: row.title,
+                outcome: row.settleOutcome ?? "failed",
+                result,
+                pr:
+                  row.threadId === worker.threadId && input.prUrl !== undefined
+                    ? prUrl
+                    : (prByThread.get(row.threadId) ?? null),
+              };
+            }),
+          );
           const allFinished = threads.every(
             (thread) => thread.outcome === "completed" || thread.outcome === "stopped",
           );
@@ -2175,6 +2217,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         coordinatorThreadId: config.coordinatorThreadId,
         taskId: delivery.worker.taskId,
         lastKnownPr: delivery.prUrl ? { url: delivery.prUrl } : null,
+        lastAssistantText: delivery.lastAssistantText ?? null,
         suppressRows: config.pausedAt !== null || config.archivedAt !== null,
       });
       // Retrying external effects must not duplicate random ids or add another document revision, so seal existing activity/evidence atomically.
@@ -6216,6 +6259,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
                     ),
                   )
               : Option.none();
+          const lastAssistantText = Option.isSome(message)
+            ? message.value.text.slice(0, 4_000)
+            : null;
           delivery = {
             ...(deliveryTurnId !== undefined ? { turnId: deliveryTurnId } : {}),
             ...(interrupted ? { interrupted: true } : {}),
@@ -6228,6 +6274,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               input.createdAt,
             goalId: Option.isSome(task) ? task.value.goalId : null,
             prUrl: Option.isSome(shell) ? (shell.value.lastKnownPr?.url ?? null) : null,
+            ...(lastAssistantText !== null ? { lastAssistantText } : {}),
             report: formatWorkerSettlementReport({
               title: worker.value.title,
               threadId: input.threadId,
@@ -6238,7 +6285,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 : settlementOutcome === "completed"
                   ? null
                   : session?.lastError,
-              lastAssistantText: Option.isSome(message) ? message.value.text.slice(0, 4_000) : null,
+              lastAssistantText,
             }),
             worker: {
               threadId: worker.value.threadId,
@@ -6360,6 +6407,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         }
         const shouldReport = managedWorker && shouldMaterializeWorkerSettlementReport(eventType);
         let reportRewritten = false;
+        let lastAssistantText: string | null = null;
         if (shouldReport) {
           const detail = yield* snapshotQuery
             .getThreadDetailById(input.threadId)
@@ -6369,9 +6417,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : Option.isSome(shell)
               ? shell.value.title
               : "Worker thread";
-          const lastAssistantText = Option.isSome(detail)
-            ? lastAssistantTextFromMessages(detail.value.messages)
-            : null;
+          lastAssistantText = yield* loadLastAssistantText(input.threadId, detail);
           const session = Option.isSome(shell) ? shell.value.session : null;
           const status = confirmedInterruption
             ? "interrupted"
@@ -6468,6 +6514,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             coordinatorThreadId: config.value.coordinatorThreadId,
             taskId: Option.isSome(task) ? task.value.id : null,
             lastKnownPr: Option.isSome(shell) ? (shell.value.lastKnownPr ?? null) : null,
+            lastAssistantText,
             suppressRows,
           });
         }
