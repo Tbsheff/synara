@@ -62,6 +62,7 @@ export const ORCHESTRATION_WS_METHODS = {
   getSnapshot: "orchestration.getSnapshot",
   getShellSnapshot: "orchestration.getShellSnapshot",
   getThreadDetailSnapshot: "orchestration.getThreadDetailSnapshot",
+  getThreadHistoryPage: "orchestration.getThreadHistoryPage",
   searchThreads: "orchestration.searchThreads",
   dispatchCommand: "orchestration.dispatchCommand",
   settleTurnDispatch: "orchestration.settleTurnDispatch",
@@ -1259,7 +1260,7 @@ export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.T
 
 export const OrchestrationCompactWireItem = Schema.Struct({
   kind: Schema.Literal("c"),
-  d: Schema.Json,
+  d: Schema.Unknown,
 });
 export type OrchestrationCompactWireItem = typeof OrchestrationCompactWireItem.Type;
 
@@ -2888,10 +2889,24 @@ export const OrchestrationEvent = Schema.Union([
 ]);
 export type OrchestrationEvent = typeof OrchestrationEvent.Type;
 
+export const OrchestrationThreadHistoryCursor = Schema.Struct({
+  sequence: Schema.NullOr(NonNegativeInt),
+  createdAt: IsoDateTime,
+  messageId: MessageId,
+});
+export type OrchestrationThreadHistoryCursor = typeof OrchestrationThreadHistoryCursor.Type;
+
+export const OrchestrationThreadHistoryWindow = Schema.Struct({
+  hasOlderMessages: Schema.Boolean,
+  oldestMessageCursor: Schema.NullOr(OrchestrationThreadHistoryCursor),
+});
+export type OrchestrationThreadHistoryWindow = typeof OrchestrationThreadHistoryWindow.Type;
+
 export const OrchestrationThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
   thread: OrchestrationThread,
   historyRevisionSequence: Schema.optional(NonNegativeInt),
+  historyWindow: Schema.optional(OrchestrationThreadHistoryWindow),
 });
 export type OrchestrationThreadDetailSnapshot = typeof OrchestrationThreadDetailSnapshot.Type;
 
@@ -3137,11 +3152,13 @@ export const OrchestrationSubscribeThreadInput = Schema.Struct({
   batchReplay: Schema.optional(Schema.Boolean),
   progressiveSnapshot: Schema.optional(Schema.Boolean),
   compact: Schema.optional(Schema.Boolean),
+  tailMessageLimit: Schema.optional(PositiveInt),
 });
 export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
 
 export const OrchestrationGetThreadDetailSnapshotInput = Schema.Struct({
   threadId: ThreadId,
+  tailMessageLimit: Schema.optional(PositiveInt),
 });
 export type OrchestrationGetThreadDetailSnapshotInput =
   typeof OrchestrationGetThreadDetailSnapshotInput.Type;
@@ -3151,6 +3168,30 @@ export const OrchestrationGetThreadDetailSnapshotResult = Schema.NullOr(
 );
 export type OrchestrationGetThreadDetailSnapshotResult =
   typeof OrchestrationGetThreadDetailSnapshotResult.Type;
+
+export const OrchestrationGetThreadHistoryPageInput = Schema.Struct({
+  threadId: ThreadId,
+  before: OrchestrationThreadHistoryCursor,
+  messageLimit: Schema.optional(PositiveInt),
+});
+export type OrchestrationGetThreadHistoryPageInput =
+  typeof OrchestrationGetThreadHistoryPageInput.Type;
+
+export const OrchestrationThreadHistoryPage = Schema.Struct({
+  threadId: ThreadId,
+  messages: Schema.Array(OrchestrationMessage),
+  activities: Schema.Array(OrchestrationThreadActivity),
+  checkpoints: Schema.Array(OrchestrationCheckpointSummary),
+  hasOlderMessages: Schema.Boolean,
+  oldestMessageCursor: Schema.NullOr(OrchestrationThreadHistoryCursor),
+});
+export type OrchestrationThreadHistoryPage = typeof OrchestrationThreadHistoryPage.Type;
+
+export const OrchestrationGetThreadHistoryPageResult = Schema.NullOr(
+  OrchestrationThreadHistoryPage,
+);
+export type OrchestrationGetThreadHistoryPageResult =
+  typeof OrchestrationGetThreadHistoryPageResult.Type;
 
 export const ORCHESTRATION_SEARCH_THREADS_MIN_QUERY_LENGTH = 2;
 export const ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT = 50;
@@ -3222,6 +3263,10 @@ export const OrchestrationRpcSchemas = {
   getThreadDetailSnapshot: {
     input: OrchestrationGetThreadDetailSnapshotInput,
     output: OrchestrationGetThreadDetailSnapshotResult,
+  },
+  getThreadHistoryPage: {
+    input: OrchestrationGetThreadHistoryPageInput,
+    output: OrchestrationGetThreadHistoryPageResult,
   },
   searchThreads: {
     input: OrchestrationSearchThreadsInput,

@@ -935,9 +935,16 @@ const makeWsRpcHandlersLayer = () =>
           );
 
       // The client subscribes as soon as a create RPC resolves, before the projector commits; waiting is safe as the live tap attaches first.
-      const loadThreadDetailSnapshotWithBootstrapWait = (threadId: ThreadId) =>
+      const loadThreadDetailSnapshotWithBootstrapWait = (
+        threadId: ThreadId,
+        tailMessageLimit?: number,
+      ) =>
         Effect.gen(function* () {
-          const immediate = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
+          const snapshotOptions = tailMessageLimit !== undefined ? { tailMessageLimit } : undefined;
+          const immediate = yield* projectionReadModelQuery.getThreadDetailSnapshotById(
+            threadId,
+            snapshotOptions,
+          );
           if (Option.isSome(immediate)) {
             return immediate;
           }
@@ -962,7 +969,10 @@ const makeWsRpcHandlersLayer = () =>
               Effect.raceFirst(Queue.take(wake)),
               Effect.asVoid,
             );
-            const detail = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
+            const detail = yield* projectionReadModelQuery.getThreadDetailSnapshotById(
+              threadId,
+              snapshotOptions,
+            );
             if (Option.isSome(detail) || Date.now() >= deadline) {
               return detail;
             }
@@ -1863,9 +1873,22 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot]: (input) =>
           rpcEffect(
             projectionReadModelQuery
-              .getThreadDetailSnapshotById(input.threadId)
+              .getThreadDetailSnapshotById(
+                input.threadId,
+                input.tailMessageLimit !== undefined
+                  ? { tailMessageLimit: input.tailMessageLimit }
+                  : undefined,
+              )
               .pipe(Effect.map(Option.getOrNull)),
             "Failed to load orchestration thread detail snapshot",
+          ),
+        [ORCHESTRATION_WS_METHODS.getThreadHistoryPage]: (input) =>
+          rpcEffect(
+            (projectionReadModelQuery.getThreadHistoryPage
+              ? projectionReadModelQuery.getThreadHistoryPage(input)
+              : Effect.succeed(Option.none())
+            ).pipe(Effect.map(Option.getOrNull)),
+            "Failed to load orchestration thread history page",
           ),
         [ORCHESTRATION_WS_METHODS.searchThreads]: (input) =>
           rpcEffect(threadSearchQuery.searchThreads(input), "Failed to search threads"),
@@ -2131,6 +2154,7 @@ const makeWsRpcHandlersLayer = () =>
               },
               ...(input.progressiveSnapshot === true &&
               input.afterSequence === undefined &&
+              input.tailMessageLimit === undefined &&
               projectionReadModelQuery.getThreadDetailPreviewById
                 ? {
                     preview: projectionReadModelQuery
@@ -2148,7 +2172,10 @@ const makeWsRpcHandlersLayer = () =>
                       ),
                   }
                 : {}),
-              snapshot: loadThreadDetailSnapshotWithBootstrapWait(input.threadId).pipe(
+              snapshot: loadThreadDetailSnapshotWithBootstrapWait(
+                input.threadId,
+                input.tailMessageLimit,
+              ).pipe(
                 Effect.flatMap(
                   Option.match({
                     onNone: () =>

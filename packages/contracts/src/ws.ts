@@ -161,6 +161,7 @@ import {
   ORCHESTRATION_WS_CHANNELS,
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetThreadDetailSnapshotInput,
+  OrchestrationGetThreadHistoryPageInput,
   OrchestrationSearchThreadsInput,
   OrchestrationGetShellSnapshotInput,
   OrchestrationRepairStateInput,
@@ -700,6 +701,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(
     ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot,
     OrchestrationGetThreadDetailSnapshotInput,
+  ),
+  tagRequestBody(
+    ORCHESTRATION_WS_METHODS.getThreadHistoryPage,
+    OrchestrationGetThreadHistoryPageInput,
   ),
   tagRequestBody(ORCHESTRATION_WS_METHODS.searchThreads, OrchestrationSearchThreadsInput),
   tagRequestBody(ORCHESTRATION_WS_METHODS.repairState, OrchestrationRepairStateInput),

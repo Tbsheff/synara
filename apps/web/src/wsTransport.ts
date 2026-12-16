@@ -40,6 +40,7 @@ import {
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_SHELL_RESUME_CAPABILITY,
   WS_COMPACT_WIRE_CAPABILITY,
+  WS_THREAD_HISTORY_PAGINATION_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -131,6 +132,7 @@ import {
 import {
   buildThreadSubscribeInput,
   clearThreadDetailResumeCursor,
+  DEFAULT_THREAD_TAIL_MESSAGE_LIMIT,
 } from "./threadDetailResumeCursors";
 import { trackWsTurnSettlement, type WsTransportState } from "./wsTransportEvents";
 import {
@@ -3148,9 +3150,22 @@ export class WsTransport {
     this.activeThreadStreamInputs.set(key, input);
     const supportsCompact =
       this.compatibility?.capabilities.includes(WS_COMPACT_WIRE_CAPABILITY) === true;
+    const supportsHistoryPagination =
+      this.compatibility?.capabilities.includes(WS_THREAD_HISTORY_PAGINATION_CAPABILITY) === true;
+    const inputRecord =
+      input && typeof input === "object" ? (input as Record<string, unknown>) : null;
+    const shouldWindowTail =
+      supportsHistoryPagination &&
+      inputRecord !== null &&
+      inputRecord.afterSequence === undefined &&
+      inputRecord.tailMessageLimit === undefined;
     const wireInput =
-      supportsCompact && input && typeof input === "object"
-        ? { ...(input as Record<string, unknown>), compact: true }
+      inputRecord !== null && (supportsCompact || shouldWindowTail)
+        ? {
+            ...inputRecord,
+            ...(supportsCompact ? { compact: true } : {}),
+            ...(shouldWindowTail ? { tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT } : {}),
+          }
         : input;
     const threadDecoder = supportsCompact
       ? createCompactThreadStreamDecoder(ThreadId.makeUnsafe(threadId))

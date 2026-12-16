@@ -707,6 +707,15 @@ export const WsOrchestrationGetThreadDetailSnapshotRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationGetThreadHistoryPageRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.getThreadHistoryPage,
+  {
+    payload: OrchestrationRpcSchemas.getThreadHistoryPage.input,
+    success: OrchestrationRpcSchemas.getThreadHistoryPage.output,
+    error: WsRpcError,
+  },
+);
+
 export const WsOrchestrationSearchThreadsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.searchThreads, {
   payload: OrchestrationRpcSchemas.searchThreads.input,
   success: OrchestrationRpcSchemas.searchThreads.output,
@@ -1758,14 +1767,11 @@ export const WsServerListProviderUsageRpc = Rpc.make(WS_METHODS.serverListProvid
   error: WsRpcError,
 });
 
-export const WsServerListUsageLimitSourcesRpc = Rpc.make(
-  WS_METHODS.serverListUsageLimitSources,
-  {
-    payload: ServerListUsageLimitSourcesInput,
-    success: ServerListUsageLimitSourcesResult,
-    error: WsRpcError,
-  },
-);
+export const WsServerListUsageLimitSourcesRpc = Rpc.make(WS_METHODS.serverListUsageLimitSources, {
+  payload: ServerListUsageLimitSourcesInput,
+  success: ServerListUsageLimitSourcesResult,
+  error: WsRpcError,
+});
 
 export const WsServerConsumeCodexResetCreditRpc = Rpc.make(
   WS_METHODS.serverConsumeCodexResetCredit,
@@ -2659,6 +2665,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationGetSnapshotRpc
   | typeof WsOrchestrationGetShellSnapshotRpc
   | typeof WsOrchestrationGetThreadDetailSnapshotRpc
+  | typeof WsOrchestrationGetThreadHistoryPageRpc
   | typeof WsOrchestrationSearchThreadsRpc
   | typeof WsOrchestrationRepairStateRpc
   | typeof WsOrchestrationGetTurnDiffRpc
@@ -2901,6 +2908,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationGetSnapshotRpc,
   WsOrchestrationGetShellSnapshotRpc,
   WsOrchestrationGetThreadDetailSnapshotRpc,
+  WsOrchestrationGetThreadHistoryPageRpc,
   WsOrchestrationSearchThreadsRpc,
   WsOrchestrationRepairStateRpc,
   WsOrchestrationGetTurnDiffRpc,

@@ -230,6 +230,7 @@ function setsHaveSameMembers<T>(
 const SCALAR_TIMELINE_PROP_KEYS: ReadonlyArray<keyof WarmMessagesTimelineProps> = [
   "threadId",
   "hasMessages",
+  "hasOlderMessages",
   "isWorking",
   "workingLabel",
   "activeTurnId",

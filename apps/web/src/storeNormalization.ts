@@ -1233,7 +1233,7 @@ function mergeTurnDiffFilesByPath(
   return Array.from(filesByPath.values());
 }
 
-function normalizeTurnDiffSummaries(
+export function normalizeTurnDiffSummaries(
   incoming: ReadModelThread["checkpoints"],
   previous: Thread["turnDiffSummaries"] | undefined,
 ): Thread["turnDiffSummaries"] {

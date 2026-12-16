@@ -922,6 +922,8 @@ export function createWsNativeApi(): NativeApi {
       getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, input),
+      getThreadHistoryPage: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.getThreadHistoryPage, input),
       searchThreads: (input) => executionRequest(ORCHESTRATION_WS_METHODS.searchThreads, input),
       dispatchCommand: (command) => {
         return executionRequest(ORCHESTRATION_WS_METHODS.dispatchCommand, {

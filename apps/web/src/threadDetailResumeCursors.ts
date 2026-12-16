@@ -1,5 +1,7 @@
 import type { OrchestrationSubscribeThreadInput, ThreadId } from "@synara/contracts";
 
+export const DEFAULT_THREAD_TAIL_MESSAGE_LIMIT = 40;
+
 // A cursor is valid only while cached detail is coherent to it and only against the journal that issued it.
 const resumeCursorByThreadId = new Map<ThreadId, number>();
 

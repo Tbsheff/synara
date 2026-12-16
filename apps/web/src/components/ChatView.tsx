@@ -535,6 +535,7 @@ import { useChatTranscriptScroll } from "./chat/useChatTranscriptScroll";
 import { useChatTurnFollowUps } from "./chat/useChatTurnFollowUps";
 import { useChatTurnSubmission } from "./chat/useChatTurnSubmission";
 import { useChatWorkLog } from "./chat/useChatWorkLog";
+import { useThreadHistoryBackfill } from "./chat/useThreadHistoryBackfill";
 import { useChatWorkspaceSelection } from "./chat/useChatWorkspaceSelection";
 import { useComposerDiscovery } from "./chat/useComposerDiscovery";
 import { useComposerReferences } from "./chat/useComposerReferences";
@@ -2275,11 +2276,37 @@ export default function ChatView({
       })
       .catch(() => {});
   }, [activeThreadId, handleNotesChange, projectInstructions, threadNotes, t]);
+  const {
+    hasOlderMessages,
+    onLoadOlderMessages,
+    loadUntilMessage: loadOlderHistoryUntilMessage,
+    loadAllOlderHistory,
+  } = useThreadHistoryBackfill(isServerThread ? threadId : null);
+
+  useEffect(() => {
+    if (threadFindOpen && hasOlderMessages) {
+      void loadAllOlderHistory();
+    }
+  }, [hasOlderMessages, loadAllOlderHistory, threadFindOpen]);
+
   const handleJumpToPinnedMessage = useCallback(
     (messageId: MessageId) => {
+      if (
+        hasOlderMessages &&
+        useStore.getState().messageByThreadId?.[threadId]?.[messageId] === undefined
+      ) {
+        void loadOlderHistoryUntilMessage(messageId).then((found) => {
+          if (found) {
+            window.requestAnimationFrame(() => {
+              timelineControllerRef.current?.scrollToMessage(messageId);
+            });
+          }
+        });
+        return;
+      }
       timelineControllerRef.current?.scrollToMessage(messageId);
     },
-    [timelineControllerRef],
+    [hasOlderMessages, loadOlderHistoryUntilMessage, threadId, timelineControllerRef],
   );
 
   const threadDetailHydration = resolveThreadDetailHydration({
@@ -7316,6 +7343,8 @@ export default function ChatView({
                       activeTurnId={activeTurnIdForTranscript}
                       agentActivityDetail={openAgentActivityDetail}
                       hasMessages={timelineEntries.length > 0}
+                      hasOlderMessages={hasOlderMessages}
+                      onLoadOlderMessages={onLoadOlderMessages}
                       isWorking={isWorking}
                       workingLabel={resolveWorkingLabel({
                         isSettlingTurnDispatch,

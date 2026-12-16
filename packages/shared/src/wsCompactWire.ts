@@ -711,8 +711,16 @@ export function compactThreadDetailSnapshot(
   if (Object.prototype.hasOwnProperty.call(raw, "historyRevisionSequence")) {
     out.h = raw.historyRevisionSequence;
   }
+  if (Object.prototype.hasOwnProperty.call(raw, "historyWindow")) {
+    out.w = raw.historyWindow;
+  }
   for (const key of Object.keys(raw)) {
-    if (key !== "snapshotSequence" && key !== "thread" && key !== "historyRevisionSequence") {
+    if (
+      key !== "snapshotSequence" &&
+      key !== "thread" &&
+      key !== "historyRevisionSequence" &&
+      key !== "historyWindow"
+    ) {
       out[`+${key}`] = raw[key];
     }
   }
@@ -731,6 +739,9 @@ export function expandThreadDetailSnapshot(
   };
   if (Object.prototype.hasOwnProperty.call(compact, "h")) {
     out.historyRevisionSequence = compact.h;
+  }
+  if (Object.prototype.hasOwnProperty.call(compact, "w")) {
+    out.historyWindow = compact.w;
   }
   for (const key of Object.keys(compact)) {
     if (key.startsWith("+")) {

@@ -4,6 +4,8 @@ import {
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
   type OrchestrationSpaceShell,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadHistoryWindow,
   type ThreadId,
   type TurnId,
 } from "@synara/contracts";
@@ -23,10 +25,12 @@ import {
   mapProjects,
   mapSpaces,
   mergeReadModelThreadDetailWithLiveHotPath,
+  normalizeChatMessage,
   normalizeProject,
   normalizeSpace,
   normalizeThreadFromReadModel,
   normalizeThreadShellSnapshot,
+  normalizeTurnDiffSummaries,
   recordsShallowEqual,
   resolveThreadSidebarMetadata,
   threadSessionsEqual,
@@ -655,14 +659,21 @@ function clearThreadDetailSyncState(state: AppState, threadId: ThreadId): AppSta
   clearThreadDetailResumeCursor(threadId);
   if (
     !Object.hasOwn(state.threadDetailSyncById ?? {}, threadId) &&
-    !Object.hasOwn(state.threadDetailRevisionSequenceById ?? {}, threadId)
+    !Object.hasOwn(state.threadDetailRevisionSequenceById ?? {}, threadId) &&
+    !Object.hasOwn(state.threadHistoryWindowById ?? {}, threadId)
   ) {
     return state;
   }
   const { [threadId]: _removed, ...threadDetailSyncById } = state.threadDetailSyncById ?? {};
   const { [threadId]: _revision, ...threadDetailRevisionSequenceById } =
     state.threadDetailRevisionSequenceById ?? {};
-  return { ...state, threadDetailSyncById, threadDetailRevisionSequenceById };
+  const { [threadId]: _window, ...threadHistoryWindowById } = state.threadHistoryWindowById ?? {};
+  return {
+    ...state,
+    threadDetailSyncById,
+    threadDetailRevisionSequenceById,
+    threadHistoryWindowById,
+  };
 }
 
 export function markThreadDetailSyncFailedInClientState(
@@ -1318,6 +1329,7 @@ export function syncServerShellSnapshot(
       state.threadDetailRevisionSequenceById,
       nextThreadIds,
     ),
+    threadHistoryWindowById: retainThreadScopedRecord(state.threadHistoryWindowById, nextThreadIds),
   };
 
   const sidebarThreadSummaryById = rebuildSidebarSummaries(normalizedState, nextThreadIds);
@@ -1337,6 +1349,85 @@ export function syncServerShellSnapshot(
   );
 }
 
+function writeThreadHistoryWindowState(
+  state: AppState,
+  threadId: ThreadId,
+  historyWindow: OrchestrationThreadHistoryWindow | undefined,
+): AppState {
+  const current = state.threadHistoryWindowById?.[threadId];
+  if (historyWindow === undefined || !historyWindow.hasOlderMessages) {
+    if (current === undefined) {
+      return state;
+    }
+    const { [threadId]: _removed, ...threadHistoryWindowById } =
+      state.threadHistoryWindowById ?? {};
+    return { ...state, threadHistoryWindowById };
+  }
+  if (
+    current &&
+    current.hasOlderMessages === historyWindow.hasOlderMessages &&
+    current.oldestMessageCursor?.messageId === historyWindow.oldestMessageCursor?.messageId &&
+    current.oldestMessageCursor?.sequence === historyWindow.oldestMessageCursor?.sequence &&
+    current.oldestMessageCursor?.createdAt === historyWindow.oldestMessageCursor?.createdAt
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    threadHistoryWindowById: {
+      ...state.threadHistoryWindowById,
+      [threadId]: historyWindow,
+    },
+  };
+}
+
+function preserveLoadedOlderPrefixForWindowedSnapshot(
+  normalizedTail: ReturnType<typeof normalizeThreadFromReadModel>,
+  previousThread: ReturnType<typeof getThreadFromState>,
+  previousWindow: OrchestrationThreadHistoryWindow | undefined,
+  incomingWindow: OrchestrationThreadHistoryWindow,
+): {
+  readonly thread: ReturnType<typeof normalizeThreadFromReadModel>;
+  readonly historyWindow: OrchestrationThreadHistoryWindow;
+} {
+  if (!previousThread || previousThread.messages.length <= normalizedTail.messages.length) {
+    return { thread: normalizedTail, historyWindow: incomingWindow };
+  }
+  const incomingMessageIds = new Set(normalizedTail.messages.map((message) => message.id));
+  const firstOverlapIndex = previousThread.messages.findIndex((message) =>
+    incomingMessageIds.has(message.id),
+  );
+  if (firstOverlapIndex <= 0) {
+    return { thread: normalizedTail, historyWindow: incomingWindow };
+  }
+  const olderMessages = previousThread.messages.slice(0, firstOverlapIndex);
+  const incomingActivityIds = new Set(normalizedTail.activities.map((activity) => activity.id));
+  const olderActivities = previousThread.activities.filter(
+    (activity) => !incomingActivityIds.has(activity.id),
+  );
+  const incomingTurnDiffIds = new Set(
+    normalizedTail.turnDiffSummaries.map((summary) => summary.turnId),
+  );
+  const olderTurnDiffs = previousThread.turnDiffSummaries.filter(
+    (summary) => !incomingTurnDiffIds.has(summary.turnId),
+  );
+  return {
+    thread: {
+      ...normalizedTail,
+      messages: [...olderMessages, ...normalizedTail.messages],
+      activities:
+        olderActivities.length > 0
+          ? [...olderActivities, ...normalizedTail.activities]
+          : normalizedTail.activities,
+      turnDiffSummaries:
+        olderTurnDiffs.length > 0
+          ? [...olderTurnDiffs, ...normalizedTail.turnDiffSummaries]
+          : normalizedTail.turnDiffSummaries,
+    },
+    historyWindow: previousWindow ?? { hasOlderMessages: false, oldestMessageCursor: null },
+  };
+}
+
 function syncServerThreadDetailWithOptions(
   state: AppState,
   thread: ReadModelThread,
@@ -1344,6 +1435,7 @@ function syncServerThreadDetailWithOptions(
     updateSidebarSummary?: boolean;
     snapshotSequence?: number;
     replaceHistory?: boolean;
+    historyWindow?: OrchestrationThreadHistoryWindow;
   },
 ): AppState {
   const previousThread = getThreadFromState(state, thread.id);
@@ -1351,22 +1443,33 @@ function syncServerThreadDetailWithOptions(
     options && !options.replaceHistory
       ? mergeReadModelThreadDetailWithLiveHotPath(thread, previousThread, options.snapshotSequence)
       : thread;
-  return writeThreadDetailSyncState(
-    commitThreadProjection(
-      writeThreadState(
-        state,
-        normalizeThreadFromReadModel(nextThreadDetail, previousThread, options?.snapshotSequence, {
-          restoringSession: !state.threadsHydrated,
-        }),
-        previousThread,
-      ),
-      thread.id,
-      {
+  const normalizedTail = normalizeThreadFromReadModel(
+    nextThreadDetail,
+    previousThread,
+    options?.snapshotSequence,
+    {
+      restoringSession: !state.threadsHydrated,
+    },
+  );
+  const preserved =
+    options?.historyWindow !== undefined && !options.replaceHistory
+      ? preserveLoadedOlderPrefixForWindowedSnapshot(
+          normalizedTail,
+          previousThread,
+          state.threadHistoryWindowById?.[thread.id],
+          options.historyWindow,
+        )
+      : { thread: normalizedTail, historyWindow: options?.historyWindow };
+  return writeThreadHistoryWindowState(
+    writeThreadDetailSyncState(
+      commitThreadProjection(writeThreadState(state, preserved.thread, previousThread), thread.id, {
         updateSidebarSummary: false,
-      },
+      }),
+      thread.id,
+      "synced",
     ),
     thread.id,
-    "synced",
+    preserved.historyWindow,
   );
 }
 
@@ -1385,6 +1488,7 @@ export function syncServerThreadDetailHotPath(
   thread: ReadModelThread,
   snapshotSequence?: number,
   historyRevisionSequence?: number,
+  historyWindow?: OrchestrationThreadHistoryWindow,
 ): AppState {
   if (
     state.deletedProjectIdsById?.[thread.projectId] !== undefined ||
@@ -1401,6 +1505,7 @@ export function syncServerThreadDetailHotPath(
       historyRevisionSequence !== undefined &&
       historyRevisionSequence !== previousRevision,
     ...(snapshotSequence !== undefined ? { snapshotSequence } : {}),
+    ...(historyWindow !== undefined ? { historyWindow } : {}),
   });
   if (historyRevisionSequence === undefined || historyRevisionSequence === previousRevision) {
     return next;
@@ -1412,6 +1517,67 @@ export function syncServerThreadDetailHotPath(
       [thread.id]: historyRevisionSequence,
     },
   };
+}
+
+export function prependThreadHistoryPage(
+  state: AppState,
+  page: OrchestrationThreadHistoryPage,
+): AppState {
+  const previousThread = getThreadFromState(state, page.threadId);
+  if (!previousThread) {
+    return state;
+  }
+  const existingMessageIds = new Set(previousThread.messages.map((message) => message.id));
+  const olderMessages = page.messages
+    .filter((message) => !existingMessageIds.has(message.id))
+    .map((message) => normalizeChatMessage(message, undefined));
+
+  const existingActivityIds = new Set(previousThread.activities.map((activity) => activity.id));
+  const olderActivities = page.activities.filter(
+    (activity) => !existingActivityIds.has(activity.id),
+  );
+
+  const existingTurnDiffIds = new Set(
+    previousThread.turnDiffSummaries.map((summary) => summary.turnId),
+  );
+  const olderCheckpoints = page.checkpoints.filter(
+    (checkpoint) => !existingTurnDiffIds.has(checkpoint.turnId),
+  );
+  const olderTurnDiffs =
+    olderCheckpoints.length > 0 ? normalizeTurnDiffSummaries(olderCheckpoints, undefined) : [];
+
+  const nextHistoryWindow: OrchestrationThreadHistoryWindow = {
+    hasOlderMessages: page.hasOlderMessages,
+    oldestMessageCursor: page.oldestMessageCursor,
+  };
+
+  if (olderMessages.length === 0 && olderActivities.length === 0 && olderTurnDiffs.length === 0) {
+    return writeThreadHistoryWindowState(state, page.threadId, nextHistoryWindow);
+  }
+
+  const nextThread = {
+    ...previousThread,
+    messages:
+      olderMessages.length > 0
+        ? [...olderMessages, ...previousThread.messages]
+        : previousThread.messages,
+    activities:
+      olderActivities.length > 0
+        ? [...olderActivities, ...previousThread.activities]
+        : previousThread.activities,
+    turnDiffSummaries:
+      olderTurnDiffs.length > 0
+        ? [...olderTurnDiffs, ...previousThread.turnDiffSummaries]
+        : previousThread.turnDiffSummaries,
+  };
+
+  return writeThreadHistoryWindowState(
+    commitThreadProjection(writeThreadState(state, nextThread, previousThread), page.threadId, {
+      updateSidebarSummary: false,
+    }),
+    page.threadId,
+    nextHistoryWindow,
+  );
 }
 
 export function applyShellEvent(state: AppState, event: OrchestrationShellStreamEvent): AppState {
@@ -1524,6 +1690,7 @@ export function syncServerReadModel(state: AppState, readModel: OrchestrationRea
       state.threadDetailRevisionSequenceById,
       nextThreadIds,
     ),
+    threadHistoryWindowById: retainThreadScopedRecord(state.threadHistoryWindowById, nextThreadIds),
   };
   const batchBase = normalizedState;
   for (const thread of nextThreads) {

@@ -170,6 +170,7 @@ import {
 import {
   advanceThreadDetailResumeCursor,
   buildThreadSubscribeInput,
+  DEFAULT_THREAD_TAIL_MESSAGE_LIMIT,
   clearThreadDetailResumeCursor,
   getThreadDetailResumeCursor,
   setThreadDetailResumeCursor,
@@ -2422,7 +2423,13 @@ function EventRouter() {
       let projectionSatisfiesTerminalFence = false;
       let projectionAttemptFailed = false;
       try {
-        const snapshot = await api.orchestration.getThreadDetailSnapshot({ threadId });
+        const isCurrentlyWindowed =
+          useStore.getState().threadHistoryWindowById?.[threadId]?.hasOlderMessages === true;
+        const snapshot = await api.orchestration.getThreadDetailSnapshot(
+          isCurrentlyWindowed
+            ? { threadId, tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT }
+            : { threadId },
+        );
         if (
           disposed ||
           threadStates.get(threadId, "subscriptionGeneration") !== subscriptionGeneration ||
@@ -2480,6 +2487,7 @@ function EventRouter() {
           snapshot.thread,
           snapshot.snapshotSequence,
           snapshot.historyRevisionSequence,
+          snapshot.historyWindow,
         );
         threadStates.clear(threadId, "resumeSeedSequence");
         reconcilePromotedDraftFromThreadDetail(snapshot.thread);
@@ -2831,6 +2839,7 @@ function EventRouter() {
           item.snapshot.thread,
           item.snapshot.snapshotSequence,
           item.snapshot.historyRevisionSequence,
+          item.snapshot.historyWindow,
         );
         // The projection can discard a tombstoned snapshot; committing the cursor first would vouch for detail that was never stored.
         if (useStore.getState().threadDetailSyncById?.[threadId] !== "synced") {

@@ -4,9 +4,11 @@ import type {
   OrchestrationProject,
   OrchestrationProjectShell,
   OrchestrationSpaceShell,
+  OrchestrationGetThreadHistoryPageInput,
   OrchestrationReadModel,
   OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
+  OrchestrationThreadHistoryPage,
   OrchestrationThread,
   OrchestrationThreadActivity,
   OrchestrationThreadShell,
@@ -317,7 +319,14 @@ export interface ProjectionSnapshotQueryShape {
 
   readonly getThreadDetailSnapshotById: (
     threadId: ThreadId,
+    options?: {
+      readonly tailMessageLimit?: number;
+    },
   ) => Effect.Effect<Option.Option<OrchestrationThreadDetailSnapshot>, ProjectionRepositoryError>;
+
+  readonly getThreadHistoryPage?: (
+    input: OrchestrationGetThreadHistoryPageInput,
+  ) => Effect.Effect<Option.Option<OrchestrationThreadHistoryPage>, ProjectionRepositoryError>;
 
   readonly getThreadDetailPreviewById?: (
     threadId: ThreadId,

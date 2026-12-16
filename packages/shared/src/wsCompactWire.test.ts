@@ -423,4 +423,48 @@ describe("wsCompactWire", () => {
       second,
     );
   });
+
+  it("round-trips historyWindow metadata on windowed thread detail snapshots", () => {
+    const encoder = createCompactThreadStreamEncoder(THREAD_ID);
+    const decoder = createCompactThreadStreamDecoder(THREAD_ID);
+    const item: OrchestrationThreadStreamItem = {
+      kind: "snapshot",
+      snapshot: {
+        snapshotSequence: 99,
+        historyRevisionSequence: 0,
+        historyWindow: {
+          hasOlderMessages: true,
+          oldestMessageCursor: {
+            sequence: 1461,
+            createdAt: TS,
+            messageId: MessageId.makeUnsafe("msg-731"),
+          },
+        },
+        thread: {
+          id: THREAD_ID,
+          projectId: PROJECT_ID,
+          title: "Windowed",
+          modelSelection: { provider: "codex", model: "gpt-5" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          handoff: null,
+          latestTurn: null,
+          createdAt: TS,
+          updatedAt: TS,
+          archivedAt: null,
+          deletedAt: null,
+          messages: [],
+          proposedPlans: [],
+          activities: [],
+          pendingInteractions: [],
+          checkpoints: [],
+          session: null,
+        },
+      },
+    };
+    const roundTripped = decoder.decode(JSON.parse(JSON.stringify(encoder.encode(item))));
+    expect(roundTripped).toStrictEqual(item);
+  });
 });

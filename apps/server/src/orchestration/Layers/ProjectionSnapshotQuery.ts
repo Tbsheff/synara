@@ -17,6 +17,9 @@ import {
   OrchestrationReadModel,
   OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
+  type OrchestrationThreadHistoryCursor,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadHistoryWindow,
   REMOTE_THREAD_HANDOFF_MAX_BYTES,
   REMOTE_THREAD_HANDOFF_MAX_MESSAGES,
   ProjectScript,
@@ -121,6 +124,10 @@ const decodeModelSelection = Schema.decodeUnknownExit(ModelSelection);
 const decodeUnknownJson = Schema.decodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
 const ModelSelectionJsonRaw = Schema.String;
 const MAX_THREAD_MESSAGES = 2_000;
+const DEFAULT_THREAD_HISTORY_PAGE_LIMIT = 80;
+const MAX_THREAD_HISTORY_PAGE_LIMIT = 500;
+const MAX_WINDOWED_TAIL_ACTIVITIES = 800;
+const MAX_HISTORY_PAGE_ACTIVITIES = 1_200;
 const MAX_SNAPSHOT_THREAD_ACTIVITIES = 500;
 // A single opened thread keeps a deeper window: providers emit hundreds of activity rows per turn.
 const MAX_THREAD_DETAIL_ACTIVITIES = 2_000;
@@ -2073,6 +2080,333 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           message_id ASC
       `,
   });
+
+  const listThreadMessageRowsBeforeCursor = (input: {
+    readonly threadId: ThreadId;
+    readonly before: OrchestrationThreadHistoryCursor;
+    readonly limit: number;
+  }) =>
+    Effect.gen(function* () {
+      const fetchLimit = Math.max(1, Math.floor(input.limit));
+      const decodeMessageRow = Schema.decodeUnknownEffect(ProjectionThreadMessageDbRowSchema);
+      const decodeMessages = (rows: ReadonlyArray<unknown>) =>
+        Effect.forEach(rows, (row) => decodeMessageRow(row));
+
+      if (input.before.sequence === null) {
+        const nullRows = yield* sql`
+          ${selectMessages}
+          FROM (
+            SELECT thread_id, message_id
+            FROM projection_thread_messages
+            WHERE thread_id = ${input.threadId}
+              AND sequence IS NULL
+              AND (
+                created_at < ${input.before.createdAt}
+                OR (created_at = ${input.before.createdAt} AND message_id < ${input.before.messageId})
+              )
+            ORDER BY created_at DESC, message_id DESC
+            LIMIT ${fetchLimit}
+          ) AS page
+          JOIN projection_thread_messages USING (thread_id, message_id)
+          WHERE thread_id = ${input.threadId}
+          ORDER BY created_at ASC, message_id ASC
+        `;
+        return yield* decodeMessages(nullRows);
+      }
+
+      const sequencedRows = yield* sql`
+        ${selectMessages}
+        FROM (
+          SELECT thread_id, message_id
+          FROM projection_thread_messages
+          WHERE thread_id = ${input.threadId}
+            AND sequence IS NOT NULL
+            AND (
+              sequence < ${input.before.sequence}
+              OR (sequence = ${input.before.sequence} AND created_at < ${input.before.createdAt})
+              OR (
+                sequence = ${input.before.sequence}
+                AND created_at = ${input.before.createdAt}
+                AND message_id < ${input.before.messageId}
+              )
+            )
+          ORDER BY sequence DESC, created_at DESC, message_id DESC
+          LIMIT ${fetchLimit}
+        ) AS page
+        JOIN projection_thread_messages USING (thread_id, message_id)
+        WHERE thread_id = ${input.threadId}
+        ORDER BY sequence ASC, created_at ASC, message_id ASC
+      `;
+      const decodedSequenced = yield* decodeMessages(sequencedRows);
+      if (decodedSequenced.length >= fetchLimit) {
+        return decodedSequenced;
+      }
+      const remaining = fetchLimit - decodedSequenced.length;
+      const legacyNullRows = yield* sql`
+        ${selectMessages}
+        FROM (
+          SELECT thread_id, message_id
+          FROM projection_thread_messages
+          WHERE thread_id = ${input.threadId}
+            AND sequence IS NULL
+          ORDER BY created_at DESC, message_id DESC
+          LIMIT ${remaining}
+        ) AS page
+        JOIN projection_thread_messages USING (thread_id, message_id)
+        WHERE thread_id = ${input.threadId}
+        ORDER BY created_at ASC, message_id ASC
+      `;
+      if (legacyNullRows.length === 0) {
+        return decodedSequenced;
+      }
+      const decodedNulls = yield* decodeMessages(legacyNullRows);
+      return [...decodedNulls, ...decodedSequenced];
+    });
+
+  const sliceMessageWindow = (
+    ascendingRows: ReadonlyArray<ProjectionThreadMessageDbRow>,
+    limit: number,
+  ): {
+    readonly rows: ReadonlyArray<ProjectionThreadMessageDbRow>;
+    readonly hasOlderMessages: boolean;
+    readonly oldestMessageCursor: OrchestrationThreadHistoryCursor | null;
+  } => {
+    if (ascendingRows.length <= limit) {
+      return {
+        rows: ascendingRows,
+        hasOlderMessages: false,
+        oldestMessageCursor: null,
+      };
+    }
+    let startIndex = ascendingRows.length - limit;
+    const oldest = ascendingRows[startIndex];
+    const preceding = startIndex > 0 ? ascendingRows[startIndex - 1] : undefined;
+    if (
+      oldest &&
+      preceding &&
+      oldest.role !== "user" &&
+      oldest.turnId !== null &&
+      preceding.role === "user" &&
+      preceding.turnId === oldest.turnId
+    ) {
+      startIndex -= 1;
+    }
+    const kept = ascendingRows.slice(startIndex);
+    const hasOlderMessages = startIndex > 0;
+    const first = kept[0];
+    return {
+      rows: kept,
+      hasOlderMessages,
+      oldestMessageCursor:
+        hasOlderMessages && first
+          ? {
+              sequence: first.sequence,
+              createdAt: first.createdAt,
+              messageId: first.messageId,
+            }
+          : null,
+    };
+  };
+
+  const listTurnRequestMessageRowsForMessages = (input: {
+    readonly threadId: ThreadId;
+    readonly messageIds: ReadonlyArray<MessageId>;
+  }) =>
+    input.messageIds.length === 0
+      ? Effect.succeed<ReadonlyArray<typeof TurnRequestMessageDbRowSchema.Type>>([])
+      : sql`
+          SELECT
+            turn_id AS "turnId",
+            pending_message_id AS "messageId"
+          FROM projection_turns
+          WHERE thread_id = ${input.threadId}
+            AND turn_id IS NOT NULL
+            AND pending_message_id IN ${sql.in(input.messageIds)}
+        `.pipe(
+          Effect.flatMap((rows) => {
+            const decodeRow = Schema.decodeUnknownEffect(TurnRequestMessageDbRowSchema);
+            return Effect.forEach(rows, (row) => decodeRow(row));
+          }),
+        );
+
+  const listCheckpointRowsForTurns = (input: {
+    readonly threadId: ThreadId;
+    readonly turnIds: ReadonlyArray<TurnId>;
+    readonly includeLiveCheckpoints: boolean;
+  }) =>
+    input.turnIds.length === 0
+      ? Effect.succeed<ReadonlyArray<ProjectionCheckpointDbRow>>([])
+      : sql`
+          SELECT
+            thread_id AS "threadId",
+            turn_id AS "turnId",
+            checkpoint_turn_count AS "checkpointTurnCount",
+            checkpoint_ref AS "checkpointRef",
+            checkpoint_status AS "status",
+            checkpoint_files_json AS "files",
+            assistant_message_id AS "assistantMessageId",
+            started_at AS "startedAt",
+            COALESCE(completed_at, started_at, requested_at) AS "completedAt"
+          FROM projection_turns
+          WHERE thread_id = ${input.threadId}
+            AND turn_id IN ${sql.in(input.turnIds)}
+            AND checkpoint_turn_count IS NOT NULL
+            AND (
+              completed_at IS NOT NULL
+              OR (${input.includeLiveCheckpoints ? 1 : 0} AND checkpoint_status = 'missing'
+                AND checkpoint_ref LIKE 'provider-diff:%')
+            )
+          ORDER BY checkpoint_turn_count ASC
+        `.pipe(
+          Effect.flatMap((rows) => {
+            const decodeRow = Schema.decodeUnknownEffect(ProjectionCheckpointDbRowSchema);
+            return Effect.forEach(rows, (row) => decodeRow(row));
+          }),
+        );
+
+  const listThreadActivityRowsInWindow = (input: {
+    readonly threadId: ThreadId;
+    readonly minCreatedAt: string | null;
+    readonly maxCreatedAtExclusive: string | null;
+    readonly maxActivities: number;
+    readonly includeDurableActiveState: boolean;
+  }) => {
+    const limit = Math.max(1, Math.floor(input.maxActivities));
+    const windowQuery =
+      input.minCreatedAt === null
+        ? sql`
+            SELECT
+              activity_id AS "activityId",
+              thread_id AS "threadId",
+              turn_id AS "turnId",
+              tone,
+              kind,
+              summary,
+              payload_json AS "payload",
+              sequence,
+              CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+                THEN 'orchestration' END AS "sequenceSource",
+              created_at AS "createdAt"
+            FROM (
+              SELECT *
+              FROM projection_thread_activities
+              WHERE thread_id = ${input.threadId}
+              ORDER BY ${activityWindowOrderDesc}
+              LIMIT ${limit}
+            ) AS activity
+            ORDER BY
+              created_at ASC,
+              CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
+              sequence ASC,
+              activity_id ASC
+          `
+        : input.maxCreatedAtExclusive !== null
+          ? sql`
+              SELECT
+                activity_id AS "activityId",
+                thread_id AS "threadId",
+                turn_id AS "turnId",
+                tone,
+                kind,
+                summary,
+                payload_json AS "payload",
+                sequence,
+                CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+                  THEN 'orchestration' END AS "sequenceSource",
+                created_at AS "createdAt"
+              FROM (
+                SELECT *
+                FROM projection_thread_activities
+                WHERE thread_id = ${input.threadId}
+                  AND created_at >= ${input.minCreatedAt}
+                  AND created_at < ${input.maxCreatedAtExclusive}
+                ORDER BY ${activityWindowOrderDesc}
+                LIMIT ${limit}
+              ) AS activity
+              ORDER BY
+                created_at ASC,
+                CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
+                sequence ASC,
+                activity_id ASC
+            `
+          : input.includeDurableActiveState
+            ? sql`
+                WITH window_ids AS (
+                  SELECT rowid AS rid
+                  FROM projection_thread_activities
+                  WHERE thread_id = ${input.threadId}
+                    AND created_at >= ${input.minCreatedAt}
+                  ORDER BY ${activityWindowOrderDesc}
+                  LIMIT ${limit}
+                ),
+                durable_ids AS (
+                  SELECT rowid AS rid
+                  FROM projection_thread_activities
+                  WHERE thread_id = ${input.threadId}
+                    AND ${taskLifecyclePredicate}
+                ),
+                selected_ids AS (
+                  SELECT rid FROM window_ids
+                  UNION
+                  SELECT rid FROM durable_ids
+                )
+                SELECT
+                  activity.activity_id AS "activityId",
+                  activity.thread_id AS "threadId",
+                  activity.turn_id AS "turnId",
+                  activity.tone,
+                  activity.kind,
+                  activity.summary,
+                  activity.payload_json AS "payload",
+                  activity.sequence,
+                  CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+                    THEN 'orchestration' END AS "sequenceSource",
+                  activity.created_at AS "createdAt"
+                FROM selected_ids
+                JOIN projection_thread_activities AS activity ON activity.rowid = selected_ids.rid
+                ORDER BY
+                  activity.created_at ASC,
+                  CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+                  activity.sequence ASC,
+                  activity.activity_id ASC
+              `
+            : sql`
+                SELECT
+                  activity_id AS "activityId",
+                  thread_id AS "threadId",
+                  turn_id AS "turnId",
+                  tone,
+                  kind,
+                  summary,
+                  payload_json AS "payload",
+                  sequence,
+                  CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
+                    THEN 'orchestration' END AS "sequenceSource",
+                  created_at AS "createdAt"
+                FROM (
+                  SELECT *
+                  FROM projection_thread_activities
+                  WHERE thread_id = ${input.threadId}
+                    AND created_at >= ${input.minCreatedAt}
+                  ORDER BY ${activityWindowOrderDesc}
+                  LIMIT ${limit}
+                ) AS activity
+                ORDER BY
+                  created_at ASC,
+                  CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
+                  sequence ASC,
+                  activity_id ASC
+              `;
+    return windowQuery.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadActivityDbRow>(
+          rows,
+          tryDecodeThreadActivityRowFast,
+          ProjectionThreadActivityDbRowSchema,
+        ),
+      ),
+    );
+  };
 
   const listThreadProposedPlanRowsByThread = SqlSchema.findAll({
     Request: ThreadIdLookupInput,
@@ -4584,19 +4918,212 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
   };
 
+  const loadThreadDetailWindowedRaw = (
+    threadId: ThreadId,
+    options: {
+      readonly tailMessageLimit: number;
+      readonly tracePrefix: string;
+      readonly includeLiveCheckpoints?: boolean;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const clampedLimit = Math.max(
+        1,
+        Math.min(MAX_THREAD_MESSAGES, Math.floor(options.tailMessageLimit)),
+      );
+      const threadRow = yield* getThreadRowById({ threadId }).pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            `${options.tracePrefix}:getThread:query`,
+            `${options.tracePrefix}:getThread:decodeRow`,
+          ),
+        ),
+        Effect.flatMap((option) =>
+          decodeProjectionThreadOptionForCurrentSettings(
+            option,
+            `${options.tracePrefix}:getThread:decodeModelSelection`,
+          ),
+        ),
+      );
+      if (Option.isNone(threadRow)) {
+        return Option.none<{
+          readonly thread: ReturnType<typeof toProjectedThread>;
+          readonly historyWindow: OrchestrationThreadHistoryWindow;
+        }>();
+      }
+
+      const [rawMessageRows, proposedPlanRows, pendingInteractionRows, latestTurnRow, sessionRow] =
+        yield* Effect.all([
+          listThreadMessageRowsByThread({
+            threadId,
+            maxMessages: clampedLimit + 2,
+          }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listMessages:query`,
+                `${options.tracePrefix}:listMessages:decodeRows`,
+              ),
+            ),
+          ),
+          listThreadProposedPlanRowsByThread({ threadId }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listPlans:query`,
+                `${options.tracePrefix}:listPlans:decodeRows`,
+              ),
+            ),
+          ),
+          listPendingInteractionRowsByThread({ threadId }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listPendingInteractions:query`,
+                `${options.tracePrefix}:listPendingInteractions:decodeRows`,
+              ),
+            ),
+          ),
+          getLatestTurnRowByThread({ threadId }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:getLatestTurn:query`,
+                `${options.tracePrefix}:getLatestTurn:decodeRow`,
+              ),
+            ),
+          ),
+          getThreadSessionRowByThread({ threadId }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:getSession:query`,
+                `${options.tracePrefix}:getSession:decodeRow`,
+              ),
+            ),
+          ),
+        ]);
+
+      const {
+        rows: messageRows,
+        hasOlderMessages,
+        oldestMessageCursor,
+      } = sliceMessageWindow(rawMessageRows, clampedLimit);
+      const messageIds = messageRows.map((row) => row.messageId);
+      const turnIdSet = new Set<TurnId>();
+      for (const row of messageRows) {
+        if (row.turnId !== null) turnIdSet.add(row.turnId);
+      }
+      if (Option.isSome(latestTurnRow)) {
+        turnIdSet.add(latestTurnRow.value.turnId);
+      }
+      const turnIds = [...turnIdSet];
+      const minCreatedAt = hasOlderMessages ? (messageRows[0]?.createdAt ?? null) : null;
+      const sessionStatus = Option.isSome(sessionRow) ? sessionRow.value.status : null;
+      const latestTurnState = Option.isSome(latestTurnRow) ? latestTurnRow.value.state : null;
+      const includeDurableActiveState =
+        hasOlderMessages &&
+        (sessionStatus === "running" ||
+          sessionStatus === "starting" ||
+          latestTurnState === "running" ||
+          pendingInteractionRows.length > 0);
+
+      const [segmentRows, turnRequestMessageRows, checkpointRows, activityRows] = yield* Effect.all(
+        [
+          loadMessageSegments(messageRows, options.tracePrefix),
+          listTurnRequestMessageRowsForMessages({ threadId, messageIds }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listTurnRequestMessages:query`,
+                `${options.tracePrefix}:listTurnRequestMessages:decodeRows`,
+              ),
+            ),
+          ),
+          listCheckpointRowsForTurns({
+            threadId,
+            turnIds,
+            includeLiveCheckpoints: options.includeLiveCheckpoints === true,
+          }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listCheckpoints:query`,
+                `${options.tracePrefix}:listCheckpoints:decodeRows`,
+              ),
+            ),
+          ),
+          listThreadActivityRowsInWindow({
+            threadId,
+            minCreatedAt,
+            maxCreatedAtExclusive: null,
+            maxActivities: MAX_WINDOWED_TAIL_ACTIVITIES,
+            includeDurableActiveState,
+          }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${options.tracePrefix}:listActivities:query`,
+                `${options.tracePrefix}:listActivities:decodeRows`,
+              ),
+            ),
+          ),
+        ],
+      );
+
+      const requestedTurnIdByMessageId = new Map(
+        turnRequestMessageRows.map((row) => [row.messageId, row.turnId] as const),
+      );
+      const thread = toProjectedThread({
+        threadRow: threadRow.value,
+        latestTurn: Option.match(latestTurnRow, {
+          onNone: () => null,
+          onSome: (row) => toProjectedLatestTurn(row),
+        }),
+        messages: attachThreadMessageSegments(messageRows, segmentRows).map((row) =>
+          withRequestedTurnId(
+            orchestrationMessageFromProjectionRow(row),
+            requestedTurnIdByMessageId,
+          ),
+        ),
+        proposedPlans: proposedPlanRows.map((row) => toProjectedProposedPlan(row)),
+        activities: activityRows.map((row) => toProjectedActivity(row)),
+        pendingInteractions: pendingInteractionRows,
+        checkpoints: checkpointRows.map(toProjectedCheckpoint),
+        session: Option.match(sessionRow, {
+          onNone: () => null,
+          onSome: (row) => toProjectedSession(row),
+        }),
+      });
+
+      return Option.some({
+        thread,
+        historyWindow: {
+          hasOlderMessages,
+          oldestMessageCursor,
+        },
+      });
+    });
+
   // One transaction so the fence cannot pass the detail; decode runs after commit so it does not hold the shared SQL connection.
   const getThreadDetailSnapshotById: ProjectionSnapshotQueryShape["getThreadDetailSnapshotById"] = (
     threadId,
+    options,
   ) =>
     sql
       .withTransaction(
         Effect.all([
-          loadThreadDetailRaw(threadId, {
-            messageLimit: MAX_THREAD_MESSAGES,
-            tracePrefix: "ProjectionSnapshotQuery.getThreadDetailSnapshotById",
-            linkTurnRequests: true,
-            includeLiveCheckpoints: true,
-          }),
+          options?.tailMessageLimit !== undefined
+            ? loadThreadDetailWindowedRaw(threadId, {
+                tailMessageLimit: options.tailMessageLimit,
+                tracePrefix: "ProjectionSnapshotQuery.getThreadDetailSnapshotById",
+                includeLiveCheckpoints: true,
+              })
+            : loadThreadDetailRaw(threadId, {
+                messageLimit: MAX_THREAD_MESSAGES,
+                tracePrefix: "ProjectionSnapshotQuery.getThreadDetailSnapshotById",
+                linkTurnRequests: true,
+                includeLiveCheckpoints: true,
+              }).pipe(
+                Effect.map(
+                  Option.map((thread) => ({
+                    thread,
+                    historyWindow: undefined as OrchestrationThreadHistoryWindow | undefined,
+                  })),
+                ),
+              ),
           listProjectionStateRows(undefined).pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
@@ -4634,11 +5161,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             Effect.map((snapshotSequence) =>
               Option.some<OrchestrationThreadDetailSnapshot>({
                 snapshotSequence,
-                thread: threadDetail.value,
+                thread: threadDetail.value.thread,
                 historyRevisionSequence: Math.max(
                   0,
                   Math.trunc(revisions[0]?.historyRevisionSequence ?? 0),
                 ),
+                ...(threadDetail.value.historyWindow !== undefined
+                  ? { historyWindow: threadDetail.value.historyWindow }
+                  : {}),
               }),
             ),
           );
@@ -4652,6 +5182,135 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           );
         }),
       );
+
+  const getThreadHistoryPage: NonNullable<ProjectionSnapshotQueryShape["getThreadHistoryPage"]> = (
+    input,
+  ) => {
+    const tracePrefix = "ProjectionSnapshotQuery.getThreadHistoryPage";
+    const clampedLimit = Math.max(
+      1,
+      Math.min(
+        MAX_THREAD_HISTORY_PAGE_LIMIT,
+        Math.floor(input.messageLimit ?? DEFAULT_THREAD_HISTORY_PAGE_LIMIT),
+      ),
+    );
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const exists = yield* getAnyThreadIdRowById({ threadId: input.threadId }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${tracePrefix}:getThread:query`,
+                `${tracePrefix}:getThread:decodeRow`,
+              ),
+            ),
+          );
+          if (Option.isNone(exists)) {
+            return Option.none<OrchestrationThreadHistoryPage>();
+          }
+
+          const rawMessageRows = yield* listThreadMessageRowsBeforeCursor({
+            threadId: input.threadId,
+            before: input.before,
+            limit: clampedLimit + 2,
+          }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                `${tracePrefix}:listMessages:query`,
+                `${tracePrefix}:listMessages:decodeRows`,
+              ),
+            ),
+          );
+
+          const {
+            rows: messageRows,
+            hasOlderMessages,
+            oldestMessageCursor,
+          } = sliceMessageWindow(rawMessageRows, clampedLimit);
+          if (messageRows.length === 0) {
+            return Option.some<OrchestrationThreadHistoryPage>({
+              threadId: input.threadId,
+              messages: [],
+              activities: [],
+              checkpoints: [],
+              hasOlderMessages: false,
+              oldestMessageCursor: null,
+            });
+          }
+
+          const messageIds = messageRows.map((row) => row.messageId);
+          const turnIds = [
+            ...new Set(messageRows.flatMap((row) => (row.turnId !== null ? [row.turnId] : []))),
+          ];
+          const minCreatedAt = messageRows[0]!.createdAt;
+
+          const [segmentRows, turnRequestMessageRows, checkpointRows, activityRows] =
+            yield* Effect.all([
+              loadMessageSegments(messageRows, tracePrefix),
+              listTurnRequestMessageRowsForMessages({
+                threadId: input.threadId,
+                messageIds,
+              }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${tracePrefix}:listTurnRequestMessages:query`,
+                    `${tracePrefix}:listTurnRequestMessages:decodeRows`,
+                  ),
+                ),
+              ),
+              listCheckpointRowsForTurns({
+                threadId: input.threadId,
+                turnIds,
+                includeLiveCheckpoints: true,
+              }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${tracePrefix}:listCheckpoints:query`,
+                    `${tracePrefix}:listCheckpoints:decodeRows`,
+                  ),
+                ),
+              ),
+              listThreadActivityRowsInWindow({
+                threadId: input.threadId,
+                minCreatedAt,
+                maxCreatedAtExclusive: input.before.createdAt,
+                maxActivities: MAX_HISTORY_PAGE_ACTIVITIES,
+                includeDurableActiveState: false,
+              }).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    `${tracePrefix}:listActivities:query`,
+                    `${tracePrefix}:listActivities:decodeRows`,
+                  ),
+                ),
+              ),
+            ]);
+
+          const requestedTurnIdByMessageId = new Map(
+            turnRequestMessageRows.map((row) => [row.messageId, row.turnId] as const),
+          );
+
+          return Option.some<OrchestrationThreadHistoryPage>({
+            threadId: input.threadId,
+            messages: attachThreadMessageSegments(messageRows, segmentRows).map((row) =>
+              withRequestedTurnId(
+                orchestrationMessageFromProjectionRow(row),
+                requestedTurnIdByMessageId,
+              ),
+            ),
+            activities: activityRows.map((row) => toProjectedActivity(row)),
+            checkpoints: checkpointRows.map(toProjectedCheckpoint),
+            hasOlderMessages,
+            oldestMessageCursor,
+          });
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error) ? error : toPersistenceSqlError(`${tracePrefix}:query`)(error),
+        ),
+      );
+  };
 
   const getThreadDetailPreviewById: NonNullable<
     ProjectionSnapshotQueryShape["getThreadDetailPreviewById"]
@@ -4843,6 +5502,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getThreadDetailForExportById,
     readThreadForRemoteHandoff,
     getThreadDetailSnapshotById,
+    getThreadHistoryPage,
     getThreadDetailPreviewById,
   } satisfies ProjectionSnapshotQueryShape;
 });

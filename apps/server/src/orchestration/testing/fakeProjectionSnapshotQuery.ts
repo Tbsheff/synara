@@ -38,6 +38,7 @@ export function fakeProjectionSnapshotQuery(
     getThreadDetailForExportById: unused,
     readThreadForRemoteHandoff: unused,
     getThreadDetailSnapshotById: unused,
+    getThreadHistoryPage: unused,
     ...overrides,
   };
 }

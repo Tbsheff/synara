@@ -4,6 +4,8 @@ import {
   type OrchestrationReadModel,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
+  type OrchestrationThreadHistoryPage,
+  type OrchestrationThreadHistoryWindow,
   type SpaceId,
   type ThreadId,
 } from "@synara/contracts";
@@ -24,6 +26,7 @@ import {
   clearThreadDetailSyncFailureInClientState,
   evictThreadDetailFromClientState,
   markThreadDetailSyncFailedInClientState,
+  prependThreadHistoryPage,
   removeDeletedProjectFromClientState,
   removeDeletedThreadFromClientState,
   syncServerReadModel,
@@ -47,6 +50,7 @@ export {
   clearThreadDetailSyncFailureInClientState,
   evictThreadDetailFromClientState,
   markThreadDetailSyncFailedInClientState,
+  prependThreadHistoryPage,
   removeDeletedProjectFromClientState,
   removeDeletedThreadFromClientState,
   syncServerReadModel,
@@ -290,7 +294,9 @@ interface AppStore extends AppState {
     thread: ReadModelThread,
     snapshotSequence?: number,
     historyRevisionSequence?: number,
+    historyWindow?: OrchestrationThreadHistoryWindow,
   ) => void;
+  prependThreadHistoryPage: (page: OrchestrationThreadHistoryPage) => void;
   syncServerReadModel: (readModel: OrchestrationReadModel) => void;
   applyShellEvent: (event: OrchestrationShellStreamEvent) => void;
   applyOrchestrationEvents: (events: ReadonlyArray<OrchestrationEvent>) => void;
@@ -322,10 +328,22 @@ export const useStore = create<AppStore>((set) => ({
   ...readPersistedState(initialState),
   syncServerShellSnapshot: (snapshot) => set((state) => syncServerShellSnapshot(state, snapshot)),
   syncServerThreadDetail: (thread) => set((state) => syncServerThreadDetail(state, thread)),
-  syncServerThreadDetailHotPath: (thread, snapshotSequence, historyRevisionSequence) =>
+  syncServerThreadDetailHotPath: (
+    thread,
+    snapshotSequence,
+    historyRevisionSequence,
+    historyWindow,
+  ) =>
     set((state) =>
-      syncServerThreadDetailHotPath(state, thread, snapshotSequence, historyRevisionSequence),
+      syncServerThreadDetailHotPath(
+        state,
+        thread,
+        snapshotSequence,
+        historyRevisionSequence,
+        historyWindow,
+      ),
     ),
+  prependThreadHistoryPage: (page) => set((state) => prependThreadHistoryPage(state, page)),
   syncServerReadModel: (readModel) => set((state) => syncServerReadModel(state, readModel)),
   applyShellEvent: (event) => set((state) => applyShellEvent(state, event)),
   applyOrchestrationEvents: (events) => set((state) => applyOrchestrationEvents(state, events)),

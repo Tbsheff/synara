@@ -70,6 +70,8 @@ interface ChatTranscriptPaneProps {
   emptyStateProjectName: string | undefined;
   expandedWorkGroups?: Record<string, boolean>;
   hasMessages: boolean;
+  hasOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   isRevertingCheckpoint: boolean;
   isTemporaryThread?: boolean;
   /** A new chat the server has not created yet. The server refuses history requests for it. */
@@ -175,6 +177,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
   emptyStateProjectName,
   expandedWorkGroups,
   hasMessages,
+  hasOlderMessages,
+  onLoadOlderMessages,
   isRevertingCheckpoint,
   isTemporaryThread,
   isLocalDraft,
@@ -354,6 +358,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
         <SubagentThreadIntro subagent={subagentThread} onOpenThread={onOpenThread} />
       ) : undefined,
     hasMessages,
+    ...(hasOlderMessages !== undefined ? { hasOlderMessages } : {}),
+    ...(onLoadOlderMessages ? { onLoadOlderMessages } : {}),
     isWorking,
     ...(workingLabel ? { workingLabel } : {}),
     worktreeSetup,

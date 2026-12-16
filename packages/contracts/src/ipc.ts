@@ -467,6 +467,8 @@ import type {
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetFullThreadDiffResult,
   OrchestrationGetThreadDetailSnapshotInput,
+  OrchestrationGetThreadHistoryPageInput,
+  OrchestrationGetThreadHistoryPageResult,
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
   OrchestrationGetThreadDetailSnapshotResult,
@@ -1824,6 +1826,9 @@ export interface NativeApi {
     getThreadDetailSnapshot: (
       input: OrchestrationGetThreadDetailSnapshotInput,
     ) => Promise<OrchestrationGetThreadDetailSnapshotResult>;
+    getThreadHistoryPage?: (
+      input: OrchestrationGetThreadHistoryPageInput,
+    ) => Promise<OrchestrationGetThreadHistoryPageResult>;
     searchThreads: (
       input: OrchestrationSearchThreadsInput,
     ) => Promise<OrchestrationSearchThreadsResult>;

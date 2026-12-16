@@ -240,6 +240,7 @@ const MESSAGE_SEND_ENTER_CLEANUP_BUFFER_MS = 60;
 const TRAIL_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 } as const;
 const MAINTAIN_VISIBLE_CONTENT_SIZE_ONLY = { data: false, size: true } as const;
 const TIMELINE_DRAW_DISTANCE_PX = 750;
+const LOAD_OLDER_MESSAGES_SCROLL_THRESHOLD_PX = 1200;
 const SCROLLBAR_HIDE_DELAY_MS = 900;
 const EMPTY_GOAL_ACHIEVEMENTS: readonly ThreadGoalAchievement[] = [];
 const EMPTY_GOAL_ACHIEVEMENTS_BY_TURN_ID = new Map<TurnId, ThreadGoalAchievement>();
@@ -261,6 +262,12 @@ function readLegendListState(
   listRef: RefObject<LegendListRef | null>,
 ): ReturnType<NonNullable<LegendListRef["getState"]>> | undefined {
   return listRef.current?.getState?.();
+}
+
+function readLegendListScrollContainer(
+  listRef: RefObject<LegendListRef | null>,
+): HTMLElement | null {
+  return getScrollContainer(listRef);
 }
 
 export interface MessagesTimelineController {
@@ -420,6 +427,8 @@ function WorktreeSetupCard({
 
 interface MessagesTimelineProps {
   hasMessages: boolean;
+  hasOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   heightCacheScope?: string;
   isWorking: boolean;
   workingLabel?: WorkingLabel | undefined;
@@ -511,6 +520,8 @@ const EMPTY_LIVE_SUBAGENT_RUN_ENTRY_IDS: ReadonlySet<string> = new Set();
 
 export const MessagesTimeline = memo(function MessagesTimeline({
   hasMessages,
+  hasOlderMessages: hasOlderMessagesProp,
+  onLoadOlderMessages,
   heightCacheScope,
   historyHeader,
   isWorking,
@@ -607,6 +618,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       : workingLabel === "Checking message delivery…"
         ? MessageDeliveryCheckIcon
         : ActivityLoadingIcon;
+  const hasOlderMessages = hasOlderMessagesProp === true;
   const worktreeSetup = worktreeSetupProp ?? null;
   const worktreeSetupPendingAction = worktreeSetupPendingActionProp ?? null;
   const followLiveOutput = followLiveOutputProp ?? false;
@@ -1312,6 +1324,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         clearTailExpansionScrollTimers();
       }
       onIsAtEndChange?.(state.isAtEnd);
+      if (hasOlderMessages && onLoadOlderMessages) {
+        const scroller = readLegendListScrollContainer(resolvedListRef);
+        if (
+          scroller &&
+          scroller.scrollTop <= LOAD_OLDER_MESSAGES_SCROLL_THRESHOLD_PX &&
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 100
+        ) {
+          onLoadOlderMessages();
+        }
+      }
       if (!onTrailHighlightsChange || listScrollFrameRef.current !== null) {
         return;
       }
@@ -1326,13 +1348,33 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [
       clearTailExpansionScrollTimers,
       emitTrailHighlightsForViewport,
+      hasOlderMessages,
       onIsAtEndChange,
+      onLoadOlderMessages,
       onMessagesScroll,
       onTrailHighlightsChange,
       resolvedListRef,
       revealChatScrollbar,
     ],
   );
+  useEffect(() => {
+    if (!hasOlderMessages || !onLoadOlderMessages || rows.length === 0) {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      const scroller = readLegendListScrollContainer(resolvedListRef);
+      if (
+        scroller &&
+        scroller.clientHeight > 0 &&
+        scroller.scrollHeight <= scroller.clientHeight + 80
+      ) {
+        onLoadOlderMessages();
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [hasOlderMessages, onLoadOlderMessages, resolvedListRef, rows.length]);
   const suppressTailExpansionScroll = useCallback(() => {
     tailExpansionScrollSuppressedRef.current = true;
     clearTailExpansionScrollTimers();

@@ -1,4 +1,9 @@
-import type { MessageId, ThreadId, TurnId } from "@synara/contracts";
+import type {
+  MessageId,
+  OrchestrationThreadHistoryWindow,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 
 import type {
   ChatMessage,
@@ -33,6 +38,7 @@ export interface AppState {
   turnDiffSummaryByThreadId?: Record<ThreadId, Record<TurnId, Thread["turnDiffSummaries"][number]>>;
   threadDetailSyncById?: Record<ThreadId, ThreadDetailSyncState>;
   threadDetailRevisionSequenceById?: Record<ThreadId, number>;
+  threadHistoryWindowById?: Record<ThreadId, OrchestrationThreadHistoryWindow>;
   deletedProjectIdsById?: Record<Project["id"], number>;
   deletedThreadIdsById?: Record<ThreadId, number>;
 }
@@ -81,6 +87,7 @@ export const initialState: AppState = {
   turnDiffSummaryByThreadId: {},
   threadDetailSyncById: {},
   threadDetailRevisionSequenceById: {},
+  threadHistoryWindowById: {},
   deletedProjectIdsById: {},
   deletedThreadIdsById: {},
 };

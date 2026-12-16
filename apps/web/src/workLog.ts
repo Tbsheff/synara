@@ -611,13 +611,14 @@ export function deriveWorkLogEntries(
     return cached.result;
   }
   const ordered = orderedActivities(activities);
-  const mappedEntries = ordered
-    .filter((activity) => !isLogOnlyPiWarning(activity))
-    .filter((activity) => {
-      if (activity.kind !== "runtime.warning") return true;
+  const mappedEntries: DerivedWorkLogEntry[] = [];
+  for (let index = 0; index < ordered.length; index += 1) {
+    const activity = ordered[index]!;
+    if (isLogOnlyPiWarning(activity)) continue;
+    if (activity.kind === "runtime.warning") {
       const payload = asRecord(activity.payload);
       const message = asTrimmedString(payload?.message);
-      if (payload?.nativeEventType === CODEX_STDERR_NATIVE_EVENT_TYPE) return false;
+      if (payload?.nativeEventType === CODEX_STDERR_NATIVE_EVENT_TYPE) continue;
       const startup = asRecord(payload?.data);
       const server = asTrimmedString(startup?.name);
       if (
@@ -625,50 +626,49 @@ export function deriveWorkLogEntries(
         server &&
         message?.startsWith(`MCP server "${server}" failed to start`)
       ) {
-        return false;
+        continue;
       }
       if (
-        activity.tone === "error" ||
-        payload?.willRetry === true ||
-        asRecord(payload?.data)?.willRetry === true ||
-        payload?.nativeEventType === "monitor_event" ||
-        payload?.nativeEventType === "background_tasks_changed"
-      )
-        return true;
-      if (!message) return true;
-      const diagnostic = classifyCodexStderr(message);
-      return diagnostic?.kind === "notice" && !diagnostic.mcpSubscriptionError;
-    })
-    .filter((activity) => !isLogOnlyClaudeWarning(activity))
-    .filter((activity) => !isTurnFailureActivity(activity))
-    .filter((activity) => shouldKeepActivityForWorkLog(activity, latestTurnId, visibleTurnIds))
-    .filter(
-      (activity) =>
-        activity.kind !== "task.started" &&
-        activity.kind !== "task.updated" &&
-        activity.kind !== "task.completed",
-    )
-    .filter((activity) => !isQuietTurnLifecycleActivity(activity))
-    .filter((activity) => !isQuietApprovalResolutionActivity(activity))
-    .filter((activity) => activity.kind !== "account.rate-limits.updated")
-    .filter(
-      (activity) =>
-        (options.keepMissingCheckpointNotices || !isMissingCheckpointBaselineActivity(activity)) &&
-        !(
-          activity.kind === "account.rate-limited" &&
-          asRecord(activity.payload)?.status === "allowed_warning"
-        ),
-    )
-    .filter(
-      (activity) =>
-        activity.kind !== "context-window.updated" && activity.kind !== "context-window.configured",
-    )
-    .filter((activity) => activity.kind !== FAST_MODE_STATE_ACTIVITY_KIND)
-    .filter((activity) => activity.kind !== SECRET_RESOLVED_ACTIVITY_KIND)
-    .filter((activity) => activity.summary !== "Checkpoint captured")
-    .filter((activity) => activity.kind !== STUDIO_OUTPUTS_ACTIVITY_KIND)
-    .filter((activity) => !isPlanBoundaryToolActivity(activity))
-    .map(toDerivedWorkLogEntry);
+        activity.tone !== "error" &&
+        payload?.willRetry !== true &&
+        asRecord(payload?.data)?.willRetry !== true &&
+        payload?.nativeEventType !== "monitor_event" &&
+        payload?.nativeEventType !== "background_tasks_changed" &&
+        message
+      ) {
+        const diagnostic = classifyCodexStderr(message);
+        if (!(diagnostic?.kind === "notice" && !diagnostic.mcpSubscriptionError)) continue;
+      }
+    }
+    if (
+      activity.kind === "task.started" ||
+      activity.kind === "task.updated" ||
+      activity.kind === "task.completed" ||
+      activity.kind === "account.rate-limits.updated" ||
+      activity.kind === "context-window.updated" ||
+      activity.kind === "context-window.configured" ||
+      activity.kind === FAST_MODE_STATE_ACTIVITY_KIND ||
+      activity.kind === SECRET_RESOLVED_ACTIVITY_KIND ||
+      activity.kind === STUDIO_OUTPUTS_ACTIVITY_KIND ||
+      activity.summary === "Checkpoint captured"
+    ) {
+      continue;
+    }
+    if (isLogOnlyClaudeWarning(activity)) continue;
+    if (isTurnFailureActivity(activity)) continue;
+    if (!shouldKeepActivityForWorkLog(activity, latestTurnId, visibleTurnIds)) continue;
+    if (isQuietTurnLifecycleActivity(activity)) continue;
+    if (isQuietApprovalResolutionActivity(activity)) continue;
+    if (
+      (!options.keepMissingCheckpointNotices && isMissingCheckpointBaselineActivity(activity)) ||
+      (activity.kind === "account.rate-limited" &&
+        asRecord(activity.payload)?.status === "allowed_warning")
+    ) {
+      continue;
+    }
+    if (isPlanBoundaryToolActivity(activity)) continue;
+    mappedEntries.push(toDerivedWorkLogEntry(activity));
+  }
   const entries = foldMatesCardResolutions(mappedEntries).filter(
     (entry) =>
       entry.activityKind !== INLINE_VISUAL_ACTIVITY_KIND || entry.inlineVisual !== undefined,
@@ -2110,7 +2110,10 @@ function toPublicWorkLogEntry(derived: DerivedWorkLogEntry, translate: typeof t)
     toolTitlePresentation,
     ...entry
   } = derived;
-  if (toolTitlePresentation) {
+  if (
+    toolTitlePresentation &&
+    !(translate === t && (locale === "en" || i18n.resolvedLanguage === "en"))
+  ) {
     const displayTitle = toolTitlePresentation(translate);
     if (displayTitle !== entry.toolTitle) entry.displayToolTitle = displayTitle;
   }
