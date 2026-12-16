@@ -33,10 +33,13 @@ function widestRowLength(block: TableBlock): number {
 export function InlineVisualTable({
   block,
   stateKey,
+  edgeToEdge: edgeToEdgeProp,
 }: {
   readonly block: TableBlock;
   readonly stateKey: string;
+  readonly edgeToEdge?: boolean;
 }) {
+  const edgeToEdge = edgeToEdgeProp ?? false;
   const { t, formatLocale } = useTranslation();
 
   const [sort, setSort] = useInlineVisualState<TableSort>(`${stateKey}:sort`, null);
@@ -63,9 +66,15 @@ export function InlineVisualTable({
   const stacks = block.columns.length >= 3 && widestRowLength(block) > NARROW_ROW_CHARACTERS;
   const stacked = (className: string) => (stacks ? className : undefined);
   const textMinWidth = block.columns.length >= 4 ? "min-w-28" : undefined;
+  const lastColumnIndex = block.columns.length - 1;
+  const edgeStartPad = edgeToEdge ? "ps-(--visual-inset)" : "ps-2.5";
+  const edgeEndPad = edgeToEdge ? "pe-(--visual-inset)" : "pe-2.5";
+  const stackedRowXPad = edgeToEdge
+    ? "@max-lg/visual:px-(--visual-inset)"
+    : "@max-lg/visual:px-2.5";
 
-  return (
-    <InlineVisualSurface title={block.title}>
+  const tableContent = (
+    <>
       <InlineVisualScrollArea>
         <table
           role="table"
@@ -78,7 +87,11 @@ export function InlineVisualTable({
             <tr
               role="row"
               className={stacked(
-                "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
+                cn(
+                  "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
+                  stackedRowXPad,
+                  edgeToEdge && !block.title && "@max-lg/visual:pt-3",
+                ),
               )}
             >
               {block.columns.map((column, index) => {
@@ -93,10 +106,12 @@ export function InlineVisualTable({
                     }
                     className={cn(
                       "border-b border-[var(--rule)] p-0 pb-2.5 align-bottom font-medium text-muted-foreground",
+                      edgeToEdge && (block.title ? "pt-1" : "pt-3"),
                       numeric[index]
                         ? "text-right whitespace-nowrap"
                         : cn("text-left", textMinWidth),
-                      index > 0 && "ps-4",
+                      index === 0 ? edgeStartPad : "ps-4",
+                      index === lastColumnIndex && edgeEndPad,
                       stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
                     )}
                   >
@@ -134,7 +149,10 @@ export function InlineVisualTable({
                       ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] font-medium shadow-[inset_2px_0_0_var(--chart-accent)]"
                       : "hover:bg-[var(--visual-surface-hover)]",
                     stacked(
-                      "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
+                      cn(
+                        "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
+                        stackedRowXPad,
+                      ),
                     ),
                   )}
                 >
@@ -145,16 +163,16 @@ export function InlineVisualTable({
                       data-label={index === 0 ? undefined : column.label}
                       className={cn(
                         "py-2.5 align-top leading-snug text-foreground",
-                        index === 0 && isHighlighted && "ps-2",
-                        index > 0 && "ps-4",
+                        index === 0 ? edgeStartPad : "ps-4",
+                        index === lastColumnIndex && edgeEndPad,
                         index === 0 && "font-medium",
                         numeric[index]
                           ? "text-right whitespace-nowrap tabular-nums"
                           : cn("text-left text-pretty [overflow-wrap:break-word]", textMinWidth),
                         stacked(
                           index === 0
-                            ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:py-0 @max-lg/visual:pb-0.5"
-                            : "@max-lg/visual:grid @max-lg/visual:min-w-0 @max-lg/visual:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-lg/visual:gap-x-3 @max-lg/visual:py-0 @max-lg/visual:ps-0 @max-lg/visual:text-left @max-lg/visual:whitespace-normal @max-lg/visual:before:text-muted-foreground @max-lg/visual:before:content-[attr(data-label)]",
+                            ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:p-0 @max-lg/visual:pb-0.5"
+                            : "@max-lg/visual:grid @max-lg/visual:min-w-0 @max-lg/visual:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-lg/visual:gap-x-3 @max-lg/visual:p-0 @max-lg/visual:text-left @max-lg/visual:whitespace-normal @max-lg/visual:before:text-muted-foreground @max-lg/visual:before:content-[attr(data-label)]",
                         ),
                       )}
                     >
@@ -172,7 +190,12 @@ export function InlineVisualTable({
         </table>
       </InlineVisualScrollArea>
       {foldable ? (
-        <div className="mt-1 border-t border-[var(--rule)] pt-2">
+        <div
+          className={cn(
+            "border-t border-[var(--rule)]",
+            edgeToEdge ? "px-(--visual-inset) py-2" : "mt-1 pt-2",
+          )}
+        >
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
@@ -182,8 +205,25 @@ export function InlineVisualTable({
           </button>
         </div>
       ) : null}
-    </InlineVisualSurface>
+    </>
   );
+
+  if (edgeToEdge) {
+    return (
+      <section className="min-w-0">
+        {block.title !== undefined ? (
+          <header className="px-(--visual-inset) pt-3.5 pb-1.5">
+            <h4 className="m-0 min-w-0 text-chat font-semibold tracking-[-0.012em] text-balance text-foreground">
+              {block.title}
+            </h4>
+          </header>
+        ) : null}
+        {tableContent}
+      </section>
+    );
+  }
+
+  return <InlineVisualSurface title={block.title}>{tableContent}</InlineVisualSurface>;
 }
 
 function TableCellContent({

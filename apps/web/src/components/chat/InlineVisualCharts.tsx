@@ -149,7 +149,7 @@ function BarRow({
       onFocus={onHover}
       onBlur={onBlur}
       className={cn(
-        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 rounded-lg py-1 transition-[opacity,background-color] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] motion-reduce:transition-none @md/visual:grid-cols-subgrid @md/visual:items-center",
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 rounded-lg px-2.5 py-1.5 transition-[opacity,background-color] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)] motion-reduce:transition-none @md/visual:grid-cols-subgrid @md/visual:items-center",
         compared ? "@md/visual:col-span-4" : "@md/visual:col-span-3",
         hovered && "bg-[var(--visual-surface-hover)]",
         mutedBySiblingHover && "opacity-60",
@@ -418,7 +418,7 @@ function LineChartLegend({
               onFocus={() => onHoverSeries(index)}
               onBlur={() => onHoverSeries(null)}
               className={cn(
-                "inline-visual-press inline-visual-hit-target-y flex cursor-pointer items-center gap-1.5 rounded-sm text-chat-sm whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                "inline-visual-press inline-visual-hit-target-y flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-chat-sm whitespace-nowrap text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                 hoveredSeries !== null && hoveredSeries !== index && "opacity-40",
               )}
             >

@@ -284,7 +284,7 @@ function VisualPanel({
       <div className="flex flex-col divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
         {children}
       </div>
-      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] py-2 ps-(--visual-inset) pe-2.5">
+      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] py-2 ps-(--visual-inset) pe-3">
         <span className="min-w-0 flex-1 basis-48 text-ui-xs text-pretty text-muted-foreground">
           {spec.footnote}
         </span>
@@ -317,6 +317,9 @@ function PanelSection({
   readonly actions: InlineVisualBlocksActions;
 }) {
   if (block.type === "stats") return <StatsBlock block={block} edgeToEdge />;
+  if (block.type === "table") {
+    return <InlineVisualTable block={block} stateKey={stateKey} edgeToEdge />;
+  }
   return (
     <div className="min-w-0 px-(--visual-inset) py-4">
       <Block block={block} stateKey={stateKey} actions={actions} />
@@ -587,10 +590,10 @@ function ListBlock({
         ))}
       </ol>
     ) : style === "checklist" ? (
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {block.items.map((item, index) => (
           <li key={index}>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
               <Checkbox
                 className="mt-[0.18em]"
                 checked={checked[index] ?? false}
