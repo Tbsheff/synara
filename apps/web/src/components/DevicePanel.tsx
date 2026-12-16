@@ -11,6 +11,7 @@ import { addWsTransportStateListener } from "~/wsTransportEvents";
 import type { DockPaneRuntimeMode } from "~/lib/dockPaneActivation";
 import { CheckIcon, ChevronDownIcon, LoaderCircleIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { startVisibleInterval } from "~/lib/visibleInterval";
 
 import { selectThreadDeviceState, useDeviceStateStore } from "../deviceStateStore";
 import {
@@ -141,12 +142,12 @@ export default function DevicePanel(props: {
       if (state === "open") seed();
     });
     // Nothing pushes setup progress (Xcode install, licence, runtime happen outside Synara), so poll only while the checklist is up and retryable.
-    let poll: ReturnType<typeof setInterval> | undefined;
-    if (pollSetupState !== null) poll = setInterval(seed, DEVICE_SETUP_POLL_INTERVAL_MS);
+    const stopPoll =
+      pollSetupState !== null ? startVisibleInterval(seed, DEVICE_SETUP_POLL_INTERVAL_MS) : null;
     return () => {
       cancelled = true;
       unsubscribe();
-      clearInterval(poll);
+      stopPoll?.();
     };
   }, [threadId, upsertThreadState, pollSetupState]);
 

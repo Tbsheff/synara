@@ -274,8 +274,14 @@ export const makeAgentGateway = Effect.gen(function* () {
   if (domainEventSubscription) {
     const gatewayDomainEvents = yield* domainEventSubscription;
     yield* Effect.forkScoped(
-      Stream.runForEach(gatewayDomainEvents, () =>
+      Stream.runForEach(gatewayDomainEvents, (event) =>
         Effect.sync(() => {
+          if (
+            event.type === "thread.activity-appended" ||
+            (event.type === "thread.message-sent" && event.payload.streaming)
+          ) {
+            return;
+          }
           Queue.offerUnsafe(completionWake, undefined);
           Queue.offerUnsafe(hubWake, undefined);
         }),
@@ -479,20 +485,11 @@ export const makeAgentGateway = Effect.gen(function* () {
     yield* Effect.forkScoped(
       runGatewayScanLoop({
         wake: hubWake,
-        pass: Effect.gen(function* () {
-          const hasHubs = yield* projectRepository.listConfigs().pipe(
-            Effect.map((configs) => configs.length > 0),
-            Effect.catch((error) =>
-              Effect.logWarning("hub config scan failed", { error }).pipe(Effect.as(true)),
-            ),
-          );
-          if (hasHubs) {
-            yield* hubGateway.tick.pipe(
-              Effect.catch((error) => Effect.logWarning("hub work scan failed", { error })),
-            );
-          }
-          return hasHubs;
-        }),
+        pass: hubGateway.tick.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("hub work scan failed", { error }).pipe(Effect.as(true)),
+          ),
+        ),
       }),
     );
   }

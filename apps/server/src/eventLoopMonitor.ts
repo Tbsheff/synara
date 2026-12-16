@@ -1,5 +1,11 @@
 import { loadavg } from "node:os";
-import { monitorEventLoopDelay, performance, type Histogram } from "node:perf_hooks";
+import {
+  createHistogram,
+  monitorEventLoopDelay,
+  performance,
+  type Histogram,
+  type RecordableHistogram,
+} from "node:perf_hooks";
 import { Effect, Layer, ServiceMap } from "effect";
 import type { ServerRuntimeStatus } from "@synara/contracts";
 import { reportReliabilityIssue } from "./reliability";
@@ -9,7 +15,6 @@ const IDLE_SAMPLE_MS = 5000;
 const SUMMARY_MS = 30_000;
 const STALL_MS = 2000;
 const DEFAULT_INJECTED_RESOLUTION_MS = 20;
-// A native histogram timer at 200 ms instead of 20 ms cuts wakeups 10x; detecting 2s stalls does not need 50 Hz.
 const NATIVE_RESOLUTION_MS = 200;
 const IDLE_UTILIZATION_THRESHOLD = 0.01;
 const IDLE_BACKOFF_AFTER_SAMPLES = 3;
@@ -54,7 +59,11 @@ export function makeEventLoopMonitor(
     (usesNativeHistograms ? NATIVE_RESOLUTION_MS : DEFAULT_INJECTED_RESOLUTION_MS);
   const backOffWhenIdle = input.backOffWhenIdle ?? usesNativeHistograms;
   const histogram = input.histogram ?? monitorEventLoopDelay({ resolution: resolutionMs });
-  const aggregate = input.summaryHistogram ?? monitorEventLoopDelay({ resolution: resolutionMs });
+  const syntheticAggregate: RecordableHistogram | null =
+    input.summaryHistogram === undefined ? createHistogram() : null;
+  const aggregate: DelayHistogram =
+    input.summaryHistogram ??
+    Object.assign(syntheticAggregate!, { enable: () => true, disable: () => true });
   const now = input.now ?? (() => performance.now());
   const logger = input.logger ?? console;
   let lastSample = now();
@@ -159,6 +168,10 @@ export function makeEventLoopMonitor(
       const corroboration = borrowed && countedDrift && activeDelay >= STALL_MS;
       lateActiveMs = driftMs > resolutionMs ? loop.activeMs : 0;
       countedDrift = !corroboration && activeDelay >= STALL_MS && histogramMs < STALL_MS;
+      if (syntheticAggregate !== null && histogram.count > 0) {
+        const sampleNs = Math.max(1, Math.round(histogram.max));
+        syntheticAggregate.record(sampleNs);
+      }
       histogram.reset();
       if (maxMs > resolutionMs && activeDelay === 0) {
         // ELU cannot distinguish suspend from descheduling while the loop is

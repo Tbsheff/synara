@@ -119,10 +119,12 @@ describe("splitStreamingMarkdownBlocks", () => {
     ]);
   });
 
-  it("never splits lists, list fences, tables, quotes, math or HTML blocks", () => {
-    expect(
-      boundaries(splitStreamingMarkdownBlocks(STREAMING_MARKDOWN_CORPUS.nestedLists!).blocks),
-    ).toEqual([STREAMING_MARKDOWN_CORPUS.nestedLists!.indexOf("## After lists")]);
+  it("never splits inside lists, list fences, tables, quotes, math or HTML blocks", () => {
+    const nestedLists = STREAMING_MARKDOWN_CORPUS.nestedLists!;
+    expect(boundaries(splitStreamingMarkdownBlocks(nestedLists).blocks)).toEqual([
+      nestedLists.indexOf("## After lists"),
+      nestedLists.indexOf("Text.\n"),
+    ]);
     const mathText = STREAMING_MARKDOWN_CORPUS.mathBlocks!;
     expect(boundaries(splitStreamingMarkdownBlocks(mathText).blocks)).toEqual([
       mathText.indexOf("\nInline") + 1,
@@ -132,10 +134,24 @@ describe("splitStreamingMarkdownBlocks", () => {
     const tableText = STREAMING_MARKDOWN_CORPUS.tables!;
     expect(boundaries(splitStreamingMarkdownBlocks(tableText).blocks)).toEqual([
       tableText.indexOf("## Next"),
+      tableText.indexOf("| x | y | z |"),
+      tableText.indexOf("After."),
     ]);
     expect(splitStreamingMarkdownBlocks(STREAMING_MARKDOWN_CORPUS.htmlBlocks!).blocks).toHaveLength(
       1,
     );
+  });
+
+  it("splits multi-paragraph prose, blockquotes, and lists after blank lines", () => {
+    const prose =
+      "First paragraph.\n\nSecond paragraph.\n\n> Quoted block.\n\n- item one\n- item two\n\nThird paragraph.\n";
+    expect(splitStreamingMarkdownBlocks(prose).blocks.map((block) => block.text)).toEqual([
+      "First paragraph.\n\n",
+      "Second paragraph.\n\n",
+      "> Quoted block.\n\n",
+      "- item one\n- item two\n\n",
+      "Third paragraph.\n",
+    ]);
   });
 
   it("closes a list item's fence at a column-0 heading and tracks the next fence", () => {

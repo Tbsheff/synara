@@ -9,6 +9,7 @@ import type {
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { readHostsApi, type HostEnrollment } from "./api";
+import { isWindowFocused } from "../visibleInterval";
 
 export const remoteHostQueryKeys = {
   all: ["remoteHosts"] as const,
@@ -95,7 +96,14 @@ export function connectionsQueryOptions(input: { enabled?: boolean } = {}) {
     queryKey: remoteHostQueryKeys.connections(),
     enabled: input.enabled ?? true,
     staleTime: 1_000,
-    refetchInterval: 5_000,
+    refetchInterval: (query) => {
+      if (!isWindowFocused()) return false;
+      const connections = query.state.data?.connections;
+      if (connections && connections.length === 0) {
+        return 30_000;
+      }
+      return 5_000;
+    },
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     retry: 1,

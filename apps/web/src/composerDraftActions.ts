@@ -710,7 +710,11 @@ export const createComposerDraftStoreState =
         return;
       }
       set((state) => {
-        const existing = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
+        const existingEntry = state.draftsByThreadId[threadId];
+        if ((existingEntry?.prompt ?? "") === prompt) {
+          return state;
+        }
+        const existing = existingEntry ?? createEmptyThreadDraft();
         const nextDraft: ComposerThreadDraftState = {
           ...existing,
           prompt,

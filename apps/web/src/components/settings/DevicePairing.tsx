@@ -13,6 +13,7 @@ import { pendingApprovals, remotePairingLink } from "@synara/shared/remotePairin
 import { Button } from "../ui/button";
 import { RemoteDeviceIcon } from "./ConnectionsRows";
 import { settleAfter } from "~/lib/settle";
+import { subscribeSharedVisibleClock } from "~/lib/visibleInterval";
 
 export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 
@@ -101,10 +102,12 @@ export function useDevicePairing({
 
   useEffect(() => {
     mounted.current = true;
-    const countdown = setInterval(() => setNow(Date.now()), 1_000);
+    const stopCountdown = subscribeSharedVisibleClock(1_000, () => setNow(Date.now()), {
+      pauseWhenUnfocused: true,
+    });
     return () => {
       mounted.current = false;
-      clearInterval(countdown);
+      stopCountdown();
     };
   }, []);
 

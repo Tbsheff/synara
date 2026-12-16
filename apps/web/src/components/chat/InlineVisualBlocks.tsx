@@ -61,7 +61,6 @@ const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> =
     INLINE_VISUAL_SERIES_COLORS.dark.map((color, index) => [`--series-${index + 2}`, color]),
   ) as CSSProperties,
 };
-
 export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   visualId,
   title,

@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useRef } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useTheme } from "~/hooks/useTheme";
+import { isDocumentVisible, isWindowFocused, subscribePageActivity } from "~/lib/visibleInterval";
 
 const CELL_PX = 2;
 const SCENE_SRC = "/chat/empty-chat-scene.jpg";
@@ -580,14 +581,33 @@ export function EmptyChatBackdrop(props: { style: EmptyChatBackdropStyle; intens
       }, delayMs);
     };
 
+    let isElementVisible = true;
+    const checkElementVisible = () => {
+      const visible =
+        typeof container.checkVisibility === "function"
+          ? container.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+          : true;
+      isElementVisible = visible;
+      return visible;
+    };
+
+    const stopMotion = () => {
+      if (frameId !== 0) {
+        cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      if (timerId !== 0) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+    };
+
+    const canAnimateNow = () =>
+      !disposed && isDocumentVisible() && isWindowFocused() && checkElementVisible();
+
     function tick(nowMs: number) {
       frameId = 0;
-      if (disposed || document.hidden || !field) return;
-      // Parked under an invisible ancestor (retained chat owner): do no canvas work and recheck slowly so motion resumes when shown.
-      if (!container!.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
-        if (animate || ripples.length > 0 || dirty) scheduleNext(1000);
-        return;
-      }
+      if (!field || !canAnimateNow()) return;
       if (nowMs - lastFrameMs >= frameInterval(nowMs)) {
         lastFrameMs = nowMs;
         draw(nowMs);
@@ -599,6 +619,10 @@ export function EmptyChatBackdrop(props: { style: EmptyChatBackdropStyle; intens
       }
     }
     const wake = () => {
+      if (!canAnimateNow()) {
+        stopMotion();
+        return;
+      }
       if (frameId !== 0) return;
       if (timerId !== 0) {
         window.clearTimeout(timerId);
@@ -699,11 +723,28 @@ export function EmptyChatBackdrop(props: { style: EmptyChatBackdropStyle; intens
       if (started) rebuildWhenIdle();
     });
     resizeObserver.observe(container);
-    const onVisibilityChange = () => {
-      if (animate || ripples.length > 0 || dirty) wake();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const intersectionObserver =
+      typeof IntersectionObserver === "function"
+        ? new IntersectionObserver((entries) => {
+            const visible = entries.some((entry) => entry.isIntersecting);
+            isElementVisible = visible;
+            if (visible && (animate || ripples.length > 0 || dirty)) {
+              wake();
+            } else if (!visible) {
+              stopMotion();
+            }
+          })
+        : null;
+    intersectionObserver?.observe(container);
+    const unsubscribeActivity = subscribePageActivity(() => {
+      if (canAnimateNow()) {
+        if (animate || ripples.length > 0 || dirty) wake();
+      } else {
+        stopMotion();
+      }
+    });
     const onInput = () => {
+      if (!isElementVisible || !isDocumentVisible() || !isWindowFocused()) return;
       lastInputMs = performance.now();
     };
     const inputEvents = ["pointermove", "pointerdown", "keydown", "wheel"] as const;
@@ -721,12 +762,12 @@ export function EmptyChatBackdrop(props: { style: EmptyChatBackdropStyle; intens
       clearTimeout(startTimer);
       cancelIdle?.();
       resizeObserver.disconnect();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      intersectionObserver?.disconnect();
+      unsubscribeActivity();
       for (const type of inputEvents) {
         window.removeEventListener(type, onInput, { capture: true });
       }
-      if (frameId !== 0) cancelAnimationFrame(frameId);
-      window.clearTimeout(timerId);
+      stopMotion();
     };
   }, [accent, isDark, reduceMotion, style]);
 

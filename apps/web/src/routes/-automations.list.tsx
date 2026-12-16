@@ -6,7 +6,8 @@ import {
   type AutomationDefinition,
   type AutomationRun,
 } from "@synara/contracts";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useNowMs } from "~/hooks/useNowMs";
 
 import { getProviderStartOptions, useAppSettings } from "~/appSettings";
 import {
@@ -191,12 +192,7 @@ function stoppedReasonLabel(definition: AutomationDefinition): string | null {
 }
 
 export function useAutomationListClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-  return now;
+  return useNowMs(true, 30_000);
 }
 
 export function AutomationCreateDialog({

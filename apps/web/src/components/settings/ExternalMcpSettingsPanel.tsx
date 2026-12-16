@@ -76,7 +76,7 @@ export function ExternalMcpSettingsPanel(props: { active: boolean }) {
   const [allowFullAccess, setAllowFullAccess] = useState(false);
   const [allowComputerControl, setAllowComputerControl] = useState(false);
   const [setup, setSetup] = useState<ExternalMcpCreateIntegrationResult | null>(null);
-  const nowMs = useNowMs(props.active);
+  const nowMs = useNowMs(props.active, setup ? 1_000 : 60_000);
 
   const integrationsQuery = useQuery({
     queryKey: INTEGRATIONS_QUERY_KEY,

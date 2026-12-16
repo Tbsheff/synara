@@ -239,15 +239,20 @@ export function makeHubWorkGateway(dependencies: {
         config.value.pausedAt !== null ||
         config.value.archivedAt !== null
       )
-        return;
+        return false;
       const records = yield* repository.list(projectId);
+      const hasInFlightWork = records.some(
+        (item) => item.state === "queued" || item.state === "starting" || item.state === "working",
+      );
       const pendingStarts = records.filter(
         (item) => item.state === "starting" && item.workerThreadId === null,
       );
-      if (!pendingStarts.length && !records.some((item) => item.state === "queued")) return;
+      if (!pendingStarts.length && !records.some((item) => item.state === "queued")) {
+        return hasInFlightWork;
+      }
       const mateHub = yield* isMateProject(projectId);
       const canStart = () => !mateHub || canStartMateWork();
-      if (!canStart()) return;
+      if (!canStart()) return hasInFlightWork;
       if (pendingStarts.length > 0) {
         yield* Effect.forEach(pendingStarts, (record) => start(record, mateHub), {
           concurrency: Math.min(pendingStarts.length, 4),
@@ -267,18 +272,24 @@ export function makeHubWorkGateway(dependencies: {
           discard: true,
         });
       }
+      return true;
     });
 
   const tick = Effect.gen(function* () {
-    if (!isServerGroupsEnabled()) return;
+    if (!isServerGroupsEnabled()) return false;
     const configs = yield* projectAgentRepository.listConfigs();
+    let hadWork = false;
     for (const { projectId } of configs) {
-      yield* processProjectQueue(projectId).pipe(
+      const projectHadWork = yield* processProjectQueue(projectId).pipe(
         Effect.catch((error) =>
-          Effect.logWarning("Hub queue scan failed", { projectId, error: errorText(error) }),
+          Effect.logWarning("Hub queue scan failed", { projectId, error: errorText(error) }).pipe(
+            Effect.as(true),
+          ),
         ),
       );
+      if (projectHadWork) hadWork = true;
     }
+    return hadWork;
   });
 
   const submit = (input: SynaraCreateThreadsInput, context: ToolContext) =>
