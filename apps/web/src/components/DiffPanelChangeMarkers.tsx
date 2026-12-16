@@ -3,6 +3,7 @@ import { useEffect, useState, type RefObject } from "react";
 
 import { resolveFileDiffPath } from "~/lib/diffRendering";
 import { readDiffFileAnchors, resolveDiffRenderSurface } from "~/lib/diffScrollSurface";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import {
   DIFF_CHANGE_MARKER_HEIGHT_PX,
   resolveDiffChangeMarkers,
@@ -77,8 +78,9 @@ export function DiffPanelChangeMarkers(props: {
       frame = window.requestAnimationFrame(measure);
     };
 
+    const deferred = createResizeDragDeferral(schedule);
     schedule();
-    const resizeObserver = new ResizeObserver(schedule);
+    const resizeObserver = new ResizeObserver(deferred.run);
     resizeObserver.observe(surface);
     for (const anchor of readDiffFileAnchors(surface)) {
       resizeObserver.observe(anchor.element);
@@ -89,6 +91,7 @@ export function DiffPanelChangeMarkers(props: {
         window.cancelAnimationFrame(frame);
       }
       resizeObserver.disconnect();
+      deferred.dispose();
     };
   }, [renderableFiles, viewportRef]);
 

@@ -48,7 +48,11 @@ import type { FileCommentSelection } from "../../lib/fileComments";
 import type { DiffEditBaseRev, DiffFileEditRequest } from "../../lib/diffEditBaseRev";
 import { editorCenterModeFamily, type EditorCenterMode } from "../../lib/editorCenterMode";
 import { gitBranchesQueryOptions } from "../../lib/gitReactQuery";
-import { canComposerHandlePanelWidth } from "../../lib/panelResize";
+import {
+  canComposerHandlePanelWidth,
+  createResizeDragDeferral,
+  resolveComposerMaxPanelWidth,
+} from "../../lib/panelResize";
 import { projectListDirectoriesQueryOptions } from "../../lib/projectReactQuery";
 import { serverConfigQueryOptions } from "../../lib/serverReactQuery";
 import { useSidechatShortcut } from "./useSidechatShortcut";
@@ -210,6 +214,14 @@ const DIFF_INLINE_DEFAULT_WIDTH = "max(28rem, calc(50vw - 8rem))";
 const SINGLE_PANEL_MIN_WIDTH = 26 * 16;
 
 const allowAnySplitDirection = (_direction: SplitDirection) => true;
+
+function resolveDockMaxWidth({ startWidth }: { startWidth: number }) {
+  return resolveComposerMaxPanelWidth({
+    startWidth,
+    minWidth: SINGLE_PANEL_MIN_WIDTH,
+    paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
+  });
+}
 
 function shouldAcceptDockWidth({
   nextWidth,
@@ -1167,10 +1179,14 @@ export function SingleChatSurface(props: {
       return;
     }
     const update = () => setHubWorkerFit(resolveHubWorkerFit(el.clientWidth));
+    const deferred = createResizeDragDeferral(update);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, []);
 
   const effectiveHubWorkerFit: HubWorkerFit =
@@ -2107,6 +2123,7 @@ export function SingleChatSurface(props: {
           minWidth={SINGLE_PANEL_MIN_WIDTH}
           defaultWidth={DIFF_INLINE_DEFAULT_WIDTH}
           widthStorageKey={`chat_right_dock_width:${props.threadId}`}
+          resolveMaxWidth={resolveDockMaxWidth}
           shouldAcceptWidth={shouldAcceptDockWidth}
           addMenuKinds={availableDockPaneKinds}
           launcherItems={dockLauncherItems}

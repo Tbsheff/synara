@@ -4082,3 +4082,39 @@ diffs-container {
 :root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] * {
   color: color-mix(in oklab, var(--foreground) 35%, black);
 }
+
+@property --hub-right-pane-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 480px;
+}
+
+@property --split-embedded-panel-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 352px;
+}
+
+@property --editor-chat-pane-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 420px;
+}
+
+[data-resizing="true"],
+[data-resizing="true"] [data-slot="sidebar-gap"],
+[data-resizing="true"] [data-slot="sidebar-container"],
+[data-resizing="true"] [data-slot="sidebar-rail"] {
+  transition: none !important;
+}
+
+html[data-pane-resizing="true"] {
+  user-select: none !important;
+}
+
+html[data-pane-resizing="true"] iframe,
+html[data-pane-resizing="true"] webview,
+html[data-pane-resizing="true"] .xterm,
+html[data-pane-resizing="true"] canvas {
+  pointer-events: none !important;
+}

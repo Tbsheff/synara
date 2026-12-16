@@ -1,9 +1,10 @@
 import type { ThreadId } from "@synara/contracts";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import {
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "~/lib/panelResize";
@@ -87,6 +88,8 @@ export function CanvasSidePanel({
   const { camera } = useCanvasEditor();
   const tabsId = useId();
   const aside = useRef<HTMLElement>(null);
+  const abortResizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => abortResizeRef.current?.(), []);
   const [widths, setWidths] = useState<Record<CanvasSideTab, number>>(() => ({
     chat: readWidth("chat"),
     layers: readWidth("layers"),
@@ -121,21 +124,50 @@ export function CanvasSidePanel({
     const element = aside.current;
     if (!element || event.button !== 0) return;
     event.preventDefault();
+    abortResizeRef.current?.();
     const startX = event.clientX;
     const startWidth = shown.current;
-    const overlay = createPanelResizeOverlay();
+    let pendingWidth = startWidth;
+    let rafId: number | null = null;
+    let finished = false;
+    element.dataset.resizing = "true";
+    const endGlobalResize = beginGlobalPaneResize("col-resize");
+    const overlay = createPanelResizeOverlay("col-resize");
     let detach: (() => void) | null = null;
-    const finish = () => {
+
+    const flushWidth = () => {
+      rafId = null;
+      applyWidth(pendingWidth, false);
+    };
+    const finish = (commitPending: boolean) => {
+      if (finished) return;
+      finished = true;
+      abortResizeRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (commitPending) {
+        applyWidth(pendingWidth, false);
+      }
       detach?.();
       removePanelResizeOverlay(overlay);
-      document.body.style.removeProperty("user-select");
+      delete element.dataset.resizing;
       settle(shown.current);
+      endGlobalResize();
     };
-    document.body.style.userSelect = "none";
+    abortResizeRef.current = () => finish(false);
     detach = attachPanelPointerOverlaySession(overlay, {
-      onMove: (move) => applyWidth(clampWidth(startWidth + move.clientX - startX), false),
-      onRelease: finish,
-      onAbort: finish,
+      onMove: (move) => {
+        pendingWidth = clampWidth(startWidth + move.clientX - startX);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushWidth);
+        }
+      },
+      onRelease: () => finish(true),
+      onAbort: () => finish(false),
+      captureElement: event.currentTarget,
+      pointerId: event.pointerId,
     });
   };
 

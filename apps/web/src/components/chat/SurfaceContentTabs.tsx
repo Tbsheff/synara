@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { ChevronDownIcon, DragHandleIcon } from "~/lib/icons";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { cn } from "~/lib/utils";
 
 import { Button } from "../ui/button";
@@ -138,13 +139,15 @@ export function SurfaceContentTabs<Key extends string>(props: {
     const schedule = () => {
       if (frame === null) frame = window.requestAnimationFrame(measure);
     };
+    const deferred = createResizeDragDeferral(schedule);
     schedule();
-    const resizeObserver = new ResizeObserver(schedule);
+    const resizeObserver = new ResizeObserver(deferred.run);
     resizeObserver.observe(strip);
     strip.addEventListener("scroll", schedule, { passive: true });
     return () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
       resizeObserver.disconnect();
+      deferred.dispose();
       strip.removeEventListener("scroll", schedule);
     };
   }, [tabCount]);

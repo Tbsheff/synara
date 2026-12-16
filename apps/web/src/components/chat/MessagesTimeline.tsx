@@ -2976,8 +2976,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     const measureRightEdge = () => {
       cachedRightEdge = scroller.getBoundingClientRect().right;
     };
+    const invalidateRightEdge = () => {
+      cachedRightEdge = null;
+    };
     const resizeObserver =
-      typeof ResizeObserver === "function" ? new ResizeObserver(measureRightEdge) : null;
+      typeof ResizeObserver === "function" ? new ResizeObserver(invalidateRightEdge) : null;
     resizeObserver?.observe(scroller);
     const setEdgeHover = (next: boolean) => {
       if (hoveringEdge === next) return;
@@ -2998,12 +3001,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     const handlePointerLeave = () => {
       setEdgeHover(false);
     };
-    window.addEventListener("resize", measureRightEdge, { passive: true });
+    window.addEventListener("resize", invalidateRightEdge, { passive: true });
     scroller.addEventListener("pointermove", handlePointerMove, { passive: true });
     scroller.addEventListener("pointerleave", handlePointerLeave, { passive: true });
     return () => {
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureRightEdge);
+      window.removeEventListener("resize", invalidateRightEdge);
       scroller.removeEventListener("pointermove", handlePointerMove);
       scroller.removeEventListener("pointerleave", handlePointerLeave);
       scroller.removeAttribute("data-chat-scrollbar-edge");

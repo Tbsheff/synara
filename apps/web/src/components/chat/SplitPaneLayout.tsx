@@ -5,7 +5,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 
 import {
@@ -18,6 +17,7 @@ import { type LeafPane, type Pane, type PaneId, type SplitDirection } from "../.
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "../../lib/panelResize";
@@ -31,18 +31,89 @@ function clampSplitRatio(value: number): number {
   return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, value));
 }
 
+function applyRectToElement(element: HTMLElement, rect: PaneRect, includePadding: boolean): void {
+  element.style.left = `${rect.left * 100}%`;
+  element.style.top = `${rect.top * 100}%`;
+  element.style.width = `${rect.width * 100}%`;
+  element.style.height = `${rect.height * 100}%`;
+  if (includePadding) {
+    element.style.paddingLeft = rect.left > 0 ? "1px" : "0px";
+    element.style.paddingTop = rect.top > 0 ? "1px" : "0px";
+  }
+}
+
+interface CachedSplitDomNodes {
+  readonly leaves: ReadonlyMap<string, HTMLElement>;
+  readonly splits: ReadonlyMap<string, HTMLElement>;
+  readonly dividers: ReadonlyMap<string, HTMLElement>;
+}
+
+function collectSplitDomNodes(container: HTMLElement): CachedSplitDomNodes {
+  const leaves = new Map<string, HTMLElement>();
+  const splits = new Map<string, HTMLElement>();
+  const dividers = new Map<string, HTMLElement>();
+
+  for (const child of container.children) {
+    if (!(child instanceof HTMLElement)) continue;
+    const leafId = child.dataset.splitLeafId;
+    if (leafId) {
+      leaves.set(leafId, child);
+      continue;
+    }
+    const splitId = child.dataset.splitWrapperId;
+    if (splitId) {
+      splits.set(splitId, child);
+      const divider = child.firstElementChild;
+      if (divider instanceof HTMLElement && divider.dataset.splitNodeId) {
+        dividers.set(divider.dataset.splitNodeId, divider);
+      }
+    }
+  }
+
+  return { leaves, splits, dividers };
+}
+
+function applyLayoutToCachedNodes(
+  nodes: CachedSplitDomNodes,
+  layout: ReturnType<typeof layoutSplitPanes>,
+): void {
+  for (const { leaf, rect } of layout.leaves) {
+    const element = nodes.leaves.get(leaf.id);
+    if (element) {
+      applyRectToElement(element, rect, true);
+    }
+  }
+  for (const { node, rect } of layout.splits) {
+    const wrapper = nodes.splits.get(node.id);
+    if (wrapper) {
+      applyRectToElement(wrapper, rect, false);
+    }
+    const divider = nodes.dividers.get(node.id);
+    if (divider) {
+      if (node.direction === "horizontal") {
+        divider.style.left = `${node.ratio * 100}%`;
+      } else {
+        divider.style.top = `${node.ratio * 100}%`;
+      }
+    }
+  }
+}
+
 function SplitDivider(props: {
   splitNodeId: PaneId;
   direction: SplitDirection;
   ratio: number;
+  onStartResize: () => void;
   onPreviewRatio: (nodeId: PaneId, ratio: number) => void;
   onFinishResize: (nodeId: PaneId, ratio: number | null) => void;
 }) {
   const { splitNodeId, direction } = props;
+  const startResize = useStableCallback(props.onStartResize);
   const previewRatio = useStableCallback(props.onPreviewRatio);
   const finishResize = useStableCallback(props.onFinishResize);
   const abortResizeRef = useRef<(() => void) | null>(null);
   useEffect(() => () => abortResizeRef.current?.(), []);
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     abortResizeRef.current?.();
@@ -61,15 +132,19 @@ function SplitDivider(props: {
       );
 
     let latestRatio = props.ratio;
+    let appliedRatio = props.ratio;
     let frameId = 0;
-    const previousBodyCursor = document.body.style.cursor;
-    const previousBodyUserSelect = document.body.style.userSelect;
+    let finished = false;
     const cursor = direction === "horizontal" ? "col-resize" : "row-resize";
+    startResize();
+    const endGlobalResize = beginGlobalPaneResize(cursor);
     const overlay = createPanelResizeOverlay(cursor);
     let detachPointerSession = () => {};
 
     const applyResize = () => {
       frameId = 0;
+      if (latestRatio === appliedRatio) return;
+      appliedRatio = latestRatio;
       previewRatio(splitNodeId, latestRatio);
     };
     const onPointerMove = (moveEvent: PointerEvent) => {
@@ -77,22 +152,30 @@ function SplitDivider(props: {
       if (frameId === 0) frameId = window.requestAnimationFrame(applyResize);
     };
     const finish = (ratio: number | null) => {
-      if (frameId !== 0) window.cancelAnimationFrame(frameId);
+      if (finished) return;
+      finished = true;
+      if (frameId !== 0) {
+        window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      if (ratio !== null && ratio !== appliedRatio) {
+        appliedRatio = ratio;
+        previewRatio(splitNodeId, ratio);
+      }
       detachPointerSession();
       removePanelResizeOverlay(overlay);
-      document.body.style.userSelect = previousBodyUserSelect;
-      document.body.style.cursor = previousBodyCursor;
       abortResizeRef.current = null;
       finishResize(splitNodeId, ratio);
+      endGlobalResize();
     };
 
     abortResizeRef.current = () => finish(null);
-    document.body.style.userSelect = "none";
-    document.body.style.cursor = cursor;
     detachPointerSession = attachPanelPointerOverlaySession(overlay, {
       onMove: onPointerMove,
       onRelease: () => finish(latestRatio),
       onAbort: () => finish(null),
+      captureElement: target,
+      pointerId: event.pointerId,
     });
   };
 
@@ -132,27 +215,60 @@ export function SplitPaneLayout(props: {
   renderLeaf: (input: { leaf: LeafPane }) => ReactNode;
   onSetRatio: (nodeId: PaneId, ratio: number) => void;
 }) {
-  const [preview, setPreview] = useState<{ pane: Pane; nodeId: PaneId; ratio: number } | null>(
-    null,
-  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const cachedDomNodesRef = useRef<CachedSplitDomNodes | null>(null);
+
   const committedLayout = useMemo(() => layoutSplitPanes(props.pane), [props.pane]);
   const renderLeaf = props.renderLeaf;
   const contentByPaneId = useMemo(
     () => new Map(committedLayout.leaves.map(({ leaf }) => [leaf.id, renderLeaf({ leaf })])),
     [committedLayout, renderLeaf],
   );
-  const layout = useMemo(() => {
-    const node =
-      preview?.pane === props.pane ? findSplitNodeById(props.pane, preview.nodeId) : null;
-    return node && preview
-      ? layoutSplitPanes(replacePaneInTree(props.pane, node.id, { ...node, ratio: preview.ratio }))
-      : committedLayout;
-  }, [props.pane, preview, committedLayout]);
+
+  const handleStartResize = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.dataset.resizing = "true";
+    cachedDomNodesRef.current = collectSplitDomNodes(container);
+  };
+
+  const handlePreviewRatio = (nodeId: PaneId, ratio: number) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const nodes = cachedDomNodesRef.current ?? collectSplitDomNodes(container);
+    cachedDomNodesRef.current = nodes;
+    const node = findSplitNodeById(props.pane, nodeId);
+    if (!node) return;
+    const nextLayout = layoutSplitPanes(replacePaneInTree(props.pane, node.id, { ...node, ratio }));
+    applyLayoutToCachedNodes(nodes, nextLayout);
+  };
+
+  const handleFinishResize = (nodeId: PaneId, ratio: number | null) => {
+    const container = containerRef.current;
+    const nodes = cachedDomNodesRef.current;
+    cachedDomNodesRef.current = null;
+    if (container) {
+      delete container.dataset.resizing;
+    }
+    if (ratio === null) {
+      if (nodes) {
+        applyLayoutToCachedNodes(nodes, committedLayout);
+      }
+      return;
+    }
+    props.onSetRatio(nodeId, ratio);
+  };
+
   return (
-    <div data-split-container="true" className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-      {layout.leaves.map(({ leaf, rect }) => (
+    <div
+      ref={containerRef}
+      data-split-container="true"
+      className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+    >
+      {committedLayout.leaves.map(({ leaf, rect }) => (
         <div
           key={leaf.id}
+          data-split-leaf-id={leaf.id}
           className="absolute flex min-h-0 min-w-0 overflow-hidden"
           style={{
             ...paneRectStyle(rect),
@@ -163,17 +279,20 @@ export function SplitPaneLayout(props: {
           {contentByPaneId.get(leaf.id)}
         </div>
       ))}
-      {layout.splits.map(({ node, rect }) => (
-        <div key={node.id} className="pointer-events-none absolute" style={paneRectStyle(rect)}>
+      {committedLayout.splits.map(({ node, rect }) => (
+        <div
+          key={node.id}
+          data-split-wrapper-id={node.id}
+          className="pointer-events-none absolute"
+          style={paneRectStyle(rect)}
+        >
           <SplitDivider
             splitNodeId={node.id}
             direction={node.direction}
             ratio={node.ratio}
-            onPreviewRatio={(nodeId, ratio) => setPreview({ pane: props.pane, nodeId, ratio })}
-            onFinishResize={(nodeId, ratio) => {
-              setPreview(null);
-              if (ratio !== null) props.onSetRatio(nodeId, ratio);
-            }}
+            onStartResize={handleStartResize}
+            onPreviewRatio={handlePreviewRatio}
+            onFinishResize={handleFinishResize}
           />
         </div>
       ))}

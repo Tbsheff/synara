@@ -1,4 +1,5 @@
 import { ChatComputerLabel } from "../hosts/ComputerPicker";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 
 import {
   type EditorId,
@@ -492,10 +493,14 @@ export function ChatHeader({
     const el = headerRef.current;
     if (!el) return;
     const measure = () => setCompact(isSplitPane || el.clientWidth < HEADER_COMPACT_BREAKPOINT);
+    const deferred = createResizeDragDeferral(measure);
     measure();
-    const observer = new ResizeObserver(() => measure());
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, [isSplitPane]);
 
   const togglesRightDock = onToggleRightDock !== undefined;

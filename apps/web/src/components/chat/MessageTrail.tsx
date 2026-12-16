@@ -14,6 +14,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { cn } from "~/lib/utils";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { DISCLOSURE_CONTENT_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { APP_TOOLTIP_SURFACE_CLASS_NAME } from "./composerPickerStyles";
 import {
@@ -387,14 +388,16 @@ export function MessageTrail({
         pendingRaf = requestAnimationFrame(measure);
       }
     };
+    const deferred = createResizeDragDeferral(schedule);
     schedule();
-    const observer = new ResizeObserver(schedule);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(root);
     return () => {
       if (pendingRaf !== null) {
         cancelAnimationFrame(pendingRaf);
       }
       observer.disconnect();
+      deferred.dispose();
     };
   }, []);
 
@@ -410,11 +413,17 @@ export function MessageTrail({
           : { scrollTop, height },
       );
     };
+    const deferred = createResizeDragDeferral(updateBounds);
     updateBounds();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateBounds);
+    if (typeof ResizeObserver === "undefined") {
+      return () => deferred.dispose();
+    }
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(viewport);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, []);
 
   useLayoutEffect(() => {

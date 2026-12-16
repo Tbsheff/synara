@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 
 import {
   DEFAULT_TIMELINE_ROW_WIDTH_PX,
@@ -61,9 +62,13 @@ export function useTimelineRowHeightHints(
   useLayoutEffect(() => {
     const node = readLegendListScrollableNode(listRef.current);
     if (!(node instanceof HTMLElement) || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureRowWidth);
+    const deferred = createResizeDragDeferral(measureRowWidth);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, [listRef, measureRowWidth]);
 
   const getEstimatedItemSize = useMemo(

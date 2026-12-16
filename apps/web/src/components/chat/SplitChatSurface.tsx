@@ -37,10 +37,12 @@ import { toggleDockTerminalPane } from "../../hooks/useTerminalSurfaceController
 import type { ChatRightPanel } from "../../diffRouteSearch";
 import { stripDiffSearchParams } from "../../diffRouteSearch";
 import {
-  canComposerHandlePanelWidth,
-  createPanelResizeOverlay,
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
+  createPanelResizeOverlay,
+  createResizeDragDeferral,
   removePanelResizeOverlay,
+  resolveComposerMaxPanelWidth,
 } from "../../lib/panelResize";
 import { splitViewPaneScopeId } from "../../lib/chatPaneScope";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
@@ -129,6 +131,8 @@ function SplitPaneEmbeddedPanel(props: {
     : undefined;
   const panel = terminalPane || subagentsPane || backgroundTasksPane ? null : props.panel;
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const abortResizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => abortResizeRef.current?.(), []);
   const panelWidthStorageKey =
     panel === "browser" ? "browser" : panel === "diff" ? "diff" : "panel";
   const storageKey = `${RIGHT_PANEL_SIDEBAR_WIDTH_STORAGE_KEY}:${props.splitViewId}:${props.paneId}:${panelWidthStorageKey}`;
@@ -146,80 +150,107 @@ function SplitPaneEmbeddedPanel(props: {
       ? panelWidthState.value
       : (getLocalStorageItem(storageKey, Schema.Finite) ?? defaultPanelWidth);
 
-  const shouldAcceptEmbeddedWidth = (nextWidth: number) => {
-    const wrapper = wrapperRef.current;
-    if (!wrapper) return true;
-    return canComposerHandlePanelWidth({
-      nextWidth,
-      paneScopeId: props.paneScopeId,
-      applyWidth: (width) => {
-        wrapper.style.width = `${width}px`;
-      },
-      resetWidth: () => {
-        wrapper.style.width = `${panelWidth}px`;
-      },
-    });
-  };
-
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const wrapper = wrapperRef.current;
     const parent = wrapper?.parentElement;
-    if (!wrapper || !parent) return;
+    if (!wrapper || !parent || event.button !== 0) return;
 
     event.preventDefault();
     event.stopPropagation();
+    abortResizeRef.current?.();
+
     const startX = event.clientX;
     const startWidth = wrapper.getBoundingClientRect().width;
-    const maxWidth = Math.max(minPanelWidth, parent.clientWidth - SPLIT_PANE_CHAT_MIN_WIDTH);
-    const resizeOverlay = createPanelResizeOverlay();
+    const layoutMaxWidth = Math.max(minPanelWidth, parent.clientWidth - SPLIT_PANE_CHAT_MIN_WIDTH);
+    const maxWidth = resolveComposerMaxPanelWidth({
+      startWidth,
+      minWidth: minPanelWidth,
+      maxWidth: layoutMaxWidth,
+      paneScopeId: props.paneScopeId,
+    });
+
+    wrapper.dataset.resizing = "true";
+    const endGlobalResize = beginGlobalPaneResize("col-resize");
+    const resizeOverlay = createPanelResizeOverlay("col-resize");
     let detachPointerSession = () => {};
+    let appliedWidth = startWidth;
+    let pendingWidth = startWidth;
+    let rafId: number | null = null;
+    let finished = false;
+
+    const flushWidth = () => {
+      rafId = null;
+      if (pendingWidth === appliedWidth) return;
+      wrapper.style.setProperty("--split-embedded-panel-width", `${pendingWidth}px`);
+      appliedWidth = pendingWidth;
+    };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       const delta = startX - moveEvent.clientX;
-      const nextWidth = Math.max(minPanelWidth, Math.min(maxWidth, startWidth + delta));
-      if (!shouldAcceptEmbeddedWidth(nextWidth)) {
-        return;
+      pendingWidth = Math.max(minPanelWidth, Math.min(maxWidth, Math.round(startWidth + delta)));
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushWidth);
       }
-      setPanelWidthState({ key: storageKey, value: nextWidth });
-      setLocalStorageItem(storageKey, nextWidth, Schema.Finite);
     };
 
-    const finish = () => {
+    const finish = (commitPending: boolean) => {
+      if (finished) return;
+      finished = true;
+      abortResizeRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (commitPending) {
+        flushWidth();
+      }
       detachPointerSession();
       removePanelResizeOverlay(resizeOverlay);
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
+      delete wrapper.dataset.resizing;
+      const finalWidth = commitPending ? pendingWidth : appliedWidth;
+      wrapper.style.setProperty("--split-embedded-panel-width", `${finalWidth}px`);
+      setPanelWidthState({ key: storageKey, value: finalWidth });
+      setLocalStorageItem(storageKey, finalWidth, Schema.Finite);
+      endGlobalResize();
     };
 
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
+    abortResizeRef.current = () => finish(false);
     detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
       onMove: onPointerMove,
-      onRelease: finish,
-      onAbort: finish,
+      onRelease: () => finish(true),
+      onAbort: () => finish(false),
+      captureElement: event.currentTarget,
+      pointerId: event.pointerId,
     });
   };
 
   const panelVisible =
     (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane) &&
     Boolean(props.threadId);
-  const [paneWidth, setPaneWidth] = useState(0);
+  const [useOverlay, setUseOverlay] = useState(false);
   useLayoutEffect(() => {
     if (!panelVisible) return;
     const parent = wrapperRef.current?.parentElement;
     if (!parent) return;
-    const update = () => setPaneWidth(parent.clientWidth);
+    const threshold = minPanelWidth + SPLIT_PANE_CHAT_MIN_WIDTH;
+    const update = () => {
+      const width = parent.clientWidth;
+      const nextOverlay = width > 0 && width < threshold;
+      setUseOverlay((current) => (current === nextOverlay ? current : nextOverlay));
+    };
+    const deferred = createResizeDragDeferral(update);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(parent);
-    return () => observer.disconnect();
-  }, [panelVisible]);
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
+  }, [minPanelWidth, panelVisible]);
 
   if (!panelVisible || !props.threadId) {
     return null;
   }
-
-  const useOverlay = paneWidth > 0 && paneWidth < minPanelWidth + SPLIT_PANE_CHAT_MIN_WIDTH;
 
   return (
     <div
@@ -230,17 +261,19 @@ function SplitPaneEmbeddedPanel(props: {
         useOverlay ? "absolute inset-y-0 right-0 z-30 shadow-xl" : "relative",
       )}
       style={
-        (useOverlay
-          ? {
-              width: `min(${panelWidth}px, 100%)`,
+        useOverlay
+          ? ({
+              "--split-embedded-panel-width": `${panelWidth}px`,
+              width: "min(var(--split-embedded-panel-width), 100%)",
               maxWidth: "100%",
               minWidth: 0,
-            }
-          : {
-              width: `${panelWidth}px`,
+            } as CSSProperties)
+          : ({
+              "--split-embedded-panel-width": `${panelWidth}px`,
+              width: "var(--split-embedded-panel-width)",
               maxWidth: `calc(100% - ${SPLIT_PANE_CHAT_MIN_WIDTH}px)`,
               minWidth: `min(${minPanelWidth}px, max(0px, calc(100% - ${SPLIT_PANE_CHAT_MIN_WIDTH}px)))`,
-            }) as CSSProperties
+            } as CSSProperties)
       }
     >
       <div

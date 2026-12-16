@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 
 const EDITOR_SELECTOR = '[data-testid="composer-editor"]';
 const PREDICTION_LINE_SELECTOR = '[data-testid="composer-prediction"] [data-prediction-line]';
@@ -60,6 +61,7 @@ export function useComposerSingleRow(input: {
     readonly editor: HTMLElement;
     readonly surface: HTMLElement;
     readonly observer: ResizeObserver | null;
+    readonly disposeDeferral: () => void;
     readonly sync: () => void;
   } | null>(null);
 
@@ -75,6 +77,7 @@ export function useComposerSingleRow(input: {
       return;
     }
     attached?.observer?.disconnect();
+    attached?.disposeDeferral();
     attachmentRef.current = null;
     const editor = form?.querySelector<HTMLElement>(EDITOR_SELECTOR);
     const surface = editor?.closest<HTMLElement>(SURFACE_SELECTOR);
@@ -123,20 +126,26 @@ export function useComposerSingleRow(input: {
       }
       setFits(lineFits);
     };
+    const deferred = createResizeDragDeferral(() => {
+      cachedLineHeightByElement.delete(editor);
+      const ghost = predictionRef.current
+        ? surface.querySelector<HTMLElement>(PREDICTION_LINE_SELECTOR)
+        : null;
+      if (ghost) cachedLineHeightByElement.delete(ghost);
+      sync();
+    });
     const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            cachedLineHeightByElement.delete(editor);
-            const ghost = predictionRef.current
-              ? surface.querySelector<HTMLElement>(PREDICTION_LINE_SELECTOR)
-              : null;
-            if (ghost) cachedLineHeightByElement.delete(ghost);
-            sync();
-          });
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(deferred.run);
     observer?.observe(editor);
     observer?.observe(surface);
-    attachmentRef.current = { form, editor, surface, observer, sync };
+    attachmentRef.current = {
+      form,
+      editor,
+      surface,
+      observer,
+      disposeDeferral: deferred.dispose,
+      sync,
+    };
     sync();
   });
 
@@ -148,6 +157,7 @@ export function useComposerSingleRow(input: {
   useLayoutEffect(
     () => () => {
       attachmentRef.current?.observer?.disconnect();
+      attachmentRef.current?.disposeDeferral();
       attachmentRef.current = null;
     },
     [],
