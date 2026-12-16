@@ -36,10 +36,8 @@ export function InlineVisualSurface({
         "min-w-0",
         card &&
           cn(
-            "rounded-2xl border px-4 py-3.5 transition-colors duration-150",
-            highlighted
-              ? "border-[color:color-mix(in_srgb,var(--chart-accent)_48%,transparent)] bg-[color:color-mix(in_srgb,var(--chart-accent)_4.5%,var(--background))]"
-              : "border-[color:var(--rule)] bg-[var(--surface)]",
+            "rounded-xl px-4 py-3.5 transition-colors duration-150",
+            highlighted ? "inline-visual-card-accent" : "inline-visual-card",
           ),
         className,
       )}

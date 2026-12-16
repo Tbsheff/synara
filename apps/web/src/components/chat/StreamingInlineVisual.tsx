@@ -30,7 +30,7 @@ export const StreamingInlineVisual = memo(function StreamingInlineVisual({
       <div
         role="status"
         aria-label="Rendering visual"
-        className="flex h-24 flex-col justify-center gap-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-5"
+        className="inline-visual-card flex h-24 flex-col justify-center gap-2.5 rounded-2xl px-5"
       >
         <div className="h-3 w-1/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
         <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
@@ -39,7 +39,7 @@ export const StreamingInlineVisual = memo(function StreamingInlineVisual({
   }
 
   return (
-    <div className="inline-visual-stream-enter [contain:layout_style]">
+    <div className="[contain:layout_style]">
       <InlineVisualSpecView
         visualId={`synara-ui-${fallbackId}`}
         title={parsed.title}

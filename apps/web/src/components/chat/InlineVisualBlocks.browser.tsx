@@ -502,9 +502,11 @@ it("keeps wide LR diagrams readable with horizontal scroll containment, hover hi
   await userEvent.click(screen.getByRole("button", { name: "Expand" }));
   const dialog = screen.getByRole("dialog");
   await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Fitted")).toBeVisible();
   const zoomToggle = dialog.getByRole("button", { name: "100%" });
   await expect.element(zoomToggle).toBeVisible();
   await userEvent.click(zoomToggle);
+  await expect.element(dialog.getByText("Actual size")).toBeVisible();
   await expect.element(dialog.getByRole("button", { name: "Fit" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
 });

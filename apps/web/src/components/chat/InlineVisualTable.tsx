@@ -104,16 +104,16 @@ export function InlineVisualTable({
                       type="button"
                       onClick={() => toggleSort(index)}
                       className={cn(
-                        "inline-flex cursor-pointer items-center gap-1 rounded-sm px-0 text-pretty transition-colors duration-100 hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                        "inline-visual-press inline-visual-hit-target-y inline-flex cursor-pointer items-center gap-1 rounded-sm px-0 text-balance hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                         numeric[index] ? "flex-row-reverse text-right" : "text-left",
                         active && "text-foreground",
                       )}
                     >
                       <span>{column.label}</span>
                       {active === "asc" ? (
-                        <ArrowUpIcon className="size-3 shrink-0" aria-hidden />
+                        <ArrowUpIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
                       ) : active === "desc" ? (
-                        <ArrowDownIcon className="size-3 shrink-0" aria-hidden />
+                        <ArrowDownIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
                       ) : null}
                     </button>
                   </th>
@@ -176,7 +176,7 @@ export function InlineVisualTable({
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="cursor-pointer rounded-md px-1.5 py-0.5 text-chat-sm font-medium text-muted-foreground transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-1.5 py-0.5 text-chat-sm font-medium whitespace-nowrap text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
           >
             {expanded ? t("chat:showFewerRows") : t("chat:showAllRows", { value0: rows.length })}
           </button>
@@ -202,16 +202,12 @@ function TableCellContent({
   return formatCell(cell, column.format, formatLocale);
 }
 
-const STATUS_PILL_CLASS_NAME: Record<InlineVisualTone, string> = {
-  neutral: "bg-[var(--surface)] text-muted-foreground shadow-[inset_0_0_0_1px_var(--rule)]",
-  accent:
-    "bg-[color:color-mix(in_srgb,var(--chart-accent)_12%,transparent)] text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--chart-accent)_24%,transparent)]",
-  success:
-    "bg-[color:color-mix(in_srgb,var(--success)_12%,transparent)] text-[color:color-mix(in_srgb,var(--success)_78%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--success)_24%,transparent)]",
-  warning:
-    "bg-[color:color-mix(in_srgb,var(--warning)_14%,transparent)] text-[color:color-mix(in_srgb,var(--warning)_70%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--warning)_28%,transparent)]",
-  danger:
-    "bg-[color:color-mix(in_srgb,var(--destructive)_12%,transparent)] text-[color:color-mix(in_srgb,var(--destructive)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--destructive)_24%,transparent)]",
+const STATUS_DOT_CLASS_NAME: Record<InlineVisualTone, string> = {
+  neutral: "bg-muted-foreground/70",
+  accent: "bg-[var(--chart-accent)]",
+  success: "bg-[var(--success)]",
+  warning: "bg-[var(--warning)]",
+  danger: "bg-[var(--destructive)]",
 };
 
 function StatusPill({
@@ -224,10 +220,8 @@ function StatusPill({
   return (
     <StatusChip
       variant="pill"
-      className={cn(
-        "w-fit justify-self-start whitespace-nowrap",
-        STATUS_PILL_CLASS_NAME[tone ?? "neutral"],
-      )}
+      dotClassName={STATUS_DOT_CLASS_NAME[tone ?? "neutral"]}
+      className="w-fit justify-self-start bg-[var(--surface)] font-normal whitespace-nowrap text-foreground"
     >
       {text}
     </StatusChip>

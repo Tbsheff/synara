@@ -247,15 +247,15 @@ function DiagramSvg({
         const dimmed = hover !== null && !highlighted;
         const accent = node.tone === "neutral" ? null : toneColor(node.tone);
         const fill = accent
-          ? toneSurfaceTint(node.tone, isPrimary ? 13 : 8)
+          ? toneSurfaceTint(node.tone, isPrimary ? 9 : 5)
           : node.shape === "pill"
-            ? "color-mix(in srgb, var(--foreground) 3.5%, var(--background))"
+            ? "color-mix(in srgb, var(--foreground) 3%, var(--background))"
             : "var(--surface)";
         const stroke = isPrimary
           ? (accent ?? "var(--chart-accent)")
           : accent
-            ? toneBorderTint(node.tone, 42)
-            : "color-mix(in srgb, var(--foreground) 14%, transparent)";
+            ? toneBorderTint(node.tone, 32)
+            : "color-mix(in srgb, var(--foreground) 13%, transparent)";
         const strokeWidth = isPrimary ? 1.65 : node.shape === "diamond" ? 1.25 : 1.1;
         return (
           <g
@@ -283,7 +283,7 @@ function DiagramSvg({
                   node.shape === "diamond" ? "px-5" : "px-3",
                 )}
               >
-                <div className="line-clamp-2 flex items-center justify-center gap-1.5 text-ui-xs leading-[1.25] font-medium text-foreground">
+                <div className="line-clamp-2 flex items-center justify-center gap-1.5 text-ui-xs leading-[1.25] font-medium text-balance text-foreground">
                   {accent ? (
                     <span
                       aria-hidden="true"
@@ -294,7 +294,7 @@ function DiagramSvg({
                   <span>{node.label}</span>
                 </div>
                 {node.detail ? (
-                  <div className="line-clamp-3 text-ui-2xs leading-[1.3] text-muted-foreground">
+                  <div className="line-clamp-3 text-ui-2xs leading-[1.3] text-pretty text-muted-foreground">
                     {node.detail}
                   </div>
                 ) : null}
@@ -316,31 +316,45 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
   const layout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
 
   return (
-    <div className="group/diagram relative flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-h-6 items-center justify-between gap-2">
-        {block.title ? (
-          <div className="min-w-0 truncate text-ui-xs font-medium text-muted-foreground">
+    <div className="group/diagram relative flex min-w-0 flex-col gap-2">
+      {block.title ? (
+        <div className="flex min-h-6 items-center justify-between gap-2">
+          <div className="min-w-0 text-ui-xs font-medium text-balance text-muted-foreground">
             {block.title}
           </div>
-        ) : (
-          <span />
-        )}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className={cn(
+              "inline-visual-press inline-visual-hit-target h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
+              overflows
+                ? "opacity-90 hover:opacity-100"
+                : "opacity-0 group-hover/diagram:opacity-100",
+            )}
+            onClick={() => setExpanded(true)}
+          >
+            <Maximize2 className="-ms-0.5 size-3" strokeWidth={1.75} />
+            <span>Expand</span>
+          </Button>
+        </div>
+      ) : (
         <Button
           type="button"
           size="xs"
           variant="ghost"
           className={cn(
-            "h-6 shrink-0 px-1.5 text-ui-xs text-muted-foreground transition-opacity duration-150 focus-visible:opacity-100 motion-reduce:transition-none",
+            "inline-visual-press inline-visual-hit-target absolute top-0 right-0 z-10 h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
             overflows
               ? "opacity-90 hover:opacity-100"
               : "opacity-0 group-hover/diagram:opacity-100",
           )}
           onClick={() => setExpanded(true)}
         >
-          <Maximize2 className="size-3" />
+          <Maximize2 className="-ms-0.5 size-3" strokeWidth={1.75} />
           <span>Expand</span>
         </Button>
-      </div>
+      )}
       <InlineVisualScrollArea scrollClassName="py-1" onOverflowChange={setOverflows}>
         <DiagramSvg
           layout={layout}
@@ -358,17 +372,26 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
           aria-label={block.title ?? "Expanded diagram"}
         >
           <div className="mb-3 flex items-center justify-between gap-3 pe-8">
-            <DialogTitle className="m-0 min-w-0 truncate text-ui font-medium text-foreground">
+            <DialogTitle className="m-0 min-w-0 text-ui font-medium text-balance text-foreground">
               {block.title ?? "Diagram"}
             </DialogTitle>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => setFitInDialog((previous) => !previous)}
-            >
-              {fitInDialog ? "100%" : "Fit"}
-            </Button>
+            <div className="flex shrink-0 items-center gap-2.5">
+              <span
+                aria-live="polite"
+                className="text-ui-xs whitespace-nowrap text-muted-foreground"
+              >
+                {fitInDialog ? "Fitted" : "Actual size"}
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="inline-visual-press inline-visual-hit-target whitespace-nowrap"
+                onClick={() => setFitInDialog((previous) => !previous)}
+              >
+                {fitInDialog ? "100%" : "Fit"}
+              </Button>
+            </div>
           </div>
           <DialogPanel className="p-0" scrollFade={false}>
             <InlineVisualScrollArea scrollClassName="py-2">

@@ -12,7 +12,6 @@ import {
 
 import { cn } from "~/lib/utils";
 
-import { Badge } from "../ui/badge";
 import {
   axisLabelIndexes,
   barDomains,
@@ -23,7 +22,12 @@ import {
   percentChange,
   type BarDomain,
 } from "./inlineVisualBlocks.logic";
-import { InlineVisualSurface, SeriesSwatch, seriesColor } from "./InlineVisualSurface";
+import {
+  InlineVisualSurface,
+  SeriesSwatch,
+  seriesColor,
+  toneTextClassName,
+} from "./InlineVisualSurface";
 import { useTranslation } from "~/i18n";
 
 type BarChartBlock = Extract<InlineVisualBlock, { type: "bar-chart" }>;
@@ -284,13 +288,17 @@ function ChangeBadge({
   if (change === null) return <span className="@md/visual:col-start-4" />;
   const improved = isImprovement(change, better);
   return (
-    <Badge
-      variant={improved === null ? "secondary" : improved ? "success" : "error"}
-      className="tabular-nums @md/visual:col-start-4 @md/visual:row-start-1 @md/visual:justify-self-end"
+    <span
+      className={cn(
+        "text-chat-sm font-medium whitespace-nowrap tabular-nums @md/visual:col-start-4 @md/visual:row-start-1 @md/visual:justify-self-end",
+        improved === null
+          ? "text-muted-foreground"
+          : toneTextClassName(improved ? "success" : "danger"),
+      )}
     >
       {change > 0 ? "+" : ""}
       {formatVisualNumber(change, { decimals: changeDecimals(change), unit: "%" }, formatLocale)}
-    </Badge>
+    </span>
   );
 }
 
@@ -410,7 +418,7 @@ function LineChartLegend({
               onFocus={() => onHoverSeries(index)}
               onBlur={() => onHoverSeries(null)}
               className={cn(
-                "flex cursor-pointer items-center gap-1.5 rounded-sm text-chat-sm text-muted-foreground transition-opacity duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)] motion-reduce:transition-none",
+                "inline-visual-press inline-visual-hit-target-y flex cursor-pointer items-center gap-1.5 rounded-sm text-chat-sm whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                 hoveredSeries !== null && hoveredSeries !== index && "opacity-40",
               )}
             >
@@ -445,7 +453,7 @@ function LineChartTooltip({
 }) {
   return (
     <div
-      className="pointer-events-none absolute top-1 z-10 max-w-[min(16rem,72%)] min-w-28 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-[0_6px_20px_rgb(0_0_0/0.14)] backdrop-blur-xs"
+      className="inline-visual-popover pointer-events-none absolute top-1 z-10 max-w-[min(16rem,72%)] min-w-28 rounded-xl bg-popover/95 px-3 py-2 backdrop-blur-xs"
       style={hoverX > width / 2 ? { right: width - hoverX + 12 } : { left: hoverX + 12 }}
     >
       <div className="mb-1 flex items-baseline justify-between gap-3">

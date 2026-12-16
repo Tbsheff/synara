@@ -37,13 +37,7 @@ import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
-import {
-  InlineVisualSurface,
-  toneBorderTint,
-  toneColor,
-  toneSurfaceTint,
-  toneTextClassName,
-} from "./InlineVisualSurface";
+import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualTable } from "./InlineVisualTable";
 import {
   decodeInlineVisualSpec,
@@ -141,7 +135,7 @@ export function InlineVisualBlocks({
       <div
         role="status"
         aria-label={t("chat:loading", { value0: visual.title })}
-        className="animate-pulse rounded-2xl border border-[var(--rule)] bg-[var(--surface)]"
+        className="inline-visual-card animate-pulse rounded-2xl"
         style={{ height: visual.height || INLINE_VISUAL_DEFAULT_HEIGHT }}
       />
     );
@@ -277,32 +271,33 @@ function VisualPanel({
     <section
       className={cn("min-w-0 overflow-hidden", !inDialog && "inline-visual-panel rounded-2xl")}
     >
-      <header
-        className={cn("bg-[var(--surface)] px-(--visual-inset) pt-3.5 pb-3", inDialog && "pe-12")}
-      >
+      <header className={cn("px-(--visual-inset) pt-4 pb-3", inDialog && "pe-12")}>
         {inDialog ? (
           <DialogTitle className={heading}>{title}</DialogTitle>
         ) : (
           <h3 className={heading}>{title}</h3>
         )}
         {spec.subtitle ? (
-          <p className="m-0 mt-0.5 text-chat-sm text-pretty text-muted-foreground">
-            {spec.subtitle}
-          </p>
+          <p className="m-0 mt-1 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
         ) : null}
       </header>
       <div className="flex flex-col divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
         {children}
       </div>
-      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] bg-[var(--surface)] py-1.5 ps-(--visual-inset) pe-2">
-        <span className="min-w-0 flex-1 basis-48 text-chat-sm text-pretty text-muted-foreground">
+      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] py-2 ps-(--visual-inset) pe-2.5">
+        <span className="min-w-0 flex-1 basis-48 text-ui-xs text-pretty text-muted-foreground">
           {spec.footnote}
         </span>
-        <span className="ms-auto flex shrink-0 items-center gap-0.5 text-muted-foreground">
+        <span className="ms-auto flex shrink-0 items-center gap-2 text-muted-foreground">
           <CopyTextButton text={data} label={t("chat:visualData")} />
           {onExpand ? (
-            <Button size="xs" variant="ghost" onClick={onExpand}>
-              <Maximize2 className="size-3" />
+            <Button
+              size="xs"
+              variant="ghost"
+              className="inline-visual-press inline-visual-hit-target-y gap-1 whitespace-nowrap"
+              onClick={onExpand}
+            >
+              <Maximize2 className="-ms-0.5 size-3" strokeWidth={1.75} />
               {t("chat:expandVisual")}
             </Button>
           ) : null}
@@ -338,7 +333,7 @@ function BlocksNotice(props: {
 
   return (
     <div
-      className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-muted-foreground text-ui-sm"
+      className="inline-visual-card flex items-center gap-2 rounded-xl px-3 py-2 text-muted-foreground text-ui-sm"
       role="status"
     >
       <span className="max-w-[40%] truncate font-medium text-foreground">{props.title}</span>
@@ -429,7 +424,7 @@ function StatsBlock({
     <div
       className={cn(
         "flex min-w-0 flex-col divide-y divide-[var(--rule)]",
-        !edgeToEdge && "overflow-hidden rounded-2xl border border-[var(--rule)]",
+        !edgeToEdge && "inline-visual-panel overflow-hidden rounded-2xl",
       )}
     >
       {lead ? <LeadStat item={lead} /> : null}
@@ -496,11 +491,23 @@ function StatDetail({ item, className }: { readonly item: StatItem; readonly cla
       )}
     >
       {item.trend === "up" ? (
-        <ArrowUpIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("computer:up")} />
+        <ArrowUpIcon
+          className="mt-[0.2em] size-3.5 shrink-0"
+          strokeWidth={2}
+          aria-label={t("computer:up")}
+        />
       ) : item.trend === "down" ? (
-        <ArrowDownIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("computer:down")} />
+        <ArrowDownIcon
+          className="mt-[0.2em] size-3.5 shrink-0"
+          strokeWidth={2}
+          aria-label={t("computer:down")}
+        />
       ) : item.trend === "flat" ? (
-        <MinusIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("chat:flat")} />
+        <MinusIcon
+          className="mt-[0.2em] size-3.5 shrink-0"
+          strokeWidth={2}
+          aria-label={t("chat:flat")}
+        />
       ) : null}
       {item.detail ? <span className="min-w-0">{item.detail}</span> : null}
     </span>
@@ -708,13 +715,13 @@ function StepMarker({ status }: { readonly status: BlockOf<"list">["items"][numb
     case "done":
       return (
         <span className={cn(base, "bg-[var(--success)] text-[var(--background)]")}>
-          <CheckIcon className="size-3" aria-label={t("chat:done")} />
+          <CheckIcon className="size-3" strokeWidth={2.25} aria-label={t("chat:done")} />
         </span>
       );
     case "failed":
       return (
         <span className={cn(base, "bg-[var(--destructive)] text-[var(--background)]")}>
-          <XIcon className="size-3" aria-label={t("common:failed")} />
+          <XIcon className="size-3" strokeWidth={2.25} aria-label={t("common:failed")} />
         </span>
       );
     case "current":
@@ -752,23 +759,26 @@ function CalloutBlock({ block }: { readonly block: BlockOf<"callout"> }) {
   const color = toneColor(tone)!;
   return (
     <aside
-      className="flex gap-3 rounded-xl border px-4 py-3"
+      className="inline-visual-card flex gap-3 rounded-xl px-4 py-3"
       style={{
-        background: toneSurfaceTint(tone, 7),
-        borderColor: toneBorderTint(tone, 24),
-        boxShadow: `inset 3px 0 0 ${color}`,
+        boxShadow: `inset 2px 0 0 ${color}, var(--visual-card-shadow)`,
       }}
     >
-      <Icon className="mt-[0.2em] size-4 shrink-0" style={{ color }} aria-hidden />
+      <Icon
+        className="mt-[0.18em] size-4 shrink-0"
+        strokeWidth={1.75}
+        style={{ color }}
+        aria-hidden
+      />
       <div className="min-w-0">
         {block.title ? (
-          <div className="font-semibold tracking-[-0.01em] text-pretty text-foreground">
+          <div className="font-semibold tracking-[-0.01em] text-balance text-foreground">
             {block.title}
           </div>
         ) : null}
         <div
           className={cn(
-            "leading-relaxed text-pretty",
+            "leading-relaxed text-pretty break-words",
             block.title ? "mt-0.5 text-chat-sm text-muted-foreground" : "text-foreground",
           )}
         >
@@ -790,16 +800,17 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
           key={`${option.title}:${index}`}
           card
           highlighted={option.highlight ?? false}
-          className="grid grid-rows-subgrid gap-y-2.5"
+          className="grid grid-rows-subgrid gap-y-2"
           style={{ gridRow: `span ${rows}` }}
         >
           <div className="min-w-0 pb-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 font-semibold tracking-[-0.012em] text-pretty text-foreground">
+              <span className="min-w-0 font-semibold tracking-[-0.012em] text-balance text-foreground">
                 {option.title}
               </span>
               {option.highlight ? (
-                <span className="shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--chart-accent)_14%,transparent)] px-2 py-0.5 text-ui-xs font-medium text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--chart-accent)_24%,transparent)]">
+                <span className="inline-flex shrink-0 items-center gap-1 text-ui-xs font-medium whitespace-nowrap text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))]">
+                  <span aria-hidden className="size-1.5 rounded-full bg-[var(--chart-accent)]" />
                   {t("chat:recommended")}
                 </span>
               ) : null}
@@ -814,10 +825,10 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
             {option.points.map((point, pointIndex) => (
               <div
                 key={`${point.label}:${pointIndex}`}
-                className="min-w-0 border-t border-[var(--rule)] pt-2.5"
+                className="min-w-0 border-t border-[var(--rule)] pt-2"
               >
                 <dt className="text-ui-xs font-medium text-muted-foreground">{point.label}</dt>
-                <dd className="m-0 mt-0.5 leading-snug text-pretty text-foreground">
+                <dd className="m-0 mt-0.5 leading-snug text-pretty break-words text-foreground">
                   {point.value}
                 </dd>
               </div>

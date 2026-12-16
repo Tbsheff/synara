@@ -168,20 +168,24 @@
     --series-1: var(--chart-accent);
     --chart-muted: color-mix(in srgb, var(--foreground) 16%, var(--background));
     --chart-grid: color-mix(in srgb, var(--foreground) 7%, transparent);
-    --rule: color-mix(in srgb, var(--foreground) 10%, transparent);
+    --rule: color-mix(in srgb, var(--foreground) 9%, transparent);
     --surface: color-mix(in srgb, var(--foreground) 2.5%, var(--background));
-    --visual-surface-hover: color-mix(in srgb, var(--foreground) 4%, transparent);
+    --visual-surface-hover: color-mix(in srgb, var(--foreground) 3.5%, transparent);
     --visual-panel-shadow:
-      0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 1px color-mix(in srgb, var(--foreground) 7%, transparent);
+      0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px -1px rgb(0 0 0 / 0.05), 0 2px 6px rgb(0 0 0 / 0.03);
+    --visual-card-shadow: 0 0 0 1px rgb(0 0 0 / 0.065), 0 1px 2px rgb(0 0 0 / 0.03);
+    --visual-popover-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 8px 24px -4px rgb(0 0 0 / 0.14);
     --visual-inset: 1rem;
   }
   .dark .inline-visual-blocks {
     --chart-muted: color-mix(in srgb, var(--foreground) 18%, var(--background));
     --chart-grid: color-mix(in srgb, var(--foreground) 8%, transparent);
-    --rule: color-mix(in srgb, var(--foreground) 11%, transparent);
+    --rule: color-mix(in srgb, var(--foreground) 10%, transparent);
     --surface: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
-    --visual-surface-hover: color-mix(in srgb, var(--foreground) 5%, transparent);
-    --visual-panel-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent);
+    --visual-surface-hover: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+    --visual-panel-shadow: 0 0 0 1px rgb(255 255 255 / 0.09);
+    --visual-card-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
+    --visual-popover-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 10px 28px -4px rgb(0 0 0 / 0.45);
   }
   @container visual (width >= 28rem) {
     .inline-visual-panel {
@@ -194,14 +198,88 @@
     box-shadow: var(--visual-panel-shadow);
   }
 
+  .inline-visual-card {
+    background: var(--surface);
+    box-shadow: var(--visual-card-shadow);
+  }
+
+  .inline-visual-card-accent {
+    background: color-mix(in srgb, var(--chart-accent) 4%, var(--background));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-accent) 34%, transparent);
+  }
+
+  .inline-visual-popover {
+    box-shadow: var(--visual-popover-shadow);
+  }
+
+  .inline-visual-markdown img {
+    outline: 1px solid rgb(0 0 0 / 0.1);
+    outline-offset: -1px;
+  }
+  .dark .inline-visual-markdown img {
+    outline-color: rgb(255 255 255 / 0.1);
+  }
+
+  .inline-visual-press {
+    transition:
+      transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+      background-color 120ms ease-out,
+      color 120ms ease-out,
+      opacity 150ms ease-out;
+  }
+  .inline-visual-press:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .inline-visual-hit-target {
+    position: relative;
+  }
+  .inline-visual-hit-target::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    min-width: 40px;
+    min-height: 40px;
+    width: 100%;
+    height: 100%;
+    transform: translate(-50%, -50%);
+  }
+  .inline-visual-hit-target-y {
+    position: relative;
+  }
+  .inline-visual-hit-target-y::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    min-height: 40px;
+    height: 100%;
+    transform: translateY(-50%);
+  }
+  @media (pointer: coarse) {
+    .inline-visual-hit-target::after {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    .inline-visual-hit-target-y::after {
+      min-height: 44px;
+    }
+  }
+
   .inline-visual-diagram-svg .inline-visual-diagram-node,
   .inline-visual-diagram-svg .inline-visual-diagram-edge {
     transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   @media (prefers-reduced-motion: reduce) {
+    .inline-visual-press,
     .inline-visual-diagram-svg .inline-visual-diagram-node,
     .inline-visual-diagram-svg .inline-visual-diagram-edge {
       transition: none;
+    }
+    .inline-visual-press:active:not(:disabled) {
+      transform: none;
     }
   }
 
@@ -275,7 +353,7 @@
   .inline-visual-compare {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
+    gap: 1rem;
   }
   @container visual (width >= 28rem) {
     .inline-visual-compare:is([data-count="2"], [data-count="4"]) {
@@ -290,23 +368,6 @@
   @container visual (width >= 48rem) {
     .inline-visual-compare[data-count="4"] {
       grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-  }
-
-  @keyframes inline-visual-stream-enter {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  .inline-visual-stream-enter {
-    animation: inline-visual-stream-enter 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .inline-visual-stream-enter {
-      animation: none;
     }
   }
 

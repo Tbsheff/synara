@@ -58,13 +58,16 @@ export function InlineVisualCalculator({
       title={block.title}
       aside={
         isModified ? (
-          <button
-            type="button"
-            onClick={() => setValues(defaults)}
-            className="cursor-pointer rounded-md px-1.5 py-0.5 text-ui-xs font-medium text-muted-foreground transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-          >
-            Reset
-          </button>
+          <span className="flex items-center gap-2 text-ui-xs whitespace-nowrap text-muted-foreground">
+            <span aria-live="polite">Modified</span>
+            <button
+              type="button"
+              onClick={() => setValues(defaults)}
+              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              Reset
+            </button>
+          </span>
         ) : null
       }
     >
@@ -84,7 +87,7 @@ export function InlineVisualCalculator({
                     {bounded || !input.unit ? input.label : label}
                   </span>
                   {bounded ? (
-                    <span className="shrink-0 rounded-md bg-[var(--surface)] px-1.5 py-0.5 font-medium whitespace-nowrap text-foreground tabular-nums shadow-[inset_0_0_0_1px_var(--rule)]">
+                    <span className="shrink-0 font-medium whitespace-nowrap text-foreground tabular-nums">
                       {formatVisualNumber(value, { unit: input.unit }, formatLocale)}
                     </span>
                   ) : null}
@@ -115,7 +118,7 @@ export function InlineVisualCalculator({
             );
           })}
         </div>
-        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3.5">
+        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 rounded-lg bg-[var(--surface)] px-4 py-3.5">
           {block.outputs.map((output, index) => {
             const result = results[index] ?? Number.NaN;
             return (
