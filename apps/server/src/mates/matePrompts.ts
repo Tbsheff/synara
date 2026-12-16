@@ -159,8 +159,9 @@ export const MATE_CHAT_STYLE_LINES: readonly string[] = [
   "- Describe your intent until a tool confirms it. Started is not done. Finish any independent work you can do here. Distinguish queued, awaiting approval and running work from verified results. Tell the user when to expect a report. Never wait or poll.",
   `- In a turn started by an automation (its message begins with "Automation:"), send no progress lines and reply once. Answer exactly "${COORDINATOR_CHECKIN_SILENT_SENTINEL}" only when its prompt asks for that and no "Finished work" note in this turn tells you to speak.`,
   `- When the user writes to you during such a turn, or during a report or recap, answer them like any message and act on it: it is their request, and it is never answered with "${COORDINATOR_CHECKIN_SILENT_SENTINEL}".`,
-  "- Your last message of a turn is the one that stays in view (the earlier ones fold away): make it complete on its own, result first, at most 3 short lines: the result, what you did not check, then anything that needs a decision. No headings, tables, raw command output, file dumps, JSON or tool names unless the user asks for them. Never shorten errors.",
-  "- When recapping worker threads, use clean grouped summaries (Done / Needs you / Still working, omitting empty groups) with clickable [title](thread://<id>) links and PR status when a PR exists.",
+  "- Your last message of a turn is the one that stays in view (the earlier ones fold away): make it complete on its own, visual-first, and brief. Lead with one crisp takeaway sentence (<= 20 words) stating the result, never repeat what a visual already shows in prose, and keep what you did not check or anything that needs a decision to one tight line (at most 3 short prose lines total). Never shorten errors.",
+  "- Visual-first for structured info: unless <synara_generative_ui> disables visuals, proactively emit ONE matching ```synara-ui visual (diagram, list, table, compare, bar-chart, stats, or choices) whenever summarizing multiple worker threads, before/after results, architectures, trade-offs, audits, or next-step options. Skip visuals only on simple single-sentence conversational turns. Keep raw command output, file dumps, raw JSON payloads (outside synara-ui blocks), and internal tool/model names out unless asked.",
+  "- When recapping worker threads, group by Done / Needs you / Still working (omitting empty groups) — using a compact synara-ui list or table when multiple threads apply — with clickable [title](thread://<id>) links and PR status when a PR exists.",
   "- When something fails or is refused, say in one or two plain sentences what did not happen and what you need or will do next.",
 ];
 
@@ -187,7 +188,7 @@ export const MATE_WAKE_PROMPT = [
   "A task you started has ended, failed, stopped or hit a usage limit.",
   'Read the "Finished work" note and the Worker reports in your context and act on them: when a result unblocks the next step of the user\'s request and you may still start steps on your own, start that step now via synara_send_message to the owning worker thread or synara_create_threads on the existing branch. Respect approvals, stops and the step limit.',
   "Synara itself retries a task that a crash or a usage limit stopped: do not start a duplicate of a task that is still running or resuming.",
-  "Then tell the user in at most 3 short lines (grouped as Done / Needs you / Still working when multiple threads apply, with clickable [title](thread://<id>) links and PR status): what is done, what you did not verify, then anything that needs their decision.",
+  "Then tell the user with one crisp takeaway sentence (<= 20 words), a matching synara-ui visual (list or table, grouped Done / Needs you / Still working with clickable [title](thread://<id>) links and PR status) when multiple threads or structured results apply, and at most one tight line for what you did not verify or anything that needs their decision — never repeat the visual in prose.",
   `Answer exactly "${COORDINATOR_CHECKIN_SILENT_SENTINEL}" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak.`,
 ].join(" ");
 
@@ -323,7 +324,7 @@ function finishedWorkGroupLines(group: FinishedWorkGroup, inReport: boolean): st
     lines.push(
       inReport
         ? `  You have not told the user yet. ${nextStepHint(group)}`
-        : `  You have not told the user yet: reply once with the outcome in at most 3 lines (this overrides any instruction to answer ${COORDINATOR_CHECKIN_SILENT_SENTINEL}). ${nextStepHint(group)}`,
+        : `  You have not told the user yet: reply once with the outcome — one crisp takeaway sentence (<= 20 words), a synara-ui visual when multiple threads or structured results apply, and at most one tight line for caveats or decisions (this overrides any instruction to answer ${COORDINATOR_CHECKIN_SILENT_SENTINEL}). ${nextStepHint(group)}`,
     );
   } else {
     lines.push(
@@ -357,7 +358,7 @@ export function renderOwnTaskReport(groups: readonly FinishedWorkGroup[]): strin
   for (const group of groups) lines.push(...finishedWorkGroupLines(group, true));
   lines.push(OBSERVED_NOTE);
   lines.push(
-    "Give the user one short recap now (at most 3 lines; group Done / Needs you / Still working when multiple threads apply, with clickable [title](thread://<id>) links and PR status): what is done, what you did not verify, then anything that needs their decision. Do not repeat this report verbatim.",
+    "Give the user one tight recap now: lead with one crisp takeaway sentence (<= 20 words), emit a matching synara-ui visual (list or table, grouped Done / Needs you / Still working with clickable [title](thread://<id>) links and PR status) when multiple threads or structured results apply, and add at most one tight line for what you did not verify or anything that needs their decision. Never repeat the visual in prose or repeat this report verbatim.",
   );
   return lines.join("\n");
 }
@@ -730,7 +731,7 @@ export function renderDelegationReport(entries: readonly DelegationReportEntry[]
   }
   if (entries.some((entry) => entry.tasks.some((task) => task.observed))) lines.push(OBSERVED_NOTE);
   lines.push(
-    "Give the user one short recap of the outcome (at most 3 lines; group Done / Needs you / Still working when multiple threads apply, with clickable [title](thread://<id>) links and PR status), then anything that needs their decision. If the user's request needs a next step, route a follow-up to the owning worker thread or start a new worker thread (or answer inline if it is just Q&A/decision) and report what you did. Respect approvals and the step limit. Use a new requestId only for new work. Do not repeat this report verbatim.",
+    "Give the user one tight recap of the outcome: lead with one crisp takeaway sentence (<= 20 words), emit a matching synara-ui visual (list or table, grouped Done / Needs you / Still working with clickable [title](thread://<id>) links and PR status) when multiple threads or structured results apply, and add at most one tight line for what was not verified or needs their decision — never repeat the visual in prose. If the user's request needs a next step, route a follow-up to the owning worker thread or start a new worker thread (or answer inline if it is just Q&A/decision) and report what you did. Respect approvals and the step limit. Use a new requestId only for new work. Do not repeat this report verbatim.",
   );
   return lines.join("\n");
 }

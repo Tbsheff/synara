@@ -1,11 +1,11 @@
 import type { GenerativeUiMode } from "@synara/contracts";
 
-export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (diagram/flowchart, stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
+export const STREAMING_SYNARA_UI_PROMPT = `Proactively emit a valid JSON object inside a \`\`\`synara-ui fenced code block whenever structured info is clearer or faster to scan than prose — especially multi-thread status or recaps, before/after results, architectures, trade-offs, audits, comparisons, metrics, or next-step options. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. Skip visuals only on simple single-sentence or purely conversational turns, replying with plain text only and omitting the fence.
 
 Visual quality rules:
-- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, trend -> line-chart, before/after -> bar-chart, math -> calculator). Do not stack stats + table + callout on every reply.
-- Lead with a 1-sentence takeaway and never repeat the visual's facts verbatim in prose.
-- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); put deeper explanation in prose below. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
+- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, status/recap/steps -> list or table, trend -> line-chart, before/after -> bar-chart, key metrics -> stats, next steps -> choices, math -> calculator). Do not stack stats + table + callout on every reply.
+- Lead with one crisp takeaway sentence (<= 20 words), never repeat the visual's facts in prose, and keep any caveat or follow-up question to one tight line.
+- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); add prose below only for a brief caveat or decision. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
 - One-accent discipline: leave most nodes/items neutral and highlight only the 1-2 focal steps or outcomes. Never invent fake metrics.
 
 \`\`\`synara-ui JSON schema:

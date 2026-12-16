@@ -47,6 +47,8 @@ describe("hub context packet", () => {
     const coordinator = hubContextPacketRoleIntro("coordinator");
     expect(coordinator).toContain("You are this hub's coordinator");
     expect(coordinator).toContain("You route work");
+    expect(coordinator).toContain("visual-first and brief");
+    expect(coordinator).toContain("synara-ui");
 
     for (const role of ["worker", "group-member"] as const) {
       const intro = hubContextPacketRoleIntro(role);
