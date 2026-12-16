@@ -403,3 +403,84 @@ it("loads a 1,500-message thread tail-first, backfills on scroll-up without scro
     useStore.setState(useStore.getInitialState(), true);
   }
 });
+
+it("does not trigger spurious history backfill when a cold long thread hydrates from empty to tail", async () => {
+  const threadId = ThreadId.makeUnsafe("thread-cold-hydrate-1500");
+  const projectId = ProjectId.makeUnsafe("project-cold-hydrate-1500");
+  const full = buildFullHistory(threadId);
+  const loadedStartIndex = full.messages.length - TAIL_MESSAGES;
+  const tailMessages = full.messages.slice(loadedStartIndex);
+  const tailTurnIds = new Set(tailMessages.map((m) => m.turnId));
+  const tailActivities = full.activities.filter((a) => a.turnId && tailTurnIds.has(a.turnId));
+  const tailCheckpoints = full.checkpoints.filter((c) => tailTurnIds.has(c.turnId));
+
+  useStore.setState(useStore.getInitialState(), true);
+  let backfillCount = 0;
+  const onLoadOlder = () => {
+    backfillCount += 1;
+  };
+
+  const screen = await render(<Harness threadId={threadId} onLoadOlder={onLoadOlder} />);
+  try {
+    await nextFrames(2);
+    const hydrateStart = performance.now();
+    useStore.getState().syncServerThreadDetailHotPath(
+      {
+        id: threadId,
+        projectId,
+        title: "Cold Long Thread",
+        modelSelection: { provider: "codex", model: "gpt-5-codex" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        handoff: null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe(`turn-${TOTAL_TURNS}`),
+          state: "completed",
+          requestedAt: makeTimestamp(TOTAL_TURNS * 10),
+          startedAt: makeTimestamp(TOTAL_TURNS * 10),
+          completedAt: makeTimestamp(TOTAL_TURNS * 10 + 5),
+          assistantMessageId: MessageId.makeUnsafe(`msg-asst-${TOTAL_TURNS}`),
+        },
+        createdAt: makeTimestamp(0),
+        updatedAt: makeTimestamp(TOTAL_TURNS * 10 + 5),
+        archivedAt: null,
+        deletedAt: null,
+        messages: tailMessages,
+        proposedPlans: [],
+        activities: tailActivities,
+        pendingInteractions: [],
+        checkpoints: tailCheckpoints,
+        session: null,
+      },
+      100_000,
+      0,
+      {
+        hasOlderMessages: true,
+        oldestMessageCursor: {
+          sequence: loadedStartIndex + 1,
+          createdAt: tailMessages[0]!.createdAt,
+          messageId: tailMessages[0]!.id,
+        },
+      },
+    );
+
+    await expect
+      .poll(() => document.body.textContent ?? "", { timeout: 10_000 })
+      .toContain(`Turn ${TOTAL_TURNS} Summary`);
+    const paintMs = performance.now() - hydrateStart;
+    expect(paintMs).toBeLessThan(2_000);
+
+    const scroller = document.querySelector<HTMLElement>("[data-chat-scroll-container='true']")!;
+    expect(scroller).not.toBeNull();
+    await expect
+      .poll(() => Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop))
+      .toBeLessThanOrEqual(4);
+    await nextFrames(4);
+    expect(backfillCount).toBe(0);
+  } finally {
+    await screen.unmount();
+    useStore.setState(useStore.getInitialState(), true);
+  }
+});

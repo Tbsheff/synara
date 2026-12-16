@@ -2431,13 +2431,10 @@ function EventRouter() {
       let projectionSatisfiesTerminalFence = false;
       let projectionAttemptFailed = false;
       try {
-        const isCurrentlyWindowed =
-          useStore.getState().threadHistoryWindowById?.[threadId]?.hasOlderMessages === true;
-        const snapshot = await api.orchestration.getThreadDetailSnapshot(
-          isCurrentlyWindowed
-            ? { threadId, tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT }
-            : { threadId },
-        );
+        const snapshot = await api.orchestration.getThreadDetailSnapshot({
+          threadId,
+          tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT,
+        });
         if (
           disposed ||
           threadStates.get(threadId, "subscriptionGeneration") !== subscriptionGeneration ||

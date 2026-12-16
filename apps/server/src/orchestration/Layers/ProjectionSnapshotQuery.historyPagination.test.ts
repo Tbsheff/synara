@@ -192,4 +192,136 @@ layer("ProjectionSnapshotQuery history pagination", (it) => {
       assert.equal(TurnId.makeUnsafe("turn-1"), "turn-1");
     }),
   );
+
+  it.effect(
+    "uses covering indexes for windowed message and activity reads and pending_message_id index for turn links",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.makeUnsafe("thread-plan-check");
+        yield* sql.withTransaction(seedThread(sql, threadId, 30));
+
+        const msgPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT thread_id, message_id
+          FROM projection_thread_messages
+          WHERE thread_id = ${threadId}
+          ORDER BY sequence DESC, created_at DESC, message_id DESC
+          LIMIT 42
+        `;
+        assert.isTrue(
+          msgPlan.some((row) =>
+            row.detail.includes(
+              "USING COVERING INDEX idx_projection_thread_messages_thread_seq_created_desc",
+            ),
+          ),
+          JSON.stringify(msgPlan),
+        );
+        assert.isFalse(
+          msgPlan.some((row) => row.detail.includes("USE TEMP B-TREE")),
+          JSON.stringify(msgPlan),
+        );
+
+        const actPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT rowid AS rid
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId}
+          ORDER BY
+            created_at DESC,
+            CASE WHEN sequence IS NULL THEN 0 ELSE 1 END DESC,
+            sequence DESC,
+            CASE
+              WHEN kind LIKE '%.started' THEN 0
+              WHEN kind LIKE '%.completed' OR kind LIKE '%.resolved' THEN 2
+              ELSE 1
+            END DESC,
+            activity_id DESC
+          LIMIT 800
+        `;
+        assert.isTrue(
+          actPlan.some((row) =>
+            row.detail.includes(
+              "USING COVERING INDEX idx_projection_thread_activities_thread_window_desc",
+            ),
+          ),
+          JSON.stringify(actPlan),
+        );
+        assert.isFalse(
+          actPlan.some((row) => row.detail.includes("USE TEMP B-TREE")),
+          JSON.stringify(actPlan),
+        );
+
+        const turnLinkPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT turn_id AS "turnId", pending_message_id AS "messageId"
+          FROM projection_turns
+          WHERE thread_id = ${threadId}
+            AND +turn_id IS NOT NULL
+            AND pending_message_id IN ('msg-user-29', 'msg-user-30')
+        `;
+        assert.isTrue(
+          turnLinkPlan.some((row) =>
+            row.detail.includes("USING INDEX idx_projection_turns_pending_message"),
+          ),
+          JSON.stringify(turnLinkPlan),
+        );
+      }),
+  );
+
+  it.effect(
+    "deduplicates durable historical task activities on running long threads without dumping completed history",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const query = yield* ProjectionSnapshotQuery;
+        const threadId = ThreadId.makeUnsafe("thread-durable-dedup");
+
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* seedThread(sql, threadId, 40);
+            yield* sql`INSERT INTO projection_thread_sessions
+              (thread_id, status, provider_name, runtime_mode, active_turn_id, updated_at)
+              VALUES (${threadId}, 'running', 'codex', 'full-access', 'turn-40', ${makeTimestamp(405)})`;
+
+            let seq = 5_000;
+            for (let task = 1; task <= 10; task += 1) {
+              const taskId = `done-task-${task}`;
+              yield* sql`INSERT INTO projection_thread_activities
+                (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+                VALUES (${`act-done-start-${task}`}, ${threadId}, 'turn-1', 'info', 'task.started', 'Start', ${JSON.stringify({ taskId })}, ${seq++}, ${makeTimestamp(11)})`;
+              for (let u = 1; u <= 8; u += 1) {
+                yield* sql`INSERT INTO projection_thread_activities
+                  (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+                  VALUES (${`act-done-upd-${task}-${u}`}, ${threadId}, 'turn-1', 'info', 'task.updated', 'Update', ${JSON.stringify({ taskId, status: "running", step: u })}, ${seq++}, ${makeTimestamp(11 + u * 0.1)})`;
+              }
+              yield* sql`INSERT INTO projection_thread_activities
+                (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+                VALUES (${`act-done-end-${task}`}, ${threadId}, 'turn-1', 'info', 'task.completed', 'Done', ${JSON.stringify({ taskId, status: "completed" })}, ${seq++}, ${makeTimestamp(12)})`;
+            }
+
+            yield* sql`INSERT INTO projection_thread_activities
+              (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+              VALUES ('act-active-start', ${threadId}, 'turn-2', 'info', 'task.started', 'Start active', ${JSON.stringify({ taskId: "active-task-1" })}, ${seq++}, ${makeTimestamp(21)})`;
+            for (let u = 1; u <= 5; u += 1) {
+              yield* sql`INSERT INTO projection_thread_activities
+                (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+                VALUES (${`act-active-upd-${u}`}, ${threadId}, 'turn-2', 'info', 'task.updated', 'Progress', ${JSON.stringify({ taskId: "active-task-1", status: "running", isBackgrounded: true, step: u })}, ${seq++}, ${makeTimestamp(21 + u * 0.1)})`;
+            }
+          }),
+        );
+
+        const tail = Option.getOrThrow(
+          yield* query.getThreadDetailSnapshotById(threadId, { tailMessageLimit: 20 }),
+        );
+        const ids = new Set(tail.thread.activities.map((a) => a.id));
+
+        assert.isTrue(ids.has("act-active-start" as never));
+        assert.isTrue(ids.has("act-active-upd-5" as never));
+        assert.isFalse(ids.has("act-active-upd-1" as never));
+        assert.isFalse(ids.has("act-done-start-1" as never));
+        assert.isFalse(ids.has("act-done-upd-1-1" as never));
+        assert.isFalse(ids.has("act-done-end-1" as never));
+      }),
+  );
 });

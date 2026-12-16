@@ -2220,7 +2220,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             pending_message_id AS "messageId"
           FROM projection_turns
           WHERE thread_id = ${input.threadId}
-            AND turn_id IS NOT NULL
+            -- Unary + keeps SQLite on idx_projection_turns_pending_message instead of scanning all thread turns.
+            AND +turn_id IS NOT NULL
             AND pending_message_id IN ${sql.in(input.messageIds)}
         `.pipe(
           Effect.flatMap((rows) => {
@@ -2276,58 +2277,60 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       input.minCreatedAt === null
         ? sql`
             SELECT
-              activity_id AS "activityId",
-              thread_id AS "threadId",
-              turn_id AS "turnId",
-              tone,
-              kind,
-              summary,
-              payload_json AS "payload",
-              sequence,
+              activity.activity_id AS "activityId",
+              activity.thread_id AS "threadId",
+              activity.turn_id AS "turnId",
+              activity.tone,
+              activity.kind,
+              activity.summary,
+              activity.payload_json AS "payload",
+              activity.sequence,
               CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
                 THEN 'orchestration' END AS "sequenceSource",
-              created_at AS "createdAt"
+              activity.created_at AS "createdAt"
             FROM (
-              SELECT *
+              SELECT rowid AS rid
               FROM projection_thread_activities
               WHERE thread_id = ${input.threadId}
               ORDER BY ${activityWindowOrderDesc}
               LIMIT ${limit}
-            ) AS activity
+            ) AS picked
+            JOIN projection_thread_activities AS activity ON activity.rowid = picked.rid
             ORDER BY
-              created_at ASC,
-              CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-              sequence ASC,
-              activity_id ASC
+              activity.created_at ASC,
+              CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+              activity.sequence ASC,
+              activity.activity_id ASC
           `
         : input.maxCreatedAtExclusive !== null
           ? sql`
               SELECT
-                activity_id AS "activityId",
-                thread_id AS "threadId",
-                turn_id AS "turnId",
-                tone,
-                kind,
-                summary,
-                payload_json AS "payload",
-                sequence,
+                activity.activity_id AS "activityId",
+                activity.thread_id AS "threadId",
+                activity.turn_id AS "turnId",
+                activity.tone,
+                activity.kind,
+                activity.summary,
+                activity.payload_json AS "payload",
+                activity.sequence,
                 CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
                   THEN 'orchestration' END AS "sequenceSource",
-                created_at AS "createdAt"
+                activity.created_at AS "createdAt"
               FROM (
-                SELECT *
+                SELECT rowid AS rid
                 FROM projection_thread_activities
                 WHERE thread_id = ${input.threadId}
                   AND created_at >= ${input.minCreatedAt}
                   AND created_at < ${input.maxCreatedAtExclusive}
                 ORDER BY ${activityWindowOrderDesc}
                 LIMIT ${limit}
-              ) AS activity
+              ) AS picked
+              JOIN projection_thread_activities AS activity ON activity.rowid = picked.rid
               ORDER BY
-                created_at ASC,
-                CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-                sequence ASC,
-                activity_id ASC
+                activity.created_at ASC,
+                CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+                activity.sequence ASC,
+                activity.activity_id ASC
             `
           : input.includeDurableActiveState
             ? sql`
@@ -2339,11 +2342,54 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ORDER BY ${activityWindowOrderDesc}
                   LIMIT ${limit}
                 ),
-                durable_ids AS (
-                  SELECT rowid AS rid
+                latest_bg_warning AS MATERIALIZED (
+                  SELECT rowid AS rid, created_at
                   FROM projection_thread_activities
                   WHERE thread_id = ${input.threadId}
-                    AND ${taskLifecyclePredicate}
+                    AND kind = 'runtime.warning'
+                    AND created_at < ${input.minCreatedAt}
+                    AND json_extract(payload_json, '$.nativeEventType') = ${BACKGROUND_TASKS_CHANGED_NATIVE_EVENT_TYPE}
+                  ORDER BY ${activityWindowOrderDesc}
+                  LIMIT 1
+                ),
+                durable_task_rows AS MATERIALIZED (
+                  SELECT
+                    rowid AS rid,
+                    kind,
+                    created_at,
+                    json_extract(payload_json, '$.taskId') AS task_id,
+                    ROW_NUMBER() OVER (
+                      PARTITION BY json_extract(payload_json, '$.taskId')
+                      ORDER BY ${activityWindowOrderDesc}
+                    ) AS task_rank
+                  FROM projection_thread_activities
+                  WHERE thread_id = ${input.threadId}
+                    AND kind IN ('task.started', 'task.updated', 'task.completed')
+                    AND created_at < ${input.minCreatedAt}
+                ),
+                active_task_ids AS (
+                  SELECT task_id
+                  FROM durable_task_rows
+                  WHERE task_rank = 1
+                    AND task_id IS NOT NULL
+                    AND kind <> 'task.completed'
+                ),
+                durable_ids AS (
+                  SELECT rid FROM latest_bg_warning
+                  UNION
+                  SELECT rid
+                  FROM durable_task_rows
+                  WHERE task_id IS NOT NULL
+                    AND (
+                      (
+                        task_rank = 1
+                        AND (
+                          kind <> 'task.completed'
+                          OR created_at >= (SELECT created_at FROM latest_bg_warning)
+                        )
+                      )
+                      OR (kind = 'task.started' AND task_id IN (SELECT task_id FROM active_task_ids))
+                    )
                 ),
                 selected_ids AS (
                   SELECT rid FROM window_ids
@@ -2372,30 +2418,31 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               `
             : sql`
                 SELECT
-                  activity_id AS "activityId",
-                  thread_id AS "threadId",
-                  turn_id AS "turnId",
-                  tone,
-                  kind,
-                  summary,
-                  payload_json AS "payload",
-                  sequence,
+                  activity.activity_id AS "activityId",
+                  activity.thread_id AS "threadId",
+                  activity.turn_id AS "turnId",
+                  activity.tone,
+                  activity.kind,
+                  activity.summary,
+                  activity.payload_json AS "payload",
+                  activity.sequence,
                   CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
                     THEN 'orchestration' END AS "sequenceSource",
-                  created_at AS "createdAt"
+                  activity.created_at AS "createdAt"
                 FROM (
-                  SELECT *
+                  SELECT rowid AS rid
                   FROM projection_thread_activities
                   WHERE thread_id = ${input.threadId}
                     AND created_at >= ${input.minCreatedAt}
                   ORDER BY ${activityWindowOrderDesc}
                   LIMIT ${limit}
-                ) AS activity
+                ) AS picked
+                JOIN projection_thread_activities AS activity ON activity.rowid = picked.rid
                 ORDER BY
-                  created_at ASC,
-                  CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-                  sequence ASC,
-                  activity_id ASC
+                  activity.created_at ASC,
+                  CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+                  activity.sequence ASC,
+                  activity.activity_id ASC
               `;
     return windowQuery.pipe(
       Effect.flatMap((rows) =>
@@ -2773,29 +2820,30 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     execute: ({ threadId, maxActivities }) =>
       sql`
         SELECT
-          activity_id AS "activityId",
-          thread_id AS "threadId",
-          turn_id AS "turnId",
-          tone,
-          kind,
-          summary,
-          payload_json AS "payload",
-          sequence,
+          activity.activity_id AS "activityId",
+          activity.thread_id AS "threadId",
+          activity.turn_id AS "turnId",
+          activity.tone,
+          activity.kind,
+          activity.summary,
+          activity.payload_json AS "payload",
+          activity.sequence,
           CASE WHEN activity.sequence IS NOT NULL AND ${isOrchestrationSequence}
             THEN 'orchestration' END AS "sequenceSource",
-          created_at AS "createdAt"
+          activity.created_at AS "createdAt"
         FROM (
-          SELECT *
+          SELECT rowid AS rid
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
           ORDER BY ${activityWindowOrderDesc}
           LIMIT ${Math.max(1, Math.floor(maxActivities))}
-        ) AS activity
+        ) AS picked
+        JOIN projection_thread_activities AS activity ON activity.rowid = picked.rid
         ORDER BY
-          created_at ASC,
-          CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC,
-          sequence ASC,
-          activity_id ASC
+          activity.created_at ASC,
+          CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
+          activity.sequence ASC,
+          activity.activity_id ASC
       `,
   });
 

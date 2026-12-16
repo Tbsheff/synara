@@ -4726,3 +4726,50 @@ describe("matesRefusalForHost", () => {
     expect(matesRefusalForHost("matesLike.list", undefined)).toBeNull();
   });
 });
+
+describe("getThreadDetailSnapshot tailMessageLimit capability gating", () => {
+  it.each([
+    {
+      label: "keeps tailMessageLimit when host advertises thread-history-pagination",
+      capabilities: ["orchestration.thread-history-pagination-v1"],
+      expectedInput: { threadId: "thread-cap", tailMessageLimit: 40 },
+    },
+    {
+      label: "strips tailMessageLimit when host lacks thread-history-pagination",
+      capabilities: ["rpc.typed-errors"],
+      expectedInput: { threadId: "thread-cap" },
+    },
+  ])("$label", async ({ capabilities, expectedInput }) => {
+    const getThreadDetailSnapshot = vi.fn(() => Effect.succeed(null));
+    const transport = Object.create(WsTransport.prototype) as WsTransport;
+    const internals = transport as unknown as WsTransportInternals;
+    Object.assign(internals, {
+      disposed: false,
+      backendStarting: false,
+      backendReady: Promise.resolve(),
+      compatibility: {
+        protocolEpoch: 1,
+        protocolRevision: 3,
+        capabilities,
+        serverInstanceId: "test-server",
+      },
+      unaryRequestQueue: {
+        acquire: vi.fn(async () => () => {}),
+      },
+      getClient: vi.fn(async () => ({
+        [ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot]: getThreadDetailSnapshot,
+      })),
+      getClientRuntime: vi.fn(() => ({
+        runPromise: <A>(effect: Effect.Effect<A>) => Effect.runPromise(effect),
+      })),
+      noteApplicationSuccess: vi.fn(),
+    });
+
+    await transport.request(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, {
+      threadId: "thread-cap",
+      tailMessageLimit: 40,
+    });
+
+    expect(getThreadDetailSnapshot).toHaveBeenCalledWith(expectedInput);
+  });
+});
