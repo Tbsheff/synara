@@ -11,6 +11,11 @@ import * as Http from "node:http";
 import * as OS from "node:os";
 import * as Path from "node:path";
 
+import {
+  MIGRATION_RUNTIME_SOURCE_RELATIVE_PATH,
+  migrationRuntimeSourceDigest,
+} from "@synara/shared/migrationRecovery";
+
 export const LIVE_RELOAD_CONFIG_FILENAME = "live-reload.json";
 export const DEFAULT_LIVE_RELOAD_WEB_URL = "http://localhost:5733";
 const DEFAULT_PROBE_TIMEOUT_MS = 800;
@@ -307,23 +312,86 @@ export function writeLiveReloadConfig(
   return validated.config;
 }
 
+export interface BackendEntryResolution {
+  readonly entry: string;
+  readonly overridden: boolean;
+  readonly fallbackReason: string | null;
+}
+
+export function inspectLiveReloadServerMigrationCompatibility(input: {
+  readonly serverEntry: string;
+  readonly repoRoot?: string | undefined;
+  readonly expectedDigest: string | null | undefined;
+  readonly readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
+}): string | null {
+  if (!input.expectedDigest) {
+    return null;
+  }
+  const read = input.readFileSync ?? FS.readFileSync;
+  if (input.repoRoot) {
+    const migrationsPath = Path.join(input.repoRoot, MIGRATION_RUNTIME_SOURCE_RELATIVE_PATH);
+    try {
+      const actualDigest = migrationRuntimeSourceDigest(read(migrationsPath, "utf8"));
+      if (actualDigest !== input.expectedDigest) {
+        return "Live Reload server skipped: checkout Migrations.ts differs from this Synara.app build. Using bundled server while Web UI HMR and prompt overrides stay active.";
+      }
+    } catch {
+      // Fall through to inspecting the built bundle itself when Migrations.ts is absent.
+    }
+  }
+  try {
+    const bundleText = read(input.serverEntry, "utf8");
+    if (!bundleText.includes(input.expectedDigest)) {
+      return "Live Reload server skipped: built apps/server/dist/index.mjs has a different migration digest than this Synara.app build. Using bundled server while Web UI HMR and prompt overrides stay active.";
+    }
+  } catch (error) {
+    return `Live Reload server skipped: unable to read ${input.serverEntry} (${
+      error instanceof Error ? error.message : String(error)
+    }). Using bundled server.`;
+  }
+  return null;
+}
+
 export function resolveBackendEntryPath(input: {
   readonly defaultEntry: string;
   readonly liveReloadConfig: LiveReloadConfig | null;
+  readonly expectedMigrationDigest?: string | null;
+  readonly disableOverrideReason?: string | null;
   readonly existsSync?: (targetPath: string) => boolean;
-}): { readonly entry: string; readonly overridden: boolean } {
+  readonly readFileSync?: (filePath: string, encoding: BufferEncoding) => string;
+}): BackendEntryResolution {
   const exists = input.existsSync ?? FS.existsSync;
   const config = input.liveReloadConfig;
   if (!config?.enabled) {
-    return { entry: input.defaultEntry, overridden: false };
+    return { entry: input.defaultEntry, overridden: false, fallbackReason: null };
+  }
+  if (input.disableOverrideReason) {
+    return {
+      entry: input.defaultEntry,
+      overridden: false,
+      fallbackReason: input.disableOverrideReason,
+    };
   }
   const candidate =
     config.serverEntry ??
     (config.repoRoot ? Path.join(config.repoRoot, DEFAULT_SERVER_ENTRY_RELATIVE_PATH) : undefined);
-  if (candidate && exists(candidate)) {
-    return { entry: candidate, overridden: true };
+  if (!candidate || !exists(candidate)) {
+    return { entry: input.defaultEntry, overridden: false, fallbackReason: null };
   }
-  return { entry: input.defaultEntry, overridden: false };
+  const incompatibility = inspectLiveReloadServerMigrationCompatibility({
+    serverEntry: candidate,
+    repoRoot: config.repoRoot,
+    expectedDigest: input.expectedMigrationDigest,
+    ...(input.readFileSync ? { readFileSync: input.readFileSync } : {}),
+  });
+  if (incompatibility) {
+    return {
+      entry: input.defaultEntry,
+      overridden: false,
+      fallbackReason: incompatibility,
+    };
+  }
+  return { entry: candidate, overridden: true, fallbackReason: null };
 }
 
 export function resolveBunExecutable(options?: {

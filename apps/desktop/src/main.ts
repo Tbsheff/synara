@@ -12,6 +12,7 @@ import {
   readLiveReloadConfig,
   resolveBackendEntryPath,
   writeLiveReloadConfig,
+  type BackendEntryResolution,
   type LiveReloadConfig,
 } from "./liveReloadConfig";
 import { createLiveReloadSupervisor, type LiveReloadApplyResult } from "./liveReloadSupervisor";
@@ -482,9 +483,21 @@ function loadLiveReloadConfig(source: string): LiveReloadConfig | null {
 let liveReloadConfig: LiveReloadConfig | null = loadLiveReloadConfig("startup");
 let activeLiveReloadUrl: string | null = null;
 let liveReloadBootPromise: Promise<LiveReloadApplyResult> | null = null;
+let liveReloadServerFallbackReason: string | null = null;
 let backendTrustedDevOrigin: string | null = null;
 let backendReloadInFlight = false;
 const intentionalBackendStops = new WeakSet<ChildProcess.ChildProcess>();
+
+function activateLiveReloadServerFallback(reason: string): void {
+  liveReloadServerFallbackReason = reason;
+  liveReloadSupervisor.setServerFallback(reason);
+  writeDesktopLogHeader(`live-reload server fallback activated: ${reason}`);
+}
+
+function clearLiveReloadServerFallback(): void {
+  liveReloadServerFallbackReason = null;
+  liveReloadSupervisor.setServerFallback(null);
+}
 
 function emitLiveReloadState(state: DesktopLiveReloadState): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1634,12 +1647,18 @@ function resolveEmbeddedWindowsPublisherSubjects(): string[] {
   return subject ? [subject] : [];
 }
 
-function resolveBackendEntry(): string {
+function resolveBackendEntryResolution(): BackendEntryResolution {
   const defaultEntry = Path.join(resolveAppRoot(), "apps/server/dist/index.mjs");
   return resolveBackendEntryPath({
     defaultEntry,
     liveReloadConfig,
-  }).entry;
+    expectedMigrationDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
+    disableOverrideReason: liveReloadServerFallbackReason,
+  });
+}
+
+function resolveBackendEntry(): string {
+  return resolveBackendEntryResolution().entry;
 }
 
 function resolveActiveRendererEntryUrl(): string {
@@ -5347,7 +5366,15 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     backendSupervision.reset();
   }
 
-  const backendEntry = resolveBackendEntry();
+  const resolvedBackend = resolveBackendEntryResolution();
+  if (
+    resolvedBackend.fallbackReason &&
+    resolvedBackend.fallbackReason !== liveReloadServerFallbackReason
+  ) {
+    activateLiveReloadServerFallback(resolvedBackend.fallbackReason);
+  }
+  const backendEntry = resolvedBackend.entry;
+  const usingLiveReloadServerOverride = resolvedBackend.overridden;
   if (!FS.existsSync(backendEntry)) {
     scheduleBackendRestart(`missing server entry at ${backendEntry}`);
     return;
@@ -5493,7 +5520,9 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
   });
 
   child.on("error", (error) => {
-    if (!isQuitting) productAnalytics.trackReliability({ code: "backend.spawn_failed" });
+    if (!isQuitting && !usingLiveReloadServerOverride) {
+      productAnalytics.trackReliability({ code: "backend.spawn_failed" });
+    }
     startupHealthMonitor.abort();
     if (backendListeningDetector === listeningDetector) {
       listeningDetector.fail(error);
@@ -5503,6 +5532,13 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
       backendProcess = null;
     }
     closeBackendSession(`pid=${child.pid ?? "unknown"} error=${error.message}`);
+    if (usingLiveReloadServerOverride && !backendReachedReadiness && !isQuitting) {
+      activateLiveReloadServerFallback(
+        `Live Reload server failed to start (${error.message}). Using bundled server while Web UI HMR and prompt overrides stay active.`,
+      );
+      startBackend("lifecycle");
+      return;
+    }
     lastBackendFailureDetail = error.message;
     scheduleBackendRestart(error.message);
   });
@@ -5529,6 +5565,17 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
       );
       if (isQuitting || intentionalStop) return;
       const startupBlock = startupBlockDetector.read();
+      if (usingLiveReloadServerOverride && !backendReachedReadiness) {
+        const fallbackReason =
+          startupBlock?.kind === "migration-runtime-identity-mismatch"
+            ? "Live Reload server migration code differs from this Synara.app build. Using bundled server while Web UI HMR and prompt overrides stay active."
+            : startupBlock
+              ? `Live Reload server blocked on startup (${startupBlock.kind}). Using bundled server while Web UI HMR and prompt overrides stay active.`
+              : `Live Reload server exited before readiness (code=${code ?? "null"} signal=${signal ?? "null"}). Using bundled server while Web UI HMR and prompt overrides stay active.`;
+        activateLiveReloadServerFallback(fallbackReason);
+        startBackend("lifecycle");
+        return;
+      }
       if (startupBlock) {
         handleBackendStartupBlock(startupBlock);
         return;
@@ -5751,6 +5798,9 @@ async function updateLiveReloadSettings(rawInput: unknown): Promise<DesktopLiveR
     mergeLiveReloadUpdate(rawInput, current),
   );
   liveReloadConfig = saved;
+  if (!saved.enabled || saved.repoRoot !== current?.repoRoot) {
+    clearLiveReloadServerFallback();
+  }
   const result = await liveReloadSupervisor.applyConfig(saved);
   await syncMainWindowToLiveReloadUrl(result.connectedUrl);
   if (desktopShellSetupStarted) {
@@ -5813,6 +5863,7 @@ async function reloadBackendInPlace(): Promise<boolean> {
     }
 
     liveReloadConfig = loadLiveReloadConfig("reload-backend");
+    clearLiveReloadServerFallback();
     if (backendProcess) {
       intentionalBackendStops.add(backendProcess);
     }

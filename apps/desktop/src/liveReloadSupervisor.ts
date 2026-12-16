@@ -61,6 +61,7 @@ export interface LiveReloadSupervisor {
   readonly getState: () => DesktopLiveReloadState;
   readonly applyConfig: (config: LiveReloadConfig | null) => Promise<LiveReloadApplyResult>;
   readonly setMode: (mode: DesktopLiveReloadMode, lastError?: string | null) => void;
+  readonly setServerFallback: (reason: string | null) => void;
   readonly stopAll: () => void;
   readonly dispose: () => void;
 }
@@ -191,23 +192,35 @@ export function createLiveReloadSupervisor(
   let currentConfig: LiveReloadConfig | null = options.initialConfig;
   let mode: DesktopLiveReloadMode = currentConfig?.enabled ? "starting" : "off";
   let lastError: string | null = null;
+  let serverFallbackReason: string | null = null;
   let disposed = false;
   let applyGeneration = 0;
 
   const viteSlot = createSlot("vite");
   const serverWatcherSlot = createSlot("serverWatcher");
 
-  const snapshot = (): DesktopLiveReloadState => ({
-    enabled: currentConfig?.enabled ?? false,
-    autoStart: currentConfig?.autoStart ?? false,
-    repoRoot: currentConfig?.repoRoot ?? null,
-    webDevUrl: currentConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
-    serverEntry: currentConfig?.serverEntry ?? null,
-    mode,
-    viteManaged: viteSlot.child !== null,
-    serverWatcherManaged: serverWatcherSlot.child !== null,
-    lastError,
-  });
+  const snapshot = (): DesktopLiveReloadState => {
+    const enabled = currentConfig?.enabled ?? false;
+    const effectiveMode: DesktopLiveReloadMode =
+      enabled && serverFallbackReason !== null ? "fallback" : mode;
+    const effectiveError =
+      enabled && serverFallbackReason !== null
+        ? lastError && lastError !== serverFallbackReason
+          ? `${lastError} ${serverFallbackReason}`
+          : serverFallbackReason
+        : lastError;
+    return {
+      enabled,
+      autoStart: currentConfig?.autoStart ?? false,
+      repoRoot: currentConfig?.repoRoot ?? null,
+      webDevUrl: currentConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
+      serverEntry: currentConfig?.serverEntry ?? null,
+      mode: effectiveMode,
+      viteManaged: viteSlot.child !== null,
+      serverWatcherManaged: serverWatcherSlot.child !== null,
+      lastError: effectiveError,
+    };
+  };
 
   const emitState = (): void => {
     options.onStateChange?.(snapshot());
@@ -337,6 +350,7 @@ export function createLiveReloadSupervisor(
     currentConfig = config;
 
     if (disposed || !config?.enabled) {
+      serverFallbackReason = null;
       stopAll();
       updateStatus("off", null);
       return { connectedUrl: null, state: snapshot() };
@@ -393,6 +407,11 @@ export function createLiveReloadSupervisor(
     getState: snapshot,
     applyConfig,
     setMode: (nextMode, nextError = null) => updateStatus(nextMode, nextError),
+    setServerFallback: (reason) => {
+      if (serverFallbackReason === reason) return;
+      serverFallbackReason = reason;
+      emitState();
+    },
     stopAll,
     dispose: () => {
       disposed = true;

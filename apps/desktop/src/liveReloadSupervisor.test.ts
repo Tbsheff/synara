@@ -236,4 +236,34 @@ describe("createLiveReloadSupervisor", () => {
     expect(off.state.serverWatcherManaged).toBe(false);
     expect(children[0]!.killedSignals).toContain("SIGTERM");
   });
+
+  it("reports fallback status with reason on server fallback while keeping Vite HMR connected", async () => {
+    const supervisor = createLiveReloadSupervisor({
+      initialConfig: null,
+      platform: "win32",
+      probeUrl: vi.fn(async () => true),
+      spawnChild: () => new FakeChild(7000),
+      resolveBun: () => "/usr/local/bin/bun",
+    });
+
+    supervisor.setServerFallback("Live Reload server skipped: checkout Migrations.ts differs.");
+
+    const result = await supervisor.applyConfig({
+      enabled: true,
+      autoStart: true,
+      repoRoot: "/tmp/synara",
+      webDevUrl: "http://localhost:5733",
+      serverEntry: undefined,
+    });
+
+    expect(result.connectedUrl).toBe("http://localhost:5733");
+    expect(result.state.mode).toBe("fallback");
+    expect(result.state.lastError).toContain("checkout Migrations.ts differs");
+
+    supervisor.setServerFallback(null);
+    expect(supervisor.getState().mode).toBe("active");
+    expect(supervisor.getState().lastError).toBeNull();
+
+    supervisor.dispose();
+  });
 });

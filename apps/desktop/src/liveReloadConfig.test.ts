@@ -4,7 +4,10 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { migrationRuntimeSourceDigest } from "@synara/shared/migrationRecovery";
+
 import {
+  inspectLiveReloadServerMigrationCompatibility,
   normalizeLoopbackDevOrigin,
   probeLoopbackWebDevUrl,
   readLiveReloadConfig,
@@ -231,7 +234,7 @@ describe("resolveBackendEntryPath", () => {
           serverEntry: undefined,
         },
       }),
-    ).toEqual({ entry: repoDistEntry, overridden: true });
+    ).toEqual({ entry: repoDistEntry, overridden: true, fallbackReason: null });
 
     expect(
       resolveBackendEntryPath({
@@ -244,7 +247,7 @@ describe("resolveBackendEntryPath", () => {
           serverEntry: repoDistEntry,
         },
       }),
-    ).toEqual({ entry: defaultEntry, overridden: false });
+    ).toEqual({ entry: defaultEntry, overridden: false, fallbackReason: null });
 
     expect(
       resolveBackendEntryPath({
@@ -257,11 +260,83 @@ describe("resolveBackendEntryPath", () => {
           serverEntry: Path.join(dir, "gone.mjs"),
         },
       }),
-    ).toEqual({ entry: defaultEntry, overridden: false });
+    ).toEqual({ entry: defaultEntry, overridden: false, fallbackReason: null });
 
     expect(resolveBackendEntryPath({ defaultEntry, liveReloadConfig: null })).toEqual({
       entry: defaultEntry,
       overridden: false,
+      fallbackReason: null,
+    });
+  });
+
+  it("falls back cleanly to bundled server on migration digest mismatch or runtime disableOverrideReason", () => {
+    const dir = makeTempDir("synara-live-reload-migration-");
+    const migrationsPath = Path.join(dir, "apps/server/src/persistence/Migrations.ts");
+    const repoDistEntry = Path.join(dir, "apps/server/dist/index.mjs");
+    FS.mkdirSync(Path.dirname(migrationsPath), { recursive: true });
+    FS.mkdirSync(Path.dirname(repoDistEntry), { recursive: true });
+
+    const matchingSource = "export const MIGRATIONS = [1, 2, 3];\n";
+    const expectedDigest = migrationRuntimeSourceDigest(matchingSource);
+    const defaultEntry =
+      "/Applications/Synara.app/Contents/Resources/app.asar/apps/server/dist/index.mjs";
+    const liveReloadConfig = {
+      enabled: true,
+      autoStart: true,
+      repoRoot: dir,
+      webDevUrl: "http://localhost:5733",
+      serverEntry: undefined,
+    } as const;
+
+    // 1. Both Migrations.ts and dist/index.mjs match expected digest -> uses override.
+    FS.writeFileSync(migrationsPath, matchingSource, "utf8");
+    FS.writeFileSync(repoDistEntry, `const DIGEST = "${expectedDigest}";\n`, "utf8");
+    expect(
+      resolveBackendEntryPath({
+        defaultEntry,
+        liveReloadConfig,
+        expectedMigrationDigest: expectedDigest,
+      }),
+    ).toEqual({ entry: repoDistEntry, overridden: true, fallbackReason: null });
+
+    // 2. Stale dist/index.mjs with older digest -> falls back to bundled server.
+    FS.writeFileSync(repoDistEntry, `const DIGEST = "0000000000000000";\n`, "utf8");
+    expect(
+      resolveBackendEntryPath({
+        defaultEntry,
+        liveReloadConfig,
+        expectedMigrationDigest: expectedDigest,
+      }),
+    ).toEqual({
+      entry: defaultEntry,
+      overridden: false,
+      fallbackReason: expect.stringContaining("different migration digest"),
+    });
+
+    // 3. Checkout Migrations.ts differs (e.g., older branch) -> falls back before spawning.
+    FS.writeFileSync(migrationsPath, "export const MIGRATIONS = [1];\n", "utf8");
+    expect(
+      inspectLiveReloadServerMigrationCompatibility({
+        serverEntry: repoDistEntry,
+        repoRoot: dir,
+        expectedDigest,
+      }),
+    ).toContain("checkout Migrations.ts differs");
+
+    // 4. Runtime fallback latch forces bundled server even if files match.
+    FS.writeFileSync(migrationsPath, matchingSource, "utf8");
+    FS.writeFileSync(repoDistEntry, `const DIGEST = "${expectedDigest}";\n`, "utf8");
+    expect(
+      resolveBackendEntryPath({
+        defaultEntry,
+        liveReloadConfig,
+        expectedMigrationDigest: expectedDigest,
+        disableOverrideReason: "Live Reload server exited before readiness",
+      }),
+    ).toEqual({
+      entry: defaultEntry,
+      overridden: false,
+      fallbackReason: "Live Reload server exited before readiness",
     });
   });
 });
