@@ -58,6 +58,16 @@ export function resolveHubThreadStatusBadge(state: GroupThreadSectionId): HubThr
   return HUB_THREAD_STATUS_BADGES[state];
 }
 
+export function countActiveHubThreadRows(rows: readonly GroupThreadRow[]): number {
+  let count = 0;
+  for (const row of rows) {
+    if (row.state !== "resolved") {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function countWaitingHubThreadRows(rows: readonly GroupThreadRow[]): number {
   let count = 0;
   for (const row of rows) {

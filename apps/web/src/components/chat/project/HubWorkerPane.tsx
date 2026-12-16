@@ -7,6 +7,7 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useMemo } from "react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
 import {
@@ -31,7 +32,6 @@ import {
   XIcon,
 } from "~/lib/icons";
 import { isTerminalFocused } from "~/lib/terminalFocus";
-import { unarchiveThreadFromClient } from "~/lib/threadArchive";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -72,10 +72,10 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { toastManager } from "../../ui/toast";
 import { resolveGroupThreadState, type GroupThreadSectionId } from "./groupOverview.logic";
+import { HUB_HEADER_ICON_BUTTON_CLASS, HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import { HubRightPaneShell } from "./HubRightPaneShell";
-import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
+import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
 import { resolveHubThreadStatusBadge, type HubThreadStatusBadgeSpec } from "./hubThreads.logic";
 import {
   resolveHubWorkerEscapeAction,
@@ -106,6 +106,7 @@ export interface HubWorkerPaneProps {
   readonly onOpenTurnDiff?: ((turnId: TurnId, filePath?: string) => void) | undefined;
   readonly onOpenBrowserUrl?: ((url?: string) => void) | undefined;
   readonly onToggleZoom?: (() => void) | undefined;
+  readonly onCreateThread?: (() => void) | undefined;
   readonly onBackToThreads?: (() => void) | undefined;
   readonly onOpenContext?: (() => void) | undefined;
   readonly onClose: () => void;
@@ -121,21 +122,26 @@ export function HubWorkerPane({
   queuedThreadIds,
   pullRequestsByThreadId,
   fit,
-  zoomed = false,
-  canZoom = false,
+  zoomed: zoomedProp,
+  canZoom: canZoomProp,
   isFocused,
-  isActive = true,
-  embedded = false,
+  isActive: isActiveProp,
+  embedded: embeddedProp,
   onFocus,
   onSelectThread,
   onOpenFullThread,
   onOpenTurnDiff,
   onOpenBrowserUrl,
   onToggleZoom,
+  onCreateThread,
   onBackToThreads,
   onOpenContext,
   onClose,
 }: HubWorkerPaneProps) {
+  const zoomed = zoomedProp ?? false;
+  const canZoom = canZoomProp ?? false;
+  const isActive = isActiveProp ?? true;
+  const embedded = embeddedProp ?? false;
   const { t } = useTranslation();
   const navigate = useNavigate();
   const hubViewState = useHubViewStateStore(selectHubViewState(projectId));
@@ -191,6 +197,9 @@ export function HubWorkerPane({
   );
   const activeWorkerShellTitle = useStore(
     (state) => state.threadShellById?.[workerThreadId]?.title ?? null,
+  );
+  const hasDraftWorker = useComposerDraftStore(
+    (state) => state.draftThreadsByThreadId[workerThreadId] !== undefined,
   );
 
   const resolvedPullRequestsByThreadId = useMemo(() => {
@@ -335,18 +344,25 @@ export function HubWorkerPane({
   const workerTitle =
     activeWorkerSummary?.title.trim() ||
     activeWorkerShellTitle?.trim() ||
-    t("workspace:searchPalette_untitledThread");
+    (hasDraftWorker ? t("chat:sections_newThread") : t("workspace:searchPalette_untitledThread"));
   const totalSwitchableThreads = switchGroups.reduce((sum, group) => sum + group.rows.length, 0);
+  const activeThreadCount = switchGroups.reduce(
+    (sum, group) => sum + (group.section.id === "resolved" ? 0 : group.rows.length),
+    0,
+  );
+
+  const handleResolveWorker = () => {
+    void resolveHubThread({
+      threadId: workerThreadId,
+      resolveErrorTitle: t("workspace:couldNotArchiveTheThread"),
+      reopenErrorTitle: t("workspace:couldNotReopenTheThread"),
+    });
+  };
 
   const handleReopenWorker = () => {
-    const api = readNativeApi();
-    if (!api) return;
-    void unarchiveThreadFromClient(api.orchestration, workerThreadId).catch((cause: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: t("workspace:couldNotReopenTheThread"),
-        description: cause instanceof Error ? cause.message : undefined,
-      });
+    void reopenHubThread({
+      threadId: workerThreadId,
+      errorTitle: t("workspace:couldNotReopenTheThread"),
     });
   };
 
@@ -423,16 +439,23 @@ export function HubWorkerPane({
         activeProjectName={activeRow?.projectName ?? null}
         switchGroups={switchGroups}
         totalSwitchableThreads={totalSwitchableThreads}
+        activeThreadCount={activeThreadCount}
         stripWorkers={stripWorkers}
         pinned={activeWorkerPinned}
         zoomed={zoomed}
         canZoom={canZoom}
         onTogglePin={() => toggleWorkerPinned(projectId, workerThreadId)}
         onToggleZoom={onToggleZoom}
+        onCreateThread={onCreateThread}
         onJumpToNextWaiting={waitingThreadCount > 0 ? handleJumpToNextWaiting : undefined}
         onPrewarmThread={prewarmThreadDetailForActivation}
         onSelectThread={onSelectThread}
         onOpenFullThread={onOpenFullThread}
+        onResolve={
+          activeWorkerSummary !== null && activeState !== "resolved"
+            ? handleResolveWorker
+            : undefined
+        }
         onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
         onBackToThreads={onBackToThreads ?? onClose}
         onOpenContext={onOpenContext ?? onClose}
@@ -584,16 +607,19 @@ function HubWorkerPaneHeader({
   activeProjectName,
   switchGroups,
   totalSwitchableThreads,
+  activeThreadCount,
   stripWorkers,
   pinned,
   zoomed,
   canZoom,
   onTogglePin,
   onToggleZoom,
+  onCreateThread,
   onJumpToNextWaiting,
   onPrewarmThread,
   onSelectThread,
   onOpenFullThread,
+  onResolve,
   onReopen,
   onBackToThreads,
   onOpenContext,
@@ -612,16 +638,19 @@ function HubWorkerPaneHeader({
   readonly activeProjectName: string | null;
   readonly switchGroups: readonly HubWorkerSwitchGroup[];
   readonly totalSwitchableThreads: number;
+  readonly activeThreadCount: number;
   readonly stripWorkers: readonly HubWorkerStripItem[];
   readonly pinned: boolean;
   readonly zoomed: boolean;
   readonly canZoom: boolean;
   readonly onTogglePin: () => void;
   readonly onToggleZoom?: (() => void) | undefined;
+  readonly onCreateThread?: (() => void) | undefined;
   readonly onJumpToNextWaiting?: (() => void) | undefined;
   readonly onPrewarmThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onResolve?: (() => void) | undefined;
   readonly onReopen?: (() => void) | undefined;
   readonly onBackToThreads: () => void;
   readonly onOpenContext: () => void;
@@ -657,14 +686,14 @@ function HubWorkerPaneHeader({
       <header
         className={cn(
           CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-          "gap-1 px-2",
+          "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
           windowControlsGutterClassName,
         )}
       >
         <HubRightPaneTabBar
           ariaLabel={projectName}
           activeTab="activity"
-          threadCount={totalSwitchableThreads}
+          threadCount={activeThreadCount}
           waitingCount={waitingThreadCount}
           threadsTabId={threadsTabId}
           contextTabId={contextTabId}
@@ -675,13 +704,43 @@ function HubWorkerPaneHeader({
           onSelectThreads={onBackToThreads}
           onSelectContext={onOpenContext}
           onJumpToNextWaiting={onJumpToNextWaiting}
-          onNewThread={() => {
-            onClose();
-            requestComposerFocus(coordinatorThreadId);
-          }}
+          onNewThread={
+            onCreateThread ??
+            (() => {
+              onClose();
+              requestComposerFocus(coordinatorThreadId);
+            })
+          }
         />
 
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
+          {onResolve ? (
+            <IconButton
+              type="button"
+              size="icon-xs"
+              variant="chrome"
+              data-testid="hub-worker-resolve"
+              label="Mark as resolved"
+              tooltip="Mark as resolved"
+              className={HUB_HEADER_ICON_BUTTON_CLASS}
+              onClick={onResolve}
+            >
+              <CheckIcon className="size-3.5" aria-hidden />
+            </IconButton>
+          ) : onReopen ? (
+            <IconButton
+              type="button"
+              size="icon-xs"
+              variant="chrome"
+              data-testid="hub-worker-reopen"
+              label={t("git:reopen")}
+              tooltip={t("git:reopen")}
+              className={HUB_HEADER_ICON_BUTTON_CLASS}
+              onClick={onReopen}
+            >
+              <RotateCcwIcon className="size-3.5" aria-hidden />
+            </IconButton>
+          ) : null}
           <IconButton
             type="button"
             size="icon-xs"
@@ -690,7 +749,7 @@ function HubWorkerPaneHeader({
             data-testid="hub-worker-pin"
             label={pinned ? "Unpin worker" : "Pin worker"}
             tooltip={pinned ? "Unpin worker" : "Pin worker"}
-            className={headerButtonClassName}
+            className={HUB_HEADER_ICON_BUTTON_CLASS}
             onClick={onTogglePin}
           >
             {pinned ? (
@@ -708,7 +767,7 @@ function HubWorkerPaneHeader({
               data-testid="hub-worker-zoom"
               label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
               tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
-              className={headerButtonClassName}
+              className={HUB_HEADER_ICON_BUTTON_CLASS}
               onClick={onToggleZoom}
             >
               {zoomed ? (
@@ -724,7 +783,7 @@ function HubWorkerPaneHeader({
             variant="chrome"
             label={t("workspace:hubOpenFull")}
             tooltip={t("workspace:hubOpenFull")}
-            className={headerButtonClassName}
+            className={HUB_HEADER_ICON_BUTTON_CLASS}
             onClick={() => onOpenFullThread(workerThreadId)}
           >
             <OpenFullSizeIcon className="size-3.5" aria-hidden />
@@ -735,7 +794,7 @@ function HubWorkerPaneHeader({
             variant="chrome"
             label={t("workspace:hubCloseThreadPane")}
             tooltip={t("common:app_close")}
-            className={headerButtonClassName}
+            className={HUB_HEADER_ICON_BUTTON_CLASS}
             onClick={onClose}
           >
             <XIcon className="size-3.5" aria-hidden />
@@ -865,20 +924,6 @@ function HubWorkerPaneHeader({
             {statusDot}
             <span>{statusBadge.label}</span>
           </span>
-          {onReopen ? (
-            <IconButton
-              type="button"
-              size="icon-xs"
-              variant="chrome"
-              label={t("git:reopen")}
-              tooltip={t("git:reopen")}
-              data-testid="hub-worker-reopen"
-              className={headerButtonClassName}
-              onClick={onReopen}
-            >
-              <RotateCcwIcon className="size-3.5" aria-hidden />
-            </IconButton>
-          ) : null}
         </div>
       </div>
       {stripWorkers.length > 1 || stripWorkers.some((item) => item.pinned) ? (

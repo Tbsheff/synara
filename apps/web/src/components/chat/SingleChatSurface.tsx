@@ -919,6 +919,14 @@ export function SingleChatSurface(props: {
     () => new Set(threadSummaries.map((thread) => thread.id)),
     [threadSummaries],
   );
+  const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
+  const knownHubWorkerThreadIds = useMemo(() => {
+    const ids = new Set<ThreadId>(existingThreadIds);
+    for (const id of Object.keys(draftThreadsByThreadId)) {
+      ids.add(id as ThreadId);
+    }
+    return ids;
+  }, [draftThreadsByThreadId, existingThreadIds]);
   const { summariesByProjectId, loaded: hubSummariesLoaded } = useProjectAgentSummaries();
   const baseHubCoordinatorContext = useMemo(
     () =>
@@ -1019,7 +1027,7 @@ export function SingleChatSurface(props: {
     hubPanelClosed,
     rightDockOpen: dockState.open,
     scratchpadOpen: activeChatScratchpadSurface !== null,
-    existingThreadIds,
+    existingThreadIds: knownHubWorkerThreadIds,
     archivedThreadIds,
     threadsHydrated,
     suppressRememberedRestore,
@@ -1164,7 +1172,7 @@ export function SingleChatSurface(props: {
     (hubProjectId !== null &&
     lastHubWorkerByProject?.projectId === hubProjectId &&
     lastHubWorkerByProject.threadId !== props.threadId &&
-    existingThreadIds.has(lastHubWorkerByProject.threadId)
+    knownHubWorkerThreadIds.has(lastHubWorkerByProject.threadId)
       ? lastHubWorkerByProject.threadId
       : null);
 
@@ -1267,6 +1275,39 @@ export function SingleChatSurface(props: {
       setHubOpenWorkerThreadId,
     ],
   );
+  const handleCreateHubWorkerThread = useCallback(() => {
+    if (!hubCoordinatorContext) return;
+    const targetProjectId = hubCoordinatorContext.projectId;
+    void handleNewThread(
+      targetProjectId,
+      {
+        fresh: true,
+        envMode: "local",
+        branch: null,
+        worktreePath: null,
+        workingDirectory: null,
+      },
+      { deferNavigation: true },
+    )
+      .then((createdThreadId) => {
+        if (!createdThreadId) {
+          toastManager.add({
+            type: "error",
+            title: t("chat:unableToPrepareANewHubChat"),
+          });
+          return;
+        }
+        handleOpenHubWorker(createdThreadId);
+        requestComposerFocus(createdThreadId);
+      })
+      .catch((error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: t("chat:unableToPrepareANewHubChat"),
+          description: error instanceof Error ? error.message : undefined,
+        });
+      });
+  }, [handleNewThread, handleOpenHubWorker, hubCoordinatorContext, t]);
   const handleCloseHubWorker = useCallback(() => {
     if (hubProjectId !== null) {
       setHubOpenWorkerThreadId(hubProjectId, null);
@@ -1450,7 +1491,7 @@ export function SingleChatSurface(props: {
         const previousWorkerId = resolvePreviousRecentHubWorkerId({
           recentWorkerThreadIds: hubViewState.recentWorkerThreadIds,
           activeWorkerThreadId: activeHubWorkerThreadId,
-          existingThreadIds,
+          existingThreadIds: knownHubWorkerThreadIds,
           archivedThreadIds,
         });
         if (!previousWorkerId) {
@@ -1485,7 +1526,7 @@ export function SingleChatSurface(props: {
     activeHubWorkerThreadId,
     archivedThreadIds,
     dockState.open,
-    existingThreadIds,
+    knownHubWorkerThreadIds,
     focusedHubPane,
     handleJumpToNextWaitingWorker,
     handleOpenHubWorker,
@@ -2061,6 +2102,7 @@ export function SingleChatSurface(props: {
                       hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined
                     }
                     onOpenCoordinator={handleCloseHubWorker}
+                    onCreateThread={handleCreateHubWorkerThread}
                     onOpenThread={handleOpenHubWorker}
                     onOpenFullThread={handleOpenFullHubWorker}
                     onOpenThreadSplit={handleOpenHubThreadSplit}
@@ -2108,6 +2150,7 @@ export function SingleChatSurface(props: {
                       }
                       onOpenBrowserUrl={() => handleOpenWorkerBrowser(warmHubWorkerThreadId)}
                       onToggleZoom={handleToggleHubRightPaneZoom}
+                      onCreateThread={handleCreateHubWorkerThread}
                       onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
                       onOpenContext={() => handleCloseHubWorkerToTab("context")}
                       onClose={handleCloseHubWorker}

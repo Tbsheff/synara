@@ -18,9 +18,24 @@ const WORKER_B = ThreadId.makeUnsafe("thread-worker-b");
 const EXTERNAL_THREAD = ThreadId.makeUnsafe("thread-external");
 
 const navigateMock = vi.fn();
+const dispatchCommandMock = vi.fn(async () => ({ sequence: 1 }));
 
-vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => navigateMock,
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    useNavigate: () => navigateMock,
+  };
+});
+
+const mockNativeApi = {
+  orchestration: { dispatchCommand: dispatchCommandMock },
+  shell: { openExternal: vi.fn() },
+};
+
+vi.mock("~/nativeApi", () => ({
+  readNativeApi: () => mockNativeApi,
+  ensureNativeApi: () => mockNativeApi,
 }));
 
 vi.mock("~/threadDetailSubscriptionRetention", () => ({
@@ -386,5 +401,49 @@ describe("HubWorkerPane", () => {
       .element(page.getByTestId("hub-worker-status-pill"))
       .toHaveTextContent("Ready for review");
     await expect.element(page.getByTestId("hub-worker-pr-footer")).toHaveTextContent("#42");
+  });
+
+  it("wires + to onCreateThread and marks the active worker resolved in one click", async () => {
+    const onCreateThread = vi.fn();
+    const onClose = vi.fn();
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set([WORKER_A])}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onCreateThread={onCreateThread}
+          onClose={onClose}
+        />
+      </div>,
+    );
+
+    await page.getByTestId("hub-worker-new-thread").click();
+    expect(onCreateThread).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
+    await expect.element(threadsTab).toHaveTextContent("2");
+
+    await page.getByTestId("hub-worker-resolve").click();
+    await vi.waitFor(() => {
+      expect(dispatchCommandMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "thread.archive",
+          threadId: WORKER_A,
+        }),
+      );
+    });
+    await expect.element(threadsTab).toHaveTextContent("1");
+    await expect.element(page.getByTestId("hub-worker-reopen")).toBeVisible();
   });
 });
