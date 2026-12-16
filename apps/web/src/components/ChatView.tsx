@@ -5963,9 +5963,7 @@ export default function ChatView({
         return onNavigateToThread(id);
       }
       if (onOpenHubWorker) {
-        if (hubWorkerPaneOpen) {
-          chooseAuxiliarySurface(null);
-        }
+        chooseAuxiliarySurface(null);
         onOpenHubWorker(id);
         return Promise.resolve();
       }
@@ -5989,7 +5987,6 @@ export default function ChatView({
       activeThread,
       chooseAuxiliarySurface,
       hubMembers,
-      hubWorkerPaneOpen,
       isCoordinatorConversation,
       isMateChat,
       isMobileViewport,
@@ -7645,7 +7642,10 @@ export default function ChatView({
         className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
       >
         {/* Chat column */}
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          data-composer-popover-boundary=""
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        >
           <div
             // `inert`, not aria-hidden: hiding a subtree that still holds focus (the composer
             // or the terminal) is blocked by the browser; inert also releases that focus.
