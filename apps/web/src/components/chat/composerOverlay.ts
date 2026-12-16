@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 
 export const COMPOSER_OVERLAY_TUCK_PX = 20;
 
@@ -72,9 +73,12 @@ export function useComposerOverlayHeight(): {
     overlayBottomClearancePx: COMPOSER_OVERLAY_BOTTOM_CLEARANCE_PX,
   });
   const observerRef = useRef<ResizeObserver | null>(null);
+  const disposeDeferralRef = useRef<(() => void) | null>(null);
   const overlayRef = useCallback((node: HTMLElement | null) => {
     observerRef.current?.disconnect();
     observerRef.current = null;
+    disposeDeferralRef.current?.();
+    disposeDeferralRef.current = null;
     if (!node) {
       setMeasurement({
         overlayHeightPx: 0,
@@ -107,14 +111,20 @@ export function useComposerOverlayHeight(): {
     if (typeof ResizeObserver === "undefined") {
       return;
     }
+    let latestHeight = node.getBoundingClientRect().height;
+    const deferred = createResizeDragDeferral(() => {
+      commit(latestHeight);
+    });
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
-        commit(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
+        latestHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        deferred.run();
       }
     });
     observer.observe(node);
     observerRef.current = observer;
+    disposeDeferralRef.current = deferred.dispose;
   }, []);
   return { overlayRef, ...measurement };
 }

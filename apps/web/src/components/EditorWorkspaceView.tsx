@@ -50,6 +50,12 @@ import {
 } from "~/lib/editorCenterMode";
 import type { FileCommentSelection } from "~/lib/fileComments";
 import { cn } from "~/lib/utils";
+import {
+  attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
+  createPanelResizeOverlay,
+  removePanelResizeOverlay,
+} from "~/lib/panelResize";
 import { useTheme } from "~/hooks/useTheme";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { NATIVE_EDITOR_ON } from "~/betaFeatures";
@@ -179,12 +185,13 @@ interface EditorChatPaneResizeState {
   pointerId: number;
   startX: number;
   startWidth: number;
+  appliedWidth: number;
   pendingWidth: number;
   rafId: number | null;
-  restoreBodyCursor: string;
-  restoreBodyUserSelect: string;
-  onPointerMove: (event: PointerEvent) => void;
-  onPointerEnd: (event: PointerEvent) => void;
+  chatPane: HTMLElement | null;
+  overlay: HTMLDivElement;
+  detachSession: () => void;
+  endGlobalResize: () => void;
 }
 
 function DiffFileRow(props: {
@@ -404,6 +411,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   const trafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const { resolvedTheme: editorResolvedTheme } = useTheme();
   const [chatPaneWidth, setChatPaneWidth] = useState(readStoredEditorChatPaneWidth);
+  const chatPaneRef = useRef<HTMLElement>(null);
   const chatPaneResizeStateRef = useRef<EditorChatPaneResizeState | null>(null);
   const [sidebarVisible, setSidebarVisible] = useState(() =>
     readStoredEditorVisibility(EDITOR_SIDEBAR_VISIBLE_STORAGE_KEY),
@@ -511,29 +519,32 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     storeEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY, next);
   };
 
-  const stopChatPaneResize = () => {
+  const stopChatPaneResize = (commitPending = true) => {
     const resizeState = chatPaneResizeStateRef.current;
     if (!resizeState || typeof window === "undefined") {
       return;
     }
+    chatPaneResizeStateRef.current = null;
 
     if (resizeState.rafId !== null) {
       window.cancelAnimationFrame(resizeState.rafId);
       resizeState.rafId = null;
     }
 
-    window.removeEventListener("pointermove", resizeState.onPointerMove);
-    window.removeEventListener("pointerup", resizeState.onPointerEnd);
-    window.removeEventListener("pointercancel", resizeState.onPointerEnd);
-    document.body.style.cursor = resizeState.restoreBodyCursor;
-    document.body.style.userSelect = resizeState.restoreBodyUserSelect;
-    setChatPaneWidth(resizeState.pendingWidth);
-    storeEditorChatPaneWidth(resizeState.pendingWidth);
-    chatPaneResizeStateRef.current = null;
+    resizeState.detachSession();
+    removePanelResizeOverlay(resizeState.overlay);
+    const finalWidth = commitPending ? resizeState.pendingWidth : resizeState.appliedWidth;
+    if (resizeState.chatPane) {
+      resizeState.chatPane.style.setProperty("--editor-chat-pane-width", `${finalWidth}px`);
+      delete resizeState.chatPane.dataset.resizing;
+    }
+    setChatPaneWidth(finalWidth);
+    storeEditorChatPaneWidth(finalWidth);
+    resizeState.endGlobalResize();
   };
 
   // Unmount-only: depending on the per-render stopChatPaneResize would end a drag on every re-render when the component is not compiled.
-  const stopChatPaneResizeOnUnmount = useEffectEvent(stopChatPaneResize);
+  const stopChatPaneResizeOnUnmount = useEffectEvent(() => stopChatPaneResize(false));
   useEffect(() => () => stopChatPaneResizeOnUnmount(), []);
 
   const handleChatPaneResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -543,52 +554,61 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
 
     event.preventDefault();
     event.stopPropagation();
-    stopChatPaneResize();
+    stopChatPaneResize(false);
+
+    const chatPane = chatPaneRef.current;
+    const measuredStartWidth = chatPane?.getBoundingClientRect().width;
+    const startWidth =
+      measuredStartWidth !== undefined && measuredStartWidth > 0
+        ? clampEditorChatPaneWidth(measuredStartWidth)
+        : chatPaneWidth;
+
+    if (chatPane) {
+      chatPane.dataset.resizing = "true";
+      chatPane.style.setProperty("--editor-chat-pane-width", `${startWidth}px`);
+    }
+    const endGlobalResize = beginGlobalPaneResize("col-resize");
+    const overlay = createPanelResizeOverlay("col-resize");
 
     const resizeState: EditorChatPaneResizeState = {
       pointerId: event.pointerId,
       startX: event.clientX,
-      startWidth: chatPaneWidth,
-      pendingWidth: chatPaneWidth,
+      startWidth,
+      appliedWidth: startWidth,
+      pendingWidth: startWidth,
       rafId: null,
-      restoreBodyCursor: document.body.style.cursor,
-      restoreBodyUserSelect: document.body.style.userSelect,
-      onPointerMove: () => undefined,
-      onPointerEnd: () => undefined,
+      chatPane,
+      overlay,
+      detachSession: () => undefined,
+      endGlobalResize,
     };
 
-    resizeState.onPointerMove = (moveEvent) => {
-      if (moveEvent.pointerId !== resizeState.pointerId) {
-        return;
-      }
-
-      resizeState.pendingWidth = clampEditorChatPaneWidth(
-        resizeState.startWidth + resizeState.startX - moveEvent.clientX,
+    const flushWidth = () => {
+      resizeState.rafId = null;
+      if (resizeState.pendingWidth === resizeState.appliedWidth) return;
+      resizeState.appliedWidth = resizeState.pendingWidth;
+      resizeState.chatPane?.style.setProperty(
+        "--editor-chat-pane-width",
+        `${resizeState.pendingWidth}px`,
       );
-
-      if (resizeState.rafId !== null) {
-        return;
-      }
-
-      resizeState.rafId = window.requestAnimationFrame(() => {
-        resizeState.rafId = null;
-        setChatPaneWidth(resizeState.pendingWidth);
-      });
     };
 
-    resizeState.onPointerEnd = (endEvent) => {
-      if (endEvent.pointerId !== resizeState.pointerId) {
-        return;
-      }
-      stopChatPaneResize();
-    };
+    resizeState.detachSession = attachPanelPointerOverlaySession(overlay, {
+      onMove: (moveEvent) => {
+        resizeState.pendingWidth = clampEditorChatPaneWidth(
+          resizeState.startWidth + resizeState.startX - moveEvent.clientX,
+        );
+        if (resizeState.rafId === null) {
+          resizeState.rafId = window.requestAnimationFrame(flushWidth);
+        }
+      },
+      onRelease: () => stopChatPaneResize(true),
+      onAbort: () => stopChatPaneResize(false),
+      captureElement: event.currentTarget,
+      pointerId: event.pointerId,
+    });
 
     chatPaneResizeStateRef.current = resizeState;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", resizeState.onPointerMove);
-    window.addEventListener("pointerup", resizeState.onPointerEnd);
-    window.addEventListener("pointercancel", resizeState.onPointerEnd);
   };
 
   const guardedSelectFile = (filePath: string) => {
@@ -834,6 +854,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
             />
           </div>
           <aside
+            ref={chatPaneRef}
             className={cn(
               "min-h-[18rem] w-full shrink-0 app-content-surface lg:h-full lg:w-[var(--editor-chat-pane-width)]",
               chatPaneVisible ? "flex" : "hidden",

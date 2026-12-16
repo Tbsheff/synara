@@ -1,9 +1,17 @@
 import type { CanvasWork } from "@synara/contracts";
-import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { useTranslation } from "~/i18n";
 import { executionStorage } from "~/lib/hosts/executionStorage";
 import {
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "~/lib/panelResize";
@@ -77,13 +85,15 @@ export function CanvasPagesSection({
   const [drop, setDrop] = useState<Drop | null>(null);
   const navigate = useExplorerListNavigation();
   const list = useRef<HTMLDivElement>(null);
+  const abortResizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => abortResizeRef.current?.(), []);
   const [height, setHeight] = useState(readPagesHeight);
   const items = pages.items;
 
   const contentHeight = () => list.current?.scrollHeight ?? height;
-  const clampHeight = (next: number) =>
+  const clampHeight = (next: number, maxContentHeight = contentHeight()) =>
     Math.round(
-      Math.max(PAGES_MIN_HEIGHT, Math.min(next, Math.max(PAGES_MIN_HEIGHT, contentHeight()))),
+      Math.max(PAGES_MIN_HEIGHT, Math.min(next, Math.max(PAGES_MIN_HEIGHT, maxContentHeight))),
     );
   const settleHeight = (next: number) => {
     if (list.current) list.current.style.maxHeight = `${next}px`;
@@ -94,25 +104,54 @@ export function CanvasPagesSection({
     const element = list.current;
     if (!element || event.button !== 0) return;
     event.preventDefault();
+    abortResizeRef.current?.();
     const startY = event.clientY;
     const startHeight = element.getBoundingClientRect().height;
-    let shown = startHeight;
+    const maxContentHeight = Math.max(PAGES_MIN_HEIGHT, element.scrollHeight);
+    let shown = Math.round(startHeight);
+    let pendingHeight = shown;
+    let rafId: number | null = null;
+    let finished = false;
+    element.dataset.resizing = "true";
+    const endGlobalResize = beginGlobalPaneResize("row-resize");
     const overlay = createPanelResizeOverlay("row-resize");
     let detach: (() => void) | null = null;
-    const finish = () => {
+
+    const flushHeight = () => {
+      rafId = null;
+      if (pendingHeight === shown) return;
+      shown = pendingHeight;
+      element.style.maxHeight = `${shown}px`;
+    };
+    const finish = (commitPending: boolean) => {
+      if (finished) return;
+      finished = true;
+      abortResizeRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (commitPending) {
+        flushHeight();
+      }
       detach?.();
       removePanelResizeOverlay(overlay);
-      document.body.style.removeProperty("user-select");
-      settleHeight(shown);
+      delete element.dataset.resizing;
+      settleHeight(commitPending ? pendingHeight : shown);
+      endGlobalResize();
     };
-    document.body.style.userSelect = "none";
+    abortResizeRef.current = () => finish(false);
     detach = attachPanelPointerOverlaySession(overlay, {
       onMove: (move) => {
-        shown = clampHeight(startHeight + move.clientY - startY);
-        element.style.maxHeight = `${shown}px`;
+        pendingHeight = clampHeight(startHeight + move.clientY - startY, maxContentHeight);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushHeight);
+        }
       },
-      onRelease: finish,
-      onAbort: finish,
+      onRelease: () => finish(true),
+      onAbort: () => finish(false),
+      captureElement: event.currentTarget,
+      pointerId: event.pointerId,
     });
   };
   const writable = !pages.readOnly;

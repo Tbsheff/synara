@@ -1,4 +1,5 @@
 import { ComposerReplyNote, type ComposerReply } from "./chat/ComposerReplyNote";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { CanvasSelectionCard, useCanvasSelectionCard } from "./canvas/CanvasSelectionChip";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -3299,10 +3300,14 @@ export default function ChatView({
       const width = mainContentElement.clientWidth;
       setIsNarrowChatColumn(width > 0 && width < ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX);
     };
+    const deferred = createResizeDragDeferral(update);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(mainContentElement);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, [mainContentElement]);
   const hubWorkerPaneOpen = Boolean(openHubWorkerThreadId);
   const isConstrainedChatLayout =
@@ -3756,16 +3761,21 @@ export default function ChatView({
     syncComposerFooterLayout();
     if (typeof ResizeObserver === "undefined") return;
 
-    const observer = new ResizeObserver((entries) => {
+    const deferred = createResizeDragDeferral(() => {
       syncComposerFooterLayout();
+      composerFormHeightRef.current = Math.ceil(composerForm.getBoundingClientRect().height);
+    });
+    const observer = new ResizeObserver((entries) => {
       const formEntry = entries.find((entry) => entry.target === composerForm);
       if (formEntry) composerFormHeightRef.current = formEntry.contentRect.height;
+      deferred.run();
     });
 
     observer.observe(composerForm);
     if (composerStatusRowRef.current) observer.observe(composerStatusRowRef.current);
     return () => {
       observer.disconnect();
+      deferred.dispose();
     };
   }, [
     setIsComposerFooterCompact,

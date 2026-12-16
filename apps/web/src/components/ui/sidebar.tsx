@@ -21,6 +21,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { resolveResponsiveSidebarWidthPx } from "~/components/chat/rightSurfaceCoordination.logic";
+import { beginGlobalPaneResize, createResizeDragDeferral } from "~/lib/panelResize";
 import { Schema } from "effect";
 import { useTranslation } from "~/i18n";
 
@@ -48,6 +49,13 @@ type SidebarResizableOptions = {
   maxWidth?: number;
   minWidth?: number;
   onResize?: (width: number) => void;
+  resolveMaxWidth?: (context: {
+    startWidth: number;
+    rail: HTMLButtonElement;
+    side: "left" | "right";
+    sidebarRoot: HTMLElement;
+    wrapper: HTMLElement;
+  }) => number;
   shouldAcceptWidth?: (context: {
     currentWidth: number;
     nextWidth: number;
@@ -63,6 +71,13 @@ type SidebarResolvedResizableOptions = {
   maxWidth: number;
   minWidth: number;
   onResize?: (width: number) => void;
+  resolveMaxWidth?: (context: {
+    startWidth: number;
+    rail: HTMLButtonElement;
+    side: "left" | "right";
+    sidebarRoot: HTMLElement;
+    wrapper: HTMLElement;
+  }) => number;
   shouldAcceptWidth?: (context: {
     currentWidth: number;
     nextWidth: number;
@@ -202,6 +217,7 @@ function resolveSidebarResizable(
     minWidth: options.minWidth ?? SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH,
     storageKey: options.storageKey ?? null,
     ...(options.onResize ? { onResize: options.onResize } : {}),
+    ...(options.resolveMaxWidth ? { resolveMaxWidth: options.resolveMaxWidth } : {}),
     ...(options.shouldAcceptWidth ? { shouldAcceptWidth: options.shouldAcceptWidth } : {}),
   };
 }
@@ -447,6 +463,65 @@ function clampSidebarWidth(width: number, options: SidebarResolvedResizableOptio
   return Math.max(options.minWidth, Math.min(width, options.maxWidth));
 }
 
+function resolveSidebarDragMaxWidth(input: {
+  initialWidth: number;
+  rail: HTMLButtonElement;
+  resolvedResizable: SidebarResolvedResizableOptions;
+  side: "left" | "right";
+  sidebarRoot: HTMLElement;
+  wrapper: HTMLElement;
+}): number {
+  const { initialWidth, rail, resolvedResizable, side, sidebarRoot, wrapper } = input;
+  let maxWidth = resolvedResizable.maxWidth;
+  if (resolvedResizable.resolveMaxWidth) {
+    return Math.max(
+      resolvedResizable.minWidth,
+      Math.min(
+        maxWidth,
+        resolvedResizable.resolveMaxWidth({
+          startWidth: initialWidth,
+          rail,
+          side,
+          sidebarRoot,
+          wrapper,
+        }),
+      ),
+    );
+  }
+  if (!resolvedResizable.shouldAcceptWidth) {
+    return maxWidth;
+  }
+  const upperBound = Number.isFinite(maxWidth)
+    ? maxWidth
+    : Math.max(
+        initialWidth,
+        wrapper.parentElement?.clientWidth ?? 0,
+        wrapper.clientWidth,
+        window.innerWidth,
+      );
+  const previousSidebarWidth = wrapper.style.getPropertyValue("--sidebar-width");
+  maxWidth = resolveResponsiveSidebarWidthPx({
+    targetWidthPx: upperBound,
+    minWidthPx: resolvedResizable.minWidth,
+    maxWidthPx: upperBound,
+    acceptsWidth: (candidateWidth) =>
+      resolvedResizable.shouldAcceptWidth?.({
+        currentWidth: initialWidth,
+        nextWidth: candidateWidth,
+        rail,
+        side,
+        sidebarRoot,
+        wrapper,
+      }) ?? true,
+  });
+  if (previousSidebarWidth.length > 0) {
+    wrapper.style.setProperty("--sidebar-width", previousSidebarWidth);
+  } else {
+    wrapper.style.removeProperty("--sidebar-width");
+  }
+  return maxWidth;
+}
+
 // Measure widths without the gap's open/close animation masking overflow; settle the probe's width reset before restoring motion.
 function probeSidebarWidth(wrapper: HTMLElement, probe: () => boolean): boolean {
   const gap = wrapper.querySelector<HTMLElement>("[data-slot='sidebar-gap']");
@@ -483,16 +558,21 @@ function SidebarRail({
   const railRef = React.useRef<HTMLButtonElement | null>(null);
   const suppressClickRef = React.useRef(false);
   const resizeStateRef = React.useRef<{
+    detachListeners: () => void;
+    endGlobalResize: () => void;
+    maxWidth: number;
+    minWidth: number;
     moved: boolean;
     pointerId: number;
     pendingWidth: number;
     rail: HTMLButtonElement;
     rafId: number | null;
-    sidebarRoot: HTMLElement;
+    sidebarContainer: HTMLElement;
+    sidebarGap: HTMLElement | null;
+    sidebarInset: HTMLElement | null;
     side: "left" | "right";
     startWidth: number;
     startX: number;
-    transitionTargets: HTMLElement[];
     width: number;
     wrapper: HTMLElement;
   } | null>(null);
@@ -502,27 +582,32 @@ function SidebarRail({
   const railTitle = canResize ? t("workspace:dragToResizeSidebar") : t("workspace:toggleSidebar");
 
   const stopResize = React.useCallback(
-    (pointerId: number) => {
+    (commitPending: boolean) => {
       const resizeState = resizeStateRef.current;
       if (!resizeState) {
         return;
       }
+      resizeStateRef.current = null;
       if (resizeState.rafId !== null) {
         window.cancelAnimationFrame(resizeState.rafId);
       }
-      resizeState.transitionTargets.forEach((element) => {
-        element.style.removeProperty("transition-duration");
-      });
+      resizeState.detachListeners();
+      const finalWidth = commitPending ? resizeState.pendingWidth : resizeState.width;
+      resizeState.wrapper.style.setProperty("--sidebar-width", `${finalWidth}px`);
+      resizeState.sidebarGap?.style.removeProperty("width");
+      resizeState.sidebarContainer.style.removeProperty("width");
+      resizeState.sidebarInset?.style.removeProperty("--sidebar-width");
+      delete resizeState.wrapper.dataset.resizing;
       if (resolvedResizable?.storageKey && typeof window !== "undefined") {
-        setLocalStorageItem(resolvedResizable.storageKey, resizeState.width, Schema.Finite);
+        setLocalStorageItem(resolvedResizable.storageKey, finalWidth, Schema.Finite);
       }
-      resolvedResizable?.onResize?.(resizeState.width);
-      resizeStateRef.current = null;
-      if (resizeState.rail.hasPointerCapture(pointerId)) {
-        resizeState.rail.releasePointerCapture(pointerId);
-      }
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
+      resolvedResizable?.onResize?.(finalWidth);
+      try {
+        if (resizeState.rail.hasPointerCapture(resizeState.pointerId)) {
+          resizeState.rail.releasePointerCapture(resizeState.pointerId);
+        }
+      } catch {}
+      resizeState.endGlobalResize();
     },
     [resolvedResizable],
   );
@@ -548,112 +633,158 @@ function SidebarRail({
       if (!sidebarContainer) {
         return;
       }
+      const sidebarGap = sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']");
+      const nextSibling = sidebarRoot.nextElementSibling;
+      const sidebarInset =
+        nextSibling instanceof HTMLElement && nextSibling.matches("[data-slot='sidebar-inset']")
+          ? nextSibling
+          : null;
 
-      const startWidth = sidebarContainer.getBoundingClientRect().width;
+      stopResize(false);
+
+      const rail = event.currentTarget;
+      const activeSide = sidebarInstance?.side ?? "left";
+      const startWidth = Math.round(sidebarContainer.getBoundingClientRect().width);
       const initialWidth = clampSidebarWidth(startWidth, resolvedResizable);
-      const transitionTargets = [
-        sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
-        sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-container']"),
-      ].filter((element): element is HTMLElement => element !== null);
-      transitionTargets.forEach((element) => {
-        element.style.setProperty("transition-duration", "0ms");
+
+      wrapper.dataset.resizing = "true";
+      const endGlobalResize = beginGlobalPaneResize("col-resize");
+
+      const maxWidth = resolveSidebarDragMaxWidth({
+        initialWidth,
+        rail,
+        resolvedResizable,
+        side: activeSide,
+        sidebarRoot,
+        wrapper,
       });
+
+      const clampedInitialWidth = Math.max(
+        resolvedResizable.minWidth,
+        Math.min(maxWidth, initialWidth),
+      );
+      const initialPx = `${clampedInitialWidth}px`;
+      if (sidebarGap) sidebarGap.style.width = initialPx;
+      sidebarContainer.style.width = initialPx;
+      if (sidebarInset) sidebarInset.style.setProperty("--sidebar-width", initialPx);
 
       event.preventDefault();
       event.stopPropagation();
+
+      const pointerId = event.pointerId;
+      try {
+        rail.setPointerCapture(pointerId);
+      } catch {}
+
+      const flushFrame = () => {
+        const active = resizeStateRef.current;
+        if (!active) return;
+        active.rafId = null;
+        const nextWidth = active.pendingWidth;
+        if (nextWidth === active.width) return;
+        const widthPx = `${nextWidth}px`;
+        if (active.sidebarGap) active.sidebarGap.style.width = widthPx;
+        active.sidebarContainer.style.width = widthPx;
+        if (active.sidebarInset) {
+          active.sidebarInset.style.setProperty("--sidebar-width", widthPx);
+        }
+        active.width = nextWidth;
+      };
+
+      const onWindowPointerMove = (moveEvent: PointerEvent) => {
+        const active = resizeStateRef.current;
+        if (!active || active.pointerId !== moveEvent.pointerId) return;
+        if (moveEvent.buttons === 0) {
+          suppressClickRef.current = active.moved;
+          stopResize(false);
+          return;
+        }
+        moveEvent.preventDefault();
+        const delta =
+          active.side === "right"
+            ? active.startX - moveEvent.clientX
+            : moveEvent.clientX - active.startX;
+        if (Math.abs(delta) > 2) {
+          active.moved = true;
+        }
+        active.pendingWidth = Math.max(
+          active.minWidth,
+          Math.min(active.maxWidth, Math.round(active.startWidth + delta)),
+        );
+        if (active.rafId === null) {
+          active.rafId = window.requestAnimationFrame(flushFrame);
+        }
+      };
+
+      const onWindowPointerUp = (upEvent: PointerEvent) => {
+        const active = resizeStateRef.current;
+        if (!active || active.pointerId !== upEvent.pointerId) return;
+        upEvent.preventDefault();
+        suppressClickRef.current = active.moved;
+        stopResize(true);
+      };
+
+      const onWindowPointerCancel = (cancelEvent: PointerEvent) => {
+        const active = resizeStateRef.current;
+        if (!active || active.pointerId !== cancelEvent.pointerId) return;
+        cancelEvent.preventDefault();
+        suppressClickRef.current = active.moved;
+        stopResize(false);
+      };
+
+      const onWindowBlur = () => {
+        const active = resizeStateRef.current;
+        if (!active) return;
+        suppressClickRef.current = active.moved;
+        stopResize(false);
+      };
+
+      window.addEventListener("pointermove", onWindowPointerMove, true);
+      window.addEventListener("pointerup", onWindowPointerUp, true);
+      window.addEventListener("pointercancel", onWindowPointerCancel, true);
+      window.addEventListener("blur", onWindowBlur);
+
       resizeStateRef.current = {
+        detachListeners: () => {
+          window.removeEventListener("pointermove", onWindowPointerMove, true);
+          window.removeEventListener("pointerup", onWindowPointerUp, true);
+          window.removeEventListener("pointercancel", onWindowPointerCancel, true);
+          window.removeEventListener("blur", onWindowBlur);
+        },
+        endGlobalResize,
+        maxWidth,
+        minWidth: resolvedResizable.minWidth,
         moved: false,
-        pointerId: event.pointerId,
-        pendingWidth: initialWidth,
-        rail: event.currentTarget,
+        pointerId,
+        pendingWidth: clampedInitialWidth,
+        rail,
         rafId: null,
-        sidebarRoot,
-        side: sidebarInstance?.side ?? "left",
-        startWidth: initialWidth,
+        sidebarContainer,
+        sidebarGap,
+        sidebarInset,
+        side: activeSide,
+        startWidth: clampedInitialWidth,
         startX: event.clientX,
-        transitionTargets,
-        width: initialWidth,
+        width: clampedInitialWidth,
         wrapper,
       };
-      wrapper.style.setProperty("--sidebar-width", `${initialWidth}px`);
-      event.currentTarget.setPointerCapture(event.pointerId);
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
     },
-    [onPointerDown, open, resolvedResizable, sidebarInstance?.side],
+    [onPointerDown, open, resolvedResizable, sidebarInstance?.side, stopResize],
   );
 
   const handlePointerMove = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       onPointerMove?.(event);
-      if (event.defaultPrevented) return;
-      const resizeState = resizeStateRef.current;
-      if (!resizeState || resizeState.pointerId !== event.pointerId || !resolvedResizable) return;
-
-      event.preventDefault();
-      const delta =
-        resizeState.side === "right"
-          ? resizeState.startX - event.clientX
-          : event.clientX - resizeState.startX;
-      if (Math.abs(delta) > 2) {
-        resizeState.moved = true;
-      }
-      resizeState.pendingWidth = clampSidebarWidth(
-        resizeState.startWidth + delta,
-        resolvedResizable,
-      );
-      if (resizeState.rafId !== null) {
-        return;
-      }
-
-      resizeState.rafId = window.requestAnimationFrame(() => {
-        const activeResizeState = resizeStateRef.current;
-        if (!activeResizeState || !resolvedResizable) return;
-
-        activeResizeState.rafId = null;
-        const nextWidth = activeResizeState.pendingWidth;
-        const accepted =
-          resolvedResizable.shouldAcceptWidth?.({
-            currentWidth: activeResizeState.width,
-            nextWidth,
-            rail: activeResizeState.rail,
-            side: activeResizeState.side,
-            sidebarRoot: activeResizeState.sidebarRoot,
-            wrapper: activeResizeState.wrapper,
-          }) ?? true;
-        if (!accepted) {
-          return;
-        }
-
-        activeResizeState.wrapper.style.setProperty("--sidebar-width", `${nextWidth}px`);
-        activeResizeState.width = nextWidth;
-      });
     },
-    [onPointerMove, resolvedResizable],
-  );
-
-  const endResizeInteraction = React.useCallback(
-    (event: React.PointerEvent<HTMLButtonElement>) => {
-      const resizeState = resizeStateRef.current;
-      if (!resizeState || resizeState.pointerId !== event.pointerId) return;
-
-      event.preventDefault();
-      suppressClickRef.current = resizeState.moved;
-      stopResize(event.pointerId);
-    },
-    [stopResize],
+    [onPointerMove],
   );
 
   const handlePointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
     onPointerUp?.(event);
-    if (event.defaultPrevented) return;
-    endResizeInteraction(event);
   };
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLButtonElement>) => {
     onPointerCancel?.(event);
-    if (event.defaultPrevented) return;
-    endResizeInteraction(event);
   };
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -726,24 +857,33 @@ function SidebarRail({
       resolvedResizable.onResize?.(nextWidth);
     };
 
+    const deferred = createResizeDragDeferral(syncWidth);
     syncWidth();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(syncWidth);
+    if (typeof ResizeObserver === "undefined") {
+      return () => deferred.dispose();
+    }
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(wrapper);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, [resolvedResizable, side]);
 
   React.useEffect(() => {
     return () => {
       const resizeState = resizeStateRef.current;
-      if (resizeState?.rafId != null) {
+      if (!resizeState) return;
+      resizeStateRef.current = null;
+      if (resizeState.rafId !== null) {
         window.cancelAnimationFrame(resizeState.rafId);
       }
-      resizeState?.transitionTargets.forEach((element) => {
-        element.style.removeProperty("transition-duration");
-      });
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
+      resizeState.detachListeners();
+      resizeState.sidebarGap?.style.removeProperty("width");
+      resizeState.sidebarContainer.style.removeProperty("width");
+      resizeState.sidebarInset?.style.removeProperty("--sidebar-width");
+      delete resizeState.wrapper.dataset.resizing;
+      resizeState.endGlobalResize();
     };
   }, []);
 

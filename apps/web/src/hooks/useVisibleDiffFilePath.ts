@@ -5,6 +5,7 @@ import {
   readDiffFileAnchors,
   resolveDiffRenderSurface,
 } from "../lib/diffScrollSurface";
+import { createResizeDragDeferral } from "../lib/panelResize";
 
 const VISIBLE_DIFF_FILE_TOLERANCE_PX = 8;
 
@@ -52,9 +53,10 @@ export function useVisibleDiffFilePath(
       frame = window.requestAnimationFrame(measure);
     };
 
+    const deferred = createResizeDragDeferral(schedule);
     schedule();
     surface.addEventListener("scroll", schedule, { passive: true });
-    const resizeObserver = new ResizeObserver(schedule);
+    const resizeObserver = new ResizeObserver(deferred.run);
     resizeObserver.observe(surface);
     for (const anchor of readDiffFileAnchors(surface)) {
       resizeObserver.observe(anchor.element);
@@ -66,6 +68,7 @@ export function useVisibleDiffFilePath(
       }
       surface.removeEventListener("scroll", schedule);
       resizeObserver.disconnect();
+      deferred.dispose();
     };
   }, [contentKey, viewportRef]);
 

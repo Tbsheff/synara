@@ -95,6 +95,8 @@ const THREAD_MAIN_CONTENT_MIN_WIDTH = 40 * 16;
 
 const THREAD_SIDEBAR_RESIZABLE: SidebarResizableOptions = {
   minWidth: THREAD_SIDEBAR_MIN_WIDTH,
+  resolveMaxWidth: ({ wrapper }) =>
+    Math.max(THREAD_SIDEBAR_MIN_WIDTH, wrapper.clientWidth - THREAD_MAIN_CONTENT_MIN_WIDTH),
   shouldAcceptWidth: ({ nextWidth, wrapper }) =>
     wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
   storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,

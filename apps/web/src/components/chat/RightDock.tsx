@@ -13,6 +13,7 @@ import {
 import { Schema } from "effect";
 
 import { cn } from "~/lib/utils";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { getLocalStorageItem } from "~/hooks/useLocalStorage";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import {
@@ -81,6 +82,7 @@ interface RightDockProps {
   defaultWidth: string;
   openWidthFraction?: number;
   widthStorageKey?: string;
+  resolveMaxWidth?: (context: { startWidth: number; wrapper: HTMLElement }) => number;
   shouldAcceptWidth: (context: { nextWidth: number; wrapper: HTMLElement }) => boolean;
   paneLabelOverrides?: Record<string, string | undefined>;
   paneIconOverrides?: Record<string, ReactNode | undefined>;
@@ -231,14 +233,16 @@ export function RightDock(props: RightDockProps) {
   const openWidthFraction = props.openWidthFraction ?? 0.5;
   const activePaneKind = activePane?.kind ?? null;
   const widthStorageKey = props.widthStorageKey;
+  const resolveMaxWidth = props.resolveMaxWidth;
   const shouldAcceptWidth = props.shouldAcceptWidth;
   const resizable = useMemo(
     () => ({
       minWidth,
+      ...(resolveMaxWidth ? { resolveMaxWidth } : {}),
       shouldAcceptWidth,
       ...(widthStorageKey ? { storageKey: widthStorageKey } : {}),
     }),
-    [minWidth, shouldAcceptWidth, widthStorageKey],
+    [minWidth, resolveMaxWidth, shouldAcceptWidth, widthStorageKey],
   );
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
@@ -273,12 +277,16 @@ export function RightDock(props: RightDockProps) {
         wrapper.style.setProperty("--sidebar-width", `${openWidth}px`);
       }
     };
-    updateWidth(readStoredWidth());
-    const observer = new ResizeObserver(() => {
+    const deferred = createResizeDragDeferral(() => {
       updateWidth(readStoredWidth());
     });
+    updateWidth(readStoredWidth());
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(shell);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, [
     isMobile,
     props.state.open,

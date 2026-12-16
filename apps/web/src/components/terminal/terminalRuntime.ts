@@ -22,6 +22,7 @@ import { Terminal } from "@xterm/xterm";
 import { readNativeApi } from "~/nativeApi";
 import { suppressQueryResponses } from "~/lib/suppressQueryResponses";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { getNavigatorPlatform, isLinuxPlatform } from "~/lib/utils";
 
 import { openInPreferredEditor } from "../../editorPreferences";
@@ -739,6 +740,15 @@ function ensureResizeObserver(entry: TerminalRuntimeEntry): void {
   }
 
   let frame = 0;
+  const deferred = createResizeDragDeferral(() => {
+    if (frame !== 0) {
+      window.cancelAnimationFrame(frame);
+    }
+    frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      scheduleVisualResize(entry);
+    });
+  });
   const observer = new ResizeObserver((entries) => {
     if (
       entries.some(
@@ -748,19 +758,14 @@ function ensureResizeObserver(entry: TerminalRuntimeEntry): void {
       cancelScheduledVisualResize(entry);
       return;
     }
-    if (frame !== 0) {
-      window.cancelAnimationFrame(frame);
-    }
-    frame = window.requestAnimationFrame(() => {
-      frame = 0;
-      scheduleVisualResize(entry);
-    });
+    deferred.run();
   });
 
   observer.observe(entry.container);
   entry.resizeObserver = observer;
   entry.attachDisposables.push(() => {
     observer.disconnect();
+    deferred.dispose();
     if (frame !== 0) {
       window.cancelAnimationFrame(frame);
     }

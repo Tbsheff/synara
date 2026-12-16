@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useDeferredValue,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -46,6 +47,7 @@ import { useIsMobile } from "~/hooks/useMediaQuery";
 import { GitPullRequestIcon } from "~/lib/icons";
 import {
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "~/lib/panelResize";
@@ -130,6 +132,8 @@ function ListColumnResizeHandle({
   onResize: (width: number, percent: number) => void;
 }) {
   const { t } = useTranslation();
+  const abortResizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => abortResizeRef.current?.(), []);
 
   const resizeTo = (width: number) => {
     const containerWidth = columnRef.current?.parentElement?.clientWidth;
@@ -139,24 +143,58 @@ function ListColumnResizeHandle({
   };
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const column = columnRef.current;
-    if (!column || event.button !== 0) return;
+    const containerWidth = column?.parentElement?.clientWidth;
+    if (!column || !containerWidth || event.button !== 0) return;
     event.preventDefault();
+    abortResizeRef.current?.();
     const startX = event.clientX;
     const startWidth = column.getBoundingClientRect().width;
-    const overlay = createPanelResizeOverlay();
+    let appliedWidth = clampListWidth(startWidth, containerWidth);
+    let pendingWidth = appliedWidth;
+    let rafId: number | null = null;
+    let finished = false;
+    column.dataset.resizing = "true";
+    const endGlobalResize = beginGlobalPaneResize("col-resize");
+    const overlay = createPanelResizeOverlay("col-resize");
     let detach: (() => void) | null = null;
-    const finish = () => {
+
+    const flushWidth = () => {
+      rafId = null;
+      if (pendingWidth === appliedWidth) return;
+      appliedWidth = pendingWidth;
+      column.style.width = `${pendingWidth}px`;
+    };
+    const finish = (commitPending: boolean) => {
+      if (finished) return;
+      finished = true;
+      abortResizeRef.current = null;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (commitPending) {
+        flushWidth();
+      }
       detach?.();
       removePanelResizeOverlay(overlay);
-      document.body.style.removeProperty("cursor");
-      document.body.style.removeProperty("user-select");
+      delete column.dataset.resizing;
+      const finalWidth = commitPending ? pendingWidth : appliedWidth;
+      column.style.width = `${finalWidth}px`;
+      onResize(finalWidth, Math.round((finalWidth / containerWidth) * 100));
+      endGlobalResize();
     };
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
+    abortResizeRef.current = () => finish(false);
     detach = attachPanelPointerOverlaySession(overlay, {
-      onMove: (moveEvent) => resizeTo(startWidth + moveEvent.clientX - startX),
-      onRelease: finish,
-      onAbort: finish,
+      onMove: (moveEvent) => {
+        pendingWidth = clampListWidth(startWidth + moveEvent.clientX - startX, containerWidth);
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(flushWidth);
+        }
+      },
+      onRelease: () => finish(true),
+      onAbort: () => finish(false),
+      captureElement: event.currentTarget,
+      pointerId: event.pointerId,
     });
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

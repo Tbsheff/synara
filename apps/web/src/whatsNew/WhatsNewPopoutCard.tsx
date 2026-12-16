@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { XIcon } from "~/lib/icons";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 import { cn } from "~/lib/utils";
 import { SynaraLogo } from "@synara/profile-ui/logo";
 
@@ -30,10 +31,14 @@ function useSidebarFittedWidth(): number {
         fitted >= CARD_MIN_WIDTH_PX ? Math.min(fitted, CARD_MAX_WIDTH_PX) : CARD_FALLBACK_WIDTH_PX,
       );
     };
+    const deferred = createResizeDragDeferral(update);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(deferred.run);
     observer.observe(gap);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, []);
 
   return width;

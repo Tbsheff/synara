@@ -15,6 +15,7 @@ import type { GitHubInboxSelection } from "./githubInbox.logic";
 import { useTranslation } from "~/i18n";
 
 const acceptAnyDockWidth = () => true;
+const resolveAnyDockMaxWidth = () => Number.POSITIVE_INFINITY;
 
 const CODE_REVIEW_DOCK_OPEN_FRACTION = 1 / 3;
 const CODE_REVIEW_DOCK_MIN_WIDTH = 18 * 16;
@@ -70,6 +71,7 @@ export function GitHubInboxSidechatDock({
       minWidth={CODE_REVIEW_DOCK_MIN_WIDTH}
       defaultWidth={CODE_REVIEW_DOCK_DEFAULT_WIDTH}
       openWidthFraction={CODE_REVIEW_DOCK_OPEN_FRACTION}
+      resolveMaxWidth={resolveAnyDockMaxWidth}
       shouldAcceptWidth={acceptAnyDockWidth}
       addMenuKinds={[]}
       launcherItems={launcherItems}

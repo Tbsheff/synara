@@ -15,6 +15,7 @@ import { requestBrowserPanelBoundsSync } from "../../lib/browserPanelBoundsSync"
 import { DISCLOSURE_INNER_CLASS, disclosureWidthClassName } from "../../lib/disclosureMotion";
 import {
   attachPanelPointerOverlaySession,
+  beginGlobalPaneResize,
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "../../lib/panelResize";
@@ -216,30 +217,46 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
     const startClientX = event.clientX;
     const startClientY = event.clientY;
     const startRect = panelRectRef.current;
+    const cachedHostSize = hostSize(host);
     const cursor = floatingBrowserResizeCursor(resizeEdge);
+    const panel = panelRef.current;
+    if (panel) panel.dataset.resizing = "true";
+    const endGlobalResize = beginGlobalPaneResize(cursor);
     const resizeOverlay = createPanelResizeOverlay(cursor);
-    const previousBodyCursor = document.body.style.cursor;
-    const previousBodyUserSelect = document.body.style.userSelect;
+    let pendingRect: FloatingBrowserPanelRect | null = null;
+    let rafId: number | null = null;
     let finished = false;
     interactingRef.current = true;
     let detachPointerSession = () => {};
+
+    const flushRect = () => {
+      rafId = null;
+      if (!pendingRect) return;
+      const next = pendingRect;
+      pendingRect = null;
+      applyPanelRect(next);
+    };
 
     const finish = () => {
       if (finished) return;
       finished = true;
       interactingRef.current = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      flushRect();
       detachPointerSession();
       removePanelResizeOverlay(resizeOverlay);
-      document.body.style.cursor = previousBodyCursor;
-      document.body.style.userSelect = previousBodyUserSelect;
+      if (panel) delete panel.dataset.resizing;
       if (activeInteractionCleanupRef.current === finish) {
         activeInteractionCleanupRef.current = null;
       }
       commitPanelRect(panelRectRef.current, host);
+      endGlobalResize();
     };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
-      const size = hostSize(host);
       const next = resizeFloatingBrowserPanelRect(
         startRect,
         {
@@ -247,17 +264,20 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
           deltaX: moveEvent.clientX - startClientX,
           deltaY: moveEvent.clientY - startClientY,
         },
-        size,
+        cachedHostSize,
       );
-      applyPanelRect(placeFloatingBrowserPanelRect(next, size, composerBoundsRef.current));
+      pendingRect = placeFloatingBrowserPanelRect(next, cachedHostSize, composerBoundsRef.current);
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushRect);
+      }
     };
 
-    document.body.style.cursor = cursor;
-    document.body.style.userSelect = "none";
     detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
       onMove: onPointerMove,
       onRelease: finish,
       onAbort: finish,
+      captureElement: resizeHandle,
+      pointerId: event.pointerId,
     });
     activeInteractionCleanupRef.current = finish;
   };

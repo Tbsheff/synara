@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
+import { createResizeDragDeferral } from "~/lib/panelResize";
 
 import {
   axisLabelIndexes,
@@ -511,12 +512,29 @@ export function InlineVisualLineChart({ block }: { readonly block: LineChartBloc
     };
     setWidth(container.clientWidth);
     readFont();
+    let latestWidth = container.clientWidth;
+    let rafId: number | null = null;
+    const commitWidth = () => {
+      rafId = null;
+      const next = Math.round(latestWidth);
+      setWidth((previous) => (previous === next ? previous : next));
+    };
+    const deferred = createResizeDragDeferral(() => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(commitWidth);
+      }
+    });
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(Math.round(entry.contentRect.width));
-      readFont();
+      if (!entry) return;
+      latestWidth = entry.contentRect.width;
+      deferred.run();
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      deferred.dispose();
+    };
   }, []);
 
   const geometry = useMemo(
