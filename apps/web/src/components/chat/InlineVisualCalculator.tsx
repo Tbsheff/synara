@@ -21,9 +21,18 @@ export function InlineVisualCalculator({
 }) {
   const { t, formatLocale } = useTranslation();
 
-  const [values, setValues] = useInlineVisualState<Record<string, number>>(stateKey, () =>
-    Object.fromEntries(block.inputs.map((input) => [input.id, input.value])),
+  const defaults = useMemo(
+    () => Object.fromEntries(block.inputs.map((input) => [input.id, input.value])),
+    [block.inputs],
   );
+  const [values, setValues] = useInlineVisualState<Record<string, number>>(
+    stateKey,
+    () => defaults,
+  );
+  const isModified = block.inputs.some(
+    (input) => (values[input.id] ?? input.value) !== input.value,
+  );
+
   const formulas = useMemo(() => {
     const ids = new Set(block.inputs.map((input) => input.id));
     return block.outputs.map((output) => {
@@ -32,6 +41,7 @@ export function InlineVisualCalculator({
       return compiled.ok ? compiled.formula : null;
     });
   }, [block]);
+
   const results: number[] = [];
   const scope: Record<string, number> = { ...values };
   block.outputs.forEach((output, index) => {
@@ -39,12 +49,26 @@ export function InlineVisualCalculator({
     results.push(result);
     if (output.id !== undefined) scope[output.id] = result;
   });
+
   const setValue = (id: string, value: number) =>
     setValues((previous) => ({ ...previous, [id]: value }));
 
   return (
-    <InlineVisualSurface title={block.title}>
-      <div className="grid gap-x-6 gap-y-4 @lg/visual:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+    <InlineVisualSurface
+      title={block.title}
+      aside={
+        isModified ? (
+          <button
+            type="button"
+            onClick={() => setValues(defaults)}
+            className="cursor-pointer rounded-md px-1.5 py-0.5 text-ui-xs font-medium text-muted-foreground transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          >
+            Reset
+          </button>
+        ) : null
+      }
+    >
+      <div className="grid gap-x-6 gap-y-4 @lg/visual:grid-cols-[minmax(0,1fr)_minmax(0,0.82fr)]">
         <div className="flex min-w-0 flex-col gap-3.5">
           {block.inputs.map((input) => {
             const value = values[input.id] ?? input.value;
@@ -60,7 +84,7 @@ export function InlineVisualCalculator({
                     {bounded || !input.unit ? input.label : label}
                   </span>
                   {bounded ? (
-                    <span className="shrink-0 font-medium whitespace-nowrap tabular-nums">
+                    <span className="shrink-0 rounded-md bg-[var(--surface)] px-1.5 py-0.5 font-medium whitespace-nowrap text-foreground tabular-nums shadow-[inset_0_0_0_1px_var(--rule)]">
                       {formatVisualNumber(value, { unit: input.unit }, formatLocale)}
                     </span>
                   ) : null}
@@ -91,7 +115,7 @@ export function InlineVisualCalculator({
             );
           })}
         </div>
-        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2 rounded-xl bg-[var(--surface)] px-3.5 py-3">
+        <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3.5">
           {block.outputs.map((output, index) => {
             const result = results[index] ?? Number.NaN;
             return (
@@ -99,6 +123,7 @@ export function InlineVisualCalculator({
                 key={`${output.label}:${index}`}
                 className={cn(
                   "flex min-w-0 items-baseline justify-between gap-3",
+                  index > 0 && "border-t border-[var(--rule)] pt-2.5",
                   output.emphasis && "flex-col items-start gap-0.5",
                 )}
               >
@@ -109,8 +134,8 @@ export function InlineVisualCalculator({
                   className={cn(
                     "m-0 shrink-0 tabular-nums [overflow-wrap:anywhere]",
                     output.emphasis
-                      ? "text-chat-display font-semibold tracking-tight"
-                      : "text-chat font-medium",
+                      ? "text-chat-display font-semibold tracking-[-0.025em] text-foreground"
+                      : "text-chat font-semibold text-foreground",
                   )}
                   aria-live="polite"
                 >

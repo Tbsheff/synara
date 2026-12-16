@@ -4,10 +4,24 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { getFormatLocale } from "~/i18n";
 
 const decodeSpec = Schema.decodeUnknownOption(Schema.fromJsonString(InlineVisualSpec));
+const SPEC_DECODE_CACHE_LIMIT = 200;
+const decodedSpecCache = new Map<string, InlineVisualSpec | null>();
 
 export function decodeInlineVisualSpec(source: string): InlineVisualSpec | null {
+  const cached = decodedSpecCache.get(source);
+  if (cached !== undefined) {
+    decodedSpecCache.delete(source);
+    decodedSpecCache.set(source, cached);
+    return cached;
+  }
   const decoded = decodeSpec(source);
-  return decoded._tag === "Some" ? decoded.value : null;
+  const value = decoded._tag === "Some" ? decoded.value : null;
+  if (decodedSpecCache.size >= SPEC_DECODE_CACHE_LIMIT) {
+    const oldest = decodedSpecCache.keys().next().value;
+    if (oldest !== undefined) decodedSpecCache.delete(oldest);
+  }
+  decodedSpecCache.set(source, value);
+  return value;
 }
 
 const formatters = new Map<string, Intl.NumberFormat>();

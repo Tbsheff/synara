@@ -266,6 +266,10 @@ describe("parseStreamingInlineVisual", () => {
     expect(parsed?.title).toBe("Build Timings");
     expect(parsed?.spec.blocks).toHaveLength(1);
     expect(parsed?.spec.blocks[0]?.type).toBe("stats");
+
+    const nextChunk = `${partial}ming more tokens inside block two`;
+    const parsedNext = parseStreamingInlineVisual(nextChunk, true);
+    expect(parsedNext).toBe(parsed);
   });
 
   it("returns null while an incomplete bare single-block payload is still streaming", () => {

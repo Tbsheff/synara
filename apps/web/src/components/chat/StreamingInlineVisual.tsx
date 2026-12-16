@@ -1,9 +1,9 @@
-import { useContext, useId, useMemo } from "react";
+import { memo, useContext, useId, useMemo } from "react";
 import { InlineVisualSpecView } from "./InlineVisualBlocks";
 import { InlineVisualActionsContext } from "./inlineVisualEmbedContext";
 import { parseStreamingInlineVisual } from "./streamingInlineVisual.logic";
 
-export function StreamingInlineVisual({
+export const StreamingInlineVisual = memo(function StreamingInlineVisual({
   code,
   isStreaming,
   cwd,
@@ -30,13 +30,16 @@ export function StreamingInlineVisual({
       <div
         role="status"
         aria-label="Rendering visual"
-        className="h-24 animate-pulse rounded-2xl border border-border/40 bg-[color:color-mix(in_srgb,var(--foreground)_3%,transparent)]"
-      />
+        className="flex h-24 flex-col justify-center gap-2.5 rounded-2xl border border-[var(--rule)] bg-[var(--surface)] px-5"
+      >
+        <div className="h-3 w-1/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
+        <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
+      </div>
     );
   }
 
   return (
-    <div className={parsed.partial ? "transition-opacity duration-150" : undefined}>
+    <div className="inline-visual-stream-enter [contain:layout_style]">
       <InlineVisualSpecView
         visualId={`synara-ui-${fallbackId}`}
         title={parsed.title}
@@ -45,4 +48,4 @@ export function StreamingInlineVisual({
       />
     </div>
   );
-}
+});

@@ -449,3 +449,118 @@ it("keeps a near-total drop from rounding to -100%", async () => {
   await vi.waitFor(() => expect(change("Transpile")).toContain("-99.8%"));
   expect(change("Hide fade")).toContain("-100%");
 });
+
+it("keeps wide LR diagrams readable with horizontal scroll containment, hover highlight, and fit toggle", async () => {
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "diagram",
+          title: "Streaming pipeline",
+          direction: "LR",
+          nodes: [
+            { id: "n1", label: "Token Stream", shape: "pill", tone: "accent" },
+            { id: "n2", label: "Prefix Cache" },
+            { id: "n3", label: "Valid JSON?", shape: "diamond" },
+            { id: "n4", label: "Layout LRU" },
+            { id: "n5", label: "SVG Renderer", tone: "success" },
+          ],
+          edges: [
+            { from: "n1", to: "n2", label: "chunk" },
+            { from: "n2", to: "n3" },
+            { from: "n3", to: "n4", label: "yes" },
+            { from: "n4", to: "n5" },
+          ],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    560,
+  );
+
+  await expect.element(screen.getByText("Token Stream")).toBeVisible();
+  const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+  const svg = figure.querySelector<SVGSVGElement>('svg[role="img"]')!;
+  const viewBoxWidth = svg.viewBox.baseVal.width;
+  const renderedWidth = svg.getBoundingClientRect().width;
+  expect(renderedWidth / viewBoxWidth).toBeGreaterThanOrEqual(0.9);
+
+  const scroller = svg.parentElement!;
+  expect(scroller.getBoundingClientRect().right).toBeLessThanOrEqual(
+    figure.getBoundingClientRect().right + 1,
+  );
+  expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
+
+  const nodeGroup = svg.querySelector<SVGGElement>('[aria-label="Token Stream"]')!;
+  const farNodeGroup = svg.querySelector<SVGGElement>('[aria-label="SVG Renderer"]')!;
+  await userEvent.hover(nodeGroup);
+  await expect
+    .poll(() => Number.parseFloat(getComputedStyle(farNodeGroup).opacity))
+    .toBeLessThan(0.5);
+
+  await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+  const dialog = screen.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  const zoomToggle = dialog.getByRole("button", { name: "100%" });
+  await expect.element(zoomToggle).toBeVisible();
+  await userEvent.click(zoomToggle);
+  await expect.element(dialog.getByRole("button", { name: "Fit" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("contains wide tables and choices with zero horizontal bleed and supports line-chart keyboard scrubbing", async () => {
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "table",
+          title: "Benchmark matrix",
+          columns: [
+            { label: "Suite" },
+            { label: "Before (ms)", format: "number" },
+            { label: "After (ms)", format: "number" },
+            { label: "Delta", format: "percent" },
+            { label: "Status", tones: { Pass: "success" } },
+          ],
+          rows: [
+            ["Initial mount (wide LR)", 18.4, 6.2, -66.3, "Pass"],
+            ["Virtualized remount", 12.1, 0.4, -96.7, "Pass"],
+          ],
+          highlightRow: 1,
+        },
+        {
+          type: "line-chart",
+          title: "Frame time",
+          unit: "ms",
+          labels: ["T0", "T1", "T2", "T3"],
+          series: [{ name: "p95", values: [18, 12, 7, 5] }],
+        },
+        {
+          type: "choices",
+          prompt: "Next action",
+          options: [{ label: "Keep polish" }],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    600,
+  );
+
+  await expect.element(screen.getByText("Benchmark matrix")).toBeVisible();
+  const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+  const figureRect = figure.getBoundingClientRect();
+  const panel = figure.querySelector<HTMLElement>("section")!;
+  expect(panel.getBoundingClientRect().left).toBeGreaterThanOrEqual(figureRect.left - 1);
+  expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(figureRect.right + 1);
+
+  const choiceBtn = screen.getByRole("button", { name: /Keep polish/ }).element();
+  expect(choiceBtn.getBoundingClientRect().left).toBeGreaterThanOrEqual(figureRect.left - 1);
+  expect(choiceBtn.getBoundingClientRect().right).toBeLessThanOrEqual(figureRect.right + 1);
+
+  const chartSvg = document.querySelector<SVGSVGElement>('svg[aria-label="Frame time"]')!;
+  chartSvg.focus();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+  await expect.element(screen.getByText("12 ms")).toBeVisible();
+});

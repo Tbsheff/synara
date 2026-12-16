@@ -11,10 +11,11 @@ import {
 } from "./inlineVisualBlocks.logic";
 
 describe("decodeInlineVisualSpec", () => {
-  it("reads a stored spec and rejects one this client cannot draw", () => {
-    expect(
-      decodeInlineVisualSpec(JSON.stringify({ blocks: [{ type: "markdown", text: "Hi" }] })),
-    ).toEqual({ blocks: [{ type: "markdown", text: "Hi" }] });
+  it("reads a stored spec, caches identical payloads, and rejects one this client cannot draw", () => {
+    const raw = JSON.stringify({ blocks: [{ type: "markdown", text: "Hi" }] });
+    const first = decodeInlineVisualSpec(raw);
+    expect(first).toEqual({ blocks: [{ type: "markdown", text: "Hi" }] });
+    expect(decodeInlineVisualSpec(raw)).toBe(first);
     expect(decodeInlineVisualSpec(JSON.stringify({ blocks: [{ type: "map" }] }))).toBeNull();
     expect(decodeInlineVisualSpec("<html>")).toBeNull();
   });

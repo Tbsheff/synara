@@ -40,11 +40,15 @@ describe("layoutInlineVisualDiagram", () => {
     });
     expect(layout.nodes).toHaveLength(3);
     expect(layout.edges).toHaveLength(3);
+    const byId = new Map(layout.nodes.map((n) => [n.id, n]));
+    expect(byId.get("draft")!.layer).toBe(0);
+    expect(byId.get("review")!.layer).toBe(1);
+    expect(byId.get("merge")!.layer).toBe(2);
     expect(layout.width).toBeGreaterThan(0);
     expect(layout.height).toBeGreaterThan(0);
   });
 
-  it("reuses the cached layout for identical diagram block objects across remounts", () => {
+  it("reuses the cached layout for identical diagram block objects and cloned remounts", () => {
     const block = {
       type: "diagram" as const,
       direction: "LR" as const,
@@ -56,6 +60,32 @@ describe("layoutInlineVisualDiagram", () => {
     };
     const first = layoutInlineVisualDiagram(block);
     const second = layoutInlineVisualDiagram(block);
+    const cloned = layoutInlineVisualDiagram({
+      ...block,
+      nodes: block.nodes.map((node) => ({ ...node })),
+      edges: block.edges.map((edge) => ({ ...edge })),
+    });
     expect(second).toBe(first);
+    expect(cloned).toBe(first);
+  });
+
+  it("precomputes neighbor and connected-edge adjacency sets for O(1) hover lookup", () => {
+    const layout = layoutInlineVisualDiagram({
+      type: "diagram",
+      direction: "LR",
+      nodes: [
+        { id: "a", label: "Input" },
+        { id: "b", label: "Router", shape: "diamond" },
+        { id: "c", label: "Worker" },
+      ],
+      edges: [
+        { from: "a", to: "b", label: "req" },
+        { from: "b", to: "c", label: "ok" },
+      ],
+    });
+    expect([...(layout.neighborIdsByNode.get("b") ?? [])]).toEqual(["a", "c"]);
+    expect([...(layout.neighborIdsByNode.get("a") ?? [])]).toEqual(["b"]);
+    expect(layout.connectedEdgeKeysByNode.get("b")?.size).toBe(2);
+    expect(layout.connectedEdgeKeysByNode.get("c")?.size).toBe(1);
   });
 });

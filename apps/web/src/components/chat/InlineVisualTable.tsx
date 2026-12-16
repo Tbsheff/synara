@@ -11,7 +11,7 @@ import {
   type TableSort,
 } from "./inlineVisualBlocks.logic";
 import { StatusChip } from "../ui/status-chip";
-import { InlineVisualSurface } from "./InlineVisualSurface";
+import { InlineVisualScrollArea, InlineVisualSurface } from "./InlineVisualSurface";
 import { useTranslation } from "~/i18n";
 
 type TableBlock = Extract<InlineVisualBlock, { type: "table" }>;
@@ -65,8 +65,8 @@ export function InlineVisualTable({
   const textMinWidth = block.columns.length >= 4 ? "min-w-28" : undefined;
 
   return (
-    <InlineVisualSurface title={block.title} className="-mb-2">
-      <div className="overflow-x-auto overscroll-x-contain">
+    <InlineVisualSurface title={block.title}>
+      <InlineVisualScrollArea>
         <table
           role="table"
           className={cn(
@@ -92,8 +92,10 @@ export function InlineVisualTable({
                       active === "asc" ? "ascending" : active === "desc" ? "descending" : undefined
                     }
                     className={cn(
-                      "border-b border-[var(--rule)] p-0 pb-2 align-bottom font-medium text-muted-foreground",
-                      numeric[index] ? "text-right" : cn("text-left", textMinWidth),
+                      "border-b border-[var(--rule)] p-0 pb-2.5 align-bottom font-medium text-muted-foreground",
+                      numeric[index]
+                        ? "text-right whitespace-nowrap"
+                        : cn("text-left", textMinWidth),
                       index > 0 && "ps-4",
                       stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
                     )}
@@ -102,12 +104,12 @@ export function InlineVisualTable({
                       type="button"
                       onClick={() => toggleSort(index)}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded px-0 text-pretty hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                        "inline-flex cursor-pointer items-center gap-1 rounded-sm px-0 text-pretty transition-colors duration-100 hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                         numeric[index] ? "flex-row-reverse text-right" : "text-left",
                         active && "text-foreground",
                       )}
                     >
-                      {column.label}
+                      <span>{column.label}</span>
                       {active === "asc" ? (
                         <ArrowUpIcon className="size-3 shrink-0" aria-hidden />
                       ) : active === "desc" ? (
@@ -120,56 +122,61 @@ export function InlineVisualTable({
             </tr>
           </thead>
           <tbody role="rowgroup" className={stacked("@max-lg/visual:block")}>
-            {shown.map((row) => (
-              <tr
-                key={row.index}
-                role="row"
-                className={cn(
-                  "border-b border-[var(--rule)] last:border-b-0",
-                  row.index === block.highlightRow &&
-                    "bg-[color:color-mix(in_srgb,var(--chart-accent)_8%,transparent)] font-medium",
-                  stacked(
-                    "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2",
-                  ),
-                )}
-              >
-                {block.columns.map((column, index) => (
-                  <td
-                    key={index}
-                    role="cell"
-                    data-label={index === 0 ? undefined : column.label}
-                    className={cn(
-                      "py-2 align-top text-foreground",
-                      index > 0 && "ps-4",
-                      index === 0 && "font-medium",
-                      numeric[index]
-                        ? "text-right whitespace-nowrap"
-                        : cn("text-left text-pretty", textMinWidth),
-                      stacked(
-                        index === 0
-                          ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:py-0 @max-lg/visual:pb-0.5"
-                          : "@max-lg/visual:grid @max-lg/visual:min-w-0 @max-lg/visual:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-lg/visual:gap-x-3 @max-lg/visual:py-0 @max-lg/visual:ps-0 @max-lg/visual:text-left @max-lg/visual:whitespace-normal @max-lg/visual:before:text-muted-foreground @max-lg/visual:before:content-[attr(data-label)]",
-                      ),
-                    )}
-                  >
-                    <TableCellContent
-                      cell={row.cells[index] ?? null}
-                      column={column}
-                      formatLocale={formatLocale}
-                    />
-                  </td>
-                ))}
-              </tr>
-            ))}
+            {shown.map((row) => {
+              const isHighlighted = row.index === block.highlightRow;
+              return (
+                <tr
+                  key={row.index}
+                  role="row"
+                  className={cn(
+                    "border-b border-[var(--rule)] transition-colors duration-100 last:border-b-0",
+                    isHighlighted
+                      ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] font-medium shadow-[inset_2px_0_0_var(--chart-accent)]"
+                      : "hover:bg-[var(--visual-surface-hover)]",
+                    stacked(
+                      "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
+                    ),
+                  )}
+                >
+                  {block.columns.map((column, index) => (
+                    <td
+                      key={index}
+                      role="cell"
+                      data-label={index === 0 ? undefined : column.label}
+                      className={cn(
+                        "py-2.5 align-top leading-snug text-foreground",
+                        index === 0 && isHighlighted && "ps-2",
+                        index > 0 && "ps-4",
+                        index === 0 && "font-medium",
+                        numeric[index]
+                          ? "text-right whitespace-nowrap tabular-nums"
+                          : cn("text-left text-pretty [overflow-wrap:break-word]", textMinWidth),
+                        stacked(
+                          index === 0
+                            ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:py-0 @max-lg/visual:pb-0.5"
+                            : "@max-lg/visual:grid @max-lg/visual:min-w-0 @max-lg/visual:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @max-lg/visual:gap-x-3 @max-lg/visual:py-0 @max-lg/visual:ps-0 @max-lg/visual:text-left @max-lg/visual:whitespace-normal @max-lg/visual:before:text-muted-foreground @max-lg/visual:before:content-[attr(data-label)]",
+                        ),
+                      )}
+                    >
+                      <TableCellContent
+                        cell={row.cells[index] ?? null}
+                        column={column}
+                        formatLocale={formatLocale}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
-      </div>
+      </InlineVisualScrollArea>
       {foldable ? (
-        <div className="mt-0.5 mb-1 border-t border-[var(--rule)] pt-2">
+        <div className="mt-1 border-t border-[var(--rule)] pt-2">
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
-            className="rounded text-chat-sm text-muted-foreground hover:text-foreground"
+            className="cursor-pointer rounded-md px-1.5 py-0.5 text-chat-sm font-medium text-muted-foreground transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
           >
             {expanded ? t("chat:showFewerRows") : t("chat:showAllRows", { value0: rows.length })}
           </button>
@@ -196,11 +203,15 @@ function TableCellContent({
 }
 
 const STATUS_PILL_CLASS_NAME: Record<InlineVisualTone, string> = {
-  neutral: "bg-muted text-muted-foreground",
-  accent: "bg-info/12 text-info",
-  success: "bg-success/12 text-success",
-  warning: "bg-warning/14 text-warning",
-  danger: "bg-destructive/12 text-destructive",
+  neutral: "bg-[var(--surface)] text-muted-foreground shadow-[inset_0_0_0_1px_var(--rule)]",
+  accent:
+    "bg-[color:color-mix(in_srgb,var(--chart-accent)_12%,transparent)] text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--chart-accent)_24%,transparent)]",
+  success:
+    "bg-[color:color-mix(in_srgb,var(--success)_12%,transparent)] text-[color:color-mix(in_srgb,var(--success)_78%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--success)_24%,transparent)]",
+  warning:
+    "bg-[color:color-mix(in_srgb,var(--warning)_14%,transparent)] text-[color:color-mix(in_srgb,var(--warning)_70%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--warning)_28%,transparent)]",
+  danger:
+    "bg-[color:color-mix(in_srgb,var(--destructive)_12%,transparent)] text-[color:color-mix(in_srgb,var(--destructive)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--destructive)_24%,transparent)]",
 };
 
 function StatusPill({

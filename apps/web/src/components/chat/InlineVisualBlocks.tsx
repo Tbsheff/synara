@@ -9,7 +9,7 @@ import {
 } from "@synara/contracts";
 import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 import {
@@ -37,7 +37,13 @@ import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
-import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
+import {
+  InlineVisualSurface,
+  toneBorderTint,
+  toneColor,
+  toneSurfaceTint,
+  toneTextClassName,
+} from "./InlineVisualSurface";
 import { InlineVisualTable } from "./InlineVisualTable";
 import {
   decodeInlineVisualSpec,
@@ -53,7 +59,16 @@ export interface InlineVisualBlocksActions {
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
 
-export function InlineVisualSpecView({
+const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> = {
+  light: Object.fromEntries(
+    INLINE_VISUAL_SERIES_COLORS.light.map((color, index) => [`--series-${index + 2}`, color]),
+  ) as CSSProperties,
+  dark: Object.fromEntries(
+    INLINE_VISUAL_SERIES_COLORS.dark.map((color, index) => [`--series-${index + 2}`, color]),
+  ) as CSSProperties,
+};
+
+export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   visualId,
   title,
   spec,
@@ -65,19 +80,11 @@ export function InlineVisualSpecView({
   readonly actions: InlineVisualBlocksActions;
 }) {
   const { resolvedTheme } = useTheme();
-  const seriesStyle = useMemo(
-    () =>
-      Object.fromEntries(
-        INLINE_VISUAL_SERIES_COLORS[resolvedTheme].map((color, index) => [
-          `--series-${index + 2}`,
-          color,
-        ]),
-      ) as CSSProperties,
-    [resolvedTheme],
-  );
+  const seriesStyle = SERIES_STYLE_BY_THEME[resolvedTheme];
+  const isPanelled = spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type));
   return (
     <VisualFigure title={title} style={seriesStyle}>
-      {spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type)) ? (
+      {isPanelled ? (
         <PanelledVisual
           visualId={visualId}
           title={title}
@@ -86,13 +93,23 @@ export function InlineVisualSpecView({
           seriesStyle={seriesStyle}
         />
       ) : (
-        spec.blocks.map((block, index) => (
-          <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
-        ))
+        <div className="flex min-w-0 flex-col gap-3">
+          {spec.subtitle ? (
+            <p className="m-0 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
+          ) : null}
+          {spec.blocks.map((block, index) => (
+            <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+          ))}
+          {spec.footnote ? (
+            <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground">
+              {spec.footnote}
+            </figcaption>
+          ) : null}
+        </div>
       )}
     </VisualFigure>
   );
-}
+});
 
 export function InlineVisualBlocks({
   threadId,
@@ -124,7 +141,7 @@ export function InlineVisualBlocks({
       <div
         role="status"
         aria-label={t("chat:loading", { value0: visual.title })}
-        className="animate-pulse rounded-2xl bg-[color:color-mix(in_srgb,var(--foreground)_4%,transparent)]"
+        className="animate-pulse rounded-2xl border border-[var(--rule)] bg-[var(--surface)]"
         style={{ height: visual.height || INLINE_VISUAL_DEFAULT_HEIGHT }}
       />
     );
@@ -254,15 +271,15 @@ function VisualPanel({
     () => inlineVisualToMarkdown(spec, title, { before, after, value, change }),
     [spec, title, before, after, value, change],
   );
-  const heading = "m-0 min-w-0 text-chat font-semibold text-pretty";
+  const heading =
+    "m-0 min-w-0 text-chat font-semibold tracking-[-0.015em] text-balance text-foreground";
   return (
     <section
-      className={cn(
-        "inline-visual-panel min-w-0 overflow-hidden",
-        !inDialog && "rounded-xl border border-border",
-      )}
+      className={cn("min-w-0 overflow-hidden", !inDialog && "inline-visual-panel rounded-2xl")}
     >
-      <header className={cn("px-(--visual-inset) pt-3 pb-2.5", inDialog && "pe-12")}>
+      <header
+        className={cn("bg-[var(--surface)] px-(--visual-inset) pt-3.5 pb-3", inDialog && "pe-12")}
+      >
         {inDialog ? (
           <DialogTitle className={heading}>{title}</DialogTitle>
         ) : (
@@ -274,8 +291,10 @@ function VisualPanel({
           </p>
         ) : null}
       </header>
-      <div className="flex flex-col divide-y divide-border border-t border-border">{children}</div>
-      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border py-1 ps-(--visual-inset) pe-1.5">
+      <div className="flex flex-col divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
+        {children}
+      </div>
+      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] bg-[var(--surface)] py-1.5 ps-(--visual-inset) pe-2">
         <span className="min-w-0 flex-1 basis-48 text-chat-sm text-pretty text-muted-foreground">
           {spec.footnote}
         </span>
@@ -304,7 +323,7 @@ function PanelSection({
 }) {
   if (block.type === "stats") return <StatsBlock block={block} edgeToEdge />;
   return (
-    <div className="min-w-0 px-(--visual-inset) py-3.5">
+    <div className="min-w-0 px-(--visual-inset) py-4">
       <Block block={block} stateKey={stateKey} actions={actions} />
     </div>
   );
@@ -319,10 +338,10 @@ function BlocksNotice(props: {
 
   return (
     <div
-      className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-muted-foreground text-ui-sm"
+      className="flex items-center gap-2 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-muted-foreground text-ui-sm"
       role="status"
     >
-      <span className="max-w-[40%] truncate text-foreground">{props.title}</span>
+      <span className="max-w-[40%] truncate font-medium text-foreground">{props.title}</span>
       <span className="min-w-0 flex-1">{props.message}</span>
       {props.onRetry ? (
         <Button size="xs" variant="outline" onClick={props.onRetry}>
@@ -397,19 +416,20 @@ type StatItem = BlockOf<"stats">["items"][number];
 
 function StatsBlock({
   block,
-  edgeToEdge = false,
+  edgeToEdge: edgeToEdgeProp,
 }: {
   readonly block: BlockOf<"stats">;
   readonly edgeToEdge?: boolean;
 }) {
+  const edgeToEdge = edgeToEdgeProp ?? false;
   const lead = block.items.find((item) => item.lead);
   const rest = block.items.filter((item) => item !== lead);
   const rows = rest.some((item) => item.detail || item.trend) ? 3 : 2;
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col divide-y divide-border",
-        !edgeToEdge && "overflow-hidden rounded-xl border border-border",
+        "flex min-w-0 flex-col divide-y divide-[var(--rule)]",
+        !edgeToEdge && "overflow-hidden rounded-2xl border border-[var(--rule)]",
       )}
     >
       {lead ? <LeadStat item={lead} /> : null}
@@ -418,13 +438,15 @@ function StatsBlock({
           {rest.map((item, index) => (
             <div
               key={`${item.label}:${index}`}
-              className="grid min-w-0 grid-rows-subgrid gap-y-0.5 px-(--visual-inset) pt-2.5 pb-3"
+              className="grid min-w-0 grid-rows-subgrid gap-y-1 px-(--visual-inset) pt-3 pb-3.5"
               style={{ gridRow: `span ${rows}` }}
             >
-              <span className="text-chat-sm text-pretty text-muted-foreground">{item.label}</span>
+              <span className="text-chat-sm font-medium text-pretty text-muted-foreground">
+                {item.label}
+              </span>
               <span
                 className={cn(
-                  "inline-visual-stat-value self-start font-semibold tracking-tight text-balance tabular-nums [overflow-wrap:anywhere]",
+                  "inline-visual-stat-value self-start font-semibold text-balance text-foreground tabular-nums [overflow-wrap:anywhere]",
                   item.tone === "accent" && toneTextClassName("accent"),
                 )}
               >
@@ -441,12 +463,14 @@ function StatsBlock({
 
 function LeadStat({ item }: { readonly item: StatItem }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 px-(--visual-inset) pt-3 pb-3.5">
-      <span className="text-chat-sm text-pretty text-muted-foreground">{item.label}</span>
+    <div className="flex min-w-0 flex-col gap-1 px-(--visual-inset) pt-3.5 pb-4">
+      <span className="text-chat-sm font-medium text-pretty text-muted-foreground">
+        {item.label}
+      </span>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
         <span
           className={cn(
-            "inline-visual-lead-value font-semibold text-balance tabular-nums [overflow-wrap:anywhere]",
+            "inline-visual-lead-value font-semibold text-balance text-foreground tabular-nums [overflow-wrap:anywhere]",
             item.tone === "accent" && toneTextClassName("accent"),
           )}
         >
@@ -466,17 +490,17 @@ function StatDetail({ item, className }: { readonly item: StatItem; readonly cla
   return (
     <span
       className={cn(
-        "flex min-w-0 items-start gap-1 text-chat-sm text-pretty",
+        "flex min-w-0 items-start gap-1 text-chat-sm text-pretty tabular-nums",
         toneTextClassName(item.tone === "accent" ? undefined : item.tone),
         className,
       )}
     >
       {item.trend === "up" ? (
-        <ArrowUpIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("computer:up")} />
+        <ArrowUpIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("computer:up")} />
       ) : item.trend === "down" ? (
-        <ArrowDownIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("computer:down")} />
+        <ArrowDownIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("computer:down")} />
       ) : item.trend === "flat" ? (
-        <MinusIcon className="mt-[0.2em] size-3.5 shrink-0" aria-label={t("chat:flat")} />
+        <MinusIcon className="mt-[0.22em] size-3.5 shrink-0" aria-label={t("chat:flat")} />
       ) : null}
       {item.detail ? <span className="min-w-0">{item.detail}</span> : null}
     </span>
@@ -520,11 +544,12 @@ function ListBlock({
   const [checked, setChecked] = useInlineVisualState<ReadonlyArray<boolean>>(stateKey, () =>
     block.items.map((item) => item.status === "done"),
   );
+  const doneCount = style === "checklist" ? checked.filter(Boolean).length : 0;
   const content =
     style === "steps" ? (
       <ol className="m-0 flex list-none flex-col p-0">
         {block.items.map((item, index) => (
-          <li key={index} className="relative flex gap-3 pb-3.5 last:pb-0">
+          <li key={index} className="relative flex gap-3 pb-4 last:pb-0">
             {index < block.items.length - 1 ? (
               <span
                 aria-hidden
@@ -533,9 +558,20 @@ function ListBlock({
             ) : null}
             <StepMarker status={item.status} />
             <div className="min-w-0 pt-0.5">
-              <div className={cn(item.status === "current" && "font-medium")}>{item.title}</div>
+              <div
+                className={cn(
+                  "leading-snug text-pretty",
+                  item.status === "current"
+                    ? "font-semibold text-foreground"
+                    : item.status === "pending"
+                      ? "text-muted-foreground"
+                      : "font-medium text-foreground",
+                )}
+              >
+                {item.title}
+              </div>
               {item.detail ? (
-                <div className="text-chat-sm text-muted-foreground">
+                <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
                   <InlineVisualDetail text={item.detail} actions={actions} />
                 </div>
               ) : null}
@@ -544,12 +580,12 @@ function ListBlock({
         ))}
       </ol>
     ) : style === "checklist" ? (
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {block.items.map((item, index) => (
           <li key={index}>
-            <label className="flex cursor-pointer items-start gap-2.5">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
               <Checkbox
-                className="mt-[0.2em]"
+                className="mt-[0.18em]"
                 checked={checked[index] ?? false}
                 onCheckedChange={(next) =>
                   setChecked((previous) =>
@@ -560,14 +596,16 @@ function ListBlock({
               <span className="min-w-0">
                 <span
                   className={cn(
-                    "transition-colors",
-                    checked[index] && "text-muted-foreground line-through",
+                    "leading-snug text-pretty transition-colors duration-150",
+                    checked[index]
+                      ? "text-muted-foreground line-through decoration-muted-foreground/50"
+                      : "text-foreground",
                   )}
                 >
                   {item.title}
                 </span>
                 {item.detail ? (
-                  <span className="block text-chat-sm text-muted-foreground">
+                  <span className="mt-0.5 block text-chat-sm leading-snug text-pretty text-muted-foreground">
                     <InlineVisualDetail text={item.detail} actions={actions} />
                   </span>
                 ) : null}
@@ -585,8 +623,8 @@ function ListBlock({
               className={cn(
                 "shrink-0 tabular-nums",
                 style === "numbered"
-                  ? "min-w-4 text-muted-foreground"
-                  : "mt-[0.6em] size-1.5 rounded-full bg-[var(--chart-muted)]",
+                  ? "min-w-4 font-medium text-muted-foreground"
+                  : "mt-[0.58em] size-1.5 rounded-full bg-[var(--chart-muted)]",
               )}
               style={
                 style === "numbered" ? undefined : { background: toneColor(item.tone) ?? undefined }
@@ -596,14 +634,17 @@ function ListBlock({
             </span>
             <span className="min-w-0">
               <span
-                className={
-                  item.tone && item.tone !== "neutral" ? toneTextClassName(item.tone) : undefined
-                }
+                className={cn(
+                  "leading-snug text-pretty",
+                  item.tone && item.tone !== "neutral"
+                    ? cn("font-medium", toneTextClassName(item.tone))
+                    : "text-foreground",
+                )}
               >
                 {item.title}
               </span>
               {item.detail ? (
-                <span className="block text-chat-sm text-muted-foreground">
+                <span className="mt-0.5 block text-chat-sm leading-snug text-pretty text-muted-foreground">
                   <InlineVisualDetail text={item.detail} actions={actions} />
                 </span>
               ) : null}
@@ -617,8 +658,21 @@ function ListBlock({
       title={block.title}
       aside={
         style === "checklist" && block.title !== undefined ? (
-          <span className="text-chat-sm text-muted-foreground tabular-nums">
-            {checked.filter(Boolean).length}/{block.items.length}
+          <span className="flex items-center gap-2 text-chat-sm text-muted-foreground tabular-nums">
+            <span
+              aria-hidden
+              className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--chart-grid)]"
+            >
+              <span
+                className="block h-full rounded-full bg-[var(--chart-accent)] transition-[width] duration-200 motion-reduce:transition-none"
+                style={{
+                  width: `${block.items.length > 0 ? Math.round((doneCount / block.items.length) * 100) : 0}%`,
+                }}
+              />
+            </span>
+            <span>
+              {doneCount}/{block.items.length}
+            </span>
           </span>
         ) : null
       }
@@ -637,7 +691,7 @@ function ListTag({
   readonly numbered: boolean;
   readonly children: ReactNode;
 }) {
-  const className = "m-0 flex list-none flex-col gap-1.5 p-0";
+  const className = "m-0 flex list-none flex-col gap-2 p-0";
   return numbered ? (
     <ol className={className}>{children}</ol>
   ) : (
@@ -666,7 +720,10 @@ function StepMarker({ status }: { readonly status: BlockOf<"list">["items"][numb
     case "current":
       return (
         <span
-          className={cn(base, "border-2 border-[var(--chart-accent)] bg-[var(--background)]")}
+          className={cn(
+            base,
+            "border-2 border-[var(--chart-accent)] bg-[var(--background)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--chart-accent)_16%,transparent)]",
+          )}
           aria-label={t("common:current")}
         >
           <span className="size-2 rounded-full bg-[var(--chart-accent)]" />
@@ -695,13 +752,28 @@ function CalloutBlock({ block }: { readonly block: BlockOf<"callout"> }) {
   const color = toneColor(tone)!;
   return (
     <aside
-      className="flex gap-3 rounded-2xl px-4 py-3"
-      style={{ background: `color-mix(in srgb, ${color} 9%, var(--background))` }}
+      className="flex gap-3 rounded-xl border px-4 py-3"
+      style={{
+        background: toneSurfaceTint(tone, 7),
+        borderColor: toneBorderTint(tone, 24),
+        boxShadow: `inset 3px 0 0 ${color}`,
+      }}
     >
       <Icon className="mt-[0.2em] size-4 shrink-0" style={{ color }} aria-hidden />
       <div className="min-w-0">
-        {block.title ? <div className="font-medium">{block.title}</div> : null}
-        <div className={cn(block.title && "text-chat-sm text-muted-foreground")}>{block.text}</div>
+        {block.title ? (
+          <div className="font-semibold tracking-[-0.01em] text-pretty text-foreground">
+            {block.title}
+          </div>
+        ) : null}
+        <div
+          className={cn(
+            "leading-relaxed text-pretty",
+            block.title ? "mt-0.5 text-chat-sm text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {block.text}
+        </div>
       </div>
     </aside>
   );
@@ -718,24 +790,22 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
           key={`${option.title}:${index}`}
           card
           highlighted={option.highlight ?? false}
-          className={cn(
-            "grid grid-rows-subgrid gap-y-2.5",
-            option.highlight &&
-              "bg-[color:color-mix(in_srgb,var(--chart-accent)_5%,var(--background))]",
-          )}
+          className="grid grid-rows-subgrid gap-y-2.5"
           style={{ gridRow: `span ${rows}` }}
         >
           <div className="min-w-0 pb-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 font-medium text-pretty">{option.title}</span>
+              <span className="min-w-0 font-semibold tracking-[-0.012em] text-pretty text-foreground">
+                {option.title}
+              </span>
               {option.highlight ? (
-                <span className="shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--chart-accent)_14%,transparent)] px-2 py-px text-chat-sm font-medium text-[color:color-mix(in_srgb,var(--chart-accent)_80%,var(--foreground))]">
+                <span className="shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--chart-accent)_14%,transparent)] px-2 py-0.5 text-ui-xs font-medium text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--chart-accent)_24%,transparent)]">
                   {t("chat:recommended")}
                 </span>
               ) : null}
             </div>
             {option.subtitle ? (
-              <div className="text-chat-sm text-pretty text-muted-foreground">
+              <div className="mt-0.5 text-chat-sm text-pretty text-muted-foreground">
                 {option.subtitle}
               </div>
             ) : null}
@@ -746,8 +816,10 @@ function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
                 key={`${point.label}:${pointIndex}`}
                 className="min-w-0 border-t border-[var(--rule)] pt-2.5"
               >
-                <dt className="text-chat-sm text-muted-foreground">{point.label}</dt>
-                <dd className="m-0 text-pretty">{point.value}</dd>
+                <dt className="text-ui-xs font-medium text-muted-foreground">{point.label}</dt>
+                <dd className="m-0 mt-0.5 leading-snug text-pretty text-foreground">
+                  {point.value}
+                </dd>
               </div>
             ))}
           </dl>
@@ -770,11 +842,13 @@ function ChoicesBlock({
   // A selection is consumed synchronously before React commits its disabled state.
   const selectionPending = useRef(false);
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1.5">
       {block.prompt ? (
-        <div className="mb-1 text-chat-sm text-muted-foreground">{block.prompt}</div>
+        <div className="text-chat-sm font-medium text-pretty text-muted-foreground">
+          {block.prompt}
+        </div>
       ) : null}
-      <div className="-mx-2 flex flex-col">
+      <div className="flex min-w-0 flex-col gap-0.5">
         {block.options.map((option, index) => (
           <ComposerChoiceRow
             key={`${option.label}:${index}`}
@@ -814,7 +888,7 @@ function TabsBlock({
   const [active, setActive] = useInlineVisualState(stateKey, "0");
   const tab = block.tabs[Number(active)] ?? block.tabs[0]!;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3.5">
       <SegmentedPicker
         value={active}
         options={block.tabs.map((entry, index) => ({ value: String(index), label: entry.label }))}
@@ -822,7 +896,7 @@ function TabsBlock({
         ariaLabel={t("chat:views")}
         {...(compactTabs(block.tabs) ? { className: "max-w-md" } : { variant: "buttons" as const })}
       />
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-4 [contain:layout_style]">
         {tab.blocks.map((child, index) => (
           <LeafBlock
             key={`${active}:${index}`}

@@ -1,135 +1,327 @@
 import { useId, useMemo, useState } from "react";
 import { Maximize2 } from "~/lib/icons";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import {
+  diagramDiamondPath,
   layoutInlineVisualDiagram,
+  type DiagramLayout,
   type InlineVisualDiagramBlock,
+  type PositionedDiagramEdge,
+  type PositionedDiagramNode,
 } from "./inlineVisualDiagram.logic";
-import { toneColor } from "./InlineVisualSurface";
+import {
+  InlineVisualScrollArea,
+  toneBorderTint,
+  toneColor,
+  toneSurfaceTint,
+} from "./InlineVisualSurface";
 
-export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDiagramBlock }) {
-  const baseMarkerId = useId().replaceAll(":", "");
-  const [expanded, setExpanded] = useState(false);
-  const layout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
+type DiagramHover =
+  | { readonly kind: "node"; readonly id: string }
+  | { readonly kind: "edge"; readonly key: string; readonly from: string; readonly to: string }
+  | null;
 
-  const minReadableWidth = Math.round(layout.width * 0.78);
+const MIN_READABLE_SCALE = 0.92;
 
-  const renderSvg = (suffix: string) => {
-    const markerId = `synara-arrow-${baseMarkerId}-${suffix}`;
+function isNodeHighlighted(nodeId: string, hover: DiagramHover, layout: DiagramLayout): boolean {
+  if (hover === null) return true;
+  if (hover.kind === "node") {
+    return hover.id === nodeId || (layout.neighborIdsByNode.get(hover.id)?.has(nodeId) ?? false);
+  }
+  return hover.from === nodeId || hover.to === nodeId;
+}
+
+function isEdgeHighlighted(
+  edge: PositionedDiagramEdge,
+  hover: DiagramHover,
+  layout: DiagramLayout,
+): boolean {
+  if (hover === null) return false;
+  if (hover.kind === "node") {
+    return layout.connectedEdgeKeysByNode.get(hover.id)?.has(edge.key) ?? false;
+  }
+  return hover.key === edge.key;
+}
+
+function DiagramNodeShape({
+  node,
+  fill,
+  stroke,
+  strokeWidth,
+  active,
+}: {
+  readonly node: PositionedDiagramNode;
+  readonly fill: string;
+  readonly stroke: string;
+  readonly strokeWidth: number;
+  readonly active: boolean;
+}) {
+  if (node.shape === "diamond") {
+    const path = diagramDiamondPath(node.x, node.y, node.width, node.height, 14);
     return (
-      <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="mx-auto block h-auto max-w-full shrink-0"
-        style={{ width: layout.width, minWidth: minReadableWidth }}
-        role="img"
-        aria-label={block.title ?? "Diagram"}
-      >
-        <defs>
-          <marker
-            id={markerId}
-            viewBox="0 0 10 10"
-            refX="8.5"
-            refY="5"
-            markerWidth="6.5"
-            markerHeight="6.5"
-            orient="auto-start-reverse"
+      <>
+        {active ? (
+          <path
+            d={diagramDiamondPath(node.x - 2, node.y - 2, node.width + 4, node.height + 4, 15)}
+            fill="none"
+            stroke="var(--chart-accent)"
+            strokeOpacity={0.22}
+            strokeWidth={3}
+          />
+        ) : null}
+        <path
+          d={path}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+      </>
+    );
+  }
+  const radius = node.shape === "pill" ? node.height / 2 : 10;
+  return (
+    <>
+      {active ? (
+        <rect
+          x={node.x - 2}
+          y={node.y - 2}
+          width={node.width + 4}
+          height={node.height + 4}
+          rx={radius + 2}
+          fill="none"
+          stroke="var(--chart-accent)"
+          strokeOpacity={0.22}
+          strokeWidth={3}
+        />
+      ) : null}
+      <rect
+        x={node.x}
+        y={node.y}
+        width={node.width}
+        height={node.height}
+        rx={radius}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+      />
+    </>
+  );
+}
+
+function DiagramSvg({
+  layout,
+  title,
+  markerPrefix,
+  fitToContainer,
+  hover,
+  onHoverChange,
+}: {
+  readonly layout: DiagramLayout;
+  readonly title: string | undefined;
+  readonly markerPrefix: string;
+  readonly fitToContainer: boolean;
+  readonly hover: DiagramHover;
+  readonly onHoverChange: (next: DiagramHover) => void;
+}) {
+  const defaultMarkerId = `${markerPrefix}-arrow`;
+  const activeMarkerId = `${markerPrefix}-arrow-active`;
+  const minReadableWidth = Math.round(layout.width * MIN_READABLE_SCALE);
+
+  return (
+    <svg
+      viewBox={`0 0 ${layout.width} ${layout.height}`}
+      className={cn(
+        "inline-visual-diagram-svg mx-auto block h-auto shrink-0 select-none",
+        fitToContainer ? "w-full max-w-full" : "max-w-none",
+      )}
+      style={
+        fitToContainer
+          ? { maxWidth: layout.width }
+          : { width: `clamp(${minReadableWidth}px, 100%, ${layout.width}px)` }
+      }
+      role="img"
+      aria-label={title ?? "Diagram"}
+      onPointerLeave={() => onHoverChange(null)}
+    >
+      <defs>
+        <marker
+          id={defaultMarkerId}
+          viewBox="0 0 10 10"
+          refX="8.2"
+          refY="5"
+          markerWidth="6.5"
+          markerHeight="6.5"
+          orient="auto-start-reverse"
+        >
+          <path
+            d="M 1.5 1.8 L 8.5 5 L 1.5 8.2"
+            fill="none"
+            stroke="var(--muted-foreground)"
+            strokeOpacity="0.8"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </marker>
+        <marker
+          id={activeMarkerId}
+          viewBox="0 0 10 10"
+          refX="8.2"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path
+            d="M 1.5 1.8 L 8.5 5 L 1.5 8.2"
+            fill="none"
+            stroke="var(--chart-accent)"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </marker>
+      </defs>
+      {layout.edges.map((edge) => {
+        const active = isEdgeHighlighted(edge, hover, layout);
+        const dimmed = hover !== null && !active;
+        const edgeStroke = active ? "var(--chart-accent)" : "var(--muted-foreground)";
+        return (
+          <g
+            key={edge.key}
+            className="inline-visual-diagram-edge cursor-pointer"
+            style={{ opacity: dimmed ? 0.22 : 1 }}
+            onPointerEnter={() =>
+              onHoverChange({ kind: "edge", key: edge.key, from: edge.from, to: edge.to })
+            }
           >
-            <path
-              d="M 1 1.5 L 8.5 5 L 1 8.5"
-              fill="none"
-              stroke="var(--muted-foreground)"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </marker>
-        </defs>
-        {layout.edges.map((edge) => (
-          <g key={edge.key}>
+            <path d={edge.path} fill="none" stroke="transparent" strokeWidth={12} />
             <path
               d={edge.path}
               fill="none"
-              stroke="var(--muted-foreground)"
-              strokeOpacity={0.65}
-              strokeWidth={1.5}
+              stroke={edgeStroke}
+              strokeOpacity={active ? 0.95 : 0.55}
+              strokeWidth={active ? 1.9 : 1.35}
               strokeDasharray={edge.style === "dashed" ? "5 4" : undefined}
-              markerEnd={`url(#${markerId})`}
+              strokeLinecap="round"
+              markerEnd={`url(#${active ? activeMarkerId : defaultMarkerId})`}
             />
             {edge.label ? (
               <g transform={`translate(${edge.labelX}, ${edge.labelY})`}>
                 <rect
-                  x={-Math.max(22, edge.label.length * 3.3 + 9)}
+                  x={-edge.labelWidth / 2}
                   y={-10}
-                  width={Math.max(44, edge.label.length * 6.6 + 18)}
+                  width={edge.labelWidth}
                   height={20}
                   rx={10}
                   fill="var(--background)"
-                  stroke="var(--border)"
-                  strokeWidth={0.9}
+                  stroke={
+                    active
+                      ? "color-mix(in srgb, var(--chart-accent) 45%, transparent)"
+                      : "var(--rule)"
+                  }
+                  strokeWidth={active ? 1.1 : 0.9}
                 />
                 <text
                   textAnchor="middle"
                   dominantBaseline="central"
                   y={0.5}
-                  fill="var(--muted-foreground)"
+                  fill={active ? "var(--foreground)" : "var(--muted-foreground)"}
                   fontSize={11}
                   fontWeight={500}
+                  style={{ fontFamily: "var(--font-sans)" }}
                 >
                   {edge.label}
                 </text>
               </g>
             ) : null}
           </g>
-        ))}
-        {layout.nodes.map((node) => {
-          const accent = node.tone === "neutral" ? null : toneColor(node.tone);
-          const stroke = accent ?? "var(--border)";
-          const fill = accent ? `color-mix(in srgb, ${accent} 10%, var(--card))` : "var(--card)";
-          const isDecision = node.shape === "diamond";
-          const radius = node.shape === "pill" ? node.height / 2 : isDecision ? 14 : 11;
-          return (
-            <g key={node.id}>
-              <rect
-                x={node.x}
-                y={node.y}
-                width={node.width}
-                height={node.height}
-                rx={radius}
-                fill={fill}
-                stroke={stroke}
-                strokeWidth={isDecision ? 1.5 : 1.15}
-                strokeDasharray={isDecision ? "5 3" : undefined}
-              />
-              <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}>
-                <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 px-3 py-1.5 text-center">
-                  <div className="line-clamp-2 flex items-center justify-center gap-1 text-ui-xs leading-tight font-medium text-foreground">
-                    {isDecision ? (
-                      <span aria-hidden="true" className="text-muted-foreground">
-                        ◇
-                      </span>
-                    ) : null}
-                    <span>{node.label}</span>
-                  </div>
-                  {node.detail ? (
-                    <div className="line-clamp-3 text-ui-xs leading-snug text-muted-foreground">
-                      {node.detail}
-                    </div>
+        );
+      })}
+      {layout.nodes.map((node) => {
+        const isPrimary = hover?.kind === "node" && hover.id === node.id;
+        const highlighted = isNodeHighlighted(node.id, hover, layout);
+        const dimmed = hover !== null && !highlighted;
+        const accent = node.tone === "neutral" ? null : toneColor(node.tone);
+        const fill = accent
+          ? toneSurfaceTint(node.tone, isPrimary ? 13 : 8)
+          : node.shape === "pill"
+            ? "color-mix(in srgb, var(--foreground) 3.5%, var(--background))"
+            : "var(--surface)";
+        const stroke = isPrimary
+          ? (accent ?? "var(--chart-accent)")
+          : accent
+            ? toneBorderTint(node.tone, 42)
+            : "color-mix(in srgb, var(--foreground) 14%, transparent)";
+        const strokeWidth = isPrimary ? 1.65 : node.shape === "diamond" ? 1.25 : 1.1;
+        return (
+          <g
+            key={node.id}
+            tabIndex={0}
+            role="group"
+            aria-label={node.detail ? `${node.label}: ${node.detail}` : node.label}
+            className="inline-visual-diagram-node cursor-default outline-none"
+            style={{ opacity: dimmed ? 0.34 : 1 }}
+            onPointerEnter={() => onHoverChange({ kind: "node", id: node.id })}
+            onFocus={() => onHoverChange({ kind: "node", id: node.id })}
+            onBlur={() => onHoverChange(null)}
+          >
+            <DiagramNodeShape
+              node={node}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              active={isPrimary}
+            />
+            <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}>
+              <div
+                className={cn(
+                  "flex h-full w-full flex-col items-center justify-center gap-0.5 py-1.5 text-center",
+                  node.shape === "diamond" ? "px-5" : "px-3",
+                )}
+              >
+                <div className="line-clamp-2 flex items-center justify-center gap-1.5 text-ui-xs leading-[1.25] font-medium text-foreground">
+                  {accent ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ background: accent }}
+                    />
                   ) : null}
+                  <span>{node.label}</span>
                 </div>
-              </foreignObject>
-            </g>
-          );
-        })}
-      </svg>
-    );
-  };
+                {node.detail ? (
+                  <div className="line-clamp-3 text-ui-2xs leading-[1.3] text-muted-foreground">
+                    {node.detail}
+                  </div>
+                ) : null}
+              </div>
+            </foreignObject>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDiagramBlock }) {
+  const baseMarkerId = useId().replaceAll(":", "");
+  const [expanded, setExpanded] = useState(false);
+  const [fitInDialog, setFitInDialog] = useState(true);
+  const [overflows, setOverflows] = useState(false);
+  const [hover, setHover] = useState<DiagramHover>(null);
+  const layout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
 
   return (
-    <div className="group/diagram relative flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="group/diagram relative flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-h-6 items-center justify-between gap-2">
         {block.title ? (
-          <div className="text-ui-xs font-medium text-muted-foreground">{block.title}</div>
+          <div className="min-w-0 truncate text-ui-xs font-medium text-muted-foreground">
+            {block.title}
+          </div>
         ) : (
           <span />
         )}
@@ -137,27 +329,58 @@ export function InlineVisualDiagram({ block }: { readonly block: InlineVisualDia
           type="button"
           size="xs"
           variant="ghost"
-          className="h-6 px-1.5 text-ui-xs text-muted-foreground opacity-0 transition-opacity group-hover/diagram:opacity-100 focus-visible:opacity-100"
+          className={cn(
+            "h-6 shrink-0 px-1.5 text-ui-xs text-muted-foreground transition-opacity duration-150 focus-visible:opacity-100 motion-reduce:transition-none",
+            overflows
+              ? "opacity-90 hover:opacity-100"
+              : "opacity-0 group-hover/diagram:opacity-100",
+          )}
           onClick={() => setExpanded(true)}
         >
           <Maximize2 className="size-3" />
           <span>Expand</span>
         </Button>
       </div>
-      <div className="overflow-x-auto overscroll-x-contain py-1">{renderSvg("inline")}</div>
+      <InlineVisualScrollArea scrollClassName="py-1" onOverflowChange={setOverflows}>
+        <DiagramSvg
+          layout={layout}
+          title={block.title}
+          markerPrefix={`synara-${baseMarkerId}-inline`}
+          fitToContainer={false}
+          hover={hover}
+          onHoverChange={setHover}
+        />
+      </InlineVisualScrollArea>
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
-          className="max-w-[min(72rem,calc(100vw-2rem))] gap-0 overflow-hidden p-4"
+          className="max-w-[min(76rem,calc(100vw-2rem))] gap-0 overflow-hidden p-4"
           bottomStickOnMobile={false}
           aria-label={block.title ?? "Expanded diagram"}
         >
-          {block.title ? (
-            <DialogTitle className="mb-3 text-ui font-medium text-foreground">
-              {block.title}
+          <div className="mb-3 flex items-center justify-between gap-3 pe-8">
+            <DialogTitle className="m-0 min-w-0 truncate text-ui font-medium text-foreground">
+              {block.title ?? "Diagram"}
             </DialogTitle>
-          ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setFitInDialog((previous) => !previous)}
+            >
+              {fitInDialog ? "100%" : "Fit"}
+            </Button>
+          </div>
           <DialogPanel className="p-0" scrollFade={false}>
-            <div className="overflow-x-auto overscroll-x-contain py-2">{renderSvg("dialog")}</div>
+            <InlineVisualScrollArea scrollClassName="py-2">
+              <DiagramSvg
+                layout={layout}
+                title={block.title}
+                markerPrefix={`synara-${baseMarkerId}-dialog`}
+                fitToContainer={fitInDialog}
+                hover={hover}
+                onHoverChange={setHover}
+              />
+            </InlineVisualScrollArea>
           </DialogPanel>
         </DialogPopup>
       </Dialog>

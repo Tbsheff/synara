@@ -1193,14 +1193,18 @@ function unescapeJsonString(raw: string): string {
   }
 }
 
-function extractCompletedBlocksFromPartialJson(trimmed: string): unknown[] {
-  const clean = stripJsonComments(trimmed);
+function extractCompletedBlocksFromPartialJson(clean: string): {
+  readonly completedSlice: string;
+  readonly objectSpans: ReadonlyArray<readonly [number, number]>;
+} | null {
   const blocksMatch = /"blocks"\s*:\s*\[/.exec(clean);
-  if (!blocksMatch) return [];
-  const completed: unknown[] = [];
+  if (!blocksMatch) return null;
+  const arrayStart = blocksMatch.index + blocksMatch[0].length;
+  const objectSpans: Array<readonly [number, number]> = [];
   let depth = 0;
   let objStart = -1;
-  let i = blocksMatch.index + blocksMatch[0].length;
+  let lastEnd = -1;
+  let i = arrayStart;
 
   while (i < clean.length) {
     const ch = clean[i]!;
@@ -1214,8 +1218,8 @@ function extractCompletedBlocksFromPartialJson(trimmed: string): unknown[] {
     } else if (ch === "}") {
       depth -= 1;
       if (depth === 0 && objStart !== -1) {
-        const parsed = parseTolerantJson(clean.slice(objStart, i + 1));
-        if (parsed.ok) completed.push(parsed.value);
+        lastEnd = i + 1;
+        objectSpans.push([objStart, lastEnd]);
         objStart = -1;
       }
     } else if (ch === "]" && depth === 0) {
@@ -1223,18 +1227,73 @@ function extractCompletedBlocksFromPartialJson(trimmed: string): unknown[] {
     }
     i += 1;
   }
-  return completed;
+  if (objectSpans.length === 0 || lastEnd === -1) return null;
+  return { completedSlice: clean.slice(arrayStart, lastEnd), objectSpans };
 }
 
 const SETTLED_VISUAL_CACHE_LIMIT = 200;
 const settledVisualCache = new Map<string, ParsedStreamingInlineVisual | null>();
+const STREAMING_PREFIX_CACHE_LIMIT = 64;
+const streamingPrefixCache = new Map<string, ParsedStreamingInlineVisual | null>();
 
-function setSettledVisualCache(code: string, value: ParsedStreamingInlineVisual | null): void {
-  if (settledVisualCache.size >= SETTLED_VISUAL_CACHE_LIMIT) {
-    const oldest = settledVisualCache.keys().next().value;
-    if (oldest !== undefined) settledVisualCache.delete(oldest);
+function setLruEntry<T>(cache: Map<string, T>, limit: number, key: string, value: T): void {
+  if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
-  settledVisualCache.set(code, value);
+  cache.set(key, value);
+}
+
+function tryParseCompleteVisual(
+  trimmed: string,
+  code: string,
+  isStreaming: boolean,
+): ParsedStreamingInlineVisual | null {
+  const parsedJson = parseTolerantJson(trimmed);
+  if (!parsedJson.ok) return null;
+  const result = normalizeStreamingVisualObject(parsedJson.value);
+  if (!result) return null;
+  const resolved: ParsedStreamingInlineVisual = { ...result, partial: false };
+  if (!isStreaming) {
+    setLruEntry(settledVisualCache, SETTLED_VISUAL_CACHE_LIMIT, code, resolved);
+  }
+  return resolved;
+}
+
+function parsePartialStreamingVisual(
+  commentStrippedStart: string,
+): ParsedStreamingInlineVisual | null {
+  const extracted = extractCompletedBlocksFromPartialJson(commentStrippedStart);
+  if (!extracted) return null;
+
+  const titleMatch = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
+  const subtitleMatch = /"subtitle"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
+  const prefixKey = `${titleMatch?.[1] ?? ""}\x1f${subtitleMatch?.[1] ?? ""}\x1f${extracted.completedSlice}`;
+  const cachedPrefix = streamingPrefixCache.get(prefixKey);
+  if (cachedPrefix !== undefined) {
+    streamingPrefixCache.delete(prefixKey);
+    streamingPrefixCache.set(prefixKey, cachedPrefix);
+    return cachedPrefix;
+  }
+
+  const completedBlocks: unknown[] = [];
+  for (const [start, end] of extracted.objectSpans) {
+    const parsed = parseTolerantJson(commentStrippedStart.slice(start, end));
+    if (parsed.ok) completedBlocks.push(parsed.value);
+  }
+  if (completedBlocks.length === 0) {
+    setLruEntry(streamingPrefixCache, STREAMING_PREFIX_CACHE_LIMIT, prefixKey, null);
+    return null;
+  }
+
+  const result = normalizeStreamingVisualObject({
+    ...(titleMatch?.[1] ? { title: unescapeJsonString(titleMatch[1]) } : {}),
+    ...(subtitleMatch?.[1] ? { subtitle: unescapeJsonString(subtitleMatch[1]) } : {}),
+    blocks: completedBlocks,
+  });
+  const resolved: ParsedStreamingInlineVisual | null = result ? { ...result, partial: true } : null;
+  setLruEntry(streamingPrefixCache, STREAMING_PREFIX_CACHE_LIMIT, prefixKey, resolved);
+  return resolved;
 }
 
 export function parseStreamingInlineVisual(
@@ -1250,36 +1309,28 @@ export function parseStreamingInlineVisual(
     }
   }
   const trimmed = code.trim();
-  const commentStrippedStart = stripJsonComments(trimmed).trimStart();
-  if (!commentStrippedStart.startsWith("{") && !commentStrippedStart.startsWith("[")) {
-    if (!isStreaming) setSettledVisualCache(code, null);
+  if (trimmed.length === 0) {
+    if (!isStreaming) setLruEntry(settledVisualCache, SETTLED_VISUAL_CACHE_LIMIT, code, null);
     return null;
   }
 
-  const parsedJson = parseTolerantJson(trimmed);
-  if (parsedJson.ok) {
-    const result = normalizeStreamingVisualObject(parsedJson.value);
-    if (result) {
-      const resolved: ParsedStreamingInlineVisual = { ...result, partial: false };
-      if (!isStreaming) setSettledVisualCache(code, resolved);
-      return resolved;
-    }
+  const hasComments = trimmed.includes("//") || trimmed.includes("/*");
+  const commentStrippedStart = (hasComments ? stripJsonComments(trimmed) : trimmed).trimStart();
+  if (!commentStrippedStart.startsWith("{") && !commentStrippedStart.startsWith("[")) {
+    if (!isStreaming) setLruEntry(settledVisualCache, SETTLED_VISUAL_CACHE_LIMIT, code, null);
+    return null;
+  }
+
+  const trimmedEnd = commentStrippedStart.trimEnd();
+  const lastChar = trimmedEnd[trimmedEnd.length - 1];
+  if (!isStreaming || lastChar === "}" || lastChar === "]") {
+    const complete = tryParseCompleteVisual(trimmed, code, isStreaming);
+    if (complete) return complete;
   }
 
   if (!isStreaming) {
-    setSettledVisualCache(code, null);
+    setLruEntry(settledVisualCache, SETTLED_VISUAL_CACHE_LIMIT, code, null);
     return null;
   }
-
-  const titleMatch = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
-  const subtitleMatch = /"subtitle"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
-  const completedBlocks = extractCompletedBlocksFromPartialJson(trimmed);
-  if (completedBlocks.length === 0) return null;
-
-  const result = normalizeStreamingVisualObject({
-    ...(titleMatch?.[1] ? { title: unescapeJsonString(titleMatch[1]) } : {}),
-    ...(subtitleMatch?.[1] ? { subtitle: unescapeJsonString(subtitleMatch[1]) } : {}),
-    blocks: completedBlocks,
-  });
-  return result ? { ...result, partial: true } : null;
+  return parsePartialStreamingVisual(commentStrippedStart);
 }
