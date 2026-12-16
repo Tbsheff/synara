@@ -52,6 +52,7 @@ export function SidebarCollapsibleSection({
   revealedChildren,
   className,
   headerClassName,
+  listClassName,
   headingLevel,
 }: {
   label: string;
@@ -61,6 +62,7 @@ export function SidebarCollapsibleSection({
   revealedChildren?: ReactNode;
   className?: string;
   headerClassName?: string;
+  listClassName?: string;
   headingLevel?: 2;
 }) {
   const toggle = (
@@ -82,10 +84,10 @@ export function SidebarCollapsibleSection({
     <div className={className}>
       {headingLevel === 2 ? <h2 className="m-0 font-normal">{toggle}</h2> : toggle}
       <DisclosureRegion open={open}>
-        <div className="flex flex-col gap-0.5 pt-0.5">{children}</div>
+        <div className={cn("flex flex-col gap-0.5 pt-0.5", listClassName)}>{children}</div>
       </DisclosureRegion>
       {Children.count(revealedChildren) > 0 ? (
-        <div className="flex flex-col gap-0.5 pt-0.5">{revealedChildren}</div>
+        <div className={cn("flex flex-col gap-0.5 pt-0.5", listClassName)}>{revealedChildren}</div>
       ) : null}
     </div>
   );

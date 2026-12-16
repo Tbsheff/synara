@@ -387,6 +387,59 @@
       0 1px 2px 0 rgb(0 0 0 / 0.05);
   }
 
+  .activity-card {
+    --activity-card-bg: color-mix(in srgb, var(--card) 78%, transparent);
+    --activity-card-divider: rgb(0 0 0 / 0.06);
+    --activity-card-tray-bg: rgb(0 0 0 / 0.022);
+    --activity-card-shadow: 0 0 0 1px rgb(0 0 0 / 0.065), 0 1px 2px -1px rgb(0 0 0 / 0.045);
+    --activity-card-shadow-active: 0 0 0 1px rgb(0 0 0 / 0.12), 0 1px 3px -1px rgb(0 0 0 / 0.07);
+    background: var(--activity-card-bg);
+    box-shadow: var(--activity-card-shadow);
+    transition: box-shadow 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .activity-card[data-active="true"] {
+    box-shadow: var(--activity-card-shadow-active);
+  }
+
+  .dark .activity-card {
+    --activity-card-bg: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+    --activity-card-divider: rgb(255 255 255 / 0.07);
+    --activity-card-tray-bg: rgb(0 0 0 / 0.18);
+    --activity-card-shadow: 0 0 0 1px rgb(255 255 255 / 0.07);
+    --activity-card-shadow-active: 0 0 0 1px rgb(255 255 255 / 0.14);
+  }
+
+  .activity-card-tray {
+    background: var(--activity-card-tray-bg);
+    border-top: 1px solid var(--activity-card-divider);
+  }
+
+  .group\/activity-row:is(:hover, :focus-within)
+    [data-activity-title-row][data-has-actions="true"] {
+    mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - 6.5rem),
+      transparent calc(100% - 5.125rem)
+    );
+  }
+
+  :dir(rtl)
+    .group\/activity-row:is(:hover, :focus-within)
+    [data-activity-title-row][data-has-actions="true"] {
+    mask-image: linear-gradient(
+      to left,
+      #000 calc(100% - 6.5rem),
+      transparent calc(100% - 5.125rem)
+    );
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .activity-card {
+      transition: none;
+    }
+  }
+
   .app-content-surface {
     background: var(--app-content-surface, var(--color-background-surface));
   }

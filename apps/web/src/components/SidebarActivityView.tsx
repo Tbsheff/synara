@@ -28,7 +28,6 @@ import {
 import { beginThreadDrag, endThreadDrag } from "~/lib/threadDrag";
 import { cn } from "~/lib/utils";
 import {
-  SIDEBAR_CHILD_STEM_CLASS_NAME,
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
@@ -97,7 +96,6 @@ import {
   type SidebarRowContextMenuPosition,
   type SidebarThreadRowGestureProps,
 } from "./sidebarThreadRowGestures";
-import { SidebarChildThreadsChip } from "./SidebarChildThreadsChip";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { SidebarMarkAllReadButton } from "./SidebarMarkAllReadButton";
 import {
@@ -122,11 +120,14 @@ import {
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 
-const ACTIVITY_ROW_TITLE_SLOT_CLASS_NAME = "absolute top-2 right-1";
+const ACTIVITY_ROW_STATUS_SLOT_CLASS_NAME = "absolute top-2.5 end-2.5";
+const ACTIVITY_ROW_ACTIONS_SLOT_CLASS_NAME = "absolute top-2 end-1.5";
 const ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME =
-  "inline-flex opacity-0 transition-opacity group-hover/activity-row:opacity-100 group-focus-within/activity-row:opacity-100";
+  "inline-flex opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/activity-row:opacity-100 group-focus-within/activity-row:opacity-100";
 const ACTIVITY_ROW_PULL_REQUEST_CLASS_NAME =
-  "pointer-events-auto text-ui-xs min-h-5 min-w-5 shrink-0 justify-center [&_svg]:size-3";
+  "pointer-events-auto text-ui-xs min-h-5 min-w-5 shrink-0 justify-center tabular-nums [&_svg]:size-3";
+const ACTIVITY_CARD_LIST_CLASS_NAME = "flex flex-col gap-2";
+const ACTIVITY_COLLAPSIBLE_LIST_CLASS_NAME = "gap-2 pt-1.5";
 const ACTIVITY_LIST_BASE_LIMIT = 20;
 const ACTIVITY_LIST_PAGE_SIZE = 20;
 const EMPTY_PROJECT_GROUPS: ActivityProjectGroup[] = [];
@@ -170,7 +171,8 @@ export function ActivityThreadRow({
   onContextMenu,
   renderHoverCard,
   rowRef,
-  childThreads,
+  inCard,
+  hasChildTray,
 }: {
   thread: SidebarThreadSummary;
   project: Project | undefined;
@@ -194,7 +196,8 @@ export function ActivityThreadRow({
   onContextMenu: (threadId: ThreadId, position: SidebarRowContextMenuPosition) => void;
   renderHoverCard: (anchorId: string) => ReactNode;
   rowRef?: Ref<HTMLButtonElement>;
-  childThreads?: ActivityRowChildThreads | undefined;
+  inCard?: boolean;
+  hasChildTray?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -204,6 +207,7 @@ export function ActivityThreadRow({
     threadId: thread.id,
   });
   const actionToneClassName = "text-[var(--color-text-foreground-tertiary)]";
+  const hasQuickActions = !external || Boolean(external.entry);
   const trailingStatus = resolveThreadStatusTrailingIndicator({
     status,
     isActive: isOpen,
@@ -227,7 +231,7 @@ export function ActivityThreadRow({
   const reply = replyPreview ? (
     <p
       className={cn(
-        "line-clamp-2 text-ui-xs leading-snug wrap-break-word",
+        "line-clamp-2 text-ui-xs leading-snug text-pretty wrap-break-word",
         emphasis.replySeen
           ? "text-[var(--color-text-foreground-tertiary)]"
           : "text-muted-foreground",
@@ -256,48 +260,33 @@ export function ActivityThreadRow({
   const footer = (
     <span
       data-slot="activity-thread-footer"
-      className="flex min-w-0 items-center gap-1.5 overflow-hidden"
+      className="flex min-w-0 items-center gap-2 overflow-hidden pt-0.5"
     >
-      <span className="inline-flex shrink-0">
-        {project?.cwd && !external ? (
-          <ProjectSidebarIcon
-            cwd={project.cwd}
-            expanded={false}
-            appearance={project.appearance}
-            glyphClassName={sidebarGlyphClass(
-              "meta",
-              "text-[var(--color-text-foreground-tertiary)]",
-            )}
-          />
-        ) : (
-          <FolderIcon
-            className={sidebarGlyphClass("meta", "text-[var(--color-text-foreground-tertiary)]")}
-            aria-hidden
-          />
-        )}
-      </span>
-      <span
-        className={cn(
-          "min-w-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]",
-          !childThreads?.summary && "flex-1",
-        )}
-      >
-        {resolveThreadProjectLabel(project)}
-      </span>
-      {childThreads?.summary ? (
-        <span
-          className={cn(
-            "mr-auto shrink-0 text-ui-xs",
-            childThreads.tone === "waiting"
-              ? "text-warning"
-              : "text-[var(--color-text-foreground-tertiary)]",
+      <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+        <span className="inline-flex shrink-0">
+          {project?.cwd && !external ? (
+            <ProjectSidebarIcon
+              cwd={project.cwd}
+              expanded={false}
+              appearance={project.appearance}
+              glyphClassName={sidebarGlyphClass(
+                "meta",
+                "text-[var(--color-text-foreground-tertiary)]",
+              )}
+            />
+          ) : (
+            <FolderIcon
+              className={sidebarGlyphClass("meta", "text-[var(--color-text-foreground-tertiary)]")}
+              aria-hidden
+            />
           )}
-        >
-          {childThreads.summary}
         </span>
-      ) : null}
+        <span className="min-w-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+          {resolveThreadProjectLabel(project)}
+        </span>
+      </span>
       {rowPullRequest || branch ? (
-        <span className="flex min-w-0 max-w-[60%] shrink items-center justify-end gap-1.5 overflow-hidden">
+        <span className="flex min-w-0 max-w-[62%] shrink items-center justify-end gap-2 overflow-hidden">
           {rowPullRequest && otherPullRequests.length > 0 ? (
             <PrStateCountChip
               pullRequests={[rowPullRequest, ...otherPullRequests]}
@@ -341,7 +330,8 @@ export function ActivityThreadRow({
         onDragEnd={external ? undefined : endThreadDrag}
         data-testid={`activity-thread-${thread.id}`}
         className={cn(
-          "absolute inset-0 cursor-pointer rounded-lg select-none",
+          "absolute inset-0 cursor-pointer select-none",
+          hasChildTray ? "rounded-t-[10px]" : "rounded-[10px]",
           SIDEBAR_ROW_FOCUS_CLASS_NAME,
           isActive ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
           settledClassName,
@@ -351,23 +341,23 @@ export function ActivityThreadRow({
       />
       <div
         className={cn(
-          "pointer-events-none relative flex min-w-0 flex-col gap-1 overflow-hidden px-2.5 py-2 select-none",
+          "pointer-events-none relative flex min-w-0 flex-col gap-1 overflow-hidden px-3 py-2.5 select-none",
           settledClassName,
         )}
       >
         <span
+          data-activity-title-row=""
+          data-has-actions={hasQuickActions ? "true" : undefined}
           className={cn(
-            "flex h-5 min-w-0 items-center gap-1.5 transition-[padding] duration-150 ease-out",
-            trailingStatus && !threadJumpLabel && "pr-4",
-            (!external || external.entry) &&
-              "group-hover/activity-row:pr-[4.25rem] group-focus-within/activity-row:pr-[4.25rem]",
+            "flex h-5 min-w-0 items-center gap-2",
+            trailingStatus && !threadJumpLabel && "pe-6",
           )}
         >
           <ProviderIcon
             provider={provider}
-            className="size-3 shrink-0"
+            className="size-3.5 shrink-0"
             fallback={
-              <span className="size-3 shrink-0 rounded-full border border-dashed border-muted-foreground/40" />
+              <span className="size-3.5 shrink-0 rounded-full border border-dashed border-muted-foreground/40" />
             }
           />
           <span
@@ -419,46 +409,16 @@ export function ActivityThreadRow({
             />
           ) : null}
         </span>
-        {childThreads ? (
-          <span className="flex min-h-[18px] min-w-0 gap-1.5">
-            <span aria-hidden="true" className="w-6 shrink-0" />
-            <span className="flex min-w-0 flex-1 flex-col gap-1">
-              {reply}
-              {footer}
-              {snoozeCountdown}
-            </span>
-          </span>
-        ) : (
-          <>
-            {reply}
-            {footer}
-            {snoozeCountdown}
-          </>
-        )}
+        {reply}
+        {footer}
+        {snoozeCountdown}
       </div>
-      {childThreads ? (
-        <>
-          <SidebarChildThreadsChip
-            count={childThreads.count}
-            collapsed={childThreads.collapsed}
-            tone={childThreads.tone}
-            onToggle={childThreads.onToggle}
-            className="absolute top-[31px] left-[7px]"
-          />
-          {childThreads.collapsed ? null : (
-            <span
-              aria-hidden="true"
-              className={cn(SIDEBAR_CHILD_STEM_CLASS_NAME, "top-[49px] -bottom-px left-4 border-l")}
-            />
-          )}
-        </>
-      ) : null}
       {trailingStatus ? (
         <span
           data-slot="activity-completion-status"
           className={cn(
             "pointer-events-none inline-flex size-5 items-center justify-center",
-            ACTIVITY_ROW_TITLE_SLOT_CLASS_NAME,
+            ACTIVITY_ROW_STATUS_SLOT_CLASS_NAME,
             sidebarHoverRevealHideClassName("activity-row"),
           )}
         >
@@ -467,7 +427,10 @@ export function ActivityThreadRow({
       ) : null}
       {!external ? (
         <span
-          className={cn(ACTIVITY_ROW_TITLE_SLOT_CLASS_NAME, ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME)}
+          className={cn(
+            ACTIVITY_ROW_ACTIONS_SLOT_CLASS_NAME,
+            ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME,
+          )}
         >
           <ThreadRowQuickActions
             threadId={thread.id}
@@ -493,7 +456,11 @@ export function ActivityThreadRow({
         render={
           <div
             data-thread-hover-anchor={hoverAnchorId}
-            className="group/activity-row relative"
+            data-active={!inCard && isActive ? "true" : undefined}
+            className={cn(
+              "group/activity-row relative",
+              !inCard && "activity-card overflow-hidden rounded-[10px]",
+            )}
             data-thread-item
             {...rowProps}
           />
@@ -513,7 +480,7 @@ export function ActivityThreadRow({
               {rowContent}
               <span
                 className={cn(
-                  ACTIVITY_ROW_TITLE_SLOT_CLASS_NAME,
+                  ACTIVITY_ROW_ACTIONS_SLOT_CLASS_NAME,
                   ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME,
                 )}
               >
@@ -529,9 +496,165 @@ export function ActivityThreadRow({
   return withHoverCard(rowContent, external ? undefined : rowGestures);
 }
 
+const CHILD_THREADS_TONE_DOT_CLASS_NAME: Record<ChildThreadsTone, string | null> = {
+  waiting: "bg-status-waiting",
+  active: "bg-status-working",
+  quiet: null,
+};
+
+const CHILD_THREADS_SUMMARY_TONE_CLASS_NAME: Record<ChildThreadsTone, string> = {
+  waiting: "text-status-waiting",
+  active: "text-status-working",
+  quiet: "text-[var(--color-text-foreground-tertiary)]",
+};
+
+const CHILD_THREADS_STRIP_BUTTON_CLASS_NAME = cn(
+  "group/tray-toggle flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 px-3 text-start select-none",
+  "transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
+  "hover:bg-[var(--sidebar-accent)]",
+  SIDEBAR_ROW_FOCUS_CLASS_NAME,
+);
+
+function ActivityChildThreadsTray({
+  childThreads,
+  visibleChildren,
+  hiddenLabel,
+  onShowHidden,
+  renderChildRow,
+}: {
+  childThreads: ActivityRowChildThreads;
+  visibleChildren: readonly SidebarThreadSummary[];
+  hiddenLabel: string | null;
+  onShowHidden: () => void;
+  renderChildRow: (child: SidebarThreadSummary) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const countLabel = t("workspace:childThreadCount", { count: childThreads.count });
+  const toggleLabel = childThreads.collapsed
+    ? t("workspace:showChildThreads", { count: childThreads.count })
+    : t("workspace:hideChildThreads", { count: childThreads.count });
+  const toneDotClassName = CHILD_THREADS_TONE_DOT_CLASS_NAME[childThreads.tone];
+
+  if (childThreads.collapsed) {
+    return (
+      <div data-slot="activity-child-threads-tray" className="activity-card-tray flex flex-col">
+        <button
+          type="button"
+          aria-expanded={false}
+          aria-label={toggleLabel}
+          data-slot="child-threads-toggle"
+          className={cn(CHILD_THREADS_STRIP_BUTTON_CLASS_NAME, "rounded-b-[10px]")}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            childThreads.onToggle();
+          }}
+        >
+          <DisclosureChevron
+            open={false}
+            className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)] group-hover/tray-toggle:text-foreground"
+          />
+          {toneDotClassName ? (
+            <span
+              aria-hidden="true"
+              className={cn("size-1.5 shrink-0 rounded-full", toneDotClassName)}
+            />
+          ) : null}
+          <span className="min-w-0 truncate text-ui-xs font-medium tabular-nums text-muted-foreground group-hover/tray-toggle:text-foreground">
+            {countLabel}
+          </span>
+          {childThreads.summary ? (
+            <span
+              className={cn(
+                "ms-auto shrink-0 text-ui-xs font-medium whitespace-nowrap tabular-nums",
+                CHILD_THREADS_SUMMARY_TONE_CLASS_NAME[childThreads.tone],
+              )}
+            >
+              {childThreads.summary}
+            </span>
+          ) : null}
+        </button>
+      </div>
+    );
+  }
+
+  if (visibleChildren.length === 0 && hiddenLabel !== null) {
+    return (
+      <div data-slot="activity-child-threads-tray" className="activity-card-tray flex flex-col">
+        <button
+          type="button"
+          aria-expanded={false}
+          data-slot="child-threads-quiet-toggle"
+          className={cn(CHILD_THREADS_STRIP_BUTTON_CLASS_NAME, "rounded-b-[10px]")}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onShowHidden();
+          }}
+        >
+          <DisclosureChevron
+            open={false}
+            className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)] group-hover/tray-toggle:text-foreground"
+          />
+          <span className="min-w-0 truncate text-ui-xs font-medium tabular-nums text-[var(--color-text-foreground-tertiary)] group-hover/tray-toggle:text-foreground">
+            {hiddenLabel}
+          </span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div data-slot="activity-child-threads-tray" className="activity-card-tray flex flex-col">
+      <button
+        type="button"
+        aria-expanded={true}
+        aria-label={toggleLabel}
+        data-slot="child-threads-toggle"
+        className={CHILD_THREADS_STRIP_BUTTON_CLASS_NAME}
+        onPointerDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          childThreads.onToggle();
+        }}
+      >
+        <DisclosureChevron
+          open={true}
+          className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)] group-hover/tray-toggle:text-foreground"
+        />
+        <span className="min-w-0 truncate text-ui-xs font-medium tabular-nums text-muted-foreground group-hover/tray-toggle:text-foreground">
+          {countLabel}
+        </span>
+      </button>
+      <div className="flex flex-col gap-0.5 px-1 pb-1.5">
+        {visibleChildren.map(renderChildRow)}
+        {hiddenLabel !== null ? (
+          <button
+            type="button"
+            data-slot="child-threads-show-more"
+            className={cn(
+              "flex h-6 w-full min-w-0 cursor-pointer items-center rounded-[6px] ps-6 pe-2 text-start text-ui-xs font-medium tabular-nums text-[var(--color-text-foreground-tertiary)]",
+              "transition-[background-color,color,transform] duration-150 ease-out hover:bg-[var(--sidebar-accent)] hover:text-foreground active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
+              SIDEBAR_ROW_FOCUS_CLASS_NAME,
+            )}
+            onClick={onShowHidden}
+          >
+            {hiddenLabel}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function ActivityChildThreadRow({
   thread,
-  isLast,
   isActive,
   isOpen,
   hasPendingDraft,
@@ -545,7 +668,6 @@ function ActivityChildThreadRow({
   rowRef,
 }: {
   thread: SidebarThreadSummary;
-  isLast: boolean;
   isActive: boolean;
   isOpen: boolean;
   hasPendingDraft: boolean;
@@ -586,14 +708,6 @@ function ActivityChildThreadRow({
           />
         }
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            SIDEBAR_CHILD_STEM_CLASS_NAME,
-            "left-4",
-            isLast ? "top-0 h-1/2 w-2.5 rounded-bl-md border-b border-l" : "-inset-y-px border-l",
-          )}
-        />
         <button
           ref={rowRef}
           type="button"
@@ -604,10 +718,10 @@ function ActivityChildThreadRow({
           onDragEnd={endThreadDrag}
           data-testid={`activity-child-thread-${thread.id}`}
           className={cn(
-            "flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg pr-2 pl-7.5 text-left select-none",
+            "flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] ps-6 pe-2 text-start select-none",
+            "transition-[background-color,color] duration-150 ease-out motion-reduce:transition-none",
             SIDEBAR_ROW_FOCUS_CLASS_NAME,
             isActive ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : SIDEBAR_ROW_HOVER_CLASS_NAME,
-            trailingStatus && !threadJumpLabel && "pr-6",
           )}
         >
           <ProviderIcon
@@ -619,8 +733,10 @@ function ActivityChildThreadRow({
           />
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-ui leading-5 font-normal",
-              isActive ? "text-foreground" : SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
+              "min-w-0 flex-1 truncate text-ui-sm leading-5",
+              isActive
+                ? "font-medium text-foreground"
+                : cn("font-normal", SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME),
             )}
           >
             {thread.title}
@@ -629,12 +745,12 @@ function ActivityChildThreadRow({
           {threadJumpLabel ? (
             <ShortcutKbd shortcutLabel={threadJumpLabel} title={threadJumpLabel} />
           ) : null}
+          {trailingStatus && !threadJumpLabel ? (
+            <span className="inline-flex size-4 shrink-0 items-center justify-center">
+              <SidebarStatusTrailingGlyph status={trailingStatus} />
+            </span>
+          ) : null}
         </button>
-        {trailingStatus && !threadJumpLabel ? (
-          <span className="pointer-events-none absolute top-1 right-1 inline-flex size-5 items-center justify-center">
-            <SidebarStatusTrailingGlyph status={trailingStatus} />
-          </span>
-        ) : null}
       </TooltipTrigger>
       {renderHoverCard(hoverAnchorId)}
     </Tooltip>
@@ -682,6 +798,7 @@ export function SidebarSnoozedThreadsSection({
       label={t("workspace:snoozed")}
       open={open}
       onToggle={() => setOpen((current) => !current)}
+      listClassName={ACTIVITY_COLLAPSIBLE_LIST_CLASS_NAME}
     >
       {threads.slice(0, paging.previewLimit).map(renderThreadRow)}
       <SidebarShowMoreRow
@@ -723,7 +840,7 @@ function ActivityScopeMenu({
             type="button"
             aria-label={t("workspace:filterActivityByProject")}
             className={cn(
-              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md text-left",
+              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md text-start",
               SIDEBAR_ROW_FOCUS_CLASS_NAME,
             )}
           />
@@ -770,7 +887,7 @@ function ActivityScopeMenu({
                     ? resolveThreadProjectLabel(projectById.get(option.projectId))
                     : "Synara"}
                 </span>
-                <span className="ml-2 shrink-0 tabular-nums text-[var(--color-text-foreground-tertiary)]">
+                <span className="ms-2 shrink-0 tabular-nums text-[var(--color-text-foreground-tertiary)]">
                   {option.threadCount}
                 </span>
               </MenuRadioItem>
@@ -1319,23 +1436,27 @@ export function SidebarActivityView({
     };
   };
 
-  const renderChildRows = (rootId: ThreadId) => {
+  const renderChildTray = (rootId: ThreadId, childThreads: ActivityRowChildThreads) => {
     const rows = familyChildRowsByRootId.get(rootId);
-    if (!rows || rows.collapsed) return null;
+    if (!rows) return null;
     const hasHiddenRows = rows.overflowCount > 0 || rows.quietCount > 0;
-    const hiddenLabel =
-      rows.overflowCount > 0 && rows.quietCount > 0
+    const hiddenLabel = !hasHiddenRows
+      ? null
+      : rows.overflowCount > 0 && rows.quietCount > 0
         ? `+${rows.overflowCount} more · ${rows.quietCount} done`
         : rows.overflowCount > 0
           ? `+${rows.overflowCount} more`
           : t("workspace:childThreadsDoneCount", { count: rows.quietCount });
     return (
-      <div className="flex flex-col">
-        {rows.visible.map((child, index) => (
+      <ActivityChildThreadsTray
+        childThreads={childThreads}
+        visibleChildren={rows.visible}
+        hiddenLabel={hiddenLabel}
+        onShowHidden={() => setQuietChildrenShownRootIds((current) => new Set(current).add(rootId))}
+        renderChildRow={(child) => (
           <ActivityChildThreadRow
             key={child.id}
             thread={child}
-            isLast={index === rows.visible.length - 1 && !hasHiddenRows}
             {...(visualActiveThreadId === child.id ? { rowRef: activeRowRef } : {})}
             isActive={visualActiveThreadId === child.id}
             isOpen={activeThreadId === child.id}
@@ -1348,31 +1469,8 @@ export function SidebarActivityView({
             onContextMenu={onThreadContextMenu}
             renderHoverCard={(anchorId) => renderThreadHoverCard(child, anchorId)}
           />
-        ))}
-        {hasHiddenRows ? (
-          <div className="relative">
-            <span
-              aria-hidden="true"
-              className={cn(
-                SIDEBAR_CHILD_STEM_CLASS_NAME,
-                "top-0 left-4 h-1/2 w-2.5 rounded-bl-md border-b border-l",
-              )}
-            />
-            <button
-              type="button"
-              className={cn(
-                "flex h-6 w-full cursor-pointer items-center rounded-lg pr-2 pl-7.5 text-left text-ui-sm text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
-                SIDEBAR_ROW_FOCUS_CLASS_NAME,
-              )}
-              onClick={() =>
-                setQuietChildrenShownRootIds((current) => new Set(current).add(rootId))
-              }
-            >
-              {hiddenLabel}
-            </button>
-          </div>
-        ) : null}
-      </div>
+        )}
+      />
     );
   };
 
@@ -1383,16 +1481,15 @@ export function SidebarActivityView({
   ) => {
     const external = externalRows?.get(thread.id);
     const childThreads = external ? undefined : resolveRowChildThreads(thread);
+    const isRowActive = visualActiveThreadId === thread.id;
     const row = (
       <ActivityThreadRow
         key={thread.id}
         thread={thread}
         project={projectById.get(thread.projectId)}
         external={external}
-        {...(registerActiveRow && visualActiveThreadId === thread.id
-          ? { rowRef: activeRowRef }
-          : {})}
-        isActive={visualActiveThreadId === thread.id}
+        {...(registerActiveRow && isRowActive ? { rowRef: activeRowRef } : {})}
+        isActive={isRowActive}
         isOpen={activeThreadId === thread.id}
         isSettled={isSettled}
         isPinned={pinnedThreadIdSet.has(thread.id)}
@@ -1425,14 +1522,20 @@ export function SidebarActivityView({
         onRenamePointerUp={onThreadRenamePointerUp}
         onContextMenu={onThreadContextMenu}
         renderHoverCard={(anchorId) => renderThreadHoverCard(thread, anchorId)}
-        childThreads={childThreads}
+        inCard
+        hasChildTray={Boolean(childThreads)}
       />
     );
-    if (!childThreads) return row;
     return (
-      <div key={thread.id} className="flex flex-col">
+      <div
+        key={thread.id}
+        data-slot="activity-thread-card"
+        data-active={isRowActive ? "true" : undefined}
+        data-has-children={childThreads ? "true" : undefined}
+        className="activity-card flex flex-col overflow-hidden rounded-[10px]"
+      >
         {row}
-        {renderChildRows(thread.id)}
+        {childThreads ? renderChildTray(thread.id, childThreads) : null}
       </div>
     );
   };
@@ -1453,12 +1556,13 @@ export function SidebarActivityView({
         : t("workspace:noActivityForThisProject");
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {scopedPinnedThreads.length > 0 ? (
         <SidebarCollapsibleSection
           label={t("common:app_pinned")}
           open={pinnedOpen}
           onToggle={() => setPinnedOpen((open) => !open)}
+          listClassName={ACTIVITY_COLLAPSIBLE_LIST_CLASS_NAME}
           revealedChildren={pinnedRows.revealed.map(renderActiveRow)}
         >
           {scopedPinnedThreads.map((thread) =>
@@ -1479,7 +1583,7 @@ export function SidebarActivityView({
           scopeSelection={activeScope}
           onChangeScopeSelection={onScopeSelectionChange}
         />
-        <SidebarSectionToolbar revealOnHover className="mr-0">
+        <SidebarSectionToolbar revealOnHover className="me-0">
           <SidebarIconButton
             icon={NewThreadIcon}
             label={t("workspace:startNewChatInLastUsedProject")}
@@ -1527,7 +1631,7 @@ export function SidebarActivityView({
                   }
                 : {})}
             />
-            <div className="flex flex-col gap-0.5">
+            <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
               {visibleThreads.map(renderActiveRow)}
               <SidebarShowMoreRow
                 canShowMore={paging.canShowMore}
@@ -1570,25 +1674,31 @@ export function SidebarActivityView({
                   )
                 }
               />
-              <div className="flex flex-col gap-0.5">{priorityThreads.map(renderActiveRow)}</div>
+              <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
+                {priorityThreads.map(renderActiveRow)}
+              </div>
             </div>
           ) : null}
           {draftThreads.length > 0 ? (
             <div>
               <SidebarSectionLabel label={t("workspace:drafts")} />
-              <div className="flex flex-col gap-0.5">{draftThreads.map(renderActiveRow)}</div>
+              <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
+                {draftThreads.map(renderActiveRow)}
+              </div>
             </div>
           ) : null}
           {dateBuckets.today.length > 0 ? (
             <div>
               <SidebarSectionLabel label={t("workspace:today")} />
-              <div className="flex flex-col gap-0.5">{dateBuckets.today.map(renderActiveRow)}</div>
+              <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
+                {dateBuckets.today.map(renderActiveRow)}
+              </div>
             </div>
           ) : null}
           {dateBuckets.yesterday.length > 0 ? (
             <div>
               <SidebarSectionLabel label={t("workspace:yesterday")} />
-              <div className="flex flex-col gap-0.5">
+              <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
                 {dateBuckets.yesterday.map(renderActiveRow)}
               </div>
             </div>
@@ -1598,6 +1708,7 @@ export function SidebarActivityView({
               label={t("workspace:earlier")}
               open={earlierOpen}
               onToggle={() => setEarlierOpen((open) => !open)}
+              listClassName={ACTIVITY_COLLAPSIBLE_LIST_CLASS_NAME}
               revealedChildren={earlierRows.revealed.map(renderActiveRow)}
             >
               {earlierRows.visible.map(renderActiveRow)}
@@ -1619,6 +1730,7 @@ export function SidebarActivityView({
           label={t("git:detail_done")}
           open={settledOpen}
           onToggle={() => setSettledOpen((open) => !open)}
+          listClassName={ACTIVITY_COLLAPSIBLE_LIST_CLASS_NAME}
           revealedChildren={settledRows.revealed.map((thread) => renderRow(thread, true))}
         >
           {settledRows.visible.map((thread) => renderRow(thread, true))}
