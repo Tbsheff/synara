@@ -5373,12 +5373,16 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
   ) {
     activateLiveReloadServerFallback(resolvedBackend.fallbackReason);
   }
-  const backendEntry = resolvedBackend.entry;
   const usingLiveReloadServerOverride = resolvedBackend.overridden;
+  const backendEntry = usingLiveReloadServerOverride
+    ? liveReloadSupervisor.resolveStagedServerEntry(resolvedBackend.entry)
+    : resolvedBackend.entry;
   if (!FS.existsSync(backendEntry)) {
+    liveReloadSupervisor.pinActiveServerEntry(null);
     scheduleBackendRestart(`missing server entry at ${backendEntry}`);
     return;
   }
+  liveReloadSupervisor.pinActiveServerEntry(usingLiveReloadServerOverride ? backendEntry : null);
 
   const child = ChildProcess.spawn(process.execPath, [...backendNodeArgs(), backendEntry], {
     cwd: resolveBackendCwd(),
@@ -5530,6 +5534,9 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     }
     if (backendProcess === child) {
       backendProcess = null;
+      if (usingLiveReloadServerOverride) {
+        liveReloadSupervisor.pinActiveServerEntry(null);
+      }
     }
     closeBackendSession(`pid=${child.pid ?? "unknown"} error=${error.message}`);
     if (usingLiveReloadServerOverride && !backendReachedReadiness && !isQuitting) {
@@ -5558,6 +5565,9 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     }
     if (backendProcess === child) {
       backendProcess = null;
+      if (usingLiveReloadServerOverride) {
+        liveReloadSupervisor.pinActiveServerEntry(null);
+      }
     }
     void backendOutputCapture.drained.then(() => {
       closeBackendSession(
@@ -5870,6 +5880,7 @@ async function reloadBackendInPlace(): Promise<boolean> {
 
     writeDesktopLogHeader("live-reload stopping backend for in-place reload");
     await stopBackendAndWaitForExit();
+    liveReloadSupervisor.pinActiveServerEntry(null);
     if (isDesktopShuttingDown()) {
       return false;
     }

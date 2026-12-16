@@ -6,6 +6,8 @@
 // Exports: createLiveReloadSupervisor, LiveReloadSupervisor
 
 import * as ChildProcess from "node:child_process";
+import * as FS from "node:fs";
+import * as Path from "node:path";
 import type { DesktopLiveReloadMode, DesktopLiveReloadState } from "@synara/contracts";
 
 import {
@@ -14,9 +16,33 @@ import {
   resolveBunExecutable,
   type LiveReloadConfig,
 } from "./liveReloadConfig";
+import {
+  computeServerDistFingerprint,
+  isServerDistSnapshotDir,
+  LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX,
+  LIVE_RELOAD_SERVER_STAGE_PREFIX,
+  pruneServerDistSnapshots,
+  stageServerDistSnapshot,
+  type StagedServerSnapshot,
+} from "./liveReloadServerSnapshots";
+
+export {
+  LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX,
+  LIVE_RELOAD_SERVER_STAGE_PREFIX,
+  type StagedServerSnapshot,
+};
+
+export const LIVE_RELOAD_SERVER_WATCH_ARGS = [
+  "run",
+  "--cwd",
+  "apps/server",
+  "watch",
+  "--no-clean",
+] as const;
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 6_000;
 const DEFAULT_POLL_INTERVAL_MS = 150;
+const DEFAULT_DIST_SETTLE_DEBOUNCE_MS = 350;
 const DEFAULT_MAX_RESTARTS = 5;
 const DEFAULT_RESTART_WINDOW_MS = 60_000;
 const DEFAULT_BASE_BACKOFF_MS = 500;
@@ -62,6 +88,9 @@ export interface LiveReloadSupervisor {
   readonly applyConfig: (config: LiveReloadConfig | null) => Promise<LiveReloadApplyResult>;
   readonly setMode: (mode: DesktopLiveReloadMode, lastError?: string | null) => void;
   readonly setServerFallback: (reason: string | null) => void;
+  readonly resolveStagedServerEntry: (sourceEntry: string) => string;
+  readonly pinActiveServerEntry: (entryPath: string | null) => void;
+  readonly getStagedServerSnapshot: () => StagedServerSnapshot | null;
   readonly stopAll: () => void;
   readonly dispose: () => void;
 }
@@ -77,6 +106,11 @@ export interface LiveReloadSupervisorOptions {
   readonly platform?: NodeJS.Platform;
   readonly startupTimeoutMs?: number;
   readonly pollIntervalMs?: number;
+  readonly distSettleDebounceMs?: number;
+  readonly watchDir?: (
+    dirPath: string,
+    listener: () => void,
+  ) => { readonly close: () => void } | null;
   readonly maxRestarts?: number;
   readonly restartWindowMs?: number;
   readonly baseBackoffMs?: number;
@@ -171,6 +205,20 @@ function stopSlot(slot: ManagedProcessSlot, platform: NodeJS.Platform): void {
   escalation.unref();
 }
 
+function defaultWatchDir(
+  dirPath: string,
+  listener: () => void,
+): { readonly close: () => void } | null {
+  try {
+    if (!FS.existsSync(dirPath)) return null;
+    const watcher = FS.watch(dirPath, () => listener());
+    watcher.on("error", () => undefined);
+    return watcher;
+  } catch {
+    return null;
+  }
+}
+
 export function createLiveReloadSupervisor(
   options: LiveReloadSupervisorOptions,
 ): LiveReloadSupervisor {
@@ -181,6 +229,8 @@ export function createLiveReloadSupervisor(
   const platform = options.platform ?? process.platform;
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const distSettleDebounceMs = options.distSettleDebounceMs ?? DEFAULT_DIST_SETTLE_DEBOUNCE_MS;
+  const watchDir = options.watchDir ?? defaultWatchDir;
   const maxRestarts = options.maxRestarts ?? DEFAULT_MAX_RESTARTS;
   const restartWindowMs = options.restartWindowMs ?? DEFAULT_RESTART_WINDOW_MS;
   const baseBackoffMs = options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
@@ -195,6 +245,14 @@ export function createLiveReloadSupervisor(
   let serverFallbackReason: string | null = null;
   let disposed = false;
   let applyGeneration = 0;
+
+  let snapshotGeneration = 0;
+  let latestSnapshot: StagedServerSnapshot | null = null;
+  let activeSnapshotDir: string | null = null;
+  let watchedDistDir: string | null = null;
+  let distWatcher: { readonly close: () => void } | null = null;
+  let distSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  const managedSnapshotParents = new Set<string>();
 
   const viteSlot = createSlot("vite");
   const serverWatcherSlot = createSlot("serverWatcher");
@@ -232,7 +290,145 @@ export function createLiveReloadSupervisor(
     emitState();
   };
 
+  const clearDistWatch = (): void => {
+    if (distSettleTimer !== null) {
+      clearTimeout(distSettleTimer);
+      distSettleTimer = null;
+    }
+    distWatcher?.close();
+    distWatcher = null;
+    watchedDistDir = null;
+  };
+
+  const pruneManagedSnapshots = (keepAllActiveAndLatest: boolean): void => {
+    const keepDirs = new Set<string>();
+    if (keepAllActiveAndLatest) {
+      if (activeSnapshotDir) keepDirs.add(activeSnapshotDir);
+      if (latestSnapshot) keepDirs.add(latestSnapshot.dir);
+    }
+    for (const parentDir of managedSnapshotParents) {
+      pruneServerDistSnapshots({ parentDir, keepDirs });
+    }
+  };
+
+  const stageFromDistDir = (
+    sourceDistDir: string,
+    entryFileName = "index.mjs",
+  ): StagedServerSnapshot | null => {
+    const resolvedDist = Path.resolve(sourceDistDir);
+    const parentDir = Path.dirname(resolvedDist);
+    managedSnapshotParents.add(parentDir);
+
+    const fingerprint = computeServerDistFingerprint(resolvedDist, entryFileName);
+    if (!fingerprint) {
+      return null;
+    }
+    if (
+      latestSnapshot &&
+      latestSnapshot.sourceDistDir === resolvedDist &&
+      latestSnapshot.fingerprint === fingerprint &&
+      FS.existsSync(Path.join(latestSnapshot.dir, entryFileName))
+    ) {
+      return latestSnapshot;
+    }
+    snapshotGeneration += 1;
+    const staged = stageServerDistSnapshot({
+      sourceDistDir: resolvedDist,
+      entryFileName,
+      generation: snapshotGeneration,
+      nowMs: now(),
+    });
+    if (!staged) {
+      return null;
+    }
+    latestSnapshot = staged;
+    pruneManagedSnapshots(true);
+    log(`[live-reload] staged immutable server dist snapshot at ${Path.basename(staged.dir)}`);
+    return staged;
+  };
+
+  const scheduleDistSnapshot = (sourceDistDir: string): void => {
+    if (disposed) return;
+    if (distSettleTimer !== null) {
+      clearTimeout(distSettleTimer);
+    }
+    distSettleTimer = setTimeout(() => {
+      distSettleTimer = null;
+      if (disposed) return;
+      const staged = stageFromDistDir(sourceDistDir);
+      if (!staged && FS.existsSync(Path.join(sourceDistDir, "index.mjs"))) {
+        // tsdown was still writing chunks; retry once after another settle interval.
+        distSettleTimer = setTimeout(() => {
+          distSettleTimer = null;
+          if (!disposed) {
+            stageFromDistDir(sourceDistDir);
+          }
+        }, distSettleDebounceMs);
+        distSettleTimer.unref();
+      }
+    }, distSettleDebounceMs);
+    distSettleTimer.unref();
+  };
+
+  const ensureDistWatcher = (config: LiveReloadConfig): void => {
+    const targetDistDir = config.serverEntry
+      ? Path.dirname(config.serverEntry)
+      : config.repoRoot
+        ? Path.join(config.repoRoot, "apps/server/dist")
+        : null;
+    if (!targetDistDir) {
+      clearDistWatch();
+      return;
+    }
+    const resolvedDist = Path.resolve(targetDistDir);
+    if (watchedDistDir === resolvedDist && distWatcher !== null) {
+      return;
+    }
+    clearDistWatch();
+    watchedDistDir = resolvedDist;
+    distWatcher = watchDir(resolvedDist, () => scheduleDistSnapshot(resolvedDist));
+    stageFromDistDir(resolvedDist);
+  };
+
+  const resolveStagedServerEntry = (sourceEntry: string): string => {
+    const resolvedEntry = Path.resolve(sourceEntry);
+    const sourceDistDir = Path.dirname(resolvedEntry);
+    const entryFileName = Path.basename(resolvedEntry);
+    if (distWatcher === null && watchedDistDir === sourceDistDir) {
+      distWatcher = watchDir(sourceDistDir, () => scheduleDistSnapshot(sourceDistDir));
+    }
+    const staged = stageFromDistDir(sourceDistDir, entryFileName);
+    if (staged) {
+      return staged.entry;
+    }
+    if (
+      latestSnapshot &&
+      latestSnapshot.sourceDistDir === sourceDistDir &&
+      FS.existsSync(Path.join(latestSnapshot.dir, entryFileName))
+    ) {
+      return Path.join(latestSnapshot.dir, entryFileName);
+    }
+    return resolvedEntry;
+  };
+
+  const pinActiveServerEntry = (entryPath: string | null): void => {
+    if (!entryPath) {
+      activeSnapshotDir = null;
+      pruneManagedSnapshots(true);
+      return;
+    }
+    const dir = Path.dirname(Path.resolve(entryPath));
+    if (isServerDistSnapshotDir(dir)) {
+      managedSnapshotParents.add(Path.dirname(dir));
+      activeSnapshotDir = dir;
+    } else {
+      activeSnapshotDir = null;
+    }
+    pruneManagedSnapshots(true);
+  };
+
   const stopAll = (): void => {
+    clearDistWatch();
     stopSlot(viteSlot, platform);
     stopSlot(serverWatcherSlot, platform);
     emitState();
@@ -336,11 +532,13 @@ export function createLiveReloadSupervisor(
   const ensureServerWatcher = (config: LiveReloadConfig): void => {
     if (!config.autoStart || !config.repoRoot) {
       stopSlot(serverWatcherSlot, platform);
+      clearDistWatch();
       return;
     }
+    ensureDistWatcher(config);
     if (serverWatcherSlot.child === null) {
-      log(`[live-reload] starting server tsdown --watch in ${config.repoRoot}`);
-      spawnInSlot(serverWatcherSlot, config.repoRoot, ["run", "--cwd", "apps/server", "watch"]);
+      log(`[live-reload] starting server tsdown --watch --no-clean in ${config.repoRoot}`);
+      spawnInSlot(serverWatcherSlot, config.repoRoot, LIVE_RELOAD_SERVER_WATCH_ARGS);
     }
   };
 
@@ -412,11 +610,17 @@ export function createLiveReloadSupervisor(
       serverFallbackReason = reason;
       emitState();
     },
+    resolveStagedServerEntry,
+    pinActiveServerEntry,
+    getStagedServerSnapshot: () => latestSnapshot,
     stopAll,
     dispose: () => {
       disposed = true;
       applyGeneration += 1;
+      activeSnapshotDir = null;
+      latestSnapshot = null;
       stopAll();
+      pruneManagedSnapshots(false);
     },
   };
 }
