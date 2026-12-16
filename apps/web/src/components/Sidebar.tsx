@@ -1610,6 +1610,7 @@ export default function Sidebar() {
   const matesMates = useMatesStore((store) => store.data.mates);
   const openMate = useOpenMate();
   const openMateCreate = useMateEditor((store) => store.openCreate);
+  const openMateEdit = useMateEditor((store) => store.openEdit);
   useMatesLiveSync();
   const automationListQuery = useAutomationList();
   const automationCountBadge = useMemo(
@@ -8398,6 +8399,18 @@ export default function Sidebar() {
           search: () => ({ mate: mateId }),
         });
       }}
+      onEditMate={
+        MATES_ON
+          ? (mateId) => {
+              selectRailRouteItem("settings");
+              void navigate({
+                to: "/settings",
+                search: { section: "mates" },
+              });
+              openMateEdit(mateId);
+            }
+          : undefined
+      }
       onManageMates={
         MATES_ON
           ? () => {
@@ -8424,6 +8437,7 @@ export default function Sidebar() {
       onCreateHub={() => {
         void navigate({ to: "/hubs" });
       }}
+      onProjectContextMenu={handleProjectContextMenu}
     />
   );
 

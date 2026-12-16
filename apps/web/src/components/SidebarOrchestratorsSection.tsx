@@ -1,33 +1,116 @@
-import type { ProjectId, ThreadId } from "@synara/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { ContextMenuItem, Mate, ProjectId, ThreadId } from "@synara/contracts";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { useTranslation } from "~/i18n";
+import { THREAD_CONTEXT_MENU_ICONS } from "../lib/contextMenuIcons";
 import { AddPlusIcon, BotIcon, HubIcon, SettingsIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
+import { isMateUnread, latestMateReplyAt } from "../mates/mateUnread.logic";
+import { stopMates } from "../mates/matesActions";
 import { useMatesStore } from "../mates/matesStore";
-import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
-import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
-import { prefetchProjectAgent } from "./chat/project/useProjectAgent";
+import { readNativeApi } from "../nativeApi";
 import {
   SIDEBAR_HEADER_ROW_CLASS_NAME,
-  SIDEBAR_ROW_ACTIVE_CLASS_NAME,
+  SIDEBAR_ROW_FOCUS_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
   SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
+import { useStore } from "../store";
+import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
+import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
 import type { Project } from "../types";
 import { MENU_ICON_CLASS_NAME } from "./chat/composerPickerStyles";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
+import { resolveCoordinatorAppearance } from "./chat/group/coordinatorAppearance";
+import { prefetchProjectAgent } from "./chat/project/useProjectAgent";
 import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
+import { describeMatesError } from "./mates/matesErrors";
 import { MateFace, mateMood } from "./mates/MateFace";
 import { SidebarIconButton } from "./SidebarIconButton";
 import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
-import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import {
   buildSidebarOrchestratorRows,
   type SidebarOrchestratorRow,
 } from "./SidebarOrchestratorsSection.logic";
+import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import { Menu, MenuItem, MenuTrigger } from "./ui/menu";
+import { toastManager } from "./ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+
+type OrchestratorMateContextAction = "open" | "edit" | "stop" | "manage";
+
+function contextMenuPosition(event: MouseEvent<HTMLButtonElement>): { x: number; y: number } {
+  if (event.clientX !== 0 || event.clientY !== 0) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  const rect = event.currentTarget.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+function openMateContextMenu(input: {
+  readonly row: SidebarOrchestratorRow;
+  readonly mate: Mate;
+  readonly position: { x: number; y: number };
+  readonly labels: {
+    readonly open: string;
+    readonly edit: string;
+    readonly stop: string;
+  };
+  readonly onOpen: () => void;
+  readonly onEdit?: (() => void) | undefined;
+  readonly onManage?: (() => void) | undefined;
+}): void {
+  const api = readNativeApi();
+  if (!api?.contextMenu) return;
+  const items: ContextMenuItem<OrchestratorMateContextAction>[] = [
+    { id: "open", label: input.labels.open },
+    ...(input.onEdit
+      ? [
+          {
+            id: "edit" as const,
+            label: input.labels.edit,
+            icon: THREAD_CONTEXT_MENU_ICONS.rename,
+          },
+        ]
+      : []),
+    ...(input.mate.status === "working" || input.mate.status === "waiting"
+      ? [{ id: "stop" as const, label: input.labels.stop }]
+      : []),
+    ...(input.onManage
+      ? [
+          {
+            id: "manage" as const,
+            label: "Manage mates",
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ];
+  void (async () => {
+    const clicked = await api.contextMenu.show(items, input.position);
+    try {
+      switch (clicked) {
+        case "open":
+          input.onOpen();
+          return;
+        case "edit":
+          input.onEdit?.();
+          return;
+        case "stop":
+          await stopMates(input.mate);
+          return;
+        case "manage":
+          input.onManage?.();
+          return;
+        default:
+          return;
+      }
+    } catch (error) {
+      toastManager.add({ type: "error", title: describeMatesError(error) });
+    }
+  })();
+}
 
 export interface SidebarOrchestratorsSectionProps {
   readonly groupProjects: ReadonlyArray<Pick<Project, "id" | "name">>;
@@ -38,21 +121,28 @@ export interface SidebarOrchestratorsSectionProps {
     coordinatorThreadId: ThreadId | null,
   ) => void;
   readonly onOpenMate: (mateId: ProjectId) => void;
+  readonly onEditMate?: ((mateId: ProjectId) => void) | undefined;
   readonly onCreateMate?: (() => void) | undefined;
   readonly onManageMates?: (() => void) | undefined;
   readonly onCreateHub: () => void;
+  readonly onProjectContextMenu?:
+    | ((projectId: ProjectId, position: { x: number; y: number }) => void)
+    | undefined;
 }
 
 export function SidebarOrchestratorsSection({
   groupProjects,
   activeThreadId,
-  showWhenEmpty = false,
+  showWhenEmpty: showWhenEmptyProp,
   onOpenHubCoordinator,
   onOpenMate,
+  onEditMate,
   onCreateMate,
   onManageMates,
   onCreateHub,
+  onProjectContextMenu,
 }: SidebarOrchestratorsSectionProps) {
+  const showWhenEmpty = showWhenEmptyProp ?? false;
   const { t } = useTranslation();
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const mates = useMatesStore((state) => state.data.mates);
@@ -89,6 +179,36 @@ export function SidebarOrchestratorsSection({
     }
   };
 
+  const openRow = (row: SidebarOrchestratorRow) => {
+    if (row.coordinatorThreadId) {
+      onOpenHubCoordinator(row.id, row.coordinatorThreadId);
+    } else if (row.kind === "mate") {
+      onOpenMate(row.id);
+    } else {
+      onOpenHubCoordinator(row.id, null);
+    }
+  };
+
+  const showMateContextMenu = (
+    row: SidebarOrchestratorRow,
+    mate: Mate,
+    position: { x: number; y: number },
+  ) => {
+    openMateContextMenu({
+      row,
+      mate,
+      position,
+      labels: {
+        open: t("mates:open"),
+        edit: t("matesEditor:edit"),
+        stop: t("mates:stop"),
+      },
+      onOpen: () => openRow(row),
+      onEdit: onEditMate ? () => onEditMate(row.id) : undefined,
+      onManage: onManageMates,
+    });
+  };
+
   const rows = useMemo(
     () =>
       buildSidebarOrchestratorRows({
@@ -105,7 +225,7 @@ export function SidebarOrchestratorsSection({
   }
 
   return (
-    <div data-testid="sidebar-orchestrators-section" className="mb-3 flex flex-col gap-0.5">
+    <div data-testid="sidebar-orchestrators-section" className="mb-3 flex flex-col gap-1">
       <div className="group/project-header relative my-1">
         <div
           className={cn(
@@ -161,20 +281,28 @@ export function SidebarOrchestratorsSection({
         </SidebarSectionToolbar>
       </div>
       {rows.length > 0 ? (
-        <div className="flex flex-col gap-0.5">
+        <div
+          data-testid="sidebar-orchestrators-grid"
+          className="grid grid-cols-[repeat(auto-fill,minmax(68px,1fr))] gap-2 px-1 pt-0.5"
+        >
           {rows.map((row) => (
-            <OrchestratorRow
+            <OrchestratorTile
               key={row.id}
               row={row}
               onHover={() => handleHoverRow(row)}
               onPointerDown={() => handlePointerDownRow(row)}
-              onClick={() => {
-                if (row.coordinatorThreadId) {
-                  onOpenHubCoordinator(row.id, row.coordinatorThreadId);
-                } else if (row.kind === "mate") {
-                  onOpenMate(row.id);
-                } else {
-                  onOpenHubCoordinator(row.id, null);
+              onClick={() => openRow(row)}
+              onContextMenu={(event) => {
+                if (row.kind === "hub" && onProjectContextMenu) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onProjectContextMenu(row.id, contextMenuPosition(event));
+                  return;
+                }
+                if (row.kind === "mate" && row.mate) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  showMateContextMenu(row, row.mate, contextMenuPosition(event));
                 }
               }}
             />
@@ -202,61 +330,178 @@ export function SidebarOrchestratorsSection({
   );
 }
 
-function OrchestratorRow({
+type OrchestratorTileStatus = "needsYou" | "working" | "unread" | null;
+
+const TILE_STATUS_DOT_CLASS_NAME: Record<Exclude<OrchestratorTileStatus, null>, string> = {
+  needsYou: "bg-warning",
+  working: "animate-pulse bg-[var(--status-working)] motion-reduce:animate-none",
+  unread: "bg-[var(--project-blue)]",
+};
+
+function resolveOrchestratorTileStatus(
+  row: SidebarOrchestratorRow,
+  unread: boolean,
+): OrchestratorTileStatus {
+  if (row.needsYou) return "needsYou";
+  if (row.working) return "working";
+  if (unread) return "unread";
+  return null;
+}
+
+function OrchestratorTileCountBadge({
+  id,
+  count,
+  active,
+}: {
+  readonly id: ProjectId;
+  readonly count: number;
+  readonly active: boolean;
+}) {
+  if (count <= 0) return null;
+  return (
+    <span
+      data-testid={`sidebar-orchestrator-count-${id}`}
+      aria-hidden
+      className={cn(
+        "pointer-events-none absolute top-1.5 right-1.5 z-10 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-ui-2xs font-medium tabular-nums leading-none whitespace-nowrap",
+        active
+          ? "bg-[color-mix(in_srgb,var(--foreground)_9%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_var(--border-subtle)]"
+          : "bg-[color-mix(in_srgb,var(--foreground)_4%,var(--sidebar))] text-muted-foreground shadow-[0_0_0_1px_var(--border)]",
+      )}
+    >
+      {count}
+    </span>
+  );
+}
+
+function OrchestratorTileAvatar({
+  row,
+  status,
+}: {
+  readonly row: SidebarOrchestratorRow;
+  readonly status: OrchestratorTileStatus;
+}) {
+  const hubAppearance =
+    row.kind === "hub"
+      ? resolveCoordinatorAppearance({
+          coordinatorIcon: row.coordinatorIcon,
+          coordinatorColor: row.coordinatorColor,
+        })
+      : null;
+  const HubCoordinatorIcon = hubAppearance?.Icon ?? HubIcon;
+  const fallbackHubTone = row.active ? "text-foreground" : "text-foreground/80";
+
+  return (
+    <span className="relative flex size-11 shrink-0 items-center justify-center">
+      {row.kind === "mate" && row.mate ? (
+        <MateFace mate={row.mate} size={44} mood={mateMood(row.mate.status)} />
+      ) : (
+        <span
+          className={cn(
+            "flex size-9.5 items-center justify-center rounded-full",
+            row.active
+              ? "bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] shadow-[inset_0_0_0_1px_var(--border-subtle)]"
+              : "bg-[color-mix(in_srgb,var(--foreground)_4.5%,transparent)] shadow-[inset_0_0_0_1px_var(--border)]",
+          )}
+          aria-hidden
+        >
+          <HubCoordinatorIcon
+            className={cn("size-[18px]", hubAppearance?.iconClassName || fallbackHubTone)}
+            aria-hidden
+          />
+        </span>
+      )}
+      {status !== null ? (
+        <span
+          data-testid={`sidebar-orchestrator-status-${row.id}`}
+          data-status={status}
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute right-0.5 bottom-0.5 z-10 size-2 rounded-full ring-2 ring-[var(--sidebar)]",
+            TILE_STATUS_DOT_CLASS_NAME[status],
+          )}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function OrchestratorTile({
   row,
   onHover,
   onPointerDown,
   onClick,
+  onContextMenu,
 }: {
   readonly row: SidebarOrchestratorRow;
   readonly onHover: () => void;
   readonly onPointerDown: () => void;
   readonly onClick: () => void;
+  readonly onContextMenu: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const { t } = useTranslation();
-  const needsYouLabel = t("workspace:needsYou");
+  const messageState = useMatesStore((state) => state.data.messageState);
+  const lastReplyAt = useStore((state) => (row.mate ? latestMateReplyAt(state, row.mate) : null));
+  const unread = Boolean(row.mate && messageState && isMateUnread(row.mate, lastReplyAt));
+
+  const status = resolveOrchestratorTileStatus(row, unread);
+  const statusLabels: Record<Exclude<OrchestratorTileStatus, null>, string> = {
+    needsYou: t("workspace:needsYou"),
+    working: t("mates:isWorking", { name: row.name }),
+    unread: t("mates:unread"),
+  };
+  const statusLabel = status ? statusLabels[status] : null;
+  const countLabel =
+    row.threadCount > 0 ? t("chat:delegatedThreads_count", { count: row.threadCount }) : null;
+  const accessibleLabel = [row.name, statusLabel, countLabel].filter(Boolean).join(", ");
+  const tooltipMeta = [statusLabel, countLabel].filter(Boolean).join(" · ");
 
   return (
-    <button
-      type="button"
-      data-testid={`sidebar-orchestrator-${row.id}`}
-      aria-current={row.active ? "page" : undefined}
-      title={row.name}
-      onPointerEnter={onHover}
-      onFocus={onHover}
-      onPointerDown={onPointerDown}
-      onClick={onClick}
-      className={cn(
-        SIDEBAR_HEADER_ROW_CLASS_NAME,
-        row.active
-          ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
-          : cn(SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME),
-      )}
-    >
-      <SidebarLeadingIcon size="sm" tone="text-inherit">
-        {row.kind === "mate" && row.mate ? (
-          <MateFace mate={row.mate} size={16} mood={mateMood(row.mate.status)} still />
-        ) : (
-          <HubIcon className="size-4" aria-hidden />
-        )}
-      </SidebarLeadingIcon>
-      <span className="min-w-0 flex-1 truncate text-ui text-foreground">{row.name}</span>
-      {row.needsYou ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-testid={`sidebar-orchestrator-${row.id}`}
+            data-orchestrator-kind={row.kind}
+            data-active={row.active ? "true" : undefined}
+            aria-current={row.active ? "page" : undefined}
+            aria-label={accessibleLabel}
+            onPointerEnter={onHover}
+            onFocus={onHover}
+            onPointerDown={onPointerDown}
+            onClick={onClick}
+            onContextMenu={onContextMenu}
+            className={cn(
+              "group/orchestrator-tile relative flex min-h-20 min-w-0 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 pt-2.5 pb-2 text-center select-none",
+              "transition-[background-color,box-shadow,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
+              SIDEBAR_ROW_FOCUS_CLASS_NAME,
+              row.active
+                ? "bg-[color-mix(in_srgb,var(--foreground)_5.5%,var(--sidebar-selected))] text-[var(--sidebar-accent-foreground)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_13%,transparent),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_15%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--foreground)_2.5%,transparent)] text-foreground/85 shadow-[0_0_0_1px_var(--border)] hover:bg-[color-mix(in_srgb,var(--foreground)_5.5%,transparent)] hover:text-foreground hover:shadow-[0_0_0_1px_var(--border-subtle)]",
+            )}
+          />
+        }
+      >
+        <OrchestratorTileCountBadge id={row.id} count={row.threadCount} active={row.active} />
+        <OrchestratorTileAvatar row={row} status={status} />
         <span
-          className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center"
-          title={needsYouLabel}
+          className={cn(
+            "w-full min-w-0 truncate text-center text-ui-sm leading-tight whitespace-nowrap",
+            row.active ? "font-medium text-[var(--sidebar-accent-foreground)]" : "font-normal",
+          )}
         >
-          <span className="size-1.5 rounded-full bg-warning" aria-hidden />
-          <span className="sr-only">{needsYouLabel}</span>
+          {row.name}
         </span>
-      ) : row.threadCount > 0 ? (
-        <span
-          className="inline-flex h-4 min-w-4 shrink-0 items-center justify-end text-ui-xs tabular-nums leading-none text-muted-foreground"
-          aria-label={t("chat:delegatedThreads_count", { count: row.threadCount })}
-        >
-          {row.threadCount}
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">
+        <span className="flex flex-col items-center gap-0.5 text-center">
+          <span className="font-medium text-foreground">{row.name}</span>
+          {tooltipMeta ? (
+            <span className="text-ui-xs text-muted-foreground">{tooltipMeta}</span>
+          ) : null}
         </span>
-      ) : null}
-    </button>
+      </TooltipPopup>
+    </Tooltip>
   );
 }
