@@ -88,6 +88,8 @@ export interface RunningChatsQuitGuard {
     readonly timeoutMs?: number;
     /** Tells the page that a question it may still be showing is no longer open. */
     readonly withdraw?: (requestId: string) => void;
+    /** Whether an allowed decision latches `hasAllowedQuit()` for subsequent checks (default true). */
+    readonly latchAllow?: boolean;
   }) => Promise<boolean>;
 }
 
@@ -96,6 +98,7 @@ interface PendingQuitConfirmation {
   readonly withdraw: ((requestId: string) => void) | undefined;
   readonly onReady: (() => void) | undefined;
   readonly timeoutMs: number;
+  readonly latchAllow: boolean;
   waitingForDecision: boolean;
   /** How to ask the page to answer a repeat that arrived before it acked, once it does. */
   notifyRepeat: ((requestId: string) => void) | null;
@@ -135,7 +138,7 @@ export function makeRunningChatsQuitGuard(
     const current = pending;
     pending = null;
     clearDeadline(current);
-    if (allow) {
+    if (allow && (current?.latchAllow ?? true)) {
       allowed = true;
     }
     if (options?.withdraw && current) {
@@ -248,6 +251,7 @@ export function makeRunningChatsQuitGuard(
           withdraw: input.withdraw,
           onReady: input.onReady,
           timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          latchAllow: input.latchAllow ?? true,
           waitingForDecision: false,
           notifyRepeat: null,
           deadline: null,

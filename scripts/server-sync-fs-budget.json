@@ -68,6 +68,13 @@
       "existsSync": 1
     }
   },
+  "apps/server/src/devPromptOverrides.ts": {
+    "reason": "Dev-only mtime-cached prompt override loader; zero filesystem I/O unless SYNARA_DEV_REPO_ROOT is set.",
+    "references": {
+      "readFileSync": 1,
+      "statSync": 1
+    }
+  },
   "apps/server/src/device/IosSimulatorBackend.ts": {
     "reason": "Existing unprofiled boundary; frozen reference budget, no new sync operations.",
     "references": {

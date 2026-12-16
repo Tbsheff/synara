@@ -57,6 +57,7 @@ import {
   DEFAULT_PORT,
   deriveServerPaths,
   normalizeHttpsPublicOrigin,
+  normalizeLoopbackDevOrigin,
   preparePrivateServerPaths,
   remoteAccessPolicyError,
   resolveCanonicalWorkspaceRoots,
@@ -233,6 +234,10 @@ const CliEnvConfig = Config.all({
   host: Config.string("SYNARA_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   synaraHome: Config.string("SYNARA_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devUrl: Config.url("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  trustedDevOrigin: Config.url("SYNARA_TRUSTED_DEV_ORIGIN").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   publicUrl: Config.url("SYNARA_PUBLIC_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
   sshForwardPort: Config.port("SYNARA_SSH_FORWARD_PORT").pipe(
     Config.option,
@@ -327,6 +332,15 @@ const ServerConfigLive = (input: CliInput) =>
       });
 
       const devUrl = Option.getOrElse(input.devUrl, () => env.devUrl);
+      const trustedDevOrigin = env.trustedDevOrigin
+        ? (normalizeLoopbackDevOrigin(env.trustedDevOrigin) ?? undefined)
+        : undefined;
+      if (env.trustedDevOrigin && trustedDevOrigin === undefined) {
+        return yield* new StartupError({
+          message:
+            "SYNARA_TRUSTED_DEV_ORIGIN must be a loopback HTTP root origin without credentials, path, query, or fragment (for example http://localhost:5733).",
+        });
+      }
       const configuredPublicUrl = Option.getOrUndefined(input.publicUrl) ?? env.publicUrl;
       const publicUrl = configuredPublicUrl
         ? (normalizeHttpsPublicOrigin(configuredPublicUrl) ?? undefined)
@@ -385,6 +399,7 @@ const ServerConfigLive = (input: CliInput) =>
         host,
         authToken,
         devUrl,
+        trustedDevOrigin,
         publicUrl,
         allowInsecureRemote,
       });
@@ -410,6 +425,7 @@ const ServerConfigLive = (input: CliInput) =>
         ...derivedPaths,
         staticDir,
         devUrl,
+        trustedDevOrigin,
         publicUrl,
         sshForwardPort,
         allowInsecureRemote,
@@ -446,10 +462,12 @@ export function makeServerStartupLogData(config: ServerConfigShape): Record<stri
   delete safeConfig.desktopShutdownToken;
   delete safeConfig.migrationDivergenceConsent;
   delete safeConfig.devUrl;
+  delete safeConfig.trustedDevOrigin;
 
   return {
     ...safeConfig,
     devUrl: config.devUrl?.toString(),
+    trustedDevOrigin: config.trustedDevOrigin?.origin,
     authEnabled: Boolean(config.authToken),
   };
 }

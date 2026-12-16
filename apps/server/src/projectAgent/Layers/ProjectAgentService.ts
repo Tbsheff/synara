@@ -53,7 +53,8 @@ import {
 } from "@synara/shared/groupThreadState";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
-import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
+import { getMateWakePrompt, renderMateHubIntro } from "../../mates/matePrompts.ts";
+import { readDevPromptOverride } from "../../devPromptOverrides.ts";
 import {
   checkServerAltoAccess,
   isServerMatesEnabled,
@@ -199,10 +200,11 @@ import {
   type HubContextPacketRole,
 } from "../hubContextPacket.ts";
 import {
-  PROJECT_BOT_HEARTBEAT_PROMPT,
+  getProjectBotHeartbeatPrompt,
+  getProjectBotPlaybook,
+  getProjectBotWatchRules,
   PROJECT_BOT_PLAYBOOK,
   PROJECT_BOT_PLAYBOOK_PATH,
-  PROJECT_BOT_WATCH_RULES,
 } from "../projectBotPlaybook.ts";
 import {
   classifyWorkerSettlement,
@@ -2025,8 +2027,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           !current.enabled &&
           current.archivedAt === null &&
           current.disabledReason === "failures";
+        const mateWakePrompt = getMateWakePrompt();
         if (
-          current.prompt === MATE_WAKE_PROMPT &&
+          current.prompt === mateWakePrompt &&
           current.stopAfterConsecutiveFailures === null &&
           !restart
         ) {
@@ -2035,18 +2038,19 @@ export const makeProjectAgentService = Effect.gen(function* () {
         yield* automationService
           .update({
             id: config.automationId,
-            prompt: MATE_WAKE_PROMPT,
+            prompt: mateWakePrompt,
             stopAfterConsecutiveFailures: null,
             ...(restart ? { enabled: true } : {}),
           })
           .pipe(Effect.mapError(toServiceError("Failed to refresh the mate's wake.")));
         return;
       }
-      if (current.prompt === PROJECT_BOT_HEARTBEAT_PROMPT) return;
+      const heartbeatPrompt = getProjectBotHeartbeatPrompt();
+      if (current.prompt === heartbeatPrompt) return;
       yield* automationService
         .update({
           id: config.automationId,
-          prompt: PROJECT_BOT_HEARTBEAT_PROMPT,
+          prompt: heartbeatPrompt,
         })
         .pipe(Effect.mapError(toServiceError("Failed to refresh project heartbeat.")));
     });
@@ -3705,7 +3709,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 projectId: input.projectId,
                 sourceThreadId: coordinatorThreadId,
                 name: `${coordinatorName} events`,
-                prompt: PROJECT_BOT_HEARTBEAT_PROMPT,
+                prompt: getProjectBotHeartbeatPrompt(),
                 schedule: { type: "project-event", projectId: input.projectId },
                 enabled: true,
                 modelSelection: coordinatorModelSelection,
@@ -5789,7 +5793,13 @@ export const makeProjectAgentService = Effect.gen(function* () {
                       ? "user-instructions"
                       : "host-policy",
                   ),
-                  text: Option.isSome(playbook) ? playbook.value.content : PROJECT_BOT_PLAYBOOK,
+                  text:
+                    Option.isSome(playbook) && playbook.value.authorKind === "user"
+                      ? playbook.value.content
+                      : (readDevPromptOverride("project-bot-playbook") ??
+                        (Option.isSome(playbook)
+                          ? playbook.value.content
+                          : getProjectBotPlaybook())),
                 },
               ]
             : []),
@@ -5855,7 +5865,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           },
           { label: sectionLabel("Library root", "server-state"), text: groupLibraryRoot },
           ...(isCoordinator && !isMate
-            ? [{ label: sectionLabel("Watch", "host-policy"), text: PROJECT_BOT_WATCH_RULES }]
+            ? [{ label: sectionLabel("Watch", "host-policy"), text: getProjectBotWatchRules() }]
             : []),
           ...(isCoordinator
             ? [
@@ -6307,7 +6317,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           .getDigest(projectId)
           .pipe(Effect.mapError(toServiceError("Failed to load digest coverage.")));
         const sections = [
-          { label: "Watch", text: PROJECT_BOT_WATCH_RULES },
+          { label: "Watch", text: getProjectBotWatchRules() },
           {
             label: "Goal",
             text: Option.isSome(goal)
@@ -6324,7 +6334,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           },
           {
             label: "Playbook",
-            text: Option.isSome(playbook) ? playbook.value.content : PROJECT_BOT_PLAYBOOK,
+            text:
+              Option.isSome(playbook) && playbook.value.authorKind === "user"
+                ? playbook.value.content
+                : (readDevPromptOverride("project-bot-playbook") ??
+                  (Option.isSome(playbook) ? playbook.value.content : getProjectBotPlaybook())),
           },
           {
             label: "Tasks",

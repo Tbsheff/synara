@@ -5,6 +5,16 @@ import {
   supportsDesktopUpdateControl,
 } from "./desktopUpdateControl";
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "./remoteResourceBroker";
+import {
+  DEFAULT_LIVE_RELOAD_WEB_URL,
+  LIVE_RELOAD_CONFIG_FILENAME,
+  probeLoopbackWebDevUrl,
+  readLiveReloadConfig,
+  resolveBackendEntryPath,
+  writeLiveReloadConfig,
+  type LiveReloadConfig,
+} from "./liveReloadConfig";
+import { createLiveReloadSupervisor, type LiveReloadApplyResult } from "./liveReloadSupervisor";
 import { showDiagnosticStartupDialog } from "./startupDiagnosticDialog";
 import { t } from "./i18n";
 import { attachAppSubframeNavigationGuard } from "./subframeNavigationGuard";
@@ -77,6 +87,8 @@ import type {
   MessageBoxOptions,
 } from "electron";
 import type {
+  DesktopLiveReloadState,
+  DesktopLiveReloadUpdateInput,
   DesktopTheme,
   DesktopUpdateActionResult,
   DesktopUpdateState,
@@ -453,6 +465,41 @@ const STATE_DIR = Path.join(BASE_DIR, "userdata");
 const DESKTOP_WINDOW_STATE_PATH = Path.join(STATE_DIR, "desktop-window-state.json");
 const DESKTOP_APP_ICON_PATH = Path.join(STATE_DIR, "desktop-app-icon");
 const DESKTOP_CUSTOM_TITLE_BAR_PATH = Path.join(STATE_DIR, "desktop-custom-title-bar.json");
+const LIVE_RELOAD_CONFIG_PATH = Path.join(STATE_DIR, LIVE_RELOAD_CONFIG_FILENAME);
+
+function loadLiveReloadConfig(source: string): LiveReloadConfig | null {
+  const result = readLiveReloadConfig(LIVE_RELOAD_CONFIG_PATH);
+  if (result.status === "absent") {
+    return null;
+  }
+  if (result.status === "rejected") {
+    console.warn(`[desktop] Ignoring ${LIVE_RELOAD_CONFIG_FILENAME} (${source}): ${result.reason}`);
+    return null;
+  }
+  return result.config;
+}
+
+let liveReloadConfig: LiveReloadConfig | null = loadLiveReloadConfig("startup");
+let activeLiveReloadUrl: string | null = null;
+let liveReloadBootPromise: Promise<LiveReloadApplyResult> | null = null;
+let backendTrustedDevOrigin: string | null = null;
+let backendReloadInFlight = false;
+const intentionalBackendStops = new WeakSet<ChildProcess.ChildProcess>();
+
+function emitLiveReloadState(state: DesktopLiveReloadState): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.liveReload.state, state);
+  }
+  if (desktopShellSetupStarted) {
+    configureApplicationMenu();
+  }
+}
+
+const liveReloadSupervisor = createLiveReloadSupervisor({
+  initialConfig: liveReloadConfig,
+  onStateChange: (state) => emitLiveReloadState(state),
+  onLog: (message) => writeDesktopLogHeader(message),
+});
 function translateAutoUpdateDisabledReason(reason: string): string {
   const keys: Readonly<Record<string, string>> = {
     "Automatic updates are not available because no update feed is configured.":
@@ -1588,7 +1635,18 @@ function resolveEmbeddedWindowsPublisherSubjects(): string[] {
 }
 
 function resolveBackendEntry(): string {
-  return Path.join(resolveAppRoot(), "apps/server/dist/index.mjs");
+  const defaultEntry = Path.join(resolveAppRoot(), "apps/server/dist/index.mjs");
+  return resolveBackendEntryPath({
+    defaultEntry,
+    liveReloadConfig,
+  }).entry;
+}
+
+function resolveActiveRendererEntryUrl(): string {
+  if (isDevelopment && process.env.VITE_DEV_SERVER_URL) {
+    return process.env.VITE_DEV_SERVER_URL;
+  }
+  return activeLiveReloadUrl ?? desktopIdentity.entryUrl;
 }
 
 function resolveBackendCwd(): string {
@@ -2296,6 +2354,33 @@ function configureApplicationMenu(): void {
         ]
       : []),
     { role: "windowMenu" },
+    ...(liveReloadConfig !== null || !app.isPackaged || isSourceDesktopBuild
+      ? [
+          {
+            label: "Live Reload",
+            submenu: [
+              activeLiveReloadUrl !== null
+                ? {
+                    label: "Use Bundled UI",
+                    click: () => switchToBundledUi(),
+                  }
+                : {
+                    label: "Connect Live Reload",
+                    click: () => {
+                      void connectLiveReloadUi();
+                    },
+                  },
+              { type: "separator" as const },
+              {
+                label: "Reload Backend Now",
+                click: () => {
+                  void reloadBackendInPlace();
+                },
+              },
+            ],
+          },
+        ]
+      : []),
     {
       role: "help",
       submenu: [
@@ -4646,6 +4731,13 @@ function backendEnv(): NodeJS.ProcessEnv {
     : stableAccountUrl
       ? __SYNARA_STABLE_ACCOUNT_ISSUER__
       : undefined;
+  const trustedDevOrigin = !isDevelopment
+    ? (activeLiveReloadUrl ??
+      liveReloadConfig?.webDevUrl ??
+      (liveReloadConfig?.enabled ? DEFAULT_LIVE_RELOAD_WEB_URL : null))
+    : null;
+  const devRepoRoot = liveReloadConfig?.enabled ? (liveReloadConfig.repoRoot ?? null) : null;
+  backendTrustedDevOrigin = trustedDevOrigin;
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4655,6 +4747,8 @@ function backendEnv(): NodeJS.ProcessEnv {
     // Point the backend's HTTP static route at the same swap-immune snapshot the
     // synara:// protocol serves, so both surfaces survive app.asar being replaced.
     ...(servedStaticRoot?.snapshotted ? { SYNARA_STATIC_DIR: servedStaticRoot.dir } : {}),
+    ...(trustedDevOrigin ? { SYNARA_TRUSTED_DEV_ORIGIN: trustedDevOrigin } : {}),
+    ...(devRepoRoot ? { SYNARA_DEV_REPO_ROOT: devRepoRoot } : {}),
     ...(app.isPackaged
       ? { [DEVICE_HELPER_SOURCE_DIR_ENV]: Path.join(process.resourcesPath, "device-helper") }
       : {}),
@@ -5416,7 +5510,8 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
   child.on("exit", (code, signal) => {
     startupHealthMonitor.abort();
     // Output can drain after a failed stop has restored the app's running state.
-    const expectedExit = isQuitting;
+    const intentionalStop = intentionalBackendStops.has(child);
+    const expectedExit = isQuitting || intentionalStop;
     if (backendListeningDetector === listeningDetector) {
       listeningDetector.fail(
         new Error(
@@ -5432,7 +5527,7 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
       closeBackendSession(
         `pid=${child.pid ?? "unknown"} code=${code ?? "null"} signal=${signal ?? "null"}`,
       );
-      if (isQuitting) return;
+      if (isQuitting || intentionalStop) return;
       const startupBlock = startupBlockDetector.read();
       if (startupBlock) {
         handleBackendStartupBlock(startupBlock);
@@ -5504,6 +5599,259 @@ async function stopBackendAndWaitForExit(): Promise<void> {
   } catch (error) {
     backendProcess = retainLiveBackendAfterShutdownFailure(backendProcess, backendChild);
     throw error;
+  }
+}
+
+function showDesktopDialog(options: MessageBoxOptions) {
+  const owner = BrowserWindow.getFocusedWindow() ?? mainWindow;
+  if (owner && !owner.isDestroyed()) {
+    return dialog.showMessageBox(owner, options);
+  }
+  return dialog.showMessageBox(options);
+}
+
+function switchToBundledUi(): void {
+  activeLiveReloadUrl = null;
+  liveReloadSupervisor.setMode(
+    liveReloadConfig?.enabled ? "fallback" : "off",
+    liveReloadConfig?.enabled ? "Switched to bundled UI." : null,
+  );
+  writeDesktopLogHeader("live-reload switched web UI to bundled static assets");
+  if (desktopShellSetupStarted) {
+    configureApplicationMenu();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    void mainWindow.loadURL(desktopIdentity.entryUrl);
+  }
+}
+
+async function ensureBackendTrustsLiveReloadOrigin(targetUrl: string): Promise<boolean> {
+  if (isDevelopment || backendTrustedDevOrigin === targetUrl) {
+    activeLiveReloadUrl = targetUrl;
+    return true;
+  }
+  const response = await showDesktopDialog({
+    type: "info",
+    title: "Reload Backend for Live Reload?",
+    message: `The running backend was not started with ${targetUrl} as a trusted origin.`,
+    detail:
+      "Reload the backend in place so WebSocket and API requests from Live Reload are authorized.",
+    buttons: ["Reload Backend & Connect", "Connect Anyway", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (response.response === 2) {
+    return false;
+  }
+  if (response.response !== 0) {
+    activeLiveReloadUrl = targetUrl;
+    return true;
+  }
+  const previousActive = activeLiveReloadUrl;
+  activeLiveReloadUrl = targetUrl;
+  const reloaded = await reloadBackendInPlace();
+  if (!reloaded) {
+    activeLiveReloadUrl = previousActive;
+    return false;
+  }
+  return true;
+}
+
+async function connectLiveReloadUi(): Promise<void> {
+  liveReloadConfig = loadLiveReloadConfig("connect-live-reload");
+  const targetUrl = liveReloadConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
+  let connectedUrl: string | null = null;
+  if (liveReloadConfig?.enabled) {
+    const result = await liveReloadSupervisor.applyConfig(liveReloadConfig);
+    connectedUrl = result.connectedUrl;
+  } else if (await probeLoopbackWebDevUrl(targetUrl)) {
+    connectedUrl = targetUrl;
+  }
+
+  if (!connectedUrl) {
+    writeDesktopLogHeader(`live-reload UI unreachable at ${targetUrl}`);
+    await showDesktopDialog({
+      type: "warning",
+      title: "Live Reload Not Reachable",
+      message: `Could not reach Live Reload UI at ${targetUrl}.`,
+      detail:
+        "Enable Live Reload with a valid repository path in Settings, or start `bun run dev:hot`.",
+      buttons: ["OK"],
+      defaultId: 0,
+      noLink: true,
+    });
+    return;
+  }
+
+  if (!(await ensureBackendTrustsLiveReloadOrigin(connectedUrl))) {
+    return;
+  }
+
+  liveReloadSupervisor.setMode("active", null);
+  writeDesktopLogHeader(`live-reload connected web UI to ${connectedUrl}`);
+  if (desktopShellSetupStarted) {
+    configureApplicationMenu();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    void mainWindow.loadURL(connectedUrl);
+  }
+}
+
+function mergeLiveReloadUpdate(
+  rawInput: unknown,
+  current: LiveReloadConfig | null,
+): LiveReloadConfig {
+  const input =
+    rawInput !== null && typeof rawInput === "object"
+      ? (rawInput as DesktopLiveReloadUpdateInput)
+      : {};
+  const trimmedRepo = typeof input.repoRoot === "string" ? input.repoRoot.trim() : "";
+  const repoRoot =
+    input.repoRoot === null ? undefined : trimmedRepo.length > 0 ? trimmedRepo : current?.repoRoot;
+  const enabled = typeof input.enabled === "boolean" ? input.enabled : (current?.enabled ?? false);
+  const autoStart =
+    typeof input.autoStart === "boolean"
+      ? input.autoStart
+      : (current?.autoStart ?? (enabled && repoRoot !== undefined));
+  return {
+    enabled,
+    autoStart,
+    repoRoot,
+    webDevUrl: current?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
+    serverEntry: current?.serverEntry,
+  };
+}
+
+async function syncMainWindowToLiveReloadUrl(connectedUrl: string | null): Promise<void> {
+  if (connectedUrl) {
+    if (!(await ensureBackendTrustsLiveReloadOrigin(connectedUrl))) {
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const currentUrl = mainWindow.webContents.getURL();
+      if (!currentUrl.startsWith(connectedUrl)) {
+        void mainWindow.loadURL(connectedUrl);
+      }
+    }
+    return;
+  }
+  if (activeLiveReloadUrl !== null) {
+    activeLiveReloadUrl = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadURL(desktopIdentity.entryUrl);
+    }
+  }
+}
+
+async function updateLiveReloadSettings(rawInput: unknown): Promise<DesktopLiveReloadState> {
+  const current = liveReloadConfig ?? loadLiveReloadConfig("settings-update");
+  const saved = writeLiveReloadConfig(
+    LIVE_RELOAD_CONFIG_PATH,
+    mergeLiveReloadUpdate(rawInput, current),
+  );
+  liveReloadConfig = saved;
+  const result = await liveReloadSupervisor.applyConfig(saved);
+  await syncMainWindowToLiveReloadUrl(result.connectedUrl);
+  if (desktopShellSetupStarted) {
+    configureApplicationMenu();
+  }
+  return liveReloadSupervisor.getState();
+}
+
+async function confirmBackendReloadAllowed(): Promise<boolean> {
+  const window = mainWindow;
+  if (!isMainRendererAvailable() || !window) {
+    const response = await showDesktopDialog({
+      type: "warning",
+      title: "Reload Backend Server",
+      message: "Reload the Synara backend server in place?",
+      detail: "Any active agent turns will be stopped while the backend restarts.",
+      buttons: ["Reload", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    return response.response === 0;
+  }
+
+  const allowed = await runningChatsQuitGuard.askRenderer({
+    send: (request) => {
+      if (!isMainRendererAvailable() || !window) {
+        throw new Error("Renderer unavailable.");
+      }
+      window.webContents.send(IPC.quitConfirmationRequest, request);
+    },
+    isRendererAvailable: isMainRendererAvailable,
+    onReady: () => focusMainWindow({ stealAppFocus: true }),
+    withdraw: (requestId) => {
+      if (isMainRendererAvailable() && mainWindow) {
+        mainWindow.webContents.send(IPC.quitConfirmationWithdrawn, { requestId });
+      }
+    },
+    latchAllow: false,
+  });
+  if (!allowed) {
+    writeDesktopLogHeader("dev-reload backend reload cancelled (active chats running)");
+  }
+  return allowed;
+}
+
+function isDesktopShuttingDown(): boolean {
+  return isQuitting || desktopShutdownPromise !== null || desktopShutdownComplete;
+}
+
+async function reloadBackendInPlace(): Promise<boolean> {
+  if (isDesktopShuttingDown() || backendReloadInFlight || runningChatsQuitGuard.hasPendingAsk()) {
+    return false;
+  }
+
+  backendReloadInFlight = true;
+  try {
+    if (!(await confirmBackendReloadAllowed()) || isDesktopShuttingDown()) {
+      return false;
+    }
+
+    liveReloadConfig = loadLiveReloadConfig("reload-backend");
+    if (backendProcess) {
+      intentionalBackendStops.add(backendProcess);
+    }
+
+    writeDesktopLogHeader("live-reload stopping backend for in-place reload");
+    await stopBackendAndWaitForExit();
+    if (isDesktopShuttingDown()) {
+      return false;
+    }
+
+    // Reuse existing backendPort and backendAuthToken so the open window's
+    // WebSocket transport reconnects and re-hydrates seamlessly.
+    if (backendPort === 0) {
+      await reserveBackendEndpoint("live-reload backend restart");
+    }
+
+    startBackend("lifecycle");
+    writeDesktopLogHeader(
+      `live-reload restarted backend in place port=${backendPort} entry=${resolveBackendEntry()}`,
+    );
+    if (desktopShellSetupStarted) {
+      configureApplicationMenu();
+    }
+    return true;
+  } catch (error) {
+    const message = formatErrorMessage(error);
+    writeDesktopLogHeader(`dev-reload backend reload failed message=${message}`);
+    await showDesktopDialog({
+      type: "error",
+      title: "Backend Reload Failed",
+      message: "Could not reload the backend server in place.",
+      detail: message,
+      buttons: ["OK"],
+      defaultId: 0,
+      noLink: true,
+    });
+    return false;
+  } finally {
+    backendReloadInFlight = false;
   }
 }
 
@@ -5597,6 +5945,7 @@ async function shutdownDesktopRuntime(reason: string): Promise<void> {
       clearUpdateCheckTimeoutTimer();
       clearUpdatePollTimer();
       cancelBackendReadinessWait();
+      liveReloadSupervisor.dispose();
       appSnapManager?.dispose();
       appSnapManager = null;
       try {
@@ -6132,6 +6481,17 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       ? getKeepAwakeController().setRemoteAccessAllowed(rawAllowed)
       : getKeepAwakeController().getState(),
   );
+
+  ipcMain.removeHandler(IPC.liveReload.getState);
+  ipcMain.handle(IPC.liveReload.getState, async () => liveReloadSupervisor.getState());
+
+  ipcMain.removeHandler(IPC.liveReload.updateConfig);
+  ipcMain.handle(IPC.liveReload.updateConfig, async (_event, rawInput: unknown) =>
+    updateLiveReloadSettings(rawInput),
+  );
+
+  ipcMain.removeHandler(IPC.liveReload.reloadBackend);
+  ipcMain.handle(IPC.liveReload.reloadBackend, async () => reloadBackendInPlace());
 
   ipcMain.removeHandler(IPC.customTitleBarRelaunch);
   ipcMain.handle(IPC.customTitleBarRelaunch, async () => {
@@ -6711,7 +7071,25 @@ function createWindow(): BrowserWindow {
   if (isDevelopment) {
     void window.loadURL(process.env.VITE_DEV_SERVER_URL as string);
     window.webContents.openDevTools({ mode: "detach" });
+  } else if (liveReloadConfig?.enabled) {
+    const bootTask = liveReloadBootPromise ?? liveReloadSupervisor.applyConfig(liveReloadConfig);
+    liveReloadBootPromise = null;
+    void bootTask.then((result) => {
+      if (window.isDestroyed()) return;
+      if (result.connectedUrl) {
+        activeLiveReloadUrl = result.connectedUrl;
+        writeDesktopLogHeader(`live-reload loaded web UI at ${result.connectedUrl}`);
+        if (desktopShellSetupStarted) configureApplicationMenu();
+        void window.loadURL(result.connectedUrl);
+        return;
+      }
+      activeLiveReloadUrl = null;
+      writeDesktopLogHeader("live-reload falling back to bundled UI");
+      if (desktopShellSetupStarted) configureApplicationMenu();
+      void window.loadURL(desktopIdentity.entryUrl);
+    });
   } else {
+    activeLiveReloadUrl = null;
     void window.loadURL(desktopIdentity.entryUrl);
   }
 
@@ -7183,6 +7561,10 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     browserOsKeyStore,
   );
   app.once("will-quit", () => browserSessionRestore?.dispose());
+  app.once("will-quit", () => liveReloadSupervisor.dispose());
+  if (!isDevelopment && liveReloadConfig?.enabled) {
+    liveReloadBootPromise = liveReloadSupervisor.applyConfig(liveReloadConfig);
+  }
   // Saved cookies feed neither the backend nor the app-shell window, so they restore
   // asynchronously while the backend and shell start. Both browser tools and renderer
   // browser-open/navigation IPC handlers wait on browserToolsReady below so no page in
@@ -7233,8 +7615,7 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   const disposeRemoteResources = registerRemoteResourceBroker({
     trustedRenderer: () =>
       mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
-    trustedOrigin: () =>
-      isDevelopment ? process.env.VITE_DEV_SERVER_URL! : desktopIdentity.entryUrl,
+    trustedOrigin: () => resolveActiveRendererEntryUrl(),
     backendWsUrl: () =>
       normalizeDesktopWsUrl(backendWsUrl) ?? resolveDesktopWsUrlFromEnv(process.env),
   });

@@ -84,6 +84,7 @@ export function isTrustedAppOrigin(input: {
     (input.origin === input.requestOrigin &&
       isTrustedRequestOriginHost(input.requestOrigin, input.config)) ||
     input.origin === input.config.devUrl?.origin ||
+    input.origin === input.config.trustedDevOrigin?.origin ||
     DESKTOP_APP_CORS_ORIGINS.has(input.origin)
   );
 }

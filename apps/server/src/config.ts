@@ -40,15 +40,34 @@ export function normalizeHttpsPublicOrigin(publicUrl: URL): URL | null {
   return new URL(publicUrl.origin);
 }
 
+export function normalizeLoopbackDevOrigin(devOrigin: URL): URL | null {
+  if (
+    devOrigin.protocol !== "http:" ||
+    devOrigin.username !== "" ||
+    devOrigin.password !== "" ||
+    devOrigin.pathname !== "/" ||
+    devOrigin.search !== "" ||
+    devOrigin.hash !== "" ||
+    devOrigin.hostname === "" ||
+    !isLoopbackHost(devOrigin.hostname)
+  ) {
+    return null;
+  }
+  return new URL(devOrigin.origin);
+}
+
 export function remoteAccessPolicyError(
   config: Pick<
     ServerConfigShape,
-    "host" | "authToken" | "devUrl" | "publicUrl" | "allowInsecureRemote"
+    "host" | "authToken" | "devUrl" | "trustedDevOrigin" | "publicUrl" | "allowInsecureRemote"
   >,
 ): string | null {
   const isRemoteBind = !isLoopbackHost(config.host);
   if (config.publicUrl && !normalizeHttpsPublicOrigin(config.publicUrl)) {
     return "SYNARA_PUBLIC_URL/--public-url must be an HTTPS root origin without credentials, path, query, or fragment (for example https://synara.example.com).";
+  }
+  if (config.trustedDevOrigin && !normalizeLoopbackDevOrigin(config.trustedDevOrigin)) {
+    return "SYNARA_TRUSTED_DEV_ORIGIN must be a loopback HTTP root origin without credentials, path, query, or fragment (for example http://localhost:5733).";
   }
   const isPubliclyExposed = isRemoteBind || Boolean(config.publicUrl);
   if (!isPubliclyExposed) return null;
@@ -59,6 +78,9 @@ export function remoteAccessPolicyError(
   }
   if (config.devUrl) {
     return "Remote server binds cannot be combined with VITE_DEV_SERVER_URL/--dev-url yet; use a loopback host for development or run the built web UI for remote access.";
+  }
+  if (config.trustedDevOrigin) {
+    return "Remote server binds cannot be combined with SYNARA_TRUSTED_DEV_ORIGIN; use a loopback host for development.";
   }
   if (isRemoteBind && !config.publicUrl && !config.allowInsecureRemote) {
     return "Refusing plaintext remote access. Configure an HTTPS reverse-proxy origin with SYNARA_PUBLIC_URL/--public-url, or explicitly accept unencrypted LAN traffic with SYNARA_ALLOW_INSECURE_REMOTE/--allow-insecure-remote.";
@@ -103,6 +125,9 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly baseDir: string;
   readonly staticDir: string | undefined;
   readonly devUrl: URL | undefined;
+  // Loopback-only Vite/dev UI origin allowed for CORS/WS without switching
+  // stateDir from userdata/ to dev/.
+  readonly trustedDevOrigin?: URL | undefined;
   readonly publicUrl: URL | undefined;
   readonly sshForwardPort?: number | undefined;
   readonly allowInsecureRemote: boolean;
@@ -294,6 +319,7 @@ export class ServerConfig extends ServiceMap.Service<ServerConfig, ServerConfigS
           migrationDivergenceConsent: undefined,
           staticDir: undefined,
           devUrl,
+          trustedDevOrigin: undefined,
           publicUrl: undefined,
           allowInsecureRemote: false,
           remoteBillingPolicyRequired: false,

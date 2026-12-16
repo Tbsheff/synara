@@ -34,6 +34,12 @@ export const DESKTOP_IPC_CHANNELS = {
     setEnabled: "desktop:keep-awake-set-enabled",
     setRemoteAccessAllowed: "desktop:keep-awake-set-remote-access-allowed",
   },
+  liveReload: {
+    getState: "desktop:live-reload-get-state",
+    updateConfig: "desktop:live-reload-update-config",
+    reloadBackend: "desktop:live-reload-reload-backend",
+    state: "desktop:live-reload-state",
+  },
   menuAction: "desktop:menu-action",
   setMenuShortcuts: "desktop:set-menu-shortcuts",
   setAttentionBadgeCount: "desktop:set-attention-badge-count",

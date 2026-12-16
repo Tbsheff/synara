@@ -1115,6 +1115,26 @@ export const DesktopDiagnosticIssue = Schema.Struct({
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export type DesktopLiveReloadMode = "off" | "starting" | "active" | "fallback";
+
+export interface DesktopLiveReloadState {
+  readonly enabled: boolean;
+  readonly autoStart: boolean;
+  readonly repoRoot: string | null;
+  readonly webDevUrl: string;
+  readonly serverEntry: string | null;
+  readonly mode: DesktopLiveReloadMode;
+  readonly viteManaged: boolean;
+  readonly serverWatcherManaged: boolean;
+  readonly lastError: string | null;
+}
+
+export interface DesktopLiveReloadUpdateInput {
+  readonly enabled?: boolean;
+  readonly autoStart?: boolean;
+  readonly repoRoot?: string | null;
+}
+
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
   /**
@@ -1205,6 +1225,12 @@ export interface DesktopBridge {
     getState: () => Promise<DesktopKeepAwakeState>;
     setEnabled: (enabled: boolean) => Promise<DesktopKeepAwakeState>;
     setRemoteAccessAllowed: (allowed: boolean) => Promise<DesktopKeepAwakeState>;
+  };
+  liveReload?: {
+    getState: () => Promise<DesktopLiveReloadState>;
+    updateConfig: (input: DesktopLiveReloadUpdateInput) => Promise<DesktopLiveReloadState>;
+    reloadBackend: () => Promise<boolean>;
+    onState: (listener: (state: DesktopLiveReloadState) => void) => () => void;
   };
   /**
    * Live desktop frames from the native computer frame tap, desktop app only.

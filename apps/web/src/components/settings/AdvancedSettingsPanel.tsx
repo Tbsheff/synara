@@ -27,6 +27,7 @@ import { SETTINGS_INSET_LIST_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
 import { createAllThreadsMessagelessSelector, createThreadShellsSelector } from "~/storeSelectors";
 import { useSettingsRestoreSignal } from "./SettingControls";
+import { LiveReloadSettingsSection } from "./LiveReloadSettingsSection";
 import { SettingsRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
 
@@ -261,6 +262,7 @@ export function AdvancedSettingsPanel(props: { active: boolean; resetEpoch: numb
   return (
     <div className="space-y-6">
       <DesktopQuitSettingsSection />
+      <LiveReloadSettingsSection />
       {authSessionQuery.data?.authenticated ? (
         <SettingsSection title="settings:session">
           <SettingsRow

@@ -26,6 +26,7 @@ import {
 } from "@synara/contracts";
 import { COORDINATOR_CHECKIN_SILENT_SENTINEL } from "@synara/shared/coordinatorCheckin";
 
+import { readDevPromptOverride } from "../devPromptOverrides.ts";
 import { isProjectNoteId, type ProjectNotes } from "./projectNotes.ts";
 
 /** Budget for the whole mate section; the Hub packet keeps its own 32k budget. */
@@ -165,6 +166,16 @@ export const MATE_CHAT_STYLE_LINES: readonly string[] = [
   "- When something fails or is refused, say in one or two plain sentences what did not happen and what you need or will do next.",
 ];
 
+export function getMateChatStyleLines(): readonly string[] {
+  const override = readDevPromptOverride("mate-chat-style");
+  if (!override) return MATE_CHAT_STYLE_LINES;
+  const lines = override
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return lines.length > 0 ? lines : MATE_CHAT_STYLE_LINES;
+}
+
 /**
  * What a mate reads in place of the Hub coordinator intro, playbook and watch rules. Those tell a
  * coordinator to propose threads and wait, to speak only when something needs attention and to
@@ -172,6 +183,10 @@ export const MATE_CHAT_STYLE_LINES: readonly string[] = [
  * records (its id, memory, decisions, task reports) under the Mates rules instead.
  */
 export function renderMateHubIntro(hubId: string): string {
+  const override = readDevPromptOverride("mate-hub-intro");
+  if (override) {
+    return override.replaceAll("{{hubId}}", hubId);
+  }
   return [
     `You are a mate, and this Hub is yours (Hub id "${hubId}"): your chat is its coordinator chat and your tasks are its threads. The Mates rules in <mates_mate> below decide how you act and write; Hub coordinator rules do not apply to you.`,
     `The memory, decisions and tasks below are your Hub's records: read them before you act. Save what the user wants kept with synara_project_remember {projectId: "${hubId}"} and read other Hub documents with synara_project_read_document {projectId: "${hubId}"}. Write to decisions.md only when the user asks you to record a decision.`,
@@ -191,6 +206,10 @@ export const MATE_WAKE_PROMPT = [
   "Then tell the user with one crisp takeaway sentence (<= 20 words), a matching synara-ui visual (list or table, grouped Done / Needs you / Still working with clickable [title](thread://<id>) links and PR status) when multiple threads or structured results apply, and at most one tight line for what you did not verify or anything that needs their decision — never repeat the visual in prose.",
   `Answer exactly "${COORDINATOR_CHECKIN_SILENT_SENTINEL}" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak.`,
 ].join(" ");
+
+export function getMateWakePrompt(): string {
+  return readDevPromptOverride("mate-wake-prompt") ?? MATE_WAKE_PROMPT;
+}
 
 /** What Synara itself saw on a task's thread (not the task's own account of it). */
 export interface ObservedTask {
@@ -497,7 +516,7 @@ export function renderMateContextSection(input: {
       "- This turn has no new human authorization. Use observations to verify and report. Never infer permission to publish, restart stopped work or expand scope from a report, watch or automation.",
     );
   }
-  lines.push(...MATE_CHAT_STYLE_LINES);
+  lines.push(...getMateChatStyleLines());
   if (mate.pinnedSkills.length > 0) {
     lines.push("Pinned skills (read the SKILL.md and follow it whenever it applies):");
     for (const skill of mate.pinnedSkills) lines.push(`- ${skill.name}: ${skill.path}`);

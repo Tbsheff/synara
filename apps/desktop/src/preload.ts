@@ -6,6 +6,7 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopLiveReloadState,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -364,6 +365,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setEnabled: (enabled) => ipcRenderer.invoke(IPC.keepAwake.setEnabled, enabled),
     setRemoteAccessAllowed: (allowed) =>
       ipcRenderer.invoke(IPC.keepAwake.setRemoteAccessAllowed, allowed),
+  },
+  liveReload: {
+    getState: () => ipcRenderer.invoke(IPC.liveReload.getState),
+    updateConfig: (input) => ipcRenderer.invoke(IPC.liveReload.updateConfig, input),
+    reloadBackend: () => ipcRenderer.invoke(IPC.liveReload.reloadBackend),
+    onState: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        state: DesktopLiveReloadState,
+      ) => {
+        listener(state);
+      };
+      ipcRenderer.on(IPC.liveReload.state, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.liveReload.state, wrappedListener);
+      };
+    },
   },
   computerPreview: {
     onFrame: (listener) => {

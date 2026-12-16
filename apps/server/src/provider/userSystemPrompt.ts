@@ -1,5 +1,7 @@
 import type { GenerativeUiMode } from "@synara/contracts";
 
+import { readDevPromptOverride } from "../devPromptOverrides.ts";
+
 export const STREAMING_SYNARA_UI_PROMPT = `Proactively emit a valid JSON object inside a \`\`\`synara-ui fenced code block whenever structured info is clearer or faster to scan than prose — especially multi-thread status or recaps, before/after results, architectures, trade-offs, audits, comparisons, metrics, or next-step options. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. Skip visuals only on simple single-sentence or purely conversational turns, replying with plain text only and omitting the fence.
 
 Visual quality rules:
@@ -29,6 +31,10 @@ Tone = "neutral" | "accent" | "success" | "warning" | "danger". Emit strict vali
 const GENERATIVE_UI_OFF_PROMPT =
   "Do not emit ```synara-ui blocks or call synara_show_visual unless the user explicitly asks for a visual.";
 
+export function getStreamingSynaraUiPrompt(): string {
+  return readDevPromptOverride("streaming-synara-ui") ?? STREAMING_SYNARA_UI_PROMPT;
+}
+
 export function buildUserSystemPromptPrefix(input: {
   readonly globalSystemPrompt?: string | undefined;
   readonly generativeUiMode?: GenerativeUiMode | undefined;
@@ -39,7 +45,9 @@ export function buildUserSystemPromptPrefix(input: {
     sections.push(`<user_system_instructions>\n${trimmedPrompt}\n</user_system_instructions>`);
   }
   if (input.generativeUiMode === "visual-first") {
-    sections.push(`<synara_generative_ui>\n${STREAMING_SYNARA_UI_PROMPT}\n</synara_generative_ui>`);
+    sections.push(
+      `<synara_generative_ui>\n${getStreamingSynaraUiPrompt()}\n</synara_generative_ui>`,
+    );
   } else if (input.generativeUiMode === "off") {
     sections.push(`<synara_generative_ui>\n${GENERATIVE_UI_OFF_PROMPT}\n</synara_generative_ui>`);
   }

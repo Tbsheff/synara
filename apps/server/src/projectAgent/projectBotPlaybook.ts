@@ -1,3 +1,5 @@
+import { readDevPromptOverride } from "../devPromptOverrides.ts";
+
 export const PROJECT_BOT_PLAYBOOK_PATH = "docs/project-bot.md";
 
 const WORKER_RECOVERY_RULES =
@@ -102,3 +104,15 @@ When a thread's turn finishes, stops, or dies, Synara writes this file. The thre
 - Do not bury the user in long prose, raw command output, file dumps, diffs, or internal tool/model names.
 - Do not invent hub state that is not in these documents, in memory, or in a thread result you reviewed.
 `;
+
+export function getProjectBotPlaybook(): string {
+  return readDevPromptOverride("project-bot-playbook") ?? PROJECT_BOT_PLAYBOOK;
+}
+
+export function getProjectBotHeartbeatPrompt(): string {
+  return readDevPromptOverride("project-bot-heartbeat") ?? PROJECT_BOT_HEARTBEAT_PROMPT;
+}
+
+export function getProjectBotWatchRules(): string {
+  return readDevPromptOverride("project-bot-watch-rules") ?? PROJECT_BOT_WATCH_RULES;
+}
