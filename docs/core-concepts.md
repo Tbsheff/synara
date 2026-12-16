@@ -455,8 +455,9 @@ Send waits for selected images to finish preparing. If preparation fails while a
 the message stays unsent and its text and successfully prepared attachments remain in the composer.
 Select a readable image before retrying; a failed intake does not block later valid sends.
 
-Turn off **Settings → General → Move sent messages to top** to keep new messages at the bottom
-of the conversation and follow replies as they stream.
+Sent messages stay at the bottom of the conversation by default and follow replies as they stream.
+Turn on **Settings → Chats → Move sent messages to top** to anchor each newly sent message at the
+top of the viewport instead.
 
 **Settings → Providers → Resume after usage limits** is off by default. When enabled, a supported provider's definitive failed turn with a known future reset can schedule a server-owned continuation in the same task. The failed turn remains in the transcript. The task shows its reset time, and **Stop** cancels that recovery episode. The owning computer must be running; desktop, web, and iOS clients can disconnect. A restarted host restores pending waits. It cannot wake a sleeping or powered-off computer. A Stop issued while a send is still being accepted also prevents that send from scheduling a recovery later.
 

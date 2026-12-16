@@ -1866,6 +1866,17 @@ describe("applyCompactRailDefaultsOnce", () => {
       hiddenRailItems: ["mates", "studio"],
     });
   });
+  it("disables previously persisted sent-message top anchoring once without overriding later opt-in", () => {
+    const storage = memoryStorage({
+      [key]: JSON.stringify({ anchorSentMessagesToTop: true }),
+    });
+    applyCompactRailDefaultsOnce(storage);
+    expect(JSON.parse(storage.getItem(key)!)).toMatchObject({ anchorSentMessagesToTop: false });
+
+    storage.setItem(key, JSON.stringify({ anchorSentMessagesToTop: true }));
+    applyCompactRailDefaultsOnce(storage);
+    expect(JSON.parse(storage.getItem(key)!)).toMatchObject({ anchorSentMessagesToTop: true });
+  });
   it("leaves broken settings unchanged", () => {
     const raw = "{";
     const storage = memoryStorage({ [key]: raw });
@@ -1875,16 +1886,17 @@ describe("applyCompactRailDefaultsOnce", () => {
 });
 
 describe("AppSettingsSchema", () => {
-  it("preserves disabled sent-message anchoring across persistence until defaults are restored", () => {
+  it("defaults sent-message top anchoring off and preserves opt-in until defaults are restored", () => {
     const codec = Schema.fromJsonString(AppSettingsSchema);
     const decode = Schema.decodeSync(codec);
     const defaults = decode("{}");
-    const settings = applyLocalAppSettingsPatch(defaults, { anchorSentMessagesToTop: false });
+    expect(defaults.anchorSentMessagesToTop).toBe(false);
+    const settings = applyLocalAppSettingsPatch(defaults, { anchorSentMessagesToTop: true });
     const restored = decode(Schema.encodeSync(codec)(settings));
 
-    expect(restored).toMatchObject({ anchorSentMessagesToTop: false });
+    expect(restored).toMatchObject({ anchorSentMessagesToTop: true });
     expect(applyLocalAppSettingsPatch(restored, defaults)).toMatchObject({
-      anchorSentMessagesToTop: true,
+      anchorSentMessagesToTop: false,
     });
   });
 
