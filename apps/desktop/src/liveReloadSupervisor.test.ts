@@ -1,11 +1,28 @@
 import { EventEmitter } from "node:events";
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX,
+  LIVE_RELOAD_SERVER_STAGE_PREFIX,
+  stageServerDistSnapshot,
+} from "./liveReloadServerSnapshots";
+import {
   createLiveReloadSupervisor,
+  LIVE_RELOAD_SERVER_WATCH_ARGS,
   type SpawnSupervisedChild,
   type SupervisedChildLike,
 } from "./liveReloadSupervisor";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 class FakeChild extends EventEmitter implements SupervisedChildLike {
   readonly pid: number;
@@ -36,6 +53,12 @@ class FakeChild extends EventEmitter implements SupervisedChildLike {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      FS.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 describe("createLiveReloadSupervisor", () => {
@@ -68,7 +91,8 @@ describe("createLiveReloadSupervisor", () => {
     expect(result.state.viteManaged).toBe(false);
     expect(result.state.serverWatcherManaged).toBe(true);
     expect(spawned).toHaveLength(1);
-    expect(spawned[0]!.args).toEqual(["run", "--cwd", "apps/server", "watch"]);
+    expect(spawned[0]!.args).toEqual(LIVE_RELOAD_SERVER_WATCH_ARGS);
+    expect(spawned[0]!.args).toContain("--no-clean");
 
     supervisor.dispose();
     expect(spawned[0]!.child.killedSignals).toContain("SIGTERM");
@@ -107,7 +131,7 @@ describe("createLiveReloadSupervisor", () => {
     expect(result.state.viteManaged).toBe(true);
     expect(result.state.serverWatcherManaged).toBe(true);
     expect(spawned.map((entry) => entry.args)).toEqual([
-      ["run", "--cwd", "apps/server", "watch"],
+      LIVE_RELOAD_SERVER_WATCH_ARGS,
       ["run", "--cwd", "apps/web", "dev"],
     ]);
 
@@ -265,5 +289,119 @@ describe("createLiveReloadSupervisor", () => {
     expect(supervisor.getState().lastError).toBeNull();
 
     supervisor.dispose();
+  });
+
+  it("stages immutable sibling dist snapshots, protects the active generation, and prunes unused ones on reload and quit", async () => {
+    vi.useFakeTimers();
+    const repoRoot = makeTempDir("synara-live-reload-snapshots-");
+    const serverDir = Path.join(repoRoot, "apps/server");
+    const distDir = Path.join(serverDir, "dist");
+    FS.mkdirSync(distDir, { recursive: true });
+    FS.writeFileSync(Path.join(distDir, "index.mjs"), 'export { x } from "./acp-v1.mjs";\n');
+    FS.writeFileSync(Path.join(distDir, "acp-v1.mjs"), "export const x = 1;\n");
+
+    const distListeners: Array<() => void> = [];
+    let fakeClock = 1_000;
+    const supervisor = createLiveReloadSupervisor({
+      initialConfig: null,
+      platform: "win32",
+      probeUrl: vi.fn(async () => true),
+      spawnChild: () => new FakeChild(8000),
+      resolveBun: () => "/usr/local/bin/bun",
+      distSettleDebounceMs: 50,
+      now: () => (fakeClock += 100),
+      watchDir: (_dir, listener) => {
+        distListeners.push(listener);
+        return { close: vi.fn() };
+      },
+    });
+
+    await supervisor.applyConfig({
+      enabled: true,
+      autoStart: true,
+      repoRoot,
+      webDevUrl: "http://localhost:5733",
+      serverEntry: undefined,
+    });
+
+    const gen1Entry = supervisor.resolveStagedServerEntry(Path.join(distDir, "index.mjs"));
+    const gen1Dir = Path.dirname(gen1Entry);
+    expect(Path.dirname(gen1Dir)).toBe(serverDir);
+    expect(Path.basename(gen1Dir).startsWith(LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX)).toBe(true);
+    expect(FS.existsSync(Path.join(gen1Dir, "acp-v1.mjs"))).toBe(true);
+
+    // Pin gen1 as the active running backend PID's snapshot.
+    supervisor.pinActiveServerEntry(gen1Entry);
+
+    // Rebuild 2: remove old chunk and write v2 chunk in dist/.
+    FS.unlinkSync(Path.join(distDir, "acp-v1.mjs"));
+    FS.writeFileSync(Path.join(distDir, "index.mjs"), 'export { x } from "./acp-v2.mjs";\n');
+    FS.writeFileSync(Path.join(distDir, "acp-v2.mjs"), "export const x = 2;\n");
+    distListeners.at(-1)?.();
+    await vi.advanceTimersByTimeAsync(60);
+
+    const gen2Snapshot = supervisor.getStagedServerSnapshot();
+    expect(gen2Snapshot).not.toBeNull();
+    expect(gen2Snapshot!.dir).not.toBe(gen1Dir);
+    expect(FS.existsSync(Path.join(gen2Snapshot!.dir, "acp-v2.mjs"))).toBe(true);
+    // Gen1 remains untouched while active PID is pinned!
+    expect(FS.existsSync(Path.join(gen1Dir, "acp-v1.mjs"))).toBe(true);
+
+    // Rebuild 3 while gen1 is STILL active -> gen2 (unused intermediate) is pruned; gen1 + gen3 stay.
+    FS.unlinkSync(Path.join(distDir, "acp-v2.mjs"));
+    FS.writeFileSync(Path.join(distDir, "index.mjs"), 'export { x } from "./acp-v3.mjs";\n');
+    FS.writeFileSync(Path.join(distDir, "acp-v3.mjs"), "export const x = 3;\n");
+    distListeners.at(-1)?.();
+    await vi.advanceTimersByTimeAsync(60);
+
+    const gen3Snapshot = supervisor.getStagedServerSnapshot();
+    expect(gen3Snapshot).not.toBeNull();
+    expect(FS.existsSync(gen1Dir)).toBe(true);
+    expect(FS.existsSync(gen2Snapshot!.dir)).toBe(false);
+    expect(FS.existsSync(Path.join(gen3Snapshot!.dir, "acp-v3.mjs"))).toBe(true);
+
+    // Reload: switch pin to gen3 -> gen1 is pruned immediately.
+    const nextEntry = supervisor.resolveStagedServerEntry(Path.join(distDir, "index.mjs"));
+    expect(nextEntry).toBe(gen3Snapshot!.entry);
+    supervisor.pinActiveServerEntry(nextEntry);
+    expect(FS.existsSync(gen1Dir)).toBe(false);
+    expect(FS.existsSync(gen3Snapshot!.dir)).toBe(true);
+
+    // Quit: dispose cleans up every managed snapshot directory.
+    supervisor.dispose();
+    const remaining = FS.readdirSync(serverDir).filter(
+      (name) =>
+        name.startsWith(LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX) ||
+        name.startsWith(LIVE_RELOAD_SERVER_STAGE_PREFIX),
+    );
+    expect(remaining).toEqual([]);
+  });
+
+  it("rejects partial writes if dist changes mid-copy and removes the temporary stage directory", () => {
+    const repoRoot = makeTempDir("synara-live-reload-partial-");
+    const serverDir = Path.join(repoRoot, "apps/server");
+    const distDir = Path.join(serverDir, "dist");
+    FS.mkdirSync(distDir, { recursive: true });
+    FS.writeFileSync(Path.join(distDir, "index.mjs"), "export const version = 1;\n");
+
+    const staged = stageServerDistSnapshot({
+      sourceDistDir: distDir,
+      generation: 1,
+      nowMs: 12345,
+      onBeforeVerify: () => {
+        FS.writeFileSync(
+          Path.join(distDir, "index.mjs"),
+          "export const version = 2; // changed mid-copy\n",
+        );
+      },
+    });
+
+    expect(staged).toBeNull();
+    const leftover = FS.readdirSync(serverDir).filter(
+      (name) =>
+        name.startsWith(LIVE_RELOAD_SERVER_SNAPSHOT_PREFIX) ||
+        name.startsWith(LIVE_RELOAD_SERVER_STAGE_PREFIX),
+    );
+    expect(leftover).toEqual([]);
   });
 });

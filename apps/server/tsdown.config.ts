@@ -13,6 +13,7 @@ import { defineConfig } from "tsdown";
 
 const sourcemapEnv = process.env.SYNARA_SERVER_SOURCEMAP?.trim().toLowerCase();
 const buildSourcemap = sourcemapEnv === "1" || sourcemapEnv === "true";
+const isWatchMode = process.argv.includes("--watch") || process.argv.includes("-w");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const migrationRuntimeSource = fs.readFileSync(
   path.join(repoRoot, "apps/server/src/persistence/Migrations.ts"),
@@ -61,7 +62,7 @@ export default defineConfig({
     __SYNARA_ARTIFACT_REACT__: JSON.stringify(buildArtifactReact()),
     __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
   },
-  clean: true,
+  clean: !isWatchMode,
   noExternal: (id) => id.startsWith("@synara/"),
   inlineOnly: false,
   banner: {
