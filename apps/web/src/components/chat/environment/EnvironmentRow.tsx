@@ -69,12 +69,16 @@ export function EnvironmentCollapsibleSection({
   defaultOpen: defaultOpenProp,
   open: openProp,
   onOpenChange: onOpenChangeProp,
+  className,
+  triggerClassName,
   children,
 }: {
   label: ReactNode;
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  className?: string | undefined;
+  triggerClassName?: string | undefined;
   children: ReactNode;
 }) {
   const defaultOpen = defaultOpenProp ?? true;
@@ -85,13 +89,14 @@ export function EnvironmentCollapsibleSection({
     onOpenChangeProp?.(nextOpen);
   };
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
+    <Collapsible open={open} onOpenChange={setOpen} className={cn("flex flex-col", className)}>
       <CollapsibleTrigger
         className={cn(
-          "group/section flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left",
+          "group/section flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left",
           "outline-none",
           ELEVATED_HOVER_SURFACE_CLASS_NAME,
-          "focus-visible:bg-[var(--color-background-elevated-secondary)]",
+          "focus-visible:bg-[var(--color-background-elevated-secondary)] focus-visible:ring-1 focus-visible:ring-ring",
+          triggerClassName,
         )}
       >
         <span className={cn(ENVIRONMENT_PANEL_SECTION_LABEL_INLINE_CLASS_NAME, "min-w-0 truncate")}>
@@ -103,7 +108,7 @@ export function EnvironmentCollapsibleSection({
         />
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <div className="flex flex-col pt-0.5">{children}</div>
+        <div className="flex flex-col pt-1">{children}</div>
       </CollapsiblePanel>
     </Collapsible>
   );

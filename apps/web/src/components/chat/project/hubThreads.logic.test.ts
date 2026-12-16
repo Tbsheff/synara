@@ -5,6 +5,7 @@ import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
 import type { SidebarThreadSummary } from "../../../types";
 import { buildGroupThreadRows, type GroupThreadRow } from "./groupOverview.logic";
 import {
+  countActiveHubThreadRows,
   countWaitingHubThreadRows,
   filterHubThreadRows,
   groupHubThreadRows,
@@ -162,6 +163,7 @@ describe("5-bucket classification and waiting count", () => {
       queuedThreadIds: new Set([workingQueued.id]),
     });
 
+    expect(countActiveHubThreadRows(rows)).toBe(6);
     expect(countWaitingHubThreadRows(rows)).toBe(1);
 
     const groups = groupHubThreadRows(rows, { groupBy: "status", sortBy: "last_activity" });

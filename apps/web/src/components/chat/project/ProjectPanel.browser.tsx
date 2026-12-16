@@ -85,6 +85,7 @@ vi.mock("~/components/PluginLibrary", () => ({
 }));
 
 import { makeProject } from "~/storeTestFixtures";
+import { useHubViewStateStore } from "~/hubViewStateStore";
 import { useStore } from "~/store";
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
 import { clearProjectAgentCacheForTests } from "./useProjectAgent";
@@ -133,7 +134,7 @@ function emitProjectAgentEvent(event: ProjectAgentStreamEvent) {
   harness.projectAgentListeners.forEach((listener) => listener(event));
 }
 
-function renderPanel() {
+function renderPanel(overrides: Partial<React.ComponentProps<typeof ProjectPanel>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -150,6 +151,7 @@ function renderPanel() {
         onOpenThreadSplit={vi.fn()}
         onOpenAutomation={vi.fn()}
         onClose={vi.fn()}
+        {...overrides}
       />
     </QueryClientProvider>,
   );
@@ -168,6 +170,7 @@ describe("ProjectPanel configured state", () => {
       sidebarThreadSummaryById: {},
       threadIds: [],
     });
+    useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
     useProjectAgentSummariesStore.setState({
       summariesByProjectId: new Map(),
       loaded: false,
@@ -201,7 +204,7 @@ describe("ProjectPanel configured state", () => {
     await expect.element(page.getByRole("tab", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Hub settings" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Settings" })).toBeInTheDocument();
 
     const threadIndexCalls = harness.api.projectAgent.listThreadIndex.mock.calls.length;
     emitProjectAgentEvent({
@@ -227,7 +230,7 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalledTimes(threadIndexCalls + 1),
     );
 
-    await page.getByRole("button", { name: "Hub settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("General"));
     expect(document.body.textContent).toContain("alpha");
     expect(document.body.textContent).not.toContain("Set up your hub");
@@ -315,6 +318,7 @@ describe("ProjectPanel polished sections", () => {
       sidebarThreadSummaryById: {},
       threadIds: [],
     });
+    useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
     useProjectAgentSummariesStore.setState({
       summariesByProjectId: new Map(),
       loaded: false,
@@ -349,7 +353,11 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([idleOne, idleTwo, waiting]);
     await renderPanel();
 
-    await expect.element(page.getByText("Idle", { exact: true })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-hub-thread-bucket="idle"]')?.textContent).toContain(
+        "Idle",
+      );
+    });
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Draft the release guide");
       expect(document.body.textContent).toContain("Review web changes");
@@ -464,6 +472,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([waiting, review, resolved]);
     await renderPanel();
 
+    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
@@ -475,5 +484,62 @@ describe("ProjectPanel polished sections", () => {
     await page.getByTestId("hub-threads-search").fill("dark mode");
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
     await expect.element(page.getByText("Approve migration")).not.toBeInTheDocument();
+  });
+
+  it("marks a thread resolved in one click and decrements the active Threads count", async () => {
+    const working = makeThreadSummary(ThreadId.makeUnsafe("thread-resolve-me"), {
+      title: "Fix worker completion summaries",
+      branch: "synara/fix-worker-completion-summaries",
+      session: runningSession(),
+      latestTurn: runningTurn(),
+    });
+    const resolved = makeThreadSummary(ThreadId.makeUnsafe("thread-already-resolved"), {
+      title: "Already finished",
+      archivedAt: minutesAgo(30),
+    });
+    harness.api.projectAgent.listThreadIndex.mockResolvedValue(
+      threadIndexEntries([working.id, resolved.id]),
+    );
+    setSidebarSummaries([working, resolved]);
+    await renderPanel();
+
+    const threadsTab = page.getByRole("tab", { name: /^Threads/ });
+    await expect.element(threadsTab).toHaveTextContent("1");
+    await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
+
+    await page.getByTestId("hub-thread-resolve").click();
+
+    await vi.waitFor(() => {
+      expect(harness.api.orchestration.dispatchCommand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "thread.archive",
+          threadId: working.id,
+        }),
+      );
+    });
+    await expect.element(threadsTab).not.toHaveTextContent("1");
+    await expect.element(page.getByRole("button", { name: /Resolved.*2/ })).toBeVisible();
+
+    await page.getByRole("button", { name: /Resolved/ }).click();
+    await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
+  });
+
+  it("creates a new thread when clicking + in orchestrator mode from Threads or Context", async () => {
+    const onCreateThread = vi.fn();
+    const onOpenCoordinator = vi.fn();
+    await renderPanel({
+      variant: "pane",
+      isCoordinatorThreadActive: true,
+      onCreateThread,
+      onOpenCoordinator,
+    });
+
+    await page.getByTestId("hub-panel-new-thread").click();
+    expect(onCreateThread).toHaveBeenCalledTimes(1);
+    expect(onOpenCoordinator).not.toHaveBeenCalled();
+
+    await page.getByRole("tab", { name: "Context" }).click();
+    await page.getByTestId("hub-panel-new-thread").click();
+    expect(onCreateThread).toHaveBeenCalledTimes(2);
   });
 });

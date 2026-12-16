@@ -12,16 +12,12 @@ import { resolveGroupCoordinatorStatus } from "@synara/shared/groupThreadState";
 import { lazy, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { CountBadge } from "~/components/ui/count-badge";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { IconButton } from "~/components/ui/icon-button";
 import { Textarea } from "~/components/ui/textarea";
-import {
-  CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-  DOCK_HEADER_ICON_BUTTON_CLASS,
-} from "../chatHeaderControls";
+import { CHAT_SURFACE_HEADER_ROW_CLASS_NAME } from "../chatHeaderControls";
 import { ENVIRONMENT_PANEL_RECAP_MARKDOWN_CLASS_NAME } from "~/components/chat/environment/environmentPanelStyles";
 import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDesktopTopBarGutter";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
@@ -61,7 +57,7 @@ import {
   GroupPullRequestsSection,
   GroupThreadsSection,
 } from "./GroupOverview";
-import { HubRightPaneTabBar } from "./HubRightPaneTabBar";
+import { HUB_HEADER_ICON_BUTTON_CLASS, HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import type { HubRightPaneTab, HubRightPaneTabRequest } from "./hubWorkerPane.logic";
 import { GROUP_PANEL_SECTIONS, type GroupPanelSectionId } from "./groupPanelSections";
 import { projectAgentOverviewConfigured } from "./projectAgentOverview.logic";
@@ -75,7 +71,7 @@ import {
   type GroupPullRequestRow,
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
-import { countWaitingHubThreadRows } from "./hubThreads.logic";
+import { countActiveHubThreadRows, countWaitingHubThreadRows } from "./hubThreads.logic";
 import {
   projectDigestFocusRows,
   sanitizeProjectDigestSummary,
@@ -147,6 +143,7 @@ export interface ProjectPanelProps {
   activeThreadId?: ThreadId | null | undefined;
   isCoordinatorThreadActive?: boolean | undefined;
   onOpenCoordinator: (threadId: ThreadId) => void;
+  onCreateThread?: (() => void) | undefined;
   onOpenThread: (threadId: ThreadId) => void;
   onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   onOpenThreadSplit: (threadId: ThreadId) => void;
@@ -172,16 +169,17 @@ export function ProjectPanel({
   defaultModelSelection,
   importedInstructions,
   activeThreadId,
-  isCoordinatorThreadActive = false,
+  isCoordinatorThreadActive: isCoordinatorThreadActiveProp,
   onOpenCoordinator,
+  onCreateThread,
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
   onOpenAutomation,
   onOpenLibrary,
   onJumpToNextWaiting,
-  zoomed = false,
-  canZoom = false,
+  zoomed: zoomedProp,
+  canZoom: canZoomProp,
   onToggleZoom,
   onClose,
   requestedTab,
@@ -189,6 +187,9 @@ export function ProjectPanel({
   settingsInitialSection,
   onSettingsDialogOpenChange,
 }: ProjectPanelProps) {
+  const isCoordinatorThreadActive = isCoordinatorThreadActiveProp ?? false;
+  const zoomed = zoomedProp ?? false;
+  const canZoom = canZoomProp ?? false;
   const { t } = useTranslation();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
   const tabIdPrefix = useId();
@@ -422,6 +423,7 @@ export function ProjectPanel({
     ],
   );
   const threadSections = useMemo(() => partitionGroupThreadRows(threadRows), [threadRows]);
+  const activeThreadCount = useMemo(() => countActiveHubThreadRows(threadRows), [threadRows]);
   const waitingThreadCount = useMemo(() => countWaitingHubThreadRows(threadRows), [threadRows]);
   const pullRequestRows = useMemo(
     () =>
@@ -462,18 +464,21 @@ export function ProjectPanel({
     }
   };
 
-  const handleNewHubThread = () => {
-    if (!coordinatorThreadId) return;
-    onOpenCoordinator(coordinatorThreadId);
-    requestComposerFocus(coordinatorThreadId);
-  };
+  const handleNewHubThread = onCreateThread
+    ? onCreateThread
+    : coordinatorThreadId
+      ? () => {
+          onOpenCoordinator(coordinatorThreadId);
+          requestComposerFocus(coordinatorThreadId);
+        }
+      : undefined;
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
       <header
         className={cn(
           CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-          "gap-1 px-2",
+          "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
           variant === "pane" && windowControlsGutterClassName,
         )}
       >
@@ -481,7 +486,7 @@ export function ProjectPanel({
           <HubRightPaneTabBar
             ariaLabel={projectName}
             activeTab={tab}
-            threadCount={threadRows.length}
+            threadCount={activeThreadCount}
             waitingCount={waitingThreadCount}
             threadsTabId={threadsTabId}
             contextTabId={contextTabId}
@@ -501,14 +506,14 @@ export function ProjectPanel({
                   }))
                 : undefined
             }
-            onNewThread={coordinatorThreadId ? handleNewHubThread : undefined}
+            onNewThread={handleNewHubThread}
           />
         ) : (
           <div className="min-w-0 flex-1" title={projectName}>
             <EnvironmentPanelTitle className="truncate">{projectName}</EnvironmentPanelTitle>
           </div>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
           {configured ? (
             <>
               {!hubPaused && agent.overview?.goal?.status === "active" ? (
@@ -516,7 +521,7 @@ export function ProjectPanel({
                   type="button"
                   size="icon-xs"
                   variant="chrome"
-                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                  className={HUB_HEADER_ICON_BUTTON_CLASS}
                   label={t("chat:pauseGoal")}
                   tooltip={t("chat:pauseGoal")}
                   onClick={() => void agent.pauseGoal()}
@@ -529,7 +534,7 @@ export function ProjectPanel({
                   type="button"
                   size="icon-xs"
                   variant="chrome"
-                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                  className={HUB_HEADER_ICON_BUTTON_CLASS}
                   label={t("chat:resumeGoal")}
                   tooltip={t("chat:resumeGoal")}
                   onClick={() => void agent.resumeGoal()}
@@ -541,7 +546,7 @@ export function ProjectPanel({
                 type="button"
                 size="icon-xs"
                 variant="chrome"
-                className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                className={HUB_HEADER_ICON_BUTTON_CLASS}
                 label={t("workspace:toast_settings")}
                 tooltip={t("workspace:toast_settings")}
                 onClick={() => setAgentDialogOpen(true)}
@@ -555,7 +560,7 @@ export function ProjectPanel({
                   variant="chrome"
                   aria-pressed={zoomed}
                   data-testid="hub-panel-zoom"
-                  className={DOCK_HEADER_ICON_BUTTON_CLASS}
+                  className={HUB_HEADER_ICON_BUTTON_CLASS}
                   label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
                   tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
                   onClick={onToggleZoom}
@@ -573,7 +578,7 @@ export function ProjectPanel({
             type="button"
             size="icon-xs"
             variant="chrome"
-            className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            className={HUB_HEADER_ICON_BUTTON_CLASS}
             label={t("common:app_close")}
             tooltip={t("common:app_close")}
             onClick={onClose}
@@ -585,21 +590,21 @@ export function ProjectPanel({
       {hubPaused ? (
         <p
           role="status"
-          className="px-2.5 pt-2 pb-1 text-ui-sm leading-normal text-pretty text-muted-foreground"
+          className="px-4 pt-2.5 pb-1 text-ui-sm leading-normal text-pretty text-muted-foreground"
         >
           {t("workspace:hubPausedHint")}
         </p>
       ) : null}
       {agent.error ? (
         <div
-          className="mx-2 mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-ui-xs leading-snug text-destructive ring-1 ring-destructive/25"
+          className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-xl bg-destructive/8 px-3 py-2 text-ui-xs leading-snug text-destructive shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--destructive)_25%,transparent)]"
           role="alert"
         >
           <span className="min-w-0 truncate">{agent.error}</span>
           <Button
             size="xs"
             variant="ghost"
-            className="h-5 shrink-0 px-1.5 text-ui-xs text-destructive hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
+            className="h-6 shrink-0 px-2 text-ui-xs text-destructive transition-[background-color,transform] duration-150 ease-out hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
             onClick={() => void agent.load()}
           >
             {t("workspace:hubRetry")}
@@ -616,53 +621,61 @@ export function ProjectPanel({
             aria-hidden={tab !== "context" || undefined}
             inert={tab !== "context"}
             className={cn(
-              "absolute inset-0 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 pb-2 pt-2 [scrollbar-gutter:stable]",
+              "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
               tab === "context"
                 ? "visible z-0 [content-visibility:visible]"
                 : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]",
             )}
           >
-            <section aria-label={t("workspace:hubContext")} className="flex flex-col gap-3">
-              <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+            <section
+              aria-label={t("workspace:hubContext")}
+              className="mx-auto flex w-full max-w-[44rem] flex-col gap-5"
+            >
+              <div className="flex flex-col gap-1">
                 {onOpenLibrary ? (
                   <EnvironmentRow
-                    icon={<FolderOpenIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} />}
+                    icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                     label={t("workspace:hubLibrary")}
+                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
                     onClick={onOpenLibrary}
                   />
                 ) : null}
                 <EnvironmentRow
-                  icon={<PageTextIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} />}
+                  icon={<PageTextIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                   label={t("workspace:hubMemory")}
+                  className={HUB_PANEL_NAV_ROW_CLASS_NAME}
                   onClick={() => {
                     setContextSettings("memory");
                     setAgentDialogOpen(true);
                   }}
                 />
                 <EnvironmentRow
-                  icon={<FolderOpenIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} />}
+                  icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                   label={t("workspace:linkedRepositories")}
+                  className={HUB_PANEL_NAV_ROW_CLASS_NAME}
                   onClick={() => {
                     setContextSettings("environment");
                     setAgentDialogOpen(true);
                   }}
-                  trailing={agent.overview?.linkedProjectIds.length}
+                  trailing={
+                    <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
+                      {agent.overview?.linkedProjectIds.length ?? 0}
+                    </span>
+                  }
                 />
               </div>
-              <div className={GROUP_PANEL_TILE_CLASS_NAME}>
-                <div className="flex flex-col gap-0.5 pb-1">
-                  {contextDocuments.map((document) => (
-                    <ProjectContextFile
-                      key={document.logicalPath}
-                      label={document.label}
-                      logicalPath={document.logicalPath}
-                      editable={document.editable}
-                      enabled={open && tab === "context"}
-                      projectId={projectId}
-                      agent={agent}
-                    />
-                  ))}
-                </div>
+              <div className="flex flex-col gap-5 border-t border-[var(--app-surface-divider)] pt-5">
+                {contextDocuments.map((document) => (
+                  <ProjectContextFile
+                    key={document.logicalPath}
+                    label={document.label}
+                    logicalPath={document.logicalPath}
+                    editable={document.editable}
+                    enabled={open && tab === "context"}
+                    projectId={projectId}
+                    agent={agent}
+                  />
+                ))}
               </div>
             </section>
           </div>
@@ -675,195 +688,207 @@ export function ProjectPanel({
           aria-hidden={(configured && tab === "context") || undefined}
           inert={configured && tab === "context"}
           className={cn(
-            "absolute inset-0 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 pb-2 pt-2 [scrollbar-gutter:stable]",
+            "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
             configured && tab === "context"
               ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
               : "visible z-0 [content-visibility:visible]",
           )}
         >
-          {!agent.overview && !configured ? (
-            <p role="status" className="px-2 text-ui-sm text-muted-foreground">
-              {agent.error ? null : t("workspace:loadingHub")}
-            </p>
-          ) : (
-            <>
-              {configured ? (
-                isCoordinatorThreadActive || activeThreadId === coordinatorThreadId ? null : (
-                  <div className={GROUP_PANEL_TILE_CLASS_NAME}>
-                    <EnvironmentRow
-                      icon={
-                        coordinatorModelSummary ? (
-                          <ProviderIcon
-                            provider={coordinatorModelSummary.provider}
-                            className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
-                          />
-                        ) : (
-                          <BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />
-                        )
-                      }
-                      label={t("workspace:coordinator")}
-                      aria-label={t("workspace:open", { value0: coordinatorDisplayName })}
-                      title={coordinatorDisplayName}
-                      onClick={openCoordinatorThread}
-                      trailing={
-                        <>
-                          {coordinatorModelSummary ? (
-                            <span className="max-w-36 truncate text-ui-sm text-muted-foreground">
-                              {formatThreadModelSummaryLabel(coordinatorModelSummary)}
-                            </span>
-                          ) : null}
-                          {coordinatorModelSummary?.fastMode ? (
-                            <FastModeBadgeIcon
-                              notice={coordinatorFastModeNotice}
-                              className="size-3 shrink-0 text-muted-foreground"
+          <div className="mx-auto flex min-h-full w-full max-w-[44rem] flex-col gap-5">
+            {!agent.overview && !configured ? (
+              <p role="status" className="px-2.5 text-ui-sm text-muted-foreground">
+                {agent.error ? null : t("workspace:loadingHub")}
+              </p>
+            ) : (
+              <>
+                {configured ? (
+                  isCoordinatorThreadActive || activeThreadId === coordinatorThreadId ? null : (
+                    <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+                      <EnvironmentRow
+                        icon={
+                          coordinatorModelSummary ? (
+                            <ProviderIcon
+                              provider={coordinatorModelSummary.provider}
+                              className={ENVIRONMENT_ROW_ICON_CLASS_NAME}
                             />
-                          ) : null}
-                          {coordinatorStatusDot ? (
-                            <>
-                              <span
-                                className="flex size-3 shrink-0 items-center justify-center"
-                                aria-hidden
-                              >
-                                <span
-                                  className={cn(
-                                    "block size-1.5 rounded-full",
-                                    coordinatorStatusDot.dotClassName,
-                                    coordinatorStatusDot.pulse && "motion-safe:animate-pulse",
-                                  )}
-                                  title={t(coordinatorStatusDot.labelKey)}
-                                />
+                          ) : (
+                            <BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />
+                          )
+                        }
+                        label={t("workspace:coordinator")}
+                        aria-label={t("workspace:open", { value0: coordinatorDisplayName })}
+                        title={coordinatorDisplayName}
+                        className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.98]"
+                        onClick={openCoordinatorThread}
+                        trailing={
+                          <>
+                            {coordinatorModelSummary ? (
+                              <span className="max-w-36 truncate text-ui-xs text-muted-foreground">
+                                {formatThreadModelSummaryLabel(coordinatorModelSummary)}
                               </span>
-                              <span className="sr-only">{t(coordinatorStatusDot.labelKey)}</span>
-                            </>
-                          ) : null}
-                        </>
-                      }
-                    />
-                    {focusSummary ? (
-                      <p className="px-2 pb-1.5 text-ui-sm leading-normal text-pretty text-muted-foreground">
-                        {focusSummary}
-                      </p>
-                    ) : focusUpdating ? (
-                      <p className="px-2 pb-1.5 text-ui-xs text-muted-foreground">
-                        {t("workspace:updating")}
-                      </p>
-                    ) : null}
-                    {digestFocus.length > 0 ? (
-                      <ul className="flex flex-col gap-1 px-2 pb-1.5">
-                        {digestFocus.map((item) => (
-                          <li key={item.id} className="flex gap-2 text-ui-sm leading-normal">
-                            <span
-                              className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground/40"
-                              aria-hidden
-                            />
-                            <ProjectFocusLink row={item} onOpenThread={onOpenThread} />
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                )
-              ) : (
-                <div className={GROUP_PANEL_TILE_CLASS_NAME}>
-                  <EnvironmentRow
-                    icon={<BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
-                    label={t("workspace:setUpCoordinator")}
-                    onClick={() => setAgentDialogOpen(true)}
-                  />
-                </div>
-              )}
-
-              {configured && projectId !== null ? (
-                <>
-                  {agent.overview?.blockers.map((blocker) => (
-                    <p key={blocker.taskId} className="px-2 text-ui-sm text-destructive">
-                      {t("workspace:blocked")} {blocker.title} — {blocker.reason}
-                    </p>
-                  ))}
-
-                  {queuedWorkItems.length > 0 ? (
-                    <section aria-label={t("workspace:queuedWork")} className="space-y-2 px-2">
-                      <p className="flex items-center gap-1.5 text-ui-sm font-medium text-muted-foreground">
-                        <span>{t("workspace:queuedWork")}</span>
-                        <CountBadge count={queuedWorkItems.length} />
-                      </p>
-                      <HubWorkItemCards items={queuedWorkItems} onOpenThread={onOpenThread} />
-                    </section>
-                  ) : null}
-
-                  <GroupThreadsSection
-                    projectId={projectId}
-                    rows={threadRows}
-                    sections={threadSections}
-                    agent={agent}
-                    activeThreadId={activeThreadId}
-                    onOpenThread={onOpenThread}
-                    onOpenFullThread={onOpenFullThread}
-                    onOpenThreadSplit={onOpenThreadSplit}
-                  />
-
-                  <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--app-surface-divider)] pt-2">
-                    {GROUP_PANEL_SECTIONS.map((section) => {
-                      const isOpen = openSection === section.id;
-                      const regionId = `${sectionsRegionId}-${section.id}`;
-                      const count = sectionCounts[section.id];
-                      return (
-                        <div key={section.id} className="flex flex-col">
-                          <EnvironmentRow
-                            icon={
-                              <section.icon
-                                className="size-3.5 shrink-0 text-muted-foreground"
+                            ) : null}
+                            {coordinatorModelSummary?.fastMode ? (
+                              <FastModeBadgeIcon
+                                notice={coordinatorFastModeNotice}
+                                className="size-3 shrink-0 text-muted-foreground"
+                              />
+                            ) : null}
+                            {coordinatorStatusDot ? (
+                              <>
+                                <span
+                                  className="flex size-3 shrink-0 items-center justify-center"
+                                  aria-hidden
+                                >
+                                  <span
+                                    className={cn(
+                                      "block size-1.5 rounded-full",
+                                      coordinatorStatusDot.dotClassName,
+                                      coordinatorStatusDot.pulse && "motion-safe:animate-pulse",
+                                    )}
+                                    title={t(coordinatorStatusDot.labelKey)}
+                                  />
+                                </span>
+                                <span className="sr-only">{t(coordinatorStatusDot.labelKey)}</span>
+                              </>
+                            ) : null}
+                          </>
+                        }
+                      />
+                      {focusSummary ? (
+                        <p className="px-2 pb-1.5 text-ui-sm leading-normal text-pretty text-muted-foreground">
+                          {focusSummary}
+                        </p>
+                      ) : focusUpdating ? (
+                        <p className="px-2 pb-1.5 text-ui-xs text-muted-foreground">
+                          {t("workspace:updating")}
+                        </p>
+                      ) : null}
+                      {digestFocus.length > 0 ? (
+                        <ul className="flex flex-col gap-1 px-2 pb-1.5">
+                          {digestFocus.map((item) => (
+                            <li key={item.id} className="flex gap-2 text-ui-sm leading-normal">
+                              <span
+                                className="mt-1.5 size-1 shrink-0 rounded-full bg-foreground/40"
                                 aria-hidden
                               />
-                            }
-                            label={section.label}
-                            aria-expanded={isOpen}
-                            aria-controls={regionId}
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={() => setOpenSection(isOpen ? null : section.id)}
-                            trailing={
-                              <>
-                                {count > 0 ? (
-                                  <span className="text-ui-xs tabular-nums text-muted-foreground">
-                                    {count}
-                                  </span>
-                                ) : null}
-                                <DisclosureChevron
-                                  open={isOpen}
-                                  className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-                                />
-                              </>
-                            }
-                          />
-                          <DisclosureRegion open={isOpen} contentClassName="pb-1 pt-0.5">
-                            <div id={regionId} role="region" aria-label={section.label}>
-                              {section.id === "pull-requests" ? (
-                                <GroupPullRequestsSection
-                                  rows={pullRequestRows}
-                                  onOpenThread={onOpenThread}
-                                />
-                              ) : null}
-                              {section.id === "automations" ? (
-                                <GroupAutomationsSection
-                                  definitions={scopedAutomations}
-                                  automations={automations}
-                                  onOpenAutomation={onOpenAutomation}
-                                />
-                              ) : null}
-                            </div>
-                          </DisclosureRegion>
-                        </div>
-                      );
-                    })}
+                              <ProjectFocusLink row={item} onOpenThread={onOpenThread} />
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  )
+                ) : (
+                  <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+                    <EnvironmentRow
+                      icon={<BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
+                      label={t("workspace:setUpCoordinator")}
+                      className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.98]"
+                      onClick={() => setAgentDialogOpen(true)}
+                    />
                   </div>
-                </>
-              ) : (
-                <p className="px-2 py-1 text-ui leading-normal text-pretty text-muted-foreground">
-                  {t("workspace:threadsContextAndMemoryForTheHubLiveIn")}
-                </p>
-              )}
-            </>
-          )}
+                )}
+
+                {configured && projectId !== null ? (
+                  <>
+                    {agent.overview?.blockers.map((blocker) => (
+                      <p
+                        key={blocker.taskId}
+                        className="px-2.5 text-ui-sm text-pretty text-destructive"
+                      >
+                        {t("workspace:blocked")} {blocker.title} — {blocker.reason}
+                      </p>
+                    ))}
+
+                    {queuedWorkItems.length > 0 ? (
+                      <section
+                        aria-label={t("workspace:queuedWork")}
+                        className="flex flex-col gap-2"
+                      >
+                        <p className="flex items-center gap-2 px-2.5 text-ui-xs font-medium tracking-[0.01em] text-muted-foreground">
+                          <span>{t("workspace:queuedWork")}</span>
+                          <span className="font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
+                            {queuedWorkItems.length}
+                          </span>
+                        </p>
+                        <HubWorkItemCards items={queuedWorkItems} onOpenThread={onOpenThread} />
+                      </section>
+                    ) : null}
+
+                    <GroupThreadsSection
+                      projectId={projectId}
+                      rows={threadRows}
+                      sections={threadSections}
+                      agent={agent}
+                      activeThreadId={activeThreadId}
+                      onOpenThread={onOpenThread}
+                      onOpenFullThread={onOpenFullThread}
+                      onOpenThreadSplit={onOpenThreadSplit}
+                    />
+
+                    <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--app-surface-divider)] pt-3">
+                      {GROUP_PANEL_SECTIONS.map((section) => {
+                        const isOpen = openSection === section.id;
+                        const regionId = `${sectionsRegionId}-${section.id}`;
+                        const count = sectionCounts[section.id];
+                        return (
+                          <div key={section.id} className="flex flex-col">
+                            <EnvironmentRow
+                              icon={
+                                <section.icon
+                                  className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+                                  aria-hidden
+                                />
+                              }
+                              label={section.label}
+                              aria-expanded={isOpen}
+                              aria-controls={regionId}
+                              className="min-h-9 rounded-xl px-2.5 py-2 text-ui-sm font-normal text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:text-foreground motion-safe:active:scale-[0.985]"
+                              onClick={() => setOpenSection(isOpen ? null : section.id)}
+                              trailing={
+                                <>
+                                  {count > 0 ? (
+                                    <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
+                                      {count}
+                                    </span>
+                                  ) : null}
+                                  <DisclosureChevron
+                                    open={isOpen}
+                                    className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+                                  />
+                                </>
+                              }
+                            />
+                            <DisclosureRegion open={isOpen} contentClassName="pb-1 pt-1">
+                              <div id={regionId} role="region" aria-label={section.label}>
+                                {section.id === "pull-requests" ? (
+                                  <GroupPullRequestsSection
+                                    rows={pullRequestRows}
+                                    onOpenThread={onOpenThread}
+                                  />
+                                ) : null}
+                                {section.id === "automations" ? (
+                                  <GroupAutomationsSection
+                                    definitions={scopedAutomations}
+                                    automations={automations}
+                                    onOpenAutomation={onOpenAutomation}
+                                  />
+                                ) : null}
+                              </div>
+                            </DisclosureRegion>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <p className="px-2.5 py-1 text-ui leading-normal text-pretty text-muted-foreground">
+                    {t("workspace:threadsContextAndMemoryForTheHubLiveIn")}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -910,12 +935,17 @@ export function ProjectPanel({
 }
 
 const GROUP_PANEL_TILE_CLASS_NAME = cn(
-  "flex flex-col rounded-xl p-1",
+  "flex flex-col rounded-xl p-1 shadow-[inset_0_0_0_1px_var(--app-surface-divider)]",
   SOFT_SURFACE_FILL_CLASS_NAME,
 );
 
+const HUB_PANEL_ROW_ICON_CLASS_NAME = "size-4 shrink-0 text-muted-foreground";
+
+const HUB_PANEL_NAV_ROW_CLASS_NAME =
+  "min-h-10 rounded-xl px-2.5 py-2 font-medium transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98]";
+
 const CONTEXT_TEXTAREA_CLASS_NAME =
-  "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:h-48 [&_[data-slot=textarea]]:max-h-64 [&_[data-slot=textarea]]:min-h-24 [&_[data-slot=textarea]]:resize-y [&_[data-slot=textarea]]:overflow-y-auto [&_[data-slot=textarea]]:overscroll-contain [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2 [&_[data-slot=textarea]]:[field-sizing:fixed]";
+  "relative inline-flex w-full rounded-xl border border-[var(--app-surface-divider)] bg-[var(--app-inset-surface,var(--input))] text-ui text-foreground transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:border-[var(--color-border-subtle,var(--color-border))] has-focus-visible:border-[var(--ring)] has-focus-visible:bg-[var(--app-content-surface,var(--color-background-surface))] has-focus-visible:ring-2 has-focus-visible:ring-ring/20 [&_[data-slot=textarea]]:h-48 [&_[data-slot=textarea]]:max-h-64 [&_[data-slot=textarea]]:min-h-24 [&_[data-slot=textarea]]:resize-y [&_[data-slot=textarea]]:overflow-y-auto [&_[data-slot=textarea]]:overscroll-contain [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2.5 [&_[data-slot=textarea]]:leading-relaxed [&_[data-slot=textarea]]:[field-sizing:fixed]";
 
 function ProjectFocusLink({
   row,
@@ -1037,10 +1067,12 @@ function ProjectContextFile({
   };
 
   return (
-    <div className="px-2 pb-1">
-      <p className="mb-1 mt-2 text-ui-sm font-medium">{label}</p>
+    <div className="flex flex-col gap-2 px-1">
+      <p className="px-1.5 text-ui-xs font-medium tracking-[0.01em] text-muted-foreground">
+        {label}
+      </p>
       {conflict ? (
-        <p className="pb-1 text-ui-sm text-destructive" role="alert">
+        <p className="px-1.5 text-ui-sm text-pretty text-destructive" role="alert">
           {conflict}
         </p>
       ) : null}
@@ -1074,7 +1106,7 @@ function ProjectContextFile({
           }}
         />
       ) : body.trim().length > 0 ? (
-        <div className="max-h-64 overflow-y-auto overscroll-contain">
+        <div className="max-h-64 overflow-y-auto overscroll-contain px-1.5">
           <ChatMarkdown
             text={body}
             cwd={undefined}
@@ -1083,7 +1115,9 @@ function ProjectContextFile({
           />
         </div>
       ) : (
-        <p className="text-ui text-muted-foreground">{t("workspace:nothingHereYet")}</p>
+        <p className="px-1.5 text-ui-sm text-pretty text-[var(--color-text-foreground-tertiary)]">
+          {t("workspace:nothingHereYet")}
+        </p>
       )}
     </div>
   );

@@ -7577,6 +7577,19 @@ export default function ChatView({
                 }
                 void onNavigateToThread(targetId);
               }}
+              onCreateThread={
+                activeProjectId
+                  ? () => {
+                      void handleNewThread(activeProjectId, {
+                        fresh: true,
+                        envMode: "local",
+                        branch: null,
+                        worktreePath: null,
+                        workingDirectory: null,
+                      });
+                    }
+                  : undefined
+              }
               onOpenThread={openHubThread}
               onOpenFullThread={openFullHubThread}
               onOpenThreadSplit={onOpenThreadSplit}
