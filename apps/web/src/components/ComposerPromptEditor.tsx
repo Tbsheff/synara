@@ -103,8 +103,6 @@ const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto overscrol
 
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
-// Node classes imported from ./composer-nodes
-
 function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>): string {
   return contexts
     .map((context) =>
@@ -122,7 +120,6 @@ function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>)
     .join("\u001e");
 }
 
-// Shared fallback so an absent prop keeps one identity across renders (effect deps).
 const EMPTY_MENTION_REFERENCES: ReadonlyArray<ProviderMentionReference> = [];
 
 function mentionReferencesSignature(mentions: ReadonlyArray<ProviderMentionReference>): string {
@@ -514,10 +511,6 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
-  /**
-   * Takes DOM focus with the caret at the end, without reporting a change.
-   * For callers inside a commit, where the draft may still be settling.
-   */
   claimFocusAtEnd: () => void;
   isFocused: () => boolean;
   readSnapshot: () => {
@@ -536,23 +529,12 @@ interface ComposerPromptEditorProps {
   mentionReferences?: ReadonlyArray<ProviderMentionReference>;
   disabled: boolean;
   placeholder: string;
-  /**
-   * A predicted next message to show instead of the placeholder while the editor is empty:
-   * dimmed ghost text followed by a Tab key chip, wrapping up to three rows (the field grows
-   * to fit them) and ending with an ellipsis past them. It never enters the Lexical document
-   * or the draft; the owner decides what Tab does with it.
-   */
   prediction?: string | null | undefined;
   ariaLabel?: string | undefined;
   className?: string;
-  /** One-line field for the single-row composer: one line tall, placeholder truncated. */
   singleLine?: boolean;
   historyResetKey?: string | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
-  /**
-   * Invoked when a sufficiently large text paste should collapse into an attachment
-   * card instead of inserting raw text. When omitted, pastes insert as text.
-   */
   onCollapsePastedText?: (text: string) => void;
   onChange: (
     nextValue: string,
@@ -597,8 +579,7 @@ function ComposerCommandKeyPlugin(props: {
       (event) => handleCommand("ArrowUp", event),
       COMMAND_PRIORITY_HIGH,
     );
-    // Only for the owner's accept of a composer prediction, which needs an empty editor; the
-    // owner returns false otherwise, so the inline-token arrow handling still applies.
+    // Only for the owner's accept of a composer prediction, which needs an empty editor; otherwise the owner returns false.
     const unregisterArrowRight = editor.registerCommand(
       KEY_ARROW_RIGHT_COMMAND,
       (event) => handleCommand("ArrowRight", event),
@@ -816,17 +797,11 @@ function ComposerSlashCommandTransformPlugin() {
   return null;
 }
 
-// Converts a bare URL into a link chip as soon as a delimiter follows it while typing, mirroring
-// the read-only message bubble. The controlled value→editor sync never re-tokenizes user input
-// (the editor text already equals the prompt string, so the rewrite is skipped), so live chipping
-// must run as a node transform. A chip's text content is the raw URL, so the serialized prompt is
-// unchanged and selection/length stay stable.
+// The controlled value-to-editor sync never re-tokenizes typing, so live chipping must be a node transform; chip text is the raw URL.
 function ComposerLinkTransformPlugin() {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    // registerNodeTransform(TextNode) fires only for plain text nodes; the chip subclasses have
-    // their own node types and are skipped. The isComposerInlineTokenNode guard is defensive.
     return editor.registerNodeTransform(TextNode, (node) => {
       if (isComposerInlineTokenNode(node)) {
         return;
@@ -846,9 +821,6 @@ function ComposerLinkTransformPlugin() {
   return null;
 }
 
-// A paste whose entire payload is one bare URL chips immediately, with no trailing delimiter,
-// matching how the sent-message bubble renders it. Mixed or prose pastes fall through to the
-// default handler; ComposerLinkTransformPlugin then chips any delimiter-terminated URLs in them.
 function ComposerLinkPastePlugin() {
   const [editor] = useLexicalComposerContext();
 
@@ -861,10 +833,7 @@ function ComposerLinkPastePlugin() {
         if (!url) {
           return false;
         }
-        // Command listeners already run inside an editor update, so read the selection and insert
-        // synchronously here (a nested editor.update would be deferred, letting the default paste
-        // also run — a double insert). When there is no caret to insert at, fall through to the
-        // default paste so the URL is still pasted as text and the transform chips it later.
+        // Insert synchronously: a nested editor.update is deferred, letting the default paste also run (double insert).
         const selection = $getSelection();
         if (!$isRangeSelection(selection)) {
           return false;
@@ -880,10 +849,7 @@ function ComposerLinkPastePlugin() {
   return null;
 }
 
-// Thread mention chips resolve their provider icon from the sidebar summaries,
-// which may not be loaded yet when a draft is restored (and can change after a
-// provider handoff). Refresh the stored provider on existing chips whenever the
-// summaries change so the icon never stays stale.
+// Thread mention chips resolve their icon from sidebar summaries, which may not be loaded on restore or may change after a handoff.
 function ComposerThreadMentionProviderPlugin() {
   const [editor] = useLexicalComposerContext();
   const threadMentionSources = useStore(
@@ -920,10 +886,7 @@ function ComposerThreadMentionProviderPlugin() {
   return null;
 }
 
-// A sufficiently large text paste collapses into an attachment card instead of
-// flooding the editor. Intercepting at the Lexical command level (rather than the
-// React onPaste prop) is required: Lexical's own paste listener would otherwise
-// insert the raw text before a bubbled React handler could preventDefault.
+// Intercept at the Lexical command level: Lexical's own paste listener would insert raw text before a React handler could preventDefault.
 function ComposerBigPastePlugin(props: { onCollapsePastedText: (text: string) => void }) {
   const [editor] = useLexicalComposerContext();
   const onCollapseRef = useRef(props.onCollapsePastedText);
@@ -940,7 +903,6 @@ function ComposerBigPastePlugin(props: { onCollapsePastedText: (text: string) =>
         if (!clipboardData) {
           return false;
         }
-        // Image/file pastes are handled by the composer dropzone — never collapse them.
         if (clipboardData.files.length > 0) {
           return false;
         }
@@ -1004,10 +966,7 @@ function ComposerPromptEditorInner({
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  // Disabling the editor (e.g. while a turn dispatch is connecting) turns off
-  // contenteditable, which drops browser focus to <body>. Remember whether the
-  // composer owned focus at disable time and hand it back once re-enabled, so
-  // sending a message never silently kicks the user out of the input.
+  // Disabling the editor drops browser focus to <body>; remember focus at disable time and restore it on re-enable.
   const restoreFocusOnEnableRef = useRef(false);
   useEffect(() => {
     if (disabled) {
@@ -1022,8 +981,6 @@ function ComposerPromptEditorInner({
   }, [disabled, editor]);
 
   useEffect(() => {
-    // ContentEditable commits its editable state separately from setEditable().
-    // Wait for that commit, and preserve any control/window chosen in the meantime.
     if (disabled || !isEditable || !restoreFocusOnEnableRef.current) return;
     restoreFocusOnEnableRef.current = false;
     const rootElement = editor.getRootElement();
@@ -1039,7 +996,6 @@ function ComposerPromptEditorInner({
     const previousSnapshot = snapshotRef.current;
     const historyResetChanged = historyResetKeyRef.current !== historyResetKey;
     historyResetKeyRef.current = historyResetKey;
-    // Local edits already carry a bounded cursor from the Lexical change event.
     const normalizedCursor =
       previousSnapshot.value === value && previousSnapshot.cursor === cursor
         ? cursor
@@ -1157,7 +1113,6 @@ function ComposerPromptEditorInner({
     if (alreadyFocused && snapshotRef.current.value.length === 0) {
       return;
     }
-    // Same guard as a controlled update: the caret move must not surface as a user edit.
     isApplyingControlledUpdateRef.current = true;
     editor.update(() => {
       $setSelectionAtComposerOffset(endCursor);
@@ -1171,7 +1126,6 @@ function ComposerPromptEditorInner({
     editor.getRootElement()?.blur();
   }, [editor]);
 
-  // Keep global shortcuts decoupled from Lexical's root element details.
   const isEditorFocused = useCallback(() => {
     const rootElement = editor.getRootElement();
     return Boolean(
@@ -1288,15 +1242,12 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerRemoveTerminalContextContext.Provider value={onRemoveTerminalContext}>
-      {/* The prediction shares the editor's viewport without letting a narrow composer
-          grow past the draft's scroll limit. */}
       <div className={cn("relative", prediction && ["grid", COMPOSER_TEXT_SCROLL_CLASS_NAME])}>
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
                 "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
-                // The shared grid scrolls the ghost and its editable hit area together.
                 !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
@@ -1379,7 +1330,6 @@ export const ComposerPromptEditor = forwardRef<
 ) {
   const initialValueRef = useRef(value);
   const initialTerminalContextsRef = useRef(terminalContexts);
-  // Normalize once at the wrapper boundary so the inner editor can treat mention refs as concrete.
   const normalizedMentionReferences = mentionReferences ?? [];
   const initialMentionReferencesRef = useRef(normalizedMentionReferences);
   const initialConfig: InitialConfigType = {

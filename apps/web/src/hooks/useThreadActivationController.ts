@@ -1,7 +1,3 @@
-// FILE: useThreadActivationController.ts
-// Purpose: Centralize sidebar thread activation side effects around the pure activation policy.
-// Exports: useThreadActivationController
-
 import type { useNavigate } from "@tanstack/react-router";
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import type { LastThreadRoute } from "../chatRouteRestore";
@@ -61,7 +57,6 @@ export type ThreadActivationControllerInput = {
   terminalStateByThreadId: ThreadTerminalStateById;
 };
 
-// Runs the complete sidebar activation side-effect chain for one thread intent.
 export function activateThreadFromSidebarIntent(
   input: ThreadActivationControllerInput,
   threadId: ThreadId,
@@ -96,7 +91,6 @@ export function activateThreadFromSidebarIntent(
     return;
   }
 
-  // Active split wins first; otherwise every persisted split block can restore deterministically.
   const preferredSplitCandidate = resolvePreferredSplitForCommand({
     activeSplitView,
     splitViewsById,
@@ -233,8 +227,7 @@ function resolveSidechatDockActivation(
     targetThread: SidebarThreadActivationSummary | undefined;
   },
 ): { threadId: ThreadId; sourceThreadId: ThreadId } | null {
-  // Only a forked sidechat has a source thread whose dock hosts it. A standalone one (asked
-  // about a GitHub item) has no host thread and activates like any other thread.
+  // Only a forked sidechat has a source thread whose dock hosts it; a standalone one has no host thread.
   if (!options.targetThread?.sidechatSourceThreadId) {
     return null;
   }
@@ -248,8 +241,6 @@ function resolveSidechatDockActivation(
   };
 }
 
-// Sidechat rows always target the source thread's dock, matching where sidechats
-// are created and avoiding a second, conflicting split-view navigation model.
 function activateSidechatDock(
   input: ThreadActivationControllerInput,
   activation: {
@@ -284,7 +275,6 @@ function activateSidechatDock(
   });
 }
 
-// Opens the target as a single chat while preserving chat-vs-terminal entry point.
 function activateThreadSingle(input: ThreadActivationControllerInput, threadId: ThreadId): void {
   if (!input.sidebarThreadSummaryById[threadId]) return;
 

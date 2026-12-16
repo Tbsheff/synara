@@ -25,12 +25,6 @@ interface WorkerMonitorNoticePillProps {
   onOpenThread?: (threadId: ThreadId) => void;
 }
 
-/**
- * Compact coordinator monitor row: worker settled / stuck / "Waiting on you" /
- * batch roll-up pills in the coordinator conversation. The needs-you variant
- * renders Synara-native actions (retry, stop, open thread) wired to real
- * Synara commands — never a fake provider input card.
- */
 export function WorkerMonitorNoticePill({
   entry,
   notice,

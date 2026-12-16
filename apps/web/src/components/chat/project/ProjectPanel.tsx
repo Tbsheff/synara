@@ -103,7 +103,6 @@ const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 const EMPTY_GROUP_THREAD_ROWS: readonly GroupThreadRowData[] = [];
 const EMPTY_GROUP_PULL_REQUEST_ROWS: readonly GroupPullRequestRow[] = [];
 const EMPTY_AUTOMATION_DEFINITIONS: readonly AutomationDefinition[] = [];
-/** The empty save queue every context file starts from; it is only ever chained from. */
 const SETTLED_SAVE_QUEUE: Promise<void> = Promise.resolve();
 
 const GROUP_PANEL_STATUS_DOT: Record<
@@ -291,17 +290,9 @@ export function ProjectPanel({
   const contextDocuments = PROJECT_CONTEXT_PREVIEW_DOCUMENTS.filter(
     (document) => document.logicalPath !== "notes.md",
   );
-  // Configured must not depend on the panel being open — the overview is only
-  // loaded while open, so either feed decides it: the panel's own overview, or
-  // the shared summaries store (fed by mutations, the config stream while the
-  // panel is open, and debounced re-lists on automation events). A stale
-  // unconfigured overview must not shadow a fresher configured summary.
   const configured =
     projectAgentOverviewConfigured(agent.overview) ||
     (projectId !== null && summariesByProjectId.get(projectId)?.configured === true);
-  // The coordinator model line reads live state off the same sidebar thread
-  // summary the thread list uses, so it reports "running" while a coordinator
-  // turn is in flight instead of echoing the overview's slower goal value.
   const coordinatorThread = coordinatorThreadId
     ? (sidebarThreads.find((entry) => entry.id === coordinatorThreadId) ?? null)
     : null;
@@ -359,7 +350,6 @@ export function ProjectPanel({
   const sectionsRegionId = useId();
 
   const pullRequestsByThreadId = useThreadPullRequests({
-    // A closed (or unconfigured) panel registers zero queries — no work off-view.
     threads: open && configured ? groupThreads : EMPTY_SIDEBAR_THREADS,
     projectCwdById,
   });
@@ -919,8 +909,6 @@ export function ProjectPanel({
   );
 }
 
-// A soft grouped tile (Apple inset-group style): rows sit on a faint fill with
-// no rules between them; hovering a row deepens the same fill.
 const GROUP_PANEL_TILE_CLASS_NAME = cn(
   "flex flex-col rounded-xl p-1",
   SOFT_SURFACE_FILL_CLASS_NAME,
@@ -984,9 +972,7 @@ function ProjectContextFile({
   const debounceRef = useRef<number | null>(null);
   const revisionRef = useRef(initialCached?.document.revision ?? 0);
   const focusedRef = useRef(false);
-  // Saves run one at a time per document: two overlapping writes with the same
-  // expectedRevision would produce a false conflict. `lastRequested` is what the
-  // latest input holds — a newer change supersedes an in-flight save.
+  // Saves run one at a time per document: overlapping writes with the same expectedRevision would cause a false conflict.
   const saveQueueRef = useRef<Promise<void>>(SETTLED_SAVE_QUEUE);
   const lastRequestedRef = useRef<string | null>(initialCached?.document.content ?? null);
   const lastSavedRef = useRef<string | null>(initialCached?.document.content ?? null);
@@ -1032,7 +1018,6 @@ function ProjectContextFile({
     lastRequestedRef.current = content;
     if (lastSavedRef.current === content) return;
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      // A newer keystroke superseded this save while an earlier write was in flight.
       const pending = lastRequestedRef.current;
       if (pending === null || pending === lastSavedRef.current) return;
       try {

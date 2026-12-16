@@ -27,10 +27,6 @@ import {
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
 import { settleAttempt } from "~/lib/settle";
 
-/**
- * Runs one thread-index listing, then one more for every burst queued meanwhile. `refresh`
- * resolves false when there is no project to list, which ends the run.
- */
 function drainThreadIndexRefreshes(
   pending: { inFlight: boolean; queued: boolean },
   refresh: () => Promise<boolean>,
@@ -227,8 +223,6 @@ export function useProjectAgent(input: {
     () => initialCached?.threads ?? [],
   );
   const [error, setError] = useState<string | null>(null);
-  // Mutations fail through `setError`, but the state value only lands on the next
-  // render — callers that need the message synchronously (toasts) read the ref.
   const errorRef = useRef<string | null>(null);
   const reportError = useCallback((message: string | null) => {
     errorRef.current = message;
@@ -238,8 +232,6 @@ export function useProjectAgent(input: {
   const [busy, setBusy] = useState(false);
   const projectIdRef = useRef(input.projectId);
   const loadGeneration = useRef(0);
-  // Mirrors the rendered overview's configured flag so stream events can tell a
-  // first-configure transition (load the lists) from a relink (index refresh only).
   const overviewConfiguredRef = useRef(false);
   // Each visit has its own identity, even when navigating A → B → A.
   const owner = useMemo(() => ({ projectId, api }), [projectId, api]);
@@ -396,10 +388,6 @@ export function useProjectAgent(input: {
     await runLoad(true);
   }, [isCurrent, api, projectId, mergeWorkItems, reportError]);
 
-  // `thread-index-upserted` events patch membership directly; a full re-list
-  // still runs when config links/unlinks or task upserts could change it.
-  // One refresh in flight at a time; a burst coalesces into a single
-  // follow-up listing.
   const refreshThreadIndex = useCallback(() => {
     if (!readNativeApi()?.projectAgent || !projectIdRef.current) return;
     const pending = threadIndexRefreshRef.current;
@@ -408,7 +396,6 @@ export function useProjectAgent(input: {
       return;
     }
     pending.inFlight = true;
-    // Each pass re-reads the project; a queued burst runs as one more listing.
     drainThreadIndexRefreshes(pending, async () => {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
@@ -419,9 +406,7 @@ export function useProjectAgent(input: {
         if (isCurrent() && indexGeneration.current === generation) {
           setThreads(index.threads);
         }
-      } catch {
-        // A dropped refresh keeps the last index — the next event retries it.
-      }
+      } catch {}
       return true;
     });
   }, [isCurrent]);
@@ -443,8 +428,6 @@ export function useProjectAgent(input: {
     const unsubscribeEvents = api.projectAgent.onEvent((event: ProjectAgentStreamEvent) => {
       const current = projectIdRef.current;
       if (!current || !isCurrent()) return;
-      // Events stream for every subscribed project on the client — apply only this
-      // project's events and only the slice each event actually changed.
       if (event.type === "snapshot") {
         if (event.overview.projectId === current) {
           pendingLoad.current?.add(event.type);
@@ -480,8 +463,6 @@ export function useProjectAgent(input: {
           if (wasConfigured) {
             refreshThreadIndex();
           } else {
-            // First configure while the panel is open: the task/activity/document/
-            // thread lists behind the overview only exist once loaded.
             void load();
           }
         }
@@ -530,9 +511,6 @@ export function useProjectAgent(input: {
             ++indexGeneration.current;
             refreshThreadIndex();
           }
-          // The coordinator's own thread creations (e.g. a worker in a linked
-          // repo) land here — merge rows so the Threads tab shows them without
-          // waiting for the next full index listing.
           setThreads((threads) => {
             const next = [...threads];
             for (const entry of event.threads) {
@@ -707,9 +685,6 @@ export function useProjectAgent(input: {
     [runMutation, isCurrent],
   );
 
-  // Lifecycle ops share the same runMutation wrapper but take the input's
-  // projectId so a settings dialog can act on any group, not just the one
-  // currently bound to this hook.
   const groupControl = useCallback(
     async (
       projectId: ProjectId,

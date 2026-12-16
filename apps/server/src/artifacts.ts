@@ -97,8 +97,6 @@ export async function readArtifact(
   return draft;
 }
 
-// A share request identifies the precise revision the user saw. The renderer
-// never supplies a document, file path, owner, or publication destination.
 export async function handleArtifactRequest(
   input: ArtifactRequest,
   attachmentsDir: string,
