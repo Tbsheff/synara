@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ANCHOR_SLIDE_DURATION_MS,
   anchorSlideOffsetPx,
+  readLegendListScrollableNode,
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
   type TranscriptScrollCancellationTarget,
@@ -101,5 +102,47 @@ describe("scrollTranscriptToSettledEnd", () => {
 
     await expect(result).resolves.toBe(false);
     expect(animations).toEqual([true]);
+  });
+});
+
+describe("readLegendListScrollableNode", () => {
+  it("returns null before the inner scroller ref attaches without calling getScrollableNode", () => {
+    let called = false;
+    const handle = {
+      getNativeScrollRef: () => null,
+      getScrollableNode: () => {
+        called = true;
+        throw new TypeError("Cannot read properties of null (reading 'getScrollableNode')");
+      },
+    };
+
+    expect(readLegendListScrollableNode(handle)).toBeNull();
+    expect(called).toBe(false);
+  });
+
+  it("returns null when getScrollableNode throws because refScroller.current is null", () => {
+    const handle = {
+      getScrollableNode: () => {
+        throw new TypeError("Cannot read properties of null (reading 'getScrollableNode')");
+      },
+    };
+
+    expect(readLegendListScrollableNode(handle)).toBeNull();
+  });
+
+  it("no-ops stopTranscriptScrollAtCurrentOffset when the inner scroller is detached", async () => {
+    let scrollToOffsetCalled = false;
+    const target: TranscriptScrollCancellationTarget = {
+      getNativeScrollRef: () => null,
+      getScrollableNode: () => {
+        throw new TypeError("Cannot read properties of null (reading 'getScrollableNode')");
+      },
+      scrollToOffset: async () => {
+        scrollToOffsetCalled = true;
+      },
+    };
+
+    await expect(stopTranscriptScrollAtCurrentOffset(target)).resolves.toBeUndefined();
+    expect(scrollToOffsetCalled).toBe(false);
   });
 });

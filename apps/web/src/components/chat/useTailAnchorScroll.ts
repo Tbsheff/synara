@@ -24,7 +24,11 @@ import { type MessageId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
-import { ANCHOR_SLIDE_DURATION_MS, anchorSlideOffsetPx } from "./transcriptScroll";
+import {
+  ANCHOR_SLIDE_DURATION_MS,
+  anchorSlideOffsetPx,
+  readLegendListScrollableNode,
+} from "./transcriptScroll";
 
 // Absolute bound on the slide plus its hold, so a transcript that never stops
 // moving can never hold the auto-follow pause open.
@@ -78,8 +82,7 @@ interface UseTailAnchorScrollOptions {
 }
 
 function getScrollContainer(listRef: ScrollableListRef): HTMLElement | null {
-  const node: unknown = listRef.current?.getScrollableNode?.();
-  return node instanceof HTMLElement ? node : null;
+  return readLegendListScrollableNode(listRef.current);
 }
 
 /**

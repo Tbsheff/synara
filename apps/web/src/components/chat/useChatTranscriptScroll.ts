@@ -18,6 +18,7 @@ import { isEditableEventTarget } from "../../lib/editableEventTarget";
 import type { TimelineEntry } from "../../session-logic";
 import { buildTranscriptAutoFollowSignal, buildTranscriptTailKey } from "../ChatView.logic";
 import {
+  readLegendListScrollableNode,
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
 } from "./transcriptScroll";
@@ -151,7 +152,7 @@ export function useChatTranscriptScroll({
     programmaticScrollUntilRef.current = 0;
     // A user scroll gesture takes over from any in-flight tail-anchor slide.
     tailAnchorScrollInFlightRef.current = false;
-    const container = legendListRef.current?.getScrollableNode();
+    const container = readLegendListScrollableNode(legendListRef.current);
     const detached =
       container instanceof HTMLElement && container.scrollHeight > container.clientHeight + 1;
     if (detached !== isUserScrollDetachedRef.current) {
@@ -195,7 +196,7 @@ export function useChatTranscriptScroll({
   });
   const onIsAtEndChange = useCallback(
     (isAtEnd: boolean) => {
-      const container = legendListRef.current?.getScrollableNode();
+      const container = readLegendListScrollableNode(legendListRef.current);
       const pending = pendingScrollGestureRef.current;
       if (pending?.keyboard && container === pending.container) {
         // Native key scrolling can begin after keyup and after multiple frames.
@@ -222,7 +223,7 @@ export function useChatTranscriptScroll({
               isUserScrollDetachedRef.current ||
               tailAnchorScrollInFlightRef.current ||
               settledScrollInFlightRef.current ||
-              legendListRef.current?.getScrollableNode() !== container ||
+              readLegendListScrollableNode(legendListRef.current) !== container ||
               isScrollContainerNearBottom(container, 1)
             )
               return;
@@ -281,7 +282,7 @@ export function useChatTranscriptScroll({
   }, []);
   const onMessagesClickCaptureBase = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      const scrollContainer = legendListRef.current?.getScrollableNode?.();
+      const scrollContainer = readLegendListScrollableNode(legendListRef.current);
       if (!(scrollContainer instanceof HTMLElement) || !(event.target instanceof Element)) return;
 
       const trigger = event.target.closest<HTMLElement>(
@@ -300,7 +301,7 @@ export function useChatTranscriptScroll({
         pendingInteractionAnchorFrameRef.current = null;
         const anchor = pendingInteractionAnchorRef.current;
         pendingInteractionAnchorRef.current = null;
-        const activeScrollContainer = legendListRef.current?.getScrollableNode?.();
+        const activeScrollContainer = readLegendListScrollableNode(legendListRef.current);
         if (!(activeScrollContainer instanceof HTMLElement) || !anchor) return;
         if (!anchor.element.isConnected || !activeScrollContainer.contains(anchor.element)) return;
 
@@ -342,7 +343,7 @@ export function useChatTranscriptScroll({
   );
   const onMessagesScrollGesture = useCallback(
     (upward: boolean) => {
-      const container = legendListRef.current?.getScrollableNode();
+      const container = readLegendListScrollableNode(legendListRef.current);
       if (!(container instanceof HTMLElement)) return;
       if (!upward && isAtEndRef.current && isScrollContainerNearBottom(container, 1)) return;
       const pending = pendingScrollGestureRef.current;
@@ -396,7 +397,7 @@ export function useChatTranscriptScroll({
   );
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const container = legendListRef.current?.getScrollableNode();
+      const container = readLegendListScrollableNode(legendListRef.current);
       if (
         !(container instanceof HTMLElement) ||
         !(event.target instanceof Element) ||
@@ -592,7 +593,7 @@ export function useChatTranscriptScroll({
     const insetDeltaPx = composerTranscriptInsetPx - previous.insetPx;
     if (isInactiveSplitPane || Math.abs(insetDeltaPx) < 0.5) return;
 
-    const scrollContainer = legendListRef.current?.getScrollableNode?.();
+    const scrollContainer = readLegendListScrollableNode(legendListRef.current);
     if (!(scrollContainer instanceof HTMLElement)) return;
     const wasNearEndBeforeResize = isScrollContainerNearBottom({
       scrollTop: scrollContainer.scrollTop,
@@ -700,7 +701,7 @@ export function useChatTranscriptScroll({
           legendListRef.current !== target
         )
           return;
-        const node = target.getScrollableNode();
+        const node = readLegendListScrollableNode(target);
         if (node instanceof HTMLElement && isScrollContainerNearBottom(node, 1)) return;
       }
     };

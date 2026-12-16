@@ -92,6 +92,7 @@ import { ProviderHandoffDivider } from "./ProviderHandoffDivider";
 import { UsageLimitPauseDivider } from "./UsageLimitPauseDivider";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
+import { readLegendListScrollableNode } from "./transcriptScroll";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
 import { WorkerMonitorNoticePill } from "./WorkerMonitorNoticePill";
 import { hubWorkBriefFromPrompt } from "~/mates/mateThread.logic";
@@ -1029,7 +1030,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (tailAnchorMessageId === null) {
       return;
     }
-    const node: unknown = resolvedListRef.current?.getScrollableNode?.();
+    const node = readLegendListScrollableNode(resolvedListRef.current);
     if (!(node instanceof HTMLElement)) {
       return;
     }
