@@ -1,10 +1,3 @@
-// FILE: appRail.logic.ts
-// Purpose: Pure rules for the rail layout's tab strip: item ids, route item order, and
-//          which item is active for a pathname, plus the Spaces panel's section list.
-// Layer: Web shell logic
-// Exports: rail item ids/types, rail item order and visibility, railItemForPathname,
-//          reconcileActiveRailItem, buildRailSpacesSections
-
 import type { ProjectId, SpaceId } from "@synara/contracts";
 
 import {
@@ -20,13 +13,8 @@ import type { SidebarNavItemId } from "./sidebarNavOrdering";
 import type { Space } from "./types";
 import { t } from "~/i18n";
 
-/** Rail items that switch the panel content instead of navigating. */
 export const RAIL_PANEL_ITEM_IDS = ["home", "spaces"] as const;
 export type RailPanelItemId = (typeof RAIL_PANEL_ITEM_IDS)[number];
-/**
- * Rail items that navigate to a route. "New thread" stays in the panel, never the rail;
- * Inbox is available in all builds (see INBOX_ON).
- */
 export type RailRouteItemId =
   | Exclude<SidebarNavItemId, "newThread">
   | "studio"
@@ -34,11 +22,6 @@ export type RailRouteItemId =
   | "settings";
 export type RailItemId = RailPanelItemId | RailRouteItemId;
 
-/**
- * Rail items the user orders and hides from Customize. Settings stays pinned at the bottom.
- * Secondary workspaces start hidden in Customize (`DEFAULT_HIDDEN_RAIL_ITEMS`) so the default
- * rail stays focused on primary surfaces.
- */
 export const RAIL_ORDERABLE_ITEM_IDS = [
   "home",
   "inbox",
@@ -68,16 +51,13 @@ export function isRailOrderableItemId(value: string): value is RailOrderableItem
   return RAIL_ORDERABLE_ITEM_ID_SET.has(value);
 }
 
-/** Home is the rail's anchor for the panel: it can move but never be hidden. */
 export function railItemCanHide(id: RailOrderableItemId): boolean {
   return id !== "home";
 }
 
 export function normalizeRailItemOrder(order: readonly string[]): RailOrderableItemId[] {
   const normalized = normalizeIdOrder(order, RAIL_ORDERABLE_ITEM_IDS, isRailOrderableItemId);
-  // Inbox shipped after users saved an order: it joins next to Home, as by default.
   const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
-  // SynMate joins right after Home in orders saved before it existed.
   return placeNewIdAfter(withInbox, order, "mates", "home");
 }
 
@@ -86,19 +66,14 @@ export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderab
 }
 
 export interface RailAvailability {
-  /** Studio needs its section enabled in Settings. */
   readonly studioAvailable: boolean;
-  /** Whether this host offers Inbox. */
   readonly inboxAvailable: boolean;
-  /** Whether this host offers Mates (Beta). */
   readonly matesAvailable: boolean;
 }
 
-/** Whether an item exists on this host at all: the rail and its Customize list agree. */
 export function isRailItemAvailable(id: RailOrderableItemId, availability: RailAvailability) {
   if (id === "studio") return availability.studioAvailable;
   if (id === "mates") return availability.matesAvailable;
-  // Canvas ships in Stable and Beta; without Synara Pro it stays listed, marked "Pro".
   if (id === "inbox") return availability.inboxAvailable;
   return true;
 }
@@ -132,10 +107,6 @@ export function railProjectShortcutKey(projectId: ProjectId): string {
   return `${PROJECT_SHORTCUT_PREFIX}${projectId}`;
 }
 
-/**
- * The persisted shortcut keys that still point at something, in their saved order: unknown,
- * deleted, and duplicate entries drop out (Void always exists).
- */
 export function resolveRailShortcuts(input: {
   keys: readonly string[];
   spaceIds: ReadonlySet<SpaceId>;
@@ -165,12 +136,31 @@ export function toggleRailShortcutKey(keys: readonly string[], key: string): str
   return keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key];
 }
 
-/**
- * Whether the panel column shows next to the rail for the active item. Every section either
- * owns a panel (Home/Spaces: projects and threads; Automations, Studio, Settings: their own
- * lists) or takes the full width: Kanban, Tasks, Pull requests, and Inbox each own
- * their page layout.
- */
+export function resolveActiveRailShortcutKey(input: {
+  activeItem: RailItemId;
+  activeSpaceId: SpaceId | null;
+  spacesProjectId: ProjectId | null;
+  shortcuts: readonly RailShortcut[];
+}): string | null {
+  for (const shortcut of input.shortcuts) {
+    if (
+      shortcut.kind === "space" &&
+      input.activeItem === "home" &&
+      shortcut.spaceId === input.activeSpaceId
+    ) {
+      return shortcut.key;
+    }
+    if (
+      shortcut.kind === "project" &&
+      input.activeItem === "spaces" &&
+      shortcut.projectId === input.spacesProjectId
+    ) {
+      return shortcut.key;
+    }
+  }
+  return null;
+}
+
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
     id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
@@ -181,7 +171,6 @@ function matchesRoute(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-/** The route rail item that owns a pathname, or null for thread and chat-index routes. */
 export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/canvas")) return "canvas";
   if (matchesRoute(pathname, "/inbox")) return "inbox";
@@ -201,12 +190,6 @@ export function railItemForPathname(pathname: string): RailRouteItemId | null {
   return null;
 }
 
-/**
- * Re-syncs the active item after navigation: a route item wins when the pathname is its
- * route (shortcut, deep link, command palette); a Studio thread lives at a plain thread
- * path, so the sidebar's Studio detection counts as the Studio route; anywhere else the
- * current panel item is active, so exactly one rail item is active at a time.
- */
 export function reconcileActiveRailItem(input: {
   current: RailItemId;
   pathname: string;
@@ -225,12 +208,6 @@ export interface RailSpacesSection<T> {
   readonly items: ReadonlyArray<T>;
 }
 
-/**
- * Spaces panel sections in the shared picker order (active space, Void, the rest, then
- * spaces the snapshot has not caught up with). Empty spaces stay listed so they can show
- * their empty state; an empty Void is dropped because it is only the unfiled bucket,
- * unless it is the only section there is.
- */
 export function buildRailSpacesSections<T>(
   input: {
     items: ReadonlyArray<T>;

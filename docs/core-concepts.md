@@ -573,6 +573,21 @@ A task runs in one of two common environments.
 A worktree is another working directory attached to the same Git repository. It shares repository
 history while keeping files and branch state separate.
 
+New worktrees start from the base branch you last picked for that project. Until you pick one, or if
+that branch no longer exists, they start from the branch checked out in the project folder.
+
+Before creating a chat's worktree, Synara fetches that base branch from its remote. If your local branch
+has no commits of its own, the worktree starts from the newest remote commit; your local branch does not
+move. If it has unpushed commits, or you copy uncommitted changes into the worktree, it starts from your
+local commit. When the remote does not answer within 5 seconds, Synara uses the last version it fetched.
+Turn off **Fetch before creating worktrees** in **Settings → Worktrees** to always start from the local
+branch as it is.
+
+If the project has a setup action, it runs in the new worktree before the first message is sent. From
+the desktop app it runs in the chat's terminal. From a paired iPhone or iPad, and for automations and
+agent-created tasks, the host computer runs it in the background with the same `SYNARA_PROJECT_ROOT`
+and `SYNARA_WORKTREE_PATH` variables, for up to 10 minutes. It keeps going if the phone disconnects.
+
 When a managed worktree copies changes from an existing checkout, untracked nested repositories and
 linked worktrees stay in the source checkout. Relative symbolic links remain relative in the new
 checkout.

@@ -51,7 +51,6 @@ const PlanSidebar = function PlanSidebar({
         overlay && "absolute inset-y-0 right-0 z-30 shadow-xl",
       )}
     >
-      {/* Header */}
       <DockPaneHeader
         title={
           <span className="flex min-w-0 items-center gap-2">
@@ -77,17 +76,14 @@ const PlanSidebar = function PlanSidebar({
         closeLabel={t("chat:closePlanSidebar")}
       />
 
-      {/* Content */}
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-3 space-y-4">
-          {/* Explanation */}
           {activeTaskList?.explanation ? (
             <p className="px-2 text-ui leading-relaxed text-muted-foreground">
               {activeTaskList.explanation}
             </p>
           ) : null}
 
-          {/* Tasks */}
           {activeTaskList && activeTaskList.tasks.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <p className={SETTINGS_SECTION_LABEL_CLASS_NAME}>{t("workspace:plan_steps")}</p>
@@ -102,7 +98,6 @@ const PlanSidebar = function PlanSidebar({
             </div>
           ) : null}
 
-          {/* Proposed Plan Markdown */}
           {planMarkdown ? (
             <div className="space-y-2">
               <button
@@ -135,7 +130,6 @@ const PlanSidebar = function PlanSidebar({
             </div>
           ) : null}
 
-          {/* Empty state */}
           {!activeTaskList && !planMarkdown ? (
             <SettingsEmptyState>
               <p className="font-medium text-foreground">{t("workspace:noActivePlanYet")}</p>
