@@ -20,8 +20,8 @@ import {
 } from "~/lib/panelResize";
 import { cn } from "~/lib/utils";
 
+import { PANE_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import { noopChatSurfaceAction } from "../ChatThreadSurfacePrimitives";
-import { CHAT_BACKGROUND_CLASS_NAME } from "../composerPickerStyles";
 import {
   clampHubWorkerPaneWidth,
   HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
@@ -205,15 +205,15 @@ export function HubRightPaneShell({
           fit === "side-by-side"
             ? cn(
                 "relative flex-none border-l border-[var(--app-surface-divider)]",
-                CHAT_BACKGROUND_CLASS_NAME,
+                PANE_SURFACE_CLASS_NAME,
               )
             : fit === "overlay"
               ? cn(
-                  "absolute inset-y-0 right-0 z-30 border-l border-[var(--app-surface-divider)] bg-[var(--app-content-surface,var(--color-background-surface))] shadow-[-12px_0_32px_oklch(0_0_0/0.16)] dark:shadow-[-16px_0_40px_rgba(0,0,0,0.45)]",
+                  "absolute inset-y-0 right-0 z-30 border-l border-[var(--app-surface-divider)] bg-[var(--app-pane-surface-opaque,var(--color-background-surface))] shadow-[-12px_0_32px_rgba(17,19,24,0.16)] dark:shadow-[-16px_0_40px_rgba(0,0,0,0.45)]",
                   mountedAsOverlay &&
                     "transition-[transform,opacity] duration-200 ease-out starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-x-0",
                 )
-              : "absolute inset-0 z-30 w-full bg-[var(--app-content-surface,var(--color-background-surface))]",
+              : "absolute inset-0 z-30 w-full bg-[var(--app-pane-surface-opaque,var(--color-background-surface))]",
         )}
         style={paneStyle}
         onMouseDown={onFocus}

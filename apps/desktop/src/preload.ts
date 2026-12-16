@@ -6,6 +6,9 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopLiveReloadConfirmationRequest,
+  DesktopLiveReloadConfirmationResponse,
+  DesktopLiveReloadState,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -364,6 +367,43 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     setEnabled: (enabled) => ipcRenderer.invoke(IPC.keepAwake.setEnabled, enabled),
     setRemoteAccessAllowed: (allowed) =>
       ipcRenderer.invoke(IPC.keepAwake.setRemoteAccessAllowed, allowed),
+  },
+  liveReload: {
+    getState: () => ipcRenderer.invoke(IPC.liveReload.getState),
+    updateConfig: (input) => ipcRenderer.invoke(IPC.liveReload.updateConfig, input),
+    reloadBackend: (options) => ipcRenderer.invoke(IPC.liveReload.reloadBackend, options),
+    clearLogs: () => ipcRenderer.invoke(IPC.liveReload.clearLogs),
+    wakeWatchers: () => ipcRenderer.invoke(IPC.liveReload.wakeWatchers),
+    clearPromptOverrideCache: () => ipcRenderer.invoke(IPC.liveReload.clearPromptOverrideCache),
+    openPromptOverridesDir: () => ipcRenderer.invoke(IPC.liveReload.openPromptOverridesDir),
+    openPromptOverrideFile: (key) => ipcRenderer.invoke(IPC.liveReload.openPromptOverrideFile, key),
+    onState: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        state: DesktopLiveReloadState,
+      ) => {
+        listener(state);
+      };
+      ipcRenderer.on(IPC.liveReload.state, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.liveReload.state, wrappedListener);
+      };
+    },
+    onReloadConfirmationRequest: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        request: DesktopLiveReloadConfirmationRequest,
+      ) => {
+        listener(request);
+      };
+      ipcRenderer.on(IPC.liveReload.reloadConfirmationRequest, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.liveReload.reloadConfirmationRequest, wrappedListener);
+      };
+    },
+    replyReloadConfirmation: (response: DesktopLiveReloadConfirmationResponse) => {
+      ipcRenderer.send(IPC.liveReload.reloadConfirmationResponse, response);
+    },
   },
   computerPreview: {
     onFrame: (listener) => {

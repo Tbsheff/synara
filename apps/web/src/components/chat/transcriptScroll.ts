@@ -4,13 +4,39 @@ export type TranscriptScrollTarget = Pick<LegendListRef, "scrollToEnd">;
 export type TranscriptScrollCancellationTarget = Pick<
   LegendListRef,
   "getScrollableNode" | "scrollToOffset"
->;
+> & {
+  readonly getNativeScrollRef?: () => unknown;
+};
+export type ScrollableListHandle = Pick<LegendListRef, "getScrollableNode"> & {
+  readonly getNativeScrollRef?: () => unknown;
+};
+
+export function readLegendListScrollableNode(
+  target: ScrollableListHandle | null | undefined,
+): HTMLElement | null {
+  if (!target) return null;
+  if (typeof target.getNativeScrollRef === "function" && target.getNativeScrollRef() == null) {
+    return null;
+  }
+  try {
+    const node: unknown = target.getScrollableNode?.();
+    if (typeof HTMLElement !== "undefined") {
+      return node instanceof HTMLElement ? node : null;
+    }
+    return node != null && typeof node === "object" ? (node as HTMLElement) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Stop an in-flight native smooth scroll without changing the visible offset. */
 export function stopTranscriptScrollAtCurrentOffset(
   target: TranscriptScrollCancellationTarget,
 ): Promise<void> {
-  const scrollNode = target.getScrollableNode();
+  const scrollNode = readLegendListScrollableNode(target);
+  if (!scrollNode) {
+    return Promise.resolve();
+  }
   const offset = scrollNode.scrollTop;
   // Cancel the browser's native smooth animation immediately. The LegendList
   // call below then clears its imperative-scroll bookkeeping at the same spot.

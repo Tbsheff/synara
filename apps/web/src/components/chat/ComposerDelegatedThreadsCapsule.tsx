@@ -45,7 +45,7 @@ function DelegatedThreadsPopoverRows({
 }) {
   const nowMs = useNowMs(threads.some((thread) => isDelegatedThreadActive(thread.status)));
   return (
-    <div className="flex max-h-80 flex-col overflow-y-auto">
+    <div className="flex max-h-[min(20rem,calc(var(--available-height,20rem)-1rem))] flex-col gap-0.5 overflow-y-auto overscroll-contain">
       {threads.map((thread) => {
         const elapsedMs = delegatedThreadElapsedMs(thread, nowMs);
         const { modelSelection } = thread.summary;

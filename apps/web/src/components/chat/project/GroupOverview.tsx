@@ -248,7 +248,7 @@ export function GroupThreadsSection({
       <div className="flex items-center gap-1.5">
         <div className="relative flex min-w-0 flex-1 items-center">
           <SearchIcon
-            className="pointer-events-none absolute start-2.5 size-3.5 text-muted-foreground/80"
+            className="pointer-events-none absolute start-2.5 size-3.5 text-[var(--color-text-foreground-tertiary)]"
             aria-hidden
           />
           <input
@@ -258,7 +258,7 @@ export function GroupThreadsSection({
             placeholder={t("workspace:hubSearchThreads")}
             aria-label={t("workspace:hubSearchThreads")}
             data-testid="hub-threads-search"
-            className="h-7 w-full min-w-0 rounded-lg bg-foreground/[0.04] ps-7.5 pe-6 text-ui-sm text-foreground placeholder:text-muted-foreground/75 shadow-[0_0_0_1px_oklch(0_0_0/0.06)] outline-hidden transition-[background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:bg-background focus-visible:shadow-[0_0_0_1px_var(--ring)] dark:bg-foreground/[0.05] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)] dark:hover:bg-foreground/[0.08] [&::-webkit-search-cancel-button]:hidden"
+            className="h-7 w-full min-w-0 rounded-lg border border-[var(--color-border-light)] bg-[var(--app-inset-surface,var(--input))] ps-7.5 pe-6 text-ui-sm text-foreground placeholder:text-[var(--color-text-placeholder)] outline-hidden transition-[background-color,border-color,box-shadow] duration-150 ease-out hover:border-[var(--color-border)] focus-visible:border-[var(--ring)] focus-visible:bg-[var(--app-content-surface,var(--color-background-surface))] focus-visible:ring-1 focus-visible:ring-ring/40 [&::-webkit-search-cancel-button]:hidden"
           />
           <button
             type="button"
@@ -364,7 +364,7 @@ export function GroupThreadsSection({
                 <span className="flex items-center gap-1.5">
                   <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="font-medium text-muted-foreground">Pinned</span>
-                  <span className="text-ui-xs tabular-nums text-muted-foreground/65">
+                  <span className="text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
                     {pinnedRows.length}
                   </span>
                 </span>
@@ -400,11 +400,6 @@ export function GroupThreadsSection({
             const sectionSpec = group.stateId
               ? GROUP_THREAD_SECTIONS.find((candidate) => candidate.id === group.stateId)
               : undefined;
-            const showHeaderDot =
-              sectionSpec !== undefined &&
-              (sectionSpec.id === "waiting" ||
-                sectionSpec.id === "working" ||
-                sectionSpec.id === "review");
             const list = (
               <div className="flex flex-col gap-0.5">
                 {orderedEntries.map(({ row, depth }) => (
@@ -439,20 +434,27 @@ export function GroupThreadsSection({
             }
             const label = (
               <span className="flex items-center gap-1.5">
+                {sectionSpec ? (
+                  sectionSpec.id === "resolved" ? (
+                    <CheckIcon
+                      className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+                      aria-hidden
+                    />
+                  ) : (
+                    <span
+                      className={cn(
+                        "block size-2 shrink-0 rounded-full",
+                        sectionSpec.dotClass,
+                        sectionSpec.pulse && "motion-safe:animate-pulse",
+                      )}
+                      aria-hidden
+                    />
+                  )
+                ) : null}
                 <span className="font-medium text-muted-foreground">{group.label}</span>
-                <span className="text-ui-xs tabular-nums text-muted-foreground/65">
+                <span className="text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
                   {group.rows.length}
                 </span>
-                {showHeaderDot ? (
-                  <span
-                    className={cn(
-                      "block size-1.5 shrink-0 rounded-full",
-                      sectionSpec.dotClass,
-                      sectionSpec.pulse && "motion-safe:animate-pulse",
-                    )}
-                    aria-hidden
-                  />
-                ) : null}
               </span>
             );
             return group.defaultOpen ? (
@@ -634,7 +636,7 @@ export function GroupThreadRow({
         "group/grouprow relative flex min-h-8 items-start gap-1.5 rounded-lg px-2 py-1.5 transition-[background-color,box-shadow] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)]",
         nestedClassName,
         active &&
-          "bg-[var(--color-background-elevated-secondary)] shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]",
+          "bg-[var(--color-background-elevated-secondary)] ring-1 ring-[var(--color-border)]",
       )}
       onContextMenu={onContextMenu}
     >
@@ -653,14 +655,21 @@ export function GroupThreadRow({
         onClick={() => onOpenThread(row.thread.id)}
       >
         {showStatusDot ? (
-          <span
-            className={cn(
-              "mt-[7px] block size-1.5 shrink-0 rounded-full",
-              dotClassName,
-              pulse && "motion-safe:animate-pulse",
-            )}
-            aria-hidden
-          />
+          row.state === "resolved" ? (
+            <CheckIcon
+              className="mt-1 size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+              aria-hidden
+            />
+          ) : (
+            <span
+              className={cn(
+                "mt-[6px] block size-2 shrink-0 rounded-full",
+                dotClassName,
+                pulse && "motion-safe:animate-pulse",
+              )}
+              aria-hidden
+            />
+          )
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
@@ -677,7 +686,7 @@ export function GroupThreadRow({
             <span className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-tight">
               {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
               {row.pullRequest && secondaryMeta ? (
-                <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]" aria-hidden>
                   ·
                 </span>
               ) : null}
@@ -685,7 +694,9 @@ export function GroupThreadRow({
                 <span
                   className={cn(
                     "min-w-0 truncate",
-                    action ? "text-amber-600 dark:text-amber-300/90" : "text-muted-foreground/75",
+                    action
+                      ? "font-medium text-status-waiting"
+                      : "text-[var(--color-text-foreground-tertiary)]",
                   )}
                 >
                   {secondaryMeta}
@@ -695,7 +706,7 @@ export function GroupThreadRow({
           ) : null}
         </span>
       </button>
-      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs leading-snug tabular-nums text-muted-foreground/80 transition-opacity duration-150 group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0">
+      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs leading-snug tabular-nums text-[var(--color-text-foreground-tertiary)] transition-opacity duration-150 group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0">
         {updatedLabel}
       </span>
       <span className="pointer-events-none absolute end-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 rounded-r-lg bg-gradient-to-l from-[var(--color-background-elevated-secondary)] via-[var(--color-background-elevated-secondary)] via-75% to-transparent ps-4 opacity-0 transition-opacity duration-150 group-focus-within/grouprow:pointer-events-auto group-focus-within/grouprow:opacity-100 group-hover/grouprow:pointer-events-auto group-hover/grouprow:opacity-100">
@@ -770,7 +781,7 @@ export function GroupPullRequestsSection({
         return (
           <div
             key={row.thread.id}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-foreground/5"
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
           >
             <button
               type="button"

@@ -70,7 +70,7 @@ export type HubContextPacketRole = "coordinator" | "worker" | "group-member";
 
 const ROLE_INTRO: Readonly<Record<HubContextPacketRole, string>> = {
   coordinator:
-    "You are this hub's coordinator. This thread opened with a welcome message from you; the user may be replying to it. You route work: answer in place, follow up threads you own, and start threads for work that belongs in a thread.",
+    "You are this hub's coordinator. This thread opened with a welcome message from you; the user may be replying to it. You route work: answer in place, follow up threads you own, and start threads for work that belongs in a thread. Keep replies visual-first and brief: lead with one crisp takeaway sentence (<= 20 words), emit a matching synara-ui visual for structured info, and never repeat the visual in prose.",
   worker:
     "You are a worker thread of this hub, not its coordinator. Carry out your assigned task in your own workspace. You do not route hub work: you cannot create threads or send messages to other threads (the server rejects those calls), and hub automations belong to the coordinator. Report the outcome where your assignment tells you to; the coordinator's welcome lives on its own thread.",
   "group-member":

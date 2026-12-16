@@ -1115,6 +1115,125 @@ export const DesktopDiagnosticIssue = Schema.Struct({
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
+export type DesktopLiveReloadMode = "off" | "starting" | "active" | "fallback";
+
+export type DesktopLiveReloadWatchMode = "web-and-server" | "web-only";
+
+export type DesktopLiveReloadWebTierStatus =
+  | "off"
+  | "starting"
+  | "active"
+  | "fallback"
+  | "hibernated"
+  | "error";
+
+export type DesktopLiveReloadPromptTierStatus = "off" | "active";
+
+export type DesktopLiveReloadServerTierStatus =
+  | "off"
+  | "watching"
+  | "building"
+  | "ready"
+  | "pending-reload"
+  | "fallback"
+  | "hibernated"
+  | "error";
+
+export interface DesktopLiveReloadLogEntry {
+  readonly id: number;
+  readonly timestamp: string;
+  readonly source: "vite" | "server" | "supervisor";
+  readonly stream: "stdout" | "stderr" | "info";
+  readonly line: string;
+}
+
+export interface DesktopLiveReloadWarning {
+  readonly code: "lockfile-changed" | "port-auto-picked" | "repo-layout-invalid";
+  readonly message: string;
+  readonly detectedAt: string;
+}
+
+export interface DesktopLiveReloadPromptOverride {
+  readonly key: string;
+  readonly filePath: string;
+  readonly exists: boolean;
+  readonly sizeBytes: number | null;
+  readonly updatedAt: string | null;
+}
+
+export interface DesktopLiveReloadTiers {
+  readonly web: {
+    readonly status: DesktopLiveReloadWebTierStatus;
+    readonly url: string | null;
+    readonly managed: boolean;
+    readonly portAutoPicked: boolean;
+    readonly lastError: string | null;
+  };
+  readonly prompts: {
+    readonly status: DesktopLiveReloadPromptTierStatus;
+    readonly dirPath: string | null;
+    readonly activeOverrides: ReadonlyArray<DesktopLiveReloadPromptOverride>;
+  };
+  readonly server: {
+    readonly status: DesktopLiveReloadServerTierStatus;
+    readonly managed: boolean;
+    readonly activeSnapshotDir: string | null;
+    readonly latestSnapshotDir: string | null;
+    readonly pendingReload: boolean;
+    readonly autoReloadEligibleAt: string | null;
+    readonly activeTurnCount: number;
+    readonly backgroundTaskCount: number;
+    readonly lastBuildAt: string | null;
+    readonly lastError: string | null;
+  };
+}
+
+export interface DesktopLiveReloadActiveThreadSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly backgroundOnly: boolean;
+}
+
+export interface DesktopLiveReloadConfirmationRequest {
+  readonly requestId: string;
+  readonly activeTurnCount: number;
+  readonly backgroundTaskCount: number;
+  readonly activeThreads: ReadonlyArray<DesktopLiveReloadActiveThreadSummary>;
+}
+
+export interface DesktopLiveReloadConfirmationResponse {
+  readonly requestId: string;
+  readonly action: "reload" | "wait-idle" | "cancel";
+}
+
+export interface DesktopLiveReloadState {
+  readonly enabled: boolean;
+  readonly autoStart: boolean;
+  readonly repoRoot: string | null;
+  readonly webDevUrl: string;
+  readonly configuredWebDevUrl: string;
+  readonly serverEntry: string | null;
+  readonly watchMode: DesktopLiveReloadWatchMode;
+  readonly hibernationMinutes: number;
+  readonly hibernated: boolean;
+  readonly mode: DesktopLiveReloadMode;
+  readonly viteManaged: boolean;
+  readonly serverWatcherManaged: boolean;
+  readonly lastError: string | null;
+  readonly tiers: DesktopLiveReloadTiers;
+  readonly warnings: ReadonlyArray<DesktopLiveReloadWarning>;
+  readonly recentLogs: ReadonlyArray<DesktopLiveReloadLogEntry>;
+}
+
+export interface DesktopLiveReloadUpdateInput {
+  readonly enabled?: boolean;
+  readonly autoStart?: boolean;
+  readonly repoRoot?: string | null;
+  readonly webDevUrl?: string | null;
+  readonly watchMode?: DesktopLiveReloadWatchMode;
+  readonly hibernationMinutes?: number;
+}
+
 export interface DesktopBridge {
   productAnalytics?: DesktopProductAnalyticsBridge;
   /**
@@ -1205,6 +1324,21 @@ export interface DesktopBridge {
     getState: () => Promise<DesktopKeepAwakeState>;
     setEnabled: (enabled: boolean) => Promise<DesktopKeepAwakeState>;
     setRemoteAccessAllowed: (allowed: boolean) => Promise<DesktopKeepAwakeState>;
+  };
+  liveReload?: {
+    getState: () => Promise<DesktopLiveReloadState>;
+    updateConfig: (input: DesktopLiveReloadUpdateInput) => Promise<DesktopLiveReloadState>;
+    reloadBackend: (options?: { readonly force?: boolean }) => Promise<boolean>;
+    clearLogs?: () => Promise<DesktopLiveReloadState>;
+    wakeWatchers?: () => Promise<DesktopLiveReloadState>;
+    clearPromptOverrideCache?: () => Promise<boolean>;
+    openPromptOverridesDir?: () => Promise<boolean>;
+    openPromptOverrideFile?: (key: string) => Promise<boolean>;
+    onState: (listener: (state: DesktopLiveReloadState) => void) => () => void;
+    onReloadConfirmationRequest?: (
+      listener: (request: DesktopLiveReloadConfirmationRequest) => void,
+    ) => () => void;
+    replyReloadConfirmation?: (response: DesktopLiveReloadConfirmationResponse) => void;
   };
   /**
    * Live desktop frames from the native computer frame tap, desktop app only.

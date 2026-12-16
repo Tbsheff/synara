@@ -1758,14 +1758,14 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="chat-markdown-thread-link group/threadlink -mx-0.5 inline cursor-pointer rounded-sm px-0.5 font-medium text-foreground no-underline transition-[color,background-color] duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          className="chat-markdown-thread-link group/threadlink mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 align-baseline font-medium text-foreground no-underline ring-1 ring-border transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.11] hover:ring-[var(--border-strong,var(--color-border-heavy))] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
           <ChatBubbleIcon
-            className="me-1 inline-block size-[0.92em] align-[-0.14em] shrink-0 text-muted-foreground/85 transition-colors duration-150 group-hover/threadlink:text-foreground"
+            className="inline-block size-[0.92em] shrink-0 text-info transition-colors duration-150 group-hover/threadlink:text-info"
             aria-hidden
           />
-          <span className="underline decoration-foreground/25 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/threadlink:decoration-foreground/65">
+          <span className="underline decoration-info/55 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/threadlink:decoration-info">
             {linkedChildren}
           </span>
         </button>
@@ -1804,7 +1804,7 @@ const MARKDOWN_COMPONENTS: Components = {
           rel="noopener noreferrer"
           className={
             isGitHubPullRequest
-              ? "chat-markdown-pr-link group/prlink inline font-medium text-foreground! no-underline!"
+              ? "chat-markdown-pr-link group/prlink mx-0.5 inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 align-baseline font-medium text-foreground! no-underline! ring-1 ring-border transition-[background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.11] hover:ring-[var(--border-strong,var(--color-border-heavy))]"
               : isExternalHttp
                 ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
                 : props.className
@@ -1833,10 +1833,10 @@ const MARKDOWN_COMPONENTS: Components = {
           {isGitHubPullRequest ? (
             <>
               <GitPullRequestIcon
-                className="me-1 inline-block size-[0.92em] align-[-0.14em] shrink-0 text-emerald-600 dark:text-emerald-400"
+                className="inline-block size-[0.92em] shrink-0 text-status-open"
                 aria-hidden
               />
-              <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+              <span className="underline decoration-status-open/60 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-status-open">
                 {linkedChildren}
               </span>
             </>
@@ -1922,7 +1922,7 @@ const MARKDOWN_COMPONENTS: Components = {
     }
 
     if (
-      rawFenceInfo === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
+      rawFenceInfo.toLowerCase() === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
       !isUserVariant &&
       !insideInlineVisual &&
       (isStreaming || parseStreamingInlineVisual(codeBlock.code, false) !== null)

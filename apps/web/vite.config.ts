@@ -270,8 +270,30 @@ function bootPreloadManifestPlugin(): Plugin {
   };
 }
 
+// Identifies Synara's Vite dev server so desktop Live Reload can distinguish it
+// from an unrelated service listening on port 5733 and auto-pick a free port.
+function synaraViteIdentityPlugin(): Plugin {
+  return {
+    name: "synara-vite-identity",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        res.setHeader("X-Synara-Vite", "synara-web");
+        if (req.url === "/__synara_vite_identity") {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ app: "synara-web", version: pkg.version }));
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    synaraViteIdentityPlugin(),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,

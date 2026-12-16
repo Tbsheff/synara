@@ -412,6 +412,47 @@ it.layer(testLayer)("server CLI command", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps stateDir on userdata when SYNARA_TRUSTED_DEV_ORIGIN is set without VITE_DEV_SERVER_URL",
+    () =>
+      Effect.gen(function* () {
+        const envHome = makeTempHome("synara-main-trusted-dev-");
+
+        yield* runCli([], {
+          SYNARA_MODE: "desktop",
+          SYNARA_PORT: "4998",
+          SYNARA_HOST: "127.0.0.1",
+          SYNARA_HOME: envHome,
+          SYNARA_TRUSTED_DEV_ORIGIN: "http://localhost:5733",
+          SYNARA_AUTH_TOKEN: "env-token",
+        });
+
+        assert.equal(start.mock.calls.length, 1);
+        assert.equal(resolvedConfig?.devUrl, undefined);
+        assert.equal(resolvedConfig?.trustedDevOrigin?.origin, "http://localhost:5733");
+        assert.equal(resolvedConfig?.stateDir, path.join(envHome, "userdata"));
+        assert.equal(resolvedConfig?.dbPath, path.join(envHome, "userdata", "state.sqlite"));
+      }),
+  );
+
+  it.effect("rejects non-loopback SYNARA_TRUSTED_DEV_ORIGIN", () =>
+    Effect.gen(function* () {
+      const envHome = makeTempHome("synara-main-trusted-dev-bad-");
+
+      const error = yield* Effect.flip(
+        runCli([], {
+          SYNARA_MODE: "desktop",
+          SYNARA_HOST: "127.0.0.1",
+          SYNARA_HOME: envHome,
+          SYNARA_TRUSTED_DEV_ORIGIN: "http://evil.example.com:5733",
+        }),
+      );
+
+      assert.match(String(error), /SYNARA_TRUSTED_DEV_ORIGIN must be a loopback HTTP root origin/);
+      assert.equal(start.mock.calls.length, 0);
+    }),
+  );
+
   it.effect("consumes desktop shutdown authority before generic child launches", () =>
     Effect.gen(function* () {
       const canonicalKey = "SYNARA_DESKTOP_SHUTDOWN_TOKEN";

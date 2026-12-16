@@ -32,6 +32,11 @@ describe("userSystemPrompt", () => {
     expect(out).toContain(
       `<synara_generative_ui>\n${STREAMING_SYNARA_UI_PROMPT}\n</synara_generative_ui>`,
     );
+    expect(STREAMING_SYNARA_UI_PROMPT).toContain("one crisp takeaway sentence (<= 20 words)");
+    expect(STREAMING_SYNARA_UI_PROMPT).toContain("never repeat the visual's facts in prose");
+    expect(STREAMING_SYNARA_UI_PROMPT).toContain(
+      "Skip visuals only on simple single-sentence or purely conversational turns",
+    );
     expect(out.endsWith("\n\nCompare these")).toBe(true);
     expect(
       providerUserSystemPromptOverheadChars({

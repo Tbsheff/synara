@@ -104,10 +104,13 @@ import { ManagedAttachmentRepository } from "./persistence/Services/ManagedAttac
 import { ComputerService } from "./computer/Services/ComputerService";
 import {
   authorizeDesktopShutdown,
+  DESKTOP_ACTIVITY_ROUTE_PATH,
+  DESKTOP_CLEAR_PROMPT_CACHE_ROUTE_PATH,
   DESKTOP_COMPUTER_EMERGENCY_STOP_ROUTE_PATH,
   DESKTOP_SHUTDOWN_ROUTE_PATH,
   type ServerShutdownController,
 } from "./serverShutdown";
+import { clearDevPromptOverrideCache } from "./devPromptOverrides";
 import { resolveFavicon, tryParseHost } from "./siteFaviconCache";
 import {
   ifNoneMatchSatisfies,
@@ -248,6 +251,8 @@ export function makeEffectHttpRouteLayer(
   return Layer.mergeAll(
     makeHealthEffectRouteLayer(readiness),
     makeDesktopShutdownEffectRouteLayer(shutdownController),
+    makeDesktopActivityEffectRouteLayer(),
+    makeDesktopClearPromptCacheEffectRouteLayer(),
     makeDesktopComputerEmergencyStopRouteLayer(),
     authEffectRouteLayer,
     projectFaviconEffectRouteLayer,
@@ -288,6 +293,166 @@ export function makeDesktopShutdownEffectRouteLayer(shutdownController: ServerSh
 
       yield* shutdownController.requestStop;
       return HttpServerResponse.jsonUnsafe({ accepted: true }, { status: 202 });
+    }),
+  );
+}
+
+export interface ServerDesktopActivitySummary {
+  readonly activeTurnCount: number;
+  readonly backgroundTaskCount: number;
+  readonly busy: boolean;
+  readonly activeThreads: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly backgroundOnly: boolean;
+  }>;
+}
+
+export function summarizeServerDesktopActivity(
+  threads: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly deletedAt?: string | null | undefined;
+    readonly latestTurn?: { readonly state: string } | null | undefined;
+    readonly session?:
+      | {
+          readonly status: string;
+          readonly activeTurnId: string | null;
+        }
+      | null
+      | undefined;
+    readonly pendingBackgroundTaskCount?: number | undefined;
+  }>,
+): ServerDesktopActivitySummary {
+  let activeTurnCount = 0;
+  let backgroundTaskCount = 0;
+  const activeThreads: Array<{
+    readonly id: string;
+    readonly title: string;
+    readonly backgroundOnly: boolean;
+  }> = [];
+
+  for (const thread of threads) {
+    if (thread.deletedAt != null) continue;
+    const hasActiveTurn =
+      thread.latestTurn?.state === "running" ||
+      (thread.session != null &&
+        thread.session.status !== "error" &&
+        thread.session.status !== "stopped" &&
+        thread.session.activeTurnId !== null);
+    const pendingBg = Math.max(0, thread.pendingBackgroundTaskCount ?? 0);
+    if (hasActiveTurn) {
+      activeTurnCount += 1;
+    }
+    if (pendingBg > 0) {
+      backgroundTaskCount += pendingBg;
+    }
+    if (hasActiveTurn || pendingBg > 0) {
+      activeThreads.push({
+        id: thread.id,
+        title: thread.title,
+        backgroundOnly: !hasActiveTurn && pendingBg > 0,
+      });
+    }
+  }
+
+  return {
+    activeTurnCount,
+    backgroundTaskCount,
+    busy: activeTurnCount > 0 || backgroundTaskCount > 0,
+    activeThreads,
+  };
+}
+
+export function makeDesktopActivityEffectRouteLayer() {
+  return HttpRouter.add(
+    "GET",
+    DESKTOP_ACTIVITY_ROUTE_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const config = yield* ServerConfig;
+      const authorization = authorizeDesktopShutdown({
+        config,
+        remoteAddress: request.remoteAddress,
+        authorization: request.headers.authorization,
+      });
+
+      if (!authorization.authorized) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: authorization.reason === "unavailable" ? "Not Found" : "Unauthorized" },
+          {
+            status: authorization.status,
+            ...(authorization.status === 401
+              ? { headers: { "WWW-Authenticate": 'Bearer realm="synara-desktop-activity"' } }
+              : {}),
+          },
+        );
+      }
+
+      const snapshotQuery = Option.getOrUndefined(
+        yield* Effect.serviceOption(ProjectionSnapshotQuery),
+      );
+      if (snapshotQuery) {
+        const snapshot = yield* snapshotQuery
+          .getShellSnapshot()
+          .pipe(Effect.catch(() => Effect.succeed(null)));
+        if (snapshot) {
+          return HttpServerResponse.jsonUnsafe(summarizeServerDesktopActivity(snapshot.threads), {
+            status: 200,
+          });
+        }
+      }
+
+      const orchestrationEngine = Option.getOrUndefined(
+        yield* Effect.serviceOption(OrchestrationEngineService),
+      );
+      if (orchestrationEngine) {
+        const readModel = yield* orchestrationEngine.getReadModel();
+        return HttpServerResponse.jsonUnsafe(summarizeServerDesktopActivity(readModel.threads), {
+          status: 200,
+        });
+      }
+
+      return HttpServerResponse.jsonUnsafe(
+        {
+          activeTurnCount: 0,
+          backgroundTaskCount: 0,
+          busy: false,
+          activeThreads: [],
+        } satisfies ServerDesktopActivitySummary,
+        { status: 200 },
+      );
+    }),
+  );
+}
+
+export function makeDesktopClearPromptCacheEffectRouteLayer() {
+  return HttpRouter.add(
+    "POST",
+    DESKTOP_CLEAR_PROMPT_CACHE_ROUTE_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const config = yield* ServerConfig;
+      const authorization = authorizeDesktopShutdown({
+        config,
+        remoteAddress: request.remoteAddress,
+        authorization: request.headers.authorization,
+      });
+
+      if (!authorization.authorized) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: authorization.reason === "unavailable" ? "Not Found" : "Unauthorized" },
+          {
+            status: authorization.status,
+            ...(authorization.status === 401
+              ? { headers: { "WWW-Authenticate": 'Bearer realm="synara-desktop-prompt-cache"' } }
+              : {}),
+          },
+        );
+      }
+
+      clearDevPromptOverrideCache();
+      return HttpServerResponse.jsonUnsafe({ cleared: true }, { status: 200 });
     }),
   );
 }

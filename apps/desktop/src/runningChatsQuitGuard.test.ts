@@ -323,4 +323,25 @@ describe("running chats quit guard", () => {
     await expect(decision).resolves.toBe(true);
     expect(guard.hasAllowedQuit()).toBe(true);
   });
+
+  it("does not latch hasAllowedQuit when latchAllow is false (in-place backend reload)", async () => {
+    const guard = makeRunningChatsQuitGuard(() => "reload-1");
+    const first = guard.askRenderer({
+      send: vi.fn(),
+      isRendererAvailable: () => true,
+      latchAllow: false,
+    });
+    guard.receiveResponse({ requestId: "reload-1", phase: "decision", allow: true });
+    await expect(first).resolves.toBe(true);
+    expect(guard.hasAllowedQuit()).toBe(false);
+
+    const quitSend = vi.fn();
+    const second = guard.askRenderer({
+      send: quitSend,
+      isRendererAvailable: () => true,
+    });
+    expect(quitSend).toHaveBeenCalledOnce();
+    guard.receiveResponse({ requestId: "reload-1", phase: "decision", allow: false });
+    await expect(second).resolves.toBe(false);
+  });
 });

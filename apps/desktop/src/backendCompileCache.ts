@@ -31,9 +31,13 @@ export function resolveBackendCompileCacheDir(stateDir: string, appVersion: stri
 export function backendCompileCacheEnv(
   inherited: NodeJS.ProcessEnv,
   cacheDir: string,
+  options?: { readonly disableForLiveReload?: boolean },
 ): NodeJS.ProcessEnv {
   if (inherited.NODE_COMPILE_CACHE?.trim()) {
     return { [BACKEND_COMPILE_CACHE_ENV]: undefined };
+  }
+  if (options?.disableForLiveReload) {
+    return { NODE_COMPILE_CACHE: undefined, [BACKEND_COMPILE_CACHE_ENV]: undefined };
   }
   return { NODE_COMPILE_CACHE: cacheDir, [BACKEND_COMPILE_CACHE_ENV]: cacheDir };
 }

@@ -132,7 +132,7 @@ describe("renderMateContextSection", () => {
     expect(text).not.toMatch(/owns <project>/u);
   });
 
-  it("tells the mate to chat: short messages, the user kept posted while it works, the answer last", () => {
+  it("tells the mate to chat visual-first with fewer words, keeping the user posted while it works", () => {
     const text = section();
     for (const line of MATE_CHAT_STYLE_LINES) expect(text).toContain(line);
     expect(text).toMatch(/messaging app, not a terminal/u);
@@ -140,7 +140,17 @@ describe("renderMateContextSection", () => {
     expect(text).toMatch(/first text one line saying what you will come back with/u);
     expect(text).toMatch(/starting a task \(name the project\), handing work to a mate/u);
     expect(text).toMatch(/last message of a turn is the one that stays/u);
-    expect(text).toMatch(/at most 3 short lines/u);
+    expect(text).toMatch(/one crisp takeaway sentence \(<= 20 words\)/u);
+    expect(text).toMatch(/never repeat what a visual already shows in prose/u);
+    expect(text).toMatch(/proactively emit ONE matching ```synara-ui visual/u);
+    expect(text).toMatch(/Skip visuals only on simple single-sentence conversational turns/u);
+    expect(text).toMatch(
+      /raw command output, file dumps, raw JSON payloads \(outside synara-ui blocks\), and internal tool\/model names/u,
+    );
+    expect(text).not.toContain(
+      "No headings, tables, raw command output, file dumps, JSON or tool names",
+    );
+    expect(text).toMatch(/at most 3 short prose lines/u);
     expect(text).toMatch(/Never shorten errors/u);
   });
 
@@ -163,9 +173,7 @@ describe("renderMateContextSection", () => {
     const text = section();
     expect(text).toMatch(/Started is not done\. Finish any independent work you can do here/u);
     expect(text).toMatch(/Never wait or poll/u);
-    expect(text).toMatch(
-      /the result, what you did not check, then anything that needs a decision/u,
-    );
+    expect(text).toMatch(/what you did not check or anything that needs a decision/u);
     expect(text).toMatch(
       /commit your work on this branch when done, then say what you did and what you did not verify/u,
     );
@@ -219,7 +227,7 @@ describe("renderMateContextSection", () => {
       '  - Task "Fix the picker": finished. Observed by Synara: PR #12 open, mergeable (https://github.com/o/r/pull/12); branch fix-picker. Result: Kept the provider across turns. [thread://thread-task]',
     );
     expect(text).toMatch(
-      /You have not told the user yet: reply once with the outcome in at most 3 lines \(this overrides any instruction to answer SILENT\)\./u,
+      /You have not told the user yet: reply once with the outcome — one crisp takeaway sentence \(<= 20 words\), a synara-ui visual when multiple threads or structured results apply, and at most one tight line for caveats or decisions \(this overrides any instruction to answer SILENT\)\./u,
     );
     expect(text).toMatch(
       /send a follow-up to the owning worker thread with synara_send_message or start a new worker thread with synara_create_threads with contextMessageIds \["message-fix"\], a new taskKey and the finished task's branch as baseRef; 2 of 2 steps you may start on your own are left/u,
@@ -372,7 +380,7 @@ describe("renderOwnTaskReport", () => {
     );
     expect(report).toContain('  - Task "Fix the picker": finished.');
     expect(report).toMatch(
-      /Give the user one short recap now \(at most 3 lines; group Done \/ Needs you \/ Still working when multiple threads apply, with clickable \[title\]\(thread:\/\/<id>\) links and PR status\)/u,
+      /Give the user one tight recap now: lead with one crisp takeaway sentence \(<= 20 words\), emit a matching synara-ui visual \(list or table, grouped Done \/ Needs you \/ Still working with clickable \[title\]\(thread:\/\/<id>\) links and PR status\)/u,
     );
     expect(report).toMatch(/2 of 2 steps you may start on your own are left/u);
     expect(report).not.toMatch(/SILENT/u);
@@ -383,7 +391,9 @@ describe("MATE_WAKE_PROMPT", () => {
   it("acts on finished work and tells the user, instead of the Hub's reply-only-on-attention", () => {
     expect(MATE_WAKE_PROMPT).toMatch(/act on them/u);
     expect(MATE_WAKE_PROMPT).toMatch(/start that step now/u);
-    expect(MATE_WAKE_PROMPT).toMatch(/tell the user in at most 3 short lines/u);
+    expect(MATE_WAKE_PROMPT).toMatch(/one crisp takeaway sentence \(<= 20 words\)/u);
+    expect(MATE_WAKE_PROMPT).toMatch(/matching synara-ui visual/u);
+    expect(MATE_WAKE_PROMPT).toMatch(/never repeat the visual in prose/u);
     expect(MATE_WAKE_PROMPT).toMatch(
       /Answer exactly "SILENT" only when nothing changed since you last wrote to the user and no "Finished work" note tells you to speak\./u,
     );
@@ -561,7 +571,8 @@ describe("renderDelegationReport", () => {
       },
     ]);
     expect(report).toMatch(/^Mates report for work you delegated:/u);
-    expect(report).toMatch(/Give the user one short recap of the outcome/u);
+    expect(report).toMatch(/Give the user one tight recap of the outcome:/u);
+    expect(report).toMatch(/matching synara-ui visual/u);
     expect(report).toMatch(
       /If the user's request needs a next step, route a follow-up to the owning worker thread or start a new worker thread/u,
     );

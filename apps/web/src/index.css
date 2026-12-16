@@ -46,11 +46,16 @@
   --color-warning: var(--warning);
   --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
+  --color-status-waiting: var(--status-waiting);
+  --color-status-working: var(--status-working);
+  --color-status-review: var(--status-review);
   --color-status-success: var(--status-success);
   --color-status-failure: var(--status-failure);
   --color-status-open: var(--status-open);
   --color-status-merged: var(--status-merged);
   --color-status-neutral: var(--status-neutral);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -127,7 +132,10 @@
        transparent than card/input borders — color-mix toward transparent scales the
        border's alpha (same proven form as the seam-hover tint below) and stays
        theme-aware because --color-border already differs per theme. */
-    --app-surface-divider: color-mix(in srgb, var(--color-border) 60%, transparent);
+    --app-surface-divider: var(
+      --color-border-light,
+      color-mix(in srgb, var(--color-border) 75%, transparent)
+    );
   }
 }
 
@@ -326,6 +334,10 @@
     background: var(--app-content-surface, var(--color-background-surface));
   }
 
+  .app-pane-surface {
+    background: var(--app-pane-surface, var(--sidebar, var(--color-background-surface)));
+  }
+
   /* ─── Content seam (sidebar ↔ route divider) ──────────────────────────────────
      Chat, settings, kanban, automations, and the other route surfaces share one
      square content edge. The visible seam belongs to the content surface; the
@@ -337,14 +349,11 @@
                        seam with the block's hairline instead; its hover state sits next to
                        that rule (`.chat-content-card::after`, below). */
   .chat-content-card {
-    /* The outer seam reads stronger than --color-border (and NOT the more-transparent
-       --app-surface-divider used by the internal hairlines/splits): the route's outer
-       edge against the sidebar should read as solid. Do not re-unify these. */
-    --seam-line: --alpha(var(--color-black) / 5%);
+    --seam-line: var(--color-border-light, --alpha(var(--color-black) / 8%));
   }
 
   .dark .chat-content-card {
-    --seam-line: --alpha(var(--color-white) / 5%);
+    --seam-line: var(--color-border-light, --alpha(var(--color-white) / 8%));
   }
 
   [data-sidebar-side="left"] .chat-content-card {
@@ -385,12 +394,12 @@
      small shell gap to the window's right and bottom edges. Route headers keep rendering
      their titles and actions, now on the shell band above the block. */
   [data-sidebar-layout="rail"] {
-    --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 97%, black);
-    --app-rail-panel-background: color-mix(
-      in srgb,
-      var(--app-rail-shell-tone) 50%,
-      var(--color-background-surface)
+    --app-rail-shell-tone: var(
+      --app-chrome-surface,
+      color-mix(in srgb, var(--color-background-surface) 92%, black)
     );
+    --app-rail-panel-background: var(--app-pane-surface-opaque, var(--sidebar));
+    --app-rail-tab-active-surface: var(--card, var(--color-background-surface));
     --app-rail-shell-background: color-mix(
       in srgb,
       var(--app-rail-shell-tone) var(--app-rail-shell-opacity, 100%),
@@ -399,17 +408,27 @@
     /* Real CSS borders at 0.5px (one device pixel on Retina): per-side inset shadows would
        overlap on the rounded corners and draw them thicker than the straight edges. */
     --app-rail-inset-border-width: 0.5px;
-    --app-rail-inset-border: color-mix(in srgb, black 10%, transparent);
-    --app-rail-inset-border-hover: color-mix(in srgb, black 20%, transparent);
+    --app-rail-inset-border: var(--color-border-light, color-mix(in srgb, black 10%, transparent));
+    --app-rail-inset-border-hover: var(
+      --color-border-heavy,
+      color-mix(in srgb, black 20%, transparent)
+    );
     --app-rail-inset-radius: calc(var(--radius) * 1.3);
     --app-rail-inset-gap: 3px;
   }
 
   .dark [data-sidebar-layout="rail"] {
-    --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 95%, white);
-    --app-rail-panel-background: var(--app-rail-shell-tone);
-    --app-rail-inset-border: color-mix(in srgb, white 9%, transparent);
-    --app-rail-inset-border-hover: color-mix(in srgb, white 18%, transparent);
+    --app-rail-shell-tone: var(
+      --app-chrome-surface,
+      color-mix(in srgb, var(--color-background-surface) 75%, black)
+    );
+    --app-rail-panel-background: var(--app-pane-surface-opaque, var(--sidebar));
+    --app-rail-tab-active-surface: var(--card, var(--color-background-surface));
+    --app-rail-inset-border: var(--color-border-light, color-mix(in srgb, white 9%, transparent));
+    --app-rail-inset-border-hover: var(
+      --color-border-heavy,
+      color-mix(in srgb, white 18%, transparent)
+    );
   }
 
   /* The panel is the block's left end: border on its outer three sides only. */
@@ -435,9 +454,8 @@
     --app-rail-tab-active-surface: var(--app-glass-raised-surface);
   }
 
-  /* Dark: the raised tint is darker than the coat, so the tab keeps a light ink tint. */
   :root.dark[data-window-translucency="window"] [data-sidebar-layout="rail"] {
-    --app-rail-tab-active-surface: color-mix(in srgb, var(--foreground) 8%, transparent);
+    --app-rail-tab-active-surface: color-mix(in srgb, var(--foreground) 12%, transparent);
   }
 
   :root[data-window-translucency="window"] [data-sidebar-layout="rail"] .sidebar-icon-chip {
@@ -1039,17 +1057,17 @@
   --info-foreground: var(--color-text-accent, #526fff);
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
-  /* Status tints — the one source of color for status indicators (PR state glyphs, check
-     glyphs, the checks ring). Each is the plain role color in light and a step toward white
-     in dark, where the near-black surface makes the role weight read as a heavy block. Mix
-     from the role tokens only, never from `--success-foreground`/`--destructive-foreground`:
-     those are the on-fill contrast ink (white under the runtime theme), not a lighter shade.
-     `--color-decoration-added` is injected by the runtime theme, hence the fallback. */
-  --status-success: var(--success);
-  --status-failure: var(--destructive);
-  --status-open: var(--color-decoration-added, var(--success));
-  --status-merged: var(--color-indigo-500);
-  --status-neutral: var(--color-zinc-500);
+  --status-waiting: #945500;
+  --status-working: #0369a1;
+  --status-review: #047857;
+  --status-success: #047857;
+  --status-failure: #c62828;
+  --status-open: #047857;
+  --status-merged: #5b46d9;
+  --status-neutral: #5c6374;
+  --border-subtle: --alpha(var(--color-black) / 8%);
+  --border-strong: --alpha(var(--color-black) / 21%);
+  --color-text-placeholder: #737a8b;
   /* Project palette (Edit project → Icons). Same recipe as the status tints: the plain
      color in light, a step toward white in dark. */
   --project-red: var(--color-red-500);
@@ -1105,15 +1123,17 @@
     --info-foreground: var(--color-text-accent, #6073cc);
     --success: var(--color-emerald-500);
     --success-foreground: var(--color-emerald-400);
-    --status-success: color-mix(in srgb, var(--success) 72%, var(--color-white));
-    --status-failure: color-mix(in srgb, var(--destructive) 72%, var(--color-white));
-    --status-open: color-mix(
-      in srgb,
-      var(--color-decoration-added, var(--success)) 72%,
-      var(--color-white)
-    );
-    --status-merged: color-mix(in srgb, var(--color-indigo-500) 72%, var(--color-white));
-    --status-neutral: color-mix(in srgb, var(--color-zinc-500) 72%, var(--color-white));
+    --status-waiting: #f2b94b;
+    --status-working: #56a8f5;
+    --status-review: #3ecf8e;
+    --status-success: #3ecf8e;
+    --status-failure: #f06560;
+    --status-open: #3ecf8e;
+    --status-merged: #a78bfa;
+    --status-neutral: #9aa0ae;
+    --border-subtle: --alpha(var(--color-white) / 8%);
+    --border-strong: --alpha(var(--color-white) / 19%);
+    --color-text-placeholder: #7f8696;
     --project-red: color-mix(in srgb, var(--color-red-500) 72%, var(--color-white));
     --project-orange: color-mix(in srgb, var(--color-orange-500) 72%, var(--color-white));
     --project-yellow: color-mix(in srgb, var(--color-yellow-400) 80%, var(--color-white));
@@ -3473,13 +3493,12 @@ diffs-container {
    dropdown/control token derived from the active chrome theme. */
 :root {
   --composer-surface: color-mix(in oklab, var(--color-background-control) 90%, transparent);
-  /* Same hue as before, darkened until it reads 4.5:1 on the light composer surface. */
-  --runtime-full-access-accent: #c24904;
+  --runtime-full-access-accent: var(--status-waiting, #945500);
 }
 
 .dark {
   --composer-surface: var(--color-token-dropdown-background);
-  --runtime-full-access-accent: #fe8549;
+  --runtime-full-access-accent: var(--status-waiting, #f2b94b);
 }
 
 /* Raised-chrome outline — the single border shared by every surface that floats over
@@ -3493,13 +3512,8 @@ diffs-container {
    Floating menus, pickers, and popovers deliberately stay on plain `border-border` —
    they are transient overlays, not part of this raised-card family. */
 :root {
-  --surface-border-strength: 55%;
-  --surface-border: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--color-border-heavy) 95%, var(--foreground) 5%)
-      var(--surface-border-strength),
-    transparent
-  );
+  --surface-border-strength: 100%;
+  --surface-border: color-mix(in srgb, var(--border) var(--surface-border-strength), transparent);
   /* Light keeps rail and input identical; only dark splits them (see below). */
   --composer-stacked-border: var(--surface-border);
 }
@@ -3549,16 +3563,28 @@ diffs-container {
    model row below it in started threads. The composer inside keeps its own surface, border,
    shadow and radius; the tray only follows its corners. */
 :root {
-  --composer-tray-tone: color-mix(in oklab, var(--foreground) 2%, var(--background));
-  --composer-tray-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --composer-tray-tone: var(
+    --app-pane-surface-opaque,
+    color-mix(in oklab, var(--foreground) 3%, var(--background))
+  );
+  --composer-tray-border: var(
+    --color-border-light,
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
   /* Resolved here, from the block composer's radius, so the tray keeps rounded corners when
      a started thread's one-line composer turns into a pill inside it. */
   --composer-tray-radius: calc(var(--composer-radius) + 0.25rem + 1px);
 }
 
 .dark {
-  --composer-tray-tone: color-mix(in oklab, var(--foreground) 4%, var(--background));
-  --composer-tray-border: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --composer-tray-tone: var(
+    --app-pane-surface-opaque,
+    color-mix(in oklab, var(--foreground) 2%, var(--background))
+  );
+  --composer-tray-border: var(
+    --color-border-light,
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
 }
 
 /* The queued follow-up rail above the tray reads as a tab of it: the tray's grey and hairline
@@ -3660,7 +3686,7 @@ diffs-container {
 
 :root[data-window-translucency="window"]
   [data-hub-worker-pane]:is([data-hub-worker-fit="overlay"], [data-hub-worker-fit="full"]) {
-  background: var(--color-background-surface);
+  background: var(--app-pane-surface-opaque, var(--color-background-surface));
 }
 
 /* Code, diff, and file viewers paint their own fill (`--synara-code-surface` in
@@ -3988,12 +4014,10 @@ diffs-container {
    `--composer-glass-opacity` keeps every composer-family surface on one knob. A
    whole-window glass shell replaces this material entirely; see `.app-glass-raised`. */
 :root {
-  --composer-glass-opacity: 55%;
-  --composer-glass-stacked-opacity: calc(var(--composer-glass-opacity) / 2);
+  --composer-glass-opacity: 92%;
+  --composer-glass-stacked-opacity: 72%;
   --composer-glass-filter: blur(40px) saturate(150%);
-  /* Same base as `.composer-picker-menu-surface`, kept opaque here so the shared
-     `--composer-glass-opacity` knob is the only thing thinning it. */
-  --composer-glass-surface: var(--popover);
+  --composer-glass-surface: var(--card, var(--popover));
 }
 
 /* Sidebar-only glass still uses a translucent native macOS window behind the opaque

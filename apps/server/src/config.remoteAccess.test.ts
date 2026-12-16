@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeHttpsPublicOrigin, remoteAccessPolicyError } from "./config";
+import {
+  normalizeHttpsPublicOrigin,
+  normalizeLoopbackDevOrigin,
+  remoteAccessPolicyError,
+} from "./config";
 
 const remoteBase = {
   host: "0.0.0.0",
@@ -50,5 +54,32 @@ describe("remote access policy", () => {
     ]) {
       expect(normalizeHttpsPublicOrigin(new URL(value))).toBeNull();
     }
+  });
+
+  it("accepts only loopback HTTP root origins for SYNARA_TRUSTED_DEV_ORIGIN", () => {
+    expect(normalizeLoopbackDevOrigin(new URL("http://localhost:5733/"))?.origin).toBe(
+      "http://localhost:5733",
+    );
+    expect(normalizeLoopbackDevOrigin(new URL("http://127.0.0.1:5733/"))?.origin).toBe(
+      "http://127.0.0.1:5733",
+    );
+    expect(normalizeLoopbackDevOrigin(new URL("http://[::1]:5733/"))?.origin).toBe(
+      "http://[::1]:5733",
+    );
+    for (const value of [
+      "https://localhost:5733/",
+      "http://evil.test:5733/",
+      "http://localhost:5733/path",
+      "http://user:pass@localhost:5733/",
+    ]) {
+      expect(normalizeLoopbackDevOrigin(new URL(value))).toBeNull();
+    }
+    expect(
+      remoteAccessPolicyError({
+        ...remoteBase,
+        trustedDevOrigin: new URL("http://localhost:5733/"),
+        allowInsecureRemote: true,
+      }),
+    ).toContain("SYNARA_TRUSTED_DEV_ORIGIN");
   });
 });

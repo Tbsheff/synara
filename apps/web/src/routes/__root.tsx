@@ -47,6 +47,7 @@ import { Throttler } from "@tanstack/react-pacer";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { isBetaFeatureOn, MATES_ON } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
+import { LiveReloadCoordinator } from "../components/LiveReloadCoordinator";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
@@ -415,6 +416,7 @@ function RootRouteView() {
   const desktopChrome = (
     <>
       <RunningChatsQuitCoordinator />
+      <LiveReloadCoordinator />
       {desktopWindowControls}
     </>
   );

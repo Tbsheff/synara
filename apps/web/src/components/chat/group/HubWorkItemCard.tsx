@@ -4,18 +4,61 @@ import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
 import { Button } from "~/components/ui/button";
 import { useState } from "react";
+import { cn } from "~/lib/utils";
 import { TaskProgressSteps } from "../TaskProgressSteps";
 import { useTranslation } from "~/i18n";
 
-const STATE_LABELS: Record<HubWorkItem["state"], string> = {
-  queued: "Queued",
-  starting: "Starting",
-  working: "Working",
-  waiting: "Waiting on you",
-  idle: "Idle",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
+const STATE_PRESENTATION: Record<
+  HubWorkItem["state"],
+  {
+    readonly label: string;
+    readonly dotClass: string;
+    readonly textClass: string;
+    readonly pulse?: boolean;
+  }
+> = {
+  queued: {
+    label: "Queued",
+    dotClass: "bg-status-working/70",
+    textClass: "text-status-working",
+  },
+  starting: {
+    label: "Starting",
+    dotClass: "bg-status-working",
+    textClass: "text-status-working",
+    pulse: true,
+  },
+  working: {
+    label: "Working",
+    dotClass: "bg-status-working",
+    textClass: "text-status-working",
+    pulse: true,
+  },
+  waiting: {
+    label: "Waiting on you",
+    dotClass: "bg-status-waiting",
+    textClass: "text-status-waiting",
+  },
+  idle: {
+    label: "Idle",
+    dotClass: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
+    textClass: "text-muted-foreground",
+  },
+  completed: {
+    label: "Completed",
+    dotClass: "bg-status-review",
+    textClass: "text-status-review",
+  },
+  failed: {
+    label: "Failed",
+    dotClass: "bg-status-failure",
+    textClass: "text-status-failure",
+  },
+  cancelled: {
+    label: "Cancelled",
+    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
+    textClass: "text-[var(--color-text-foreground-tertiary)]",
+  },
 };
 
 export function HubWorkItemCard({
@@ -30,9 +73,10 @@ export function HubWorkItemCard({
   const [expanded, setExpanded] = useState(false);
   const workerThreadId = item.workerThreadId;
   const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
+  const statePresentation = STATE_PRESENTATION[item.state];
   return (
     <article
-      className="rounded-xl border border-border bg-card/50 px-3 py-2"
+      className="rounded-xl border border-border bg-card px-3 py-2 shadow-[var(--app-elevated-shadow)]"
       aria-label={t("workspace:work", { value0: item.title })}
     >
       <div className="flex items-center gap-2">
@@ -61,8 +105,21 @@ export function HubWorkItemCard({
         ) : (
           <p className="min-w-0 flex-1 truncate text-ui font-medium">{item.title}</p>
         )}
-        <span className="shrink-0 text-ui-xs text-muted-foreground">
-          {STATE_LABELS[item.state]}
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 text-ui-xs font-medium",
+            statePresentation.textClass,
+          )}
+        >
+          <span
+            className={cn(
+              "block size-2 shrink-0 rounded-full",
+              statePresentation.dotClass,
+              statePresentation.pulse && "motion-safe:animate-pulse",
+            )}
+            aria-hidden
+          />
+          <span>{statePresentation.label}</span>
         </span>
       </div>
       {item.state === "queued" && item.queueReason ? (

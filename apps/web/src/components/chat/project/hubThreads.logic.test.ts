@@ -87,12 +87,18 @@ function buildRows(input: {
 }
 
 describe("resolveHubThreadStatusBadge", () => {
-  it("returns distinct labels and classes for all 5 lifecycle buckets", () => {
+  it("returns distinct labels and semantic token classes for all 5 lifecycle buckets", () => {
     expect(resolveHubThreadStatusBadge("waiting").label).toBe("Waiting on you");
+    expect(resolveHubThreadStatusBadge("waiting").dotClass).toBe("bg-status-waiting");
+    expect(resolveHubThreadStatusBadge("waiting").pillClassName).toBe("text-status-waiting");
     expect(resolveHubThreadStatusBadge("working").label).toBe("Working");
     expect(resolveHubThreadStatusBadge("working").pulse).toBe(true);
+    expect(resolveHubThreadStatusBadge("working").dotClass).toBe("bg-status-working");
     expect(resolveHubThreadStatusBadge("review").label).toBe("Ready for review");
+    expect(resolveHubThreadStatusBadge("review").dotClass).toBe("bg-status-review");
+    expect(resolveHubThreadStatusBadge("review").pillClassName).toBe("text-status-review");
     expect(resolveHubThreadStatusBadge("idle").label).toBe("Idle");
+    expect(resolveHubThreadStatusBadge("idle").dotClass).toContain("bg-transparent");
     expect(resolveHubThreadStatusBadge("resolved").label).toBe("Resolved");
   });
 });

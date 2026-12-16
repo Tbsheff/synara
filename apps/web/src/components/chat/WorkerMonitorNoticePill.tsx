@@ -82,7 +82,7 @@ export function WorkerMonitorNoticePill({
               <li key={`worker-monitor-thread:${thread.threadId}`}>
                 <button
                   type="button"
-                  className="inline cursor-pointer p-0 font-medium text-inherit underline decoration-foreground/25 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 hover:decoration-foreground/65"
+                  className="inline cursor-pointer p-0 font-medium text-inherit underline decoration-info/60 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 hover:decoration-info"
                   onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
                 >
                   {thread.title}
@@ -104,10 +104,10 @@ export function WorkerMonitorNoticePill({
                       className="group/prlink inline font-medium text-foreground no-underline"
                     >
                       <GitPullRequestIcon
-                        className="me-1 inline-block size-[0.9em] align-[-0.14em] shrink-0 text-emerald-600 dark:text-emerald-400"
+                        className="me-1 inline-block size-[0.9em] align-[-0.14em] shrink-0 text-status-open"
                         aria-hidden
                       />
-                      <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+                      <span className="underline decoration-status-open/60 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-status-open">
                         {t("chat:pR")}
                       </span>
                     </a>
@@ -129,7 +129,7 @@ export function WorkerMonitorNoticePill({
             trailing={
               singleThread.pr ? (
                 <>
-                  <span className="text-muted-foreground/45" aria-hidden>
+                  <span className="text-[var(--color-text-foreground-tertiary)]" aria-hidden>
                     ·
                   </span>
                   <a
@@ -138,11 +138,8 @@ export function WorkerMonitorNoticePill({
                     rel="noreferrer"
                     className="group/prlink inline-flex items-center gap-1 font-medium text-foreground no-underline"
                   >
-                    <GitPullRequestIcon
-                      className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
-                      aria-hidden
-                    />
-                    <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+                    <GitPullRequestIcon className="size-3 shrink-0 text-status-open" aria-hidden />
+                    <span className="underline decoration-status-open/60 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-status-open">
                       {t("chat:pR")}
                     </span>
                   </a>
@@ -163,7 +160,7 @@ export function WorkerMonitorNoticePill({
             >
               <button
                 type="button"
-                className="inline cursor-pointer p-0 text-inherit underline decoration-foreground/30 decoration-from-font underline-offset-[3px] hover:decoration-foreground/70"
+                className="inline cursor-pointer p-0 text-inherit underline decoration-info/60 decoration-from-font underline-offset-[3px] hover:decoration-info"
                 onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
               >
                 {thread.title}
@@ -173,7 +170,7 @@ export function WorkerMonitorNoticePill({
                   href={thread.pr}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline p-0 text-inherit underline decoration-foreground/30 decoration-from-font underline-offset-[3px] hover:decoration-foreground/70"
+                  className="inline p-0 text-inherit underline decoration-status-open/60 decoration-from-font underline-offset-[3px] hover:decoration-status-open"
                 >
                   {t("chat:pR")}
                 </a>

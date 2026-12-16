@@ -247,7 +247,8 @@ export function DelegatedThreadRow({
       ) : null}
     </>
   );
-  const bodyClassName = "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 py-2 text-left";
+  const bodyClassName =
+    "flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]";
   return (
     <div className="flex min-w-0 items-center gap-1" data-delegated-thread-row="">
       {onOpen ? (

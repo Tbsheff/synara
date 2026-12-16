@@ -4,6 +4,7 @@
 // Depends on: node-pty native bindings, Effect layers, PTY service contract
 
 import { createRequire } from "node:module";
+import * as NodePath from "node:path";
 
 import { Effect, FileSystem, Layer, Path } from "effect";
 import {
@@ -15,27 +16,92 @@ import {
   PtySpawnError,
 } from "../Services/PTY";
 
+export const SYNARA_PACKAGED_NODE_MODULES_DIR_ENV = "SYNARA_PACKAGED_NODE_MODULES_DIR";
+
 type NodePtyModule = typeof import("node-pty");
 type NodePtyLoader = () => Promise<NodePtyModule>;
 
 let didEnsureSpawnHelperExecutable = false;
+
+export function resolvePackagedNodePtyPackageDir(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const packagedNodeModules = env[SYNARA_PACKAGED_NODE_MODULES_DIR_ENV]?.trim();
+  if (!packagedNodeModules) {
+    return null;
+  }
+  return NodePath.join(packagedNodeModules, "node-pty");
+}
+
+export async function loadNodePtyModuleWithElectronFallback(options?: {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly importDefault?: () => Promise<NodePtyModule>;
+  readonly requireFromDir?: (packageDir: string) => NodePtyModule;
+}): Promise<NodePtyModule> {
+  const env = options?.env ?? process.env;
+  const importDefault = options?.importDefault ?? (() => import("node-pty"));
+  const requireFromDir =
+    options?.requireFromDir ??
+    ((packageDir: string) => {
+      const packagedRequire = createRequire(NodePath.join(packageDir, "package.json"));
+      return packagedRequire(packageDir) as NodePtyModule;
+    });
+
+  const packagedDir = resolvePackagedNodePtyPackageDir(env);
+  const preferPackagedForElectronAbi = env.ELECTRON_RUN_AS_NODE === "1" && packagedDir !== null;
+
+  if (preferPackagedForElectronAbi && packagedDir) {
+    try {
+      return requireFromDir(packagedDir);
+    } catch {
+      // Fall back to default resolution if packaged node-pty is unavailable.
+    }
+  }
+
+  try {
+    return await importDefault();
+  } catch (error) {
+    if (packagedDir && !preferPackagedForElectronAbi) {
+      try {
+        return requireFromDir(packagedDir);
+      } catch {
+        // Throw the original error below if fallback also fails.
+      }
+    }
+    throw error;
+  }
+}
 
 const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
   const requireForNodePty = createRequire(import.meta.url);
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
 
-  const packageJsonPath = requireForNodePty.resolve("node-pty/package.json");
-  const packageDir = path.dirname(packageJsonPath);
-  const candidates = [
-    path.join(packageDir, "build", "Release", "spawn-helper"),
-    path.join(packageDir, "build", "Debug", "spawn-helper"),
-    path.join(packageDir, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
-  ];
+  const packageDirs: string[] = [];
+  const packagedDir = resolvePackagedNodePtyPackageDir(process.env);
+  if (packagedDir && process.env.ELECTRON_RUN_AS_NODE === "1") {
+    packageDirs.push(packagedDir);
+  }
+  try {
+    const packageJsonPath = requireForNodePty.resolve("node-pty/package.json");
+    packageDirs.push(path.dirname(packageJsonPath));
+  } catch {
+    // Ignore when local node-pty is not resolvable from the staged snapshot.
+  }
+  if (packagedDir && !packageDirs.includes(packagedDir)) {
+    packageDirs.push(packagedDir);
+  }
 
-  for (const candidate of candidates) {
-    if (yield* fs.exists(candidate)) {
-      return candidate;
+  for (const packageDir of packageDirs) {
+    const candidates = [
+      path.join(packageDir, "build", "Release", "spawn-helper"),
+      path.join(packageDir, "build", "Debug", "spawn-helper"),
+      path.join(packageDir, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
+    ];
+    for (const candidate of candidates) {
+      if (yield* fs.exists(candidate)) {
+        return candidate;
+      }
     }
   }
   return null;
@@ -108,7 +174,9 @@ class NodePtyProcess implements PtyProcess {
 }
 
 // Creates the adapter layer with an injectable loader so startup/lazy-load behavior is testable.
-export const makeNodePtyLayer = (loadNodePtyModule: NodePtyLoader = () => import("node-pty")) =>
+export const makeNodePtyLayer = (
+  loadNodePtyModule: NodePtyLoader = () => loadNodePtyModuleWithElectronFallback(),
+) =>
   Layer.effect(
     PtyAdapter,
     Effect.gen(function* () {

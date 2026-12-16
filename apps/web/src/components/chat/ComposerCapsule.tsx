@@ -8,7 +8,7 @@
 // Exports: ComposerCapsuleRow, ComposerCapsule, ComposerCapsulePopover,
 // COMPOSER_CAPSULE_ACTION_CLASS_NAME
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -30,7 +30,7 @@ const COMPOSER_CAPSULE_CLASS_NAME = [
 /** Hover/open wash for clickable capsules, drawn on ::after: the glass fill is unlayered
  *  CSS, so a Tailwind `hover:bg-*` on the capsule itself would never win. */
 const COMPOSER_CAPSULE_INTERACTIVE_CLASS_NAME =
-  "cursor-pointer outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:transition-colors hover:text-foreground hover:after:bg-[var(--color-background-button-secondary-hover)] focus-visible:ring-1 focus-visible:ring-ring/60 data-popup-open:text-foreground data-popup-open:after:bg-[var(--color-background-button-secondary-hover)]";
+  "cursor-pointer outline-none transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:transition-colors hover:text-foreground hover:after:bg-[var(--color-background-button-secondary-hover)] focus-visible:ring-1 focus-visible:ring-ring/60 data-popup-open:text-foreground data-popup-open:after:bg-[var(--color-background-button-secondary-hover)]";
 
 /** Text action inside a capsule (tip "Turn on", "Use Medium"). */
 export const COMPOSER_CAPSULE_ACTION_CLASS_NAME = cn(
@@ -39,6 +39,27 @@ export const COMPOSER_CAPSULE_ACTION_CLASS_NAME = cn(
 );
 
 const COMPOSER_CAPSULE_ROW_SELECTOR = "[data-composer-capsule-row]";
+const COMPOSER_POPOVER_BOUNDARY_SELECTOR =
+  "[data-composer-popover-boundary], [data-hub-worker-pane], main, [data-slot='sidebar-inset']";
+
+export const COMPOSER_CAPSULE_POPOVER_COLLISION_AVOIDANCE = {
+  side: "flip",
+  align: "shift",
+  fallbackAxisSide: "none",
+} as const;
+
+export function resolveComposerCapsuleAnchor(trigger: Element | null): Element | null {
+  if (!trigger) {
+    return null;
+  }
+  return trigger.closest(COMPOSER_CAPSULE_ROW_SELECTOR) ?? trigger;
+}
+
+export function resolveComposerCapsuleBoundary(
+  trigger: Element | null,
+): Element | "clipping-ancestors" {
+  return trigger?.closest(COMPOSER_POPOVER_BOUNDARY_SELECTOR) ?? "clipping-ancestors";
+}
 
 export function ComposerCapsuleRow({ children }: { children: ReactNode }) {
   return (
@@ -147,12 +168,32 @@ export function ComposerCapsulePopover({
   children,
 }: ComposerCapsulePopoverProps) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const [initialAnchorWidthPx, setInitialAnchorWidthPx] = useState<number | null>(null);
+  const anchorElement = resolveComposerCapsuleAnchor(triggerElement);
+  const collisionBoundary = resolveComposerCapsuleBoundary(triggerElement);
+  const hasCapsuleRow = anchorElement !== null && anchorElement !== triggerElement;
   const close = () => setOpen(false);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      const measuredWidth =
+        resolveComposerCapsuleAnchor(triggerElement)?.getBoundingClientRect().width;
+      setInitialAnchorWidthPx(
+        measuredWidth && Number.isFinite(measuredWidth) && measuredWidth > 0
+          ? Math.round(measuredWidth)
+          : null,
+      );
+    }
+    setOpen(nextOpen);
+  };
+  const positionerStyle =
+    hasCapsuleRow && initialAnchorWidthPx !== null
+      ? ({ "--composer-capsule-anchor-width": `${initialAnchorWidthPx}px` } as CSSProperties)
+      : undefined;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
-        ref={triggerRef}
+        ref={setTriggerElement}
         type="button"
         className={cn(COMPOSER_CAPSULE_CLASS_NAME, COMPOSER_CAPSULE_INTERACTIVE_CLASS_NAME)}
         title={title}
@@ -165,10 +206,17 @@ export function ComposerCapsulePopover({
         side="top"
         align="start"
         sideOffset={8}
-        anchor={() =>
-          triggerRef.current?.closest(COMPOSER_CAPSULE_ROW_SELECTOR) ?? triggerRef.current
+        anchor={anchorElement}
+        collisionBoundary={collisionBoundary}
+        collisionPadding={8}
+        collisionAvoidance={COMPOSER_CAPSULE_POPOVER_COLLISION_AVOIDANCE}
+        positionerStyle={positionerStyle}
+        positionerClassName={
+          hasCapsuleRow
+            ? "w-[min(var(--anchor-width,var(--composer-capsule-anchor-width,var(--app-chat-max-width,46rem))),var(--available-width))] max-w-(--available-width)"
+            : "w-[min(28rem,var(--available-width))] max-w-(--available-width)"
         }
-        className="w-(--anchor-width) [&_[data-slot=popover-viewport]]:p-1"
+        className="w-full min-w-0 max-w-full ring-1 ring-border/70 duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [&_[data-slot=popover-viewport]]:p-1.5"
         data-testid={popupTestId}
       >
         {typeof children === "function" ? children(close) : children}

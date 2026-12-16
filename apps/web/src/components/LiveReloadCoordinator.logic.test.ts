@@ -1,0 +1,109 @@
+import type { DesktopLiveReloadState } from "@synara/contracts";
+import { describe, expect, it } from "vitest";
+
+import {
+  describePendingReloadPill,
+  describeReloadConfirmationCopy,
+} from "./LiveReloadCoordinator.logic";
+
+function makeState(overrides?: Partial<DesktopLiveReloadState>): DesktopLiveReloadState {
+  return {
+    enabled: true,
+    autoStart: true,
+    repoRoot: "/repo/synara",
+    webDevUrl: "http://localhost:5733",
+    configuredWebDevUrl: "http://localhost:5733",
+    serverEntry: null,
+    watchMode: "web-and-server",
+    hibernationMinutes: 0,
+    hibernated: false,
+    mode: "active",
+    viteManaged: true,
+    serverWatcherManaged: true,
+    lastError: null,
+    tiers: {
+      web: {
+        status: "active",
+        url: "http://localhost:5733",
+        managed: true,
+        portAutoPicked: false,
+        lastError: null,
+      },
+      prompts: {
+        status: "active",
+        dirPath: "/repo/synara/.synara-dev/prompts",
+        activeOverrides: [],
+      },
+      server: {
+        status: "pending-reload",
+        managed: true,
+        activeSnapshotDir: "/repo/synara/apps/server/.synara-live-reload-dist-1-100",
+        latestSnapshotDir: "/repo/synara/apps/server/.synara-live-reload-dist-2-200",
+        pendingReload: true,
+        autoReloadEligibleAt: null,
+        activeTurnCount: 2,
+        backgroundTaskCount: 1,
+        lastBuildAt: "2026-12-16T06:00:00.000Z",
+        lastError: null,
+      },
+    },
+    warnings: [],
+    recentLogs: [],
+    ...overrides,
+  };
+}
+
+describe("LiveReloadCoordinator.logic", () => {
+  it("shows the pending reload pill with busy turn and background task counts and honors per-snapshot dismissal", () => {
+    const state = makeState();
+    const pill = describePendingReloadPill(state, null);
+    expect(pill.visible).toBe(true);
+    expect(pill.busy).toBe(true);
+    expect(pill.headline).toBe("Server update ready");
+    expect(pill.detail).toContain("2 active turns");
+    expect(pill.detail).toContain("1 background task");
+
+    // Dismissing this snapshot hides the pill until a newer snapshot arrives.
+    expect(describePendingReloadPill(state, pill.snapshotKey).visible).toBe(false);
+    const newerState = makeState({
+      tiers: {
+        ...state.tiers,
+        server: {
+          ...state.tiers.server,
+          latestSnapshotDir: "/repo/synara/apps/server/.synara-live-reload-dist-3-300",
+        },
+      },
+    });
+    expect(describePendingReloadPill(newerState, pill.snapshotKey).visible).toBe(true);
+  });
+
+  it("hides the pill when Live Reload is disabled or no reload is pending", () => {
+    const state = makeState();
+    expect(describePendingReloadPill(null, null).visible).toBe(false);
+    expect(describePendingReloadPill(makeState({ enabled: false }), null).visible).toBe(false);
+    expect(
+      describePendingReloadPill(
+        makeState({
+          tiers: {
+            ...state.tiers,
+            server: { ...state.tiers.server, pendingReload: false },
+          },
+        }),
+        null,
+      ).visible,
+    ).toBe(false);
+  });
+
+  it("formats dedicated reload confirmation copy without mentioning Quit", () => {
+    const copy = describeReloadConfirmationCopy({
+      requestId: "req-1",
+      activeTurnCount: 1,
+      backgroundTaskCount: 2,
+      activeThreads: [{ id: "t1", title: "Task", backgroundOnly: false }],
+    });
+    expect(copy.title).toBe("Reload backend server now?");
+    expect(copy.description).toContain("1 active turn");
+    expect(copy.description).toContain("2 background tasks");
+    expect(copy.title.toLowerCase()).not.toContain("quit");
+  });
+});

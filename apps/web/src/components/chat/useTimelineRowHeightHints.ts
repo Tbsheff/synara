@@ -14,6 +14,7 @@ import {
   rememberTimelineRowHeight,
 } from "./timelineRowHeight.logic";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { readLegendListScrollableNode } from "./transcriptScroll";
 
 // The root owns these typography variables, so their signature is available before rows mount.
 // Once `useAppTypography` and `useTheme` have written their inline variables, read those
@@ -58,7 +59,7 @@ export function useTimelineRowHeightHints(
   // Reads one rendered row. Callers run right after layout (resize callbacks and the
   // list's own measurement pass), so this does not force an extra layout.
   const measureRowWidth = useCallback(() => {
-    const node: unknown = listRef.current?.getScrollableNode?.();
+    const node = readLegendListScrollableNode(listRef.current);
     if (!(node instanceof HTMLElement)) return;
     const width =
       node.querySelector<HTMLElement>("[data-timeline-row-kind]")?.getBoundingClientRect().width ??
@@ -71,7 +72,7 @@ export function useTimelineRowHeightHints(
   }, [listRef]);
 
   useLayoutEffect(() => {
-    const node: unknown = listRef.current?.getScrollableNode?.();
+    const node = readLegendListScrollableNode(listRef.current);
     if (!(node instanceof HTMLElement) || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measureRowWidth);
     observer.observe(node);

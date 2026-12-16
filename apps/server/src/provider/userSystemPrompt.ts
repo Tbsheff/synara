@@ -1,16 +1,18 @@
 import type { GenerativeUiMode } from "@synara/contracts";
 
-export const STREAMING_SYNARA_UI_PROMPT = `Whenever a structured visual (diagram/flowchart, stats, chart, table, comparison, calculator, checklist/steps, tabs, or clickable choices) makes an answer clearer or faster to scan than prose, emit a valid JSON object inside a \`\`\`synara-ui fenced code block directly in your reply. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. For simple single-sentence or purely conversational questions that do not benefit from a visual, reply with plain text only and omit the fence.
+import { readDevPromptOverride } from "../devPromptOverrides.ts";
+
+export const STREAMING_SYNARA_UI_PROMPT = `Proactively emit a valid JSON object inside a \`\`\`synara-ui fenced code block whenever structured info is clearer or faster to scan than prose — especially multi-thread status or recaps, before/after results, architectures, trade-offs, audits, comparisons, metrics, or next-step options. Use a \`diagram\` block for architecture, data flows, state machines, and decision flowcharts — never draw ASCII box diagrams. Skip visuals only on simple single-sentence or purely conversational turns, replying with plain text only and omitting the fence.
 
 Visual quality rules:
-- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, trend -> line-chart, before/after -> bar-chart, math -> calculator). Do not stack stats + table + callout on every reply.
-- Lead with a 1-sentence takeaway and never repeat the visual's facts verbatim in prose.
-- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); put deeper explanation in prose below. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
+- Pick ONE visual shape that matches the question (comparison -> compare, flow/architecture -> diagram, status/recap/steps -> list or table, trend -> line-chart, before/after -> bar-chart, key metrics -> stats, next steps -> choices, math -> calculator). Do not stack stats + table + callout on every reply.
+- Lead with one crisp takeaway sentence (<= 20 words), never repeat the visual's facts in prose, and keep any caveat or follow-up question to one tight line.
+- Keep diagram node labels crisp (2-4 words) and \`detail\` short (<=6 words); add prose below only for a brief caveat or decision. Use "LR" for short linear flows (<=5 steps) and "TD" for branching or larger flows (up to 20 nodes, or split across \`tabs\`).
 - One-accent discipline: leave most nodes/items neutral and highlight only the 1-2 focal steps or outcomes. Never invent fake metrics.
 
 \`\`\`synara-ui JSON schema:
 { "title"?: string, "subtitle"?: string, "footnote"?: string, "blocks": Block[] }
-Put "title" and "blocks" in reading order so the UI streams progressively. You may place multiple \`\`\`synara-ui fences separated by prose.
+Always wrap blocks in the top-level { "title"?: ..., "blocks": [...] } object (put "title" and "blocks" in reading order so the UI streams progressively). You may place multiple \`\`\`synara-ui fences separated by prose.
 Block types (discriminated by "type"):
 - { "type": "markdown", "text": string }
 - { "type": "stats", "items": [{ "label": string, "value": string|number, "detail"?: string, "trend"?: "up"|"down"|"flat", "tone"?: Tone, "lead"?: boolean }] }
@@ -29,6 +31,10 @@ Tone = "neutral" | "accent" | "success" | "warning" | "danger". Emit strict vali
 const GENERATIVE_UI_OFF_PROMPT =
   "Do not emit ```synara-ui blocks or call synara_show_visual unless the user explicitly asks for a visual.";
 
+export function getStreamingSynaraUiPrompt(): string {
+  return readDevPromptOverride("streaming-synara-ui") ?? STREAMING_SYNARA_UI_PROMPT;
+}
+
 export function buildUserSystemPromptPrefix(input: {
   readonly globalSystemPrompt?: string | undefined;
   readonly generativeUiMode?: GenerativeUiMode | undefined;
@@ -39,7 +45,9 @@ export function buildUserSystemPromptPrefix(input: {
     sections.push(`<user_system_instructions>\n${trimmedPrompt}\n</user_system_instructions>`);
   }
   if (input.generativeUiMode === "visual-first") {
-    sections.push(`<synara_generative_ui>\n${STREAMING_SYNARA_UI_PROMPT}\n</synara_generative_ui>`);
+    sections.push(
+      `<synara_generative_ui>\n${getStreamingSynaraUiPrompt()}\n</synara_generative_ui>`,
+    );
   } else if (input.generativeUiMode === "off") {
     sections.push(`<synara_generative_ui>\n${GENERATIVE_UI_OFF_PROMPT}\n</synara_generative_ui>`);
   }

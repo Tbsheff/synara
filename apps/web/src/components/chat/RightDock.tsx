@@ -42,6 +42,7 @@ import {
   SidebarProvider,
   SidebarRail,
 } from "../ui/sidebar";
+import { PANE_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import { CHAT_BACKGROUND_CLASS_NAME } from "./composerPickerStyles";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import {
@@ -387,7 +388,7 @@ export function RightDock(props: RightDockProps) {
         style={maximized ? { width: expandedWidth || undefined, zIndex: 30 } : undefined}
         data-dock-maximized={maximized ? "true" : undefined}
         innerClassName={cn(
-          CHAT_BACKGROUND_CLASS_NAME,
+          maximized ? CHAT_BACKGROUND_CLASS_NAME : PANE_SURFACE_CLASS_NAME,
           shouldSuppressChromeMotion && SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS,
         )}
         gapClassName={chromeMotionClass}

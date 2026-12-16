@@ -65,6 +65,27 @@ describe("trustedOrigins", () => {
     ).toBe(true);
   });
 
+  it("trusts SYNARA_TRUSTED_DEV_ORIGIN without requiring devUrl", () => {
+    const trustedOnlyConfig = {
+      devUrl: undefined,
+      trustedDevOrigin: new URL("http://localhost:5733/"),
+    } as ServerConfigShape;
+    expect(
+      isTrustedAppOrigin({
+        origin: "http://localhost:5733",
+        requestOrigin: "http://127.0.0.1:58090",
+        config: trustedOnlyConfig,
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedAppOrigin({
+        origin: "http://localhost:5173",
+        requestOrigin: "http://127.0.0.1:58090",
+        config: trustedOnlyConfig,
+      }),
+    ).toBe(false);
+  });
+
   it("no longer trusts the removed Synara Beta desktop origin", () => {
     expect(
       isTrustedAppOrigin({

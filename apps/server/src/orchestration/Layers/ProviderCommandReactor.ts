@@ -955,10 +955,17 @@ function withProviderThreadStatePrompts(input: {
   });
 }
 
-function providerPromptOverflowIssue(goalPromptOverheadChars: number): string {
-  return goalPromptOverheadChars > 0
-    ? "The latest message is too long to include the persistent thread goal. Shorten the message and retry."
-    : "The latest message is too long to include Synara Debug mode instructions. Shorten the message and retry.";
+function providerPromptOverflowIssue(input: {
+  readonly goalPromptOverheadChars: number;
+  readonly debugPromptOverheadChars: number;
+}): string {
+  if (input.goalPromptOverheadChars > 0) {
+    return "The latest message is too long to include the persistent thread goal. Shorten the message and retry.";
+  }
+  if (input.debugPromptOverheadChars > 0) {
+    return "The latest message is too long to include Synara Debug mode instructions. Shorten the message and retry.";
+  }
+  return "The latest message is too long to include system prompt instructions. Shorten the message and retry.";
 }
 
 // First visible turns and later continuations share the same pursuit fence.
@@ -4077,7 +4084,10 @@ const make = Effect.gen(function* () {
         return yield* new ProviderAdapterValidationError({
           provider: steerProvider,
           operation: "thread.turn.start",
-          issue: providerPromptOverflowIssue(goalPromptOverheadChars),
+          issue: providerPromptOverflowIssue({
+            goalPromptOverheadChars,
+            debugPromptOverheadChars,
+          }),
         });
       }
       const normalizedSteerInput = toNonEmptyProviderInput(composedSteerInput);
@@ -4391,7 +4401,10 @@ const make = Effect.gen(function* () {
       return yield* new ProviderAdapterValidationError({
         provider: selectedProvider as ProviderKind,
         operation: "thread.turn.start",
-        issue: providerPromptOverflowIssue(goalPromptOverheadChars),
+        issue: providerPromptOverflowIssue({
+          goalPromptOverheadChars,
+          debugPromptOverheadChars,
+        }),
       });
     }
     const interruptEscalation = pendingInterruptEscalations.get(input.threadId);

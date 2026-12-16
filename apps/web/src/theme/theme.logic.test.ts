@@ -634,3 +634,144 @@ describe("resolveProfileThemeAccent", () => {
     ).toEqual({ light: "#339cff", dark: "#339cff" });
   });
 });
+
+function parseRgbaAlpha(color: string): number {
+  const match = color.match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)/);
+  return match ? Number(match[1]) : 1;
+}
+
+function parseRgb(color: string): { r: number; g: number; b: number; a: number } {
+  if (color.startsWith("#")) {
+    return {
+      r: Number.parseInt(color.slice(1, 3), 16),
+      g: Number.parseInt(color.slice(3, 5), 16),
+      b: Number.parseInt(color.slice(5, 7), 16),
+      a: 1,
+    };
+  }
+  const nums = (color.match(/[\d.]+/g) ?? []).map(Number);
+  return { r: nums[0] ?? 0, g: nums[1] ?? 0, b: nums[2] ?? 0, a: nums[3] ?? 1 };
+}
+
+function relativeLuminanceOf(color: { r: number; g: number; b: number }): number {
+  const toLinear = (channel: number) => {
+    const s = channel / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * toLinear(color.r) + 0.7152 * toLinear(color.g) + 0.0722 * toLinear(color.b);
+}
+
+function compositedContrastRatio(fgColor: string, bgColor: string): number {
+  const fg = parseRgb(fgColor);
+  const bg = parseRgb(bgColor);
+  const composited = {
+    r: Math.round(fg.r * fg.a + bg.r * (1 - fg.a)),
+    g: Math.round(fg.g * fg.a + bg.g * (1 - fg.a)),
+    b: Math.round(fg.b * fg.a + bg.b * (1 - fg.a)),
+  };
+  const l1 = relativeLuminanceOf(composited);
+  const l2 = relativeLuminanceOf(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+describe("4-step surface elevation ladder and contrast floors", () => {
+  it.each(["dark", "light"] as const)(
+    "anchors contrast: 0 at a non-negative floor and keeps borders strictly ordered (%s)",
+    (variant) => {
+      const seed = getCodeThemeSeed("synara", variant);
+      const at0 = buildResolvedThemeTokens(
+        { codeThemeId: "synara", theme: { ...seed, contrast: 0 } },
+        variant,
+      );
+      const at50 = buildResolvedThemeTokens(
+        { codeThemeId: "synara", theme: { ...seed, contrast: 50 } },
+        variant,
+      );
+      const at100 = buildResolvedThemeTokens(
+        { codeThemeId: "synara", theme: { ...seed, contrast: 100 } },
+        variant,
+      );
+
+      expect(at0.computed.contrast).toBe(0);
+      expect(at50.computed.contrast).toBeGreaterThan(at0.computed.contrast);
+      expect(at100.computed.contrast).toBeGreaterThan(at50.computed.contrast);
+
+      for (const tokens of [at0, at50, at100]) {
+        const lightAlpha = parseRgbaAlpha(tokens.derived.borderLight);
+        const defaultAlpha = parseRgbaAlpha(tokens.derived.border);
+        const heavyAlpha = parseRgbaAlpha(tokens.derived.borderHeavy);
+        expect(lightAlpha).toBeLessThan(defaultAlpha);
+        expect(defaultAlpha).toBeLessThan(heavyAlpha);
+      }
+    },
+  );
+
+  it.each(["synara", "codex", "linear", "catppuccin", "vercel"] as const)(
+    "derives distinct ordered dark elevation steps for %s",
+    (codeThemeId) => {
+      const pack = { codeThemeId, theme: getCodeThemeSeed(codeThemeId, "dark") };
+      const tokens = buildResolvedThemeTokens(pack, "dark");
+      const lum = (hex: string) => relativeLuminanceOf(parseRgb(hex));
+
+      expect(lum(tokens.derived.chromeSurface)).toBeLessThan(lum(tokens.derived.paneSurface));
+      expect(lum(tokens.derived.insetSurface)).toBeLessThan(lum(tokens.derived.paneSurface));
+      expect(lum(tokens.derived.paneSurface)).toBeLessThan(lum(tokens.derived.canvasSurface));
+      expect(lum(tokens.derived.canvasSurface)).toBeLessThan(lum(tokens.derived.elevatedSurface));
+      expect(lum(tokens.derived.elevatedSurface)).toBeLessThan(
+        lum(tokens.derived.elevatedPrimaryOpaque),
+      );
+    },
+  );
+
+  it.each(["synara", "codex", "linear", "catppuccin", "everforest"] as const)(
+    "derives distinct ordered light elevation steps for %s",
+    (codeThemeId) => {
+      const pack = { codeThemeId, theme: getCodeThemeSeed(codeThemeId, "light") };
+      const tokens = buildResolvedThemeTokens(pack, "light");
+      const lum = (hex: string) => relativeLuminanceOf(parseRgb(hex));
+
+      expect(lum(tokens.derived.chromeSurface)).toBeLessThan(lum(tokens.derived.paneSurface));
+      expect(lum(tokens.derived.insetSurface)).toBeLessThan(lum(tokens.derived.paneSurface));
+      expect(lum(tokens.derived.paneSurface)).toBeLessThan(lum(tokens.derived.canvasSurface));
+      expect(lum(tokens.derived.canvasSurface)).toBeLessThanOrEqual(
+        lum(tokens.derived.elevatedSurface),
+      );
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "keeps secondary, tertiary, and placeholder text above contrast floors in %s mode",
+    (variant) => {
+      const pack = { codeThemeId: "synara", theme: getCodeThemeSeed("synara", variant) };
+      const tokens = buildResolvedThemeTokens(pack, variant);
+      const css = buildThemeCssVariables(pack, variant);
+
+      const secondaryCr = compositedContrastRatio(
+        tokens.derived.textForegroundSecondary,
+        tokens.derived.canvasSurface,
+      );
+      const tertiaryCanvasCr = compositedContrastRatio(
+        tokens.derived.textForegroundTertiary,
+        tokens.derived.canvasSurface,
+      );
+      const tertiaryPaneCr = compositedContrastRatio(
+        tokens.derived.textForegroundTertiary,
+        tokens.derived.paneSurface,
+      );
+      const placeholderElevatedCr = compositedContrastRatio(
+        tokens.derived.textPlaceholder,
+        tokens.derived.elevatedSurface,
+      );
+
+      expect(secondaryCr).toBeGreaterThanOrEqual(7);
+      expect(tertiaryCanvasCr).toBeGreaterThanOrEqual(5.5);
+      expect(tertiaryPaneCr).toBeGreaterThanOrEqual(5);
+      expect(placeholderElevatedCr).toBeGreaterThanOrEqual(4);
+      expect(css.variables["--color-token-input-placeholder-foreground"]).toBe(
+        tokens.derived.textPlaceholder,
+      );
+      expect(tokens.derived.textPlaceholder).not.toBe(tokens.derived.textForegroundTertiary);
+      expect(css.variables["--app-pane-surface"]).not.toBe(css.variables["--app-content-surface"]);
+    },
+  );
+});
