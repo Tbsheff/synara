@@ -142,6 +142,7 @@ export function DeferredChatView(props: {
   panelState: SplitViewPanePanelState;
   onToggleDiff: () => void;
   onToggleRightDock?: () => void;
+  onCloseRightDock?: () => void;
   onToggleDockTerminal?: () => void;
   onToggleBrowser: () => void;
   onToggleDevice?: () => void;
@@ -162,7 +163,10 @@ export function DeferredChatView(props: {
   renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
+  externalProjectPanel?: ComponentProps<typeof ChatView>["externalProjectPanel"];
+  requestedLibrarySeq?: number;
   composerPlaceholder?: string;
+  composerHeaderSlot?: ComponentProps<typeof ChatView>["composerHeaderSlot"];
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
   mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
@@ -206,6 +210,7 @@ export function DeferredChatView(props: {
       panelState={props.panelState}
       onToggleDiffPanel={props.onToggleDiff}
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}
+      {...(props.onCloseRightDock ? { onCloseRightDock: props.onCloseRightDock } : {})}
       {...(props.onToggleDockTerminal ? { onToggleDockTerminal: props.onToggleDockTerminal } : {})}
       onToggleBrowserPanel={props.onToggleBrowser}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}
@@ -221,12 +226,21 @@ export function DeferredChatView(props: {
       {...(props.requestedHubPanelTab !== undefined
         ? { requestedHubPanelTab: props.requestedHubPanelTab }
         : {})}
+      {...(props.externalProjectPanel !== undefined
+        ? { externalProjectPanel: props.externalProjectPanel }
+        : {})}
+      {...(props.requestedLibrarySeq !== undefined
+        ? { requestedLibrarySeq: props.requestedLibrarySeq }
+        : {})}
       {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
       {...(props.renderPendingApproval
         ? { renderPendingApproval: props.renderPendingApproval }
         : {})}
       {...(props.renderHubApprovals ? { renderHubApprovals: props.renderHubApprovals } : {})}
       {...(props.composerPlaceholder ? { composerPlaceholder: props.composerPlaceholder } : {})}
+      {...(props.composerHeaderSlot !== undefined
+        ? { composerHeaderSlot: props.composerHeaderSlot }
+        : {})}
       {...(props.composerStatusTarget !== undefined
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}

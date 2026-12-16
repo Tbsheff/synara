@@ -48,14 +48,141 @@ function drainThreadIndexRefreshes(
   });
 }
 
+type ProjectAgentApi = NonNullable<ReturnType<typeof readNativeApi>>["projectAgent"];
+type ProjectAgentDocumentReadResult = Awaited<ReturnType<ProjectAgentApi["readDocument"]>>;
+
+interface CachedProjectAgentEntry {
+  overview: ProjectAgentOverview | null;
+  tasks: ReadonlyArray<ProjectTask>;
+  activity: ReadonlyArray<ProjectActivity>;
+  activityCursor: string | null;
+  documents: ReadonlyArray<ProjectDocumentHead>;
+  threads: ReadonlyArray<ProjectThreadIndexEntry>;
+  documentsByPath: Map<string, ProjectAgentDocumentReadResult>;
+}
+
+const MAX_CACHED_PROJECT_AGENTS = 8;
+let projectAgentCacheByApi = new WeakMap<
+  ProjectAgentApi,
+  Map<ProjectId, CachedProjectAgentEntry>
+>();
+let inFlightPrefetchByApi = new WeakMap<ProjectAgentApi, Set<ProjectId>>();
+
+function getProjectCacheMap(api: ProjectAgentApi): Map<ProjectId, CachedProjectAgentEntry> {
+  let map = projectAgentCacheByApi.get(api);
+  if (!map) {
+    map = new Map();
+    projectAgentCacheByApi.set(api, map);
+  }
+  return map;
+}
+
+function readCachedProjectAgentEntry(
+  api: ProjectAgentApi | undefined,
+  projectId: ProjectId | null,
+): CachedProjectAgentEntry | null {
+  if (!api || !projectId) return null;
+  return getProjectCacheMap(api).get(projectId) ?? null;
+}
+
+function ensureCachedProjectAgentEntry(
+  api: ProjectAgentApi,
+  projectId: ProjectId,
+): CachedProjectAgentEntry {
+  const map = getProjectCacheMap(api);
+  let entry = map.get(projectId);
+  if (entry) {
+    map.delete(projectId);
+    map.set(projectId, entry);
+    return entry;
+  }
+  entry = {
+    overview: null,
+    tasks: [],
+    activity: [],
+    activityCursor: null,
+    documents: [],
+    threads: [],
+    documentsByPath: new Map(),
+  };
+  map.set(projectId, entry);
+  while (map.size > MAX_CACHED_PROJECT_AGENTS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  return entry;
+}
+
+export function readCachedProjectAgentDocument(
+  projectId: ProjectId | null,
+  logicalPath: string,
+): ProjectAgentDocumentReadResult | null {
+  const api = readNativeApi()?.projectAgent;
+  return readCachedProjectAgentEntry(api, projectId)?.documentsByPath.get(logicalPath) ?? null;
+}
+
+export function prefetchProjectAgent(projectId: ProjectId): void {
+  const api = readNativeApi()?.projectAgent;
+  if (!api) return;
+  const existing = readCachedProjectAgentEntry(api, projectId);
+  if (existing?.overview !== null && existing?.overview !== undefined) {
+    return;
+  }
+  let inFlight = inFlightPrefetchByApi.get(api);
+  if (!inFlight) {
+    inFlight = new Set();
+    inFlightPrefetchByApi.set(api, inFlight);
+  }
+  if (inFlight.has(projectId)) return;
+  inFlight.add(projectId);
+  void api
+    .getOverview({ projectId })
+    .then(async (nextOverview) => {
+      if (readNativeApi()?.projectAgent !== api || nextOverview.projectId !== projectId) return;
+      const entry = ensureCachedProjectAgentEntry(api, projectId);
+      entry.overview = nextOverview;
+      if (!nextOverview.configured) return;
+      await Promise.allSettled([
+        api.listTasks({ projectId, includeArchived: true }).then((list) => {
+          entry.tasks = list.tasks;
+        }),
+        api.listActivity({ projectId }).then((page) => {
+          entry.activity = page.activity;
+          entry.activityCursor = page.nextCursor;
+        }),
+        api.listDocuments({ projectId }).then((list) => {
+          entry.documents = list.documents;
+        }),
+        api.listThreadIndex({ projectId }).then((index) => {
+          entry.threads = index.threads;
+        }),
+      ]);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      inFlight?.delete(projectId);
+    });
+}
+
+export function clearProjectAgentCacheForTests(): void {
+  projectAgentCacheByApi = new WeakMap();
+  inFlightPrefetchByApi = new WeakMap();
+}
+
 export function useProjectAgent(input: {
   readonly projectId: ProjectId | null;
   readonly enabled: boolean;
 }) {
-  const [overview, setOverview] = useState<ProjectAgentOverview | null>(null);
+  const projectId = input.enabled ? input.projectId : null;
+  const api = readNativeApi()?.projectAgent;
+  const initialCached = readCachedProjectAgentEntry(api, projectId);
+  const [overview, setOverview] = useState<ProjectAgentOverview | null>(
+    () => initialCached?.overview ?? null,
+  );
   const workItemsRef = useRef<{ projectId: ProjectId | null; items: readonly HubWorkItem[] }>({
-    projectId: null,
-    items: [],
+    projectId: initialCached?.overview?.projectId ?? null,
+    items: initialCached?.overview?.hubWorkItems ?? [],
   });
   const mergeWorkItems = useCallback((projectId: ProjectId, items: readonly HubWorkItem[]) => {
     const previous = workItemsRef.current;
@@ -86,11 +213,19 @@ export function useProjectAgent(input: {
     },
     [mergeWorkItems],
   );
-  const [tasks, setTasks] = useState<ReadonlyArray<ProjectTask>>([]);
-  const [activity, setActivity] = useState<ReadonlyArray<ProjectActivity>>([]);
-  const [activityCursor, setActivityCursor] = useState<string | null>(null);
-  const [documents, setDocuments] = useState<ReadonlyArray<ProjectDocumentHead>>([]);
-  const [threads, setThreads] = useState<ReadonlyArray<ProjectThreadIndexEntry>>([]);
+  const [tasks, setTasks] = useState<ReadonlyArray<ProjectTask>>(() => initialCached?.tasks ?? []);
+  const [activity, setActivity] = useState<ReadonlyArray<ProjectActivity>>(
+    () => initialCached?.activity ?? [],
+  );
+  const [activityCursor, setActivityCursor] = useState<string | null>(
+    () => initialCached?.activityCursor ?? null,
+  );
+  const [documents, setDocuments] = useState<ReadonlyArray<ProjectDocumentHead>>(
+    () => initialCached?.documents ?? [],
+  );
+  const [threads, setThreads] = useState<ReadonlyArray<ProjectThreadIndexEntry>>(
+    () => initialCached?.threads ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
   // Mutations fail through `setError`, but the state value only lands on the next
   // render — callers that need the message synchronously (toasts) read the ref.
@@ -106,8 +241,6 @@ export function useProjectAgent(input: {
   // Mirrors the rendered overview's configured flag so stream events can tell a
   // first-configure transition (load the lists) from a relink (index refresh only).
   const overviewConfiguredRef = useRef(false);
-  const projectId = input.enabled ? input.projectId : null;
-  const api = readNativeApi()?.projectAgent;
   // Each visit has its own identity, even when navigating A → B → A.
   const owner = useMemo(() => ({ projectId, api }), [projectId, api]);
   const active = useRef<typeof owner | null>(null);
@@ -118,20 +251,31 @@ export function useProjectAgent(input: {
   const indexGeneration = useRef(0);
   const threadIndexRefreshRef = useRef({ inFlight: false, queued: false });
   const pendingLoad = useRef<Set<ProjectAgentStreamEvent["type"]> | null>(null);
+  const prevOwnerRef = useRef<typeof owner | null>(null);
   useLayoutEffect(() => {
+    const isInitialOwner = prevOwnerRef.current === null;
+    prevOwnerRef.current = owner;
     active.current = owner;
     projectIdRef.current = owner.projectId;
     threadIndexRefreshRef.current = { inFlight: false, queued: false };
-    workItemsRef.current = { projectId: null, items: [] };
-    overviewConfiguredRef.current = false;
-    setOverview(null);
-    setTasks([]);
-    setActivity([]);
-    setActivityCursor(null);
-    setDocuments([]);
-    setThreads([]);
-    setBusy(false);
-    reportError(null);
+    const cached = readCachedProjectAgentEntry(owner.api, owner.projectId);
+    workItemsRef.current = {
+      projectId: cached?.overview?.projectId ?? null,
+      items: cached?.overview?.hubWorkItems ?? [],
+    };
+    overviewConfiguredRef.current =
+      cached?.overview?.projectId === owner.projectId &&
+      projectAgentOverviewConfigured(cached?.overview ?? null);
+    if (!isInitialOwner) {
+      setOverview(cached?.overview ?? null);
+      setTasks(cached?.tasks ?? []);
+      setActivity(cached?.activity ?? []);
+      setActivityCursor(cached?.activityCursor ?? null);
+      setDocuments(cached?.documents ?? []);
+      setThreads(cached?.threads ?? []);
+      setBusy(false);
+      reportError(null);
+    }
     return () => {
       active.current = null;
       projectIdRef.current = null;
@@ -143,89 +287,113 @@ export function useProjectAgent(input: {
   useLayoutEffect(() => {
     overviewConfiguredRef.current =
       overview?.projectId === owner.projectId && projectAgentOverviewConfigured(overview);
-  }, [overview, owner]);
+    if (owner.api && owner.projectId && overview?.projectId === owner.projectId) {
+      const entry = ensureCachedProjectAgentEntry(owner.api, owner.projectId);
+      entry.overview = overview;
+      entry.tasks = tasks;
+      entry.activity = activity;
+      entry.activityCursor = activityCursor;
+      entry.documents = documents;
+      entry.threads = threads;
+    }
+  }, [activity, activityCursor, documents, overview, owner, tasks, threads]);
 
   const load = useCallback(async () => {
-    if (!isCurrent() || !api || !projectId) return;
-    const generation = ++loadGeneration.current;
-    const changes = new Set<ProjectAgentStreamEvent["type"]>();
-    pendingLoad.current = changes;
-    const current = () => isCurrent() && generation === loadGeneration.current;
-    try {
-      const next = await api.getOverview({ projectId });
-      if (!current() || next.projectId !== projectId) return;
-      if (!changes.has("snapshot")) {
-        const items = mergeWorkItems(projectId, next.hubWorkItems ?? []);
-        setOverview((previous) => {
-          if (previous?.projectId !== projectId) return { ...next, hubWorkItems: items };
-          const merged =
-            changes.has("config-upserted") && previous.config
-              ? projectAgentOverviewWithConfig(next, previous.config)
-              : next;
-          return {
-            ...merged,
-            hubWorkItems: items,
-            goal: changes.has("goal-upserted") ? previous.goal : next.goal,
-            digest: changes.has("digest-upserted") ? previous.digest : next.digest,
-          };
-        });
-      }
-      if (next.configured || changes.has("snapshot")) {
-        const indexRequest = ++indexGeneration.current;
-        const results = await Promise.allSettled([
-          api.listTasks({ projectId, includeArchived: true }).then((list) => {
-            if (current())
-              setTasks((previous) => {
-                if (!changes.has("task-upserted")) return list.tasks;
-                const tasks = new Map(list.tasks.map((task) => [task.id, task]));
-                for (const task of previous)
-                  if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
-                    tasks.set(task.id, task);
-                return [...tasks.values()];
-              });
-          }),
-          api.listActivity({ projectId }).then((page) => {
-            if (!current()) return;
-            setActivity((previous) =>
-              changes.has("activity-appended")
-                ? mergeReloadedActivityPage(previous, page.activity)
-                : page.activity,
-            );
-            setActivityCursor(page.nextCursor);
-          }),
-          api.listDocuments({ projectId }).then((list) => {
-            if (current())
-              setDocuments((previous) => {
-                if (!changes.has("document-head-updated")) return list.documents;
-                const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
-                for (const doc of previous) {
-                  if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
-                    heads.set(doc.logicalPath, doc);
-                }
-                return [...heads.values()];
-              });
-          }),
-          api.listThreadIndex({ projectId }).then((index) => {
-            if (current() && indexRequest === indexGeneration.current) setThreads(index.threads);
-          }),
-        ]);
+    const runLoad = async (retryOnTimeout: boolean): Promise<void> => {
+      if (!isCurrent() || !api || !projectId) return;
+      const generation = ++loadGeneration.current;
+      const changes = new Set<ProjectAgentStreamEvent["type"]>();
+      pendingLoad.current = changes;
+      const current = () => isCurrent() && generation === loadGeneration.current;
+      try {
+        const next = await api.getOverview({ projectId });
+        if (!current() || next.projectId !== projectId) return;
+        if (!changes.has("snapshot")) {
+          const items = mergeWorkItems(projectId, next.hubWorkItems ?? []);
+          setOverview((previous) => {
+            if (previous?.projectId !== projectId) return { ...next, hubWorkItems: items };
+            const merged =
+              changes.has("config-upserted") && previous.config
+                ? projectAgentOverviewWithConfig(next, previous.config)
+                : next;
+            return {
+              ...merged,
+              hubWorkItems: items,
+              goal: changes.has("goal-upserted") ? previous.goal : next.goal,
+              digest: changes.has("digest-upserted") ? previous.digest : next.digest,
+            };
+          });
+        }
+        if (next.configured || changes.has("snapshot")) {
+          const indexRequest = ++indexGeneration.current;
+          const results = await Promise.allSettled([
+            api.listTasks({ projectId, includeArchived: true }).then((list) => {
+              if (current())
+                setTasks((previous) => {
+                  if (!changes.has("task-upserted")) return list.tasks;
+                  const tasks = new Map(list.tasks.map((task) => [task.id, task]));
+                  for (const task of previous)
+                    if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
+                      tasks.set(task.id, task);
+                  return [...tasks.values()];
+                });
+            }),
+            api.listActivity({ projectId }).then((page) => {
+              if (!current()) return;
+              setActivity((previous) =>
+                changes.has("activity-appended")
+                  ? mergeReloadedActivityPage(previous, page.activity)
+                  : page.activity,
+              );
+              setActivityCursor(page.nextCursor);
+            }),
+            api.listDocuments({ projectId }).then((list) => {
+              if (current())
+                setDocuments((previous) => {
+                  if (!changes.has("document-head-updated")) return list.documents;
+                  const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
+                  for (const doc of previous) {
+                    if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
+                      heads.set(doc.logicalPath, doc);
+                  }
+                  return [...heads.values()];
+                });
+            }),
+            api.listThreadIndex({ projectId }).then((index) => {
+              if (current() && indexRequest === indexGeneration.current) setThreads(index.threads);
+            }),
+          ]);
+          if (!current()) return;
+          const failure = results.find((result) => result.status === "rejected");
+          if (failure) throw failure.reason;
+        } else {
+          setTasks([]);
+          setActivity([]);
+          setActivityCursor(null);
+          setDocuments([]);
+          setThreads([]);
+        }
+        reportError(null);
+      } catch (cause) {
         if (!current()) return;
-        const failure = results.find((result) => result.status === "rejected");
-        if (failure) throw failure.reason;
-      } else {
-        setTasks([]);
-        setActivity([]);
-        setActivityCursor(null);
-        setDocuments([]);
-        setThreads([]);
+        const message =
+          cause instanceof Error ? cause.message : "Failed to load project coordinator.";
+        if (retryOnTimeout && /timed?\s*out/i.test(message)) {
+          pendingLoad.current = null;
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 600);
+          });
+          if (current()) {
+            await runLoad(false);
+          }
+          return;
+        }
+        reportError(message);
+      } finally {
+        if (current()) pendingLoad.current = null;
       }
-      reportError(null);
-    } catch (cause) {
-      if (current())
-        reportError(cause instanceof Error ? cause.message : "Failed to load project coordinator.");
-    } finally {
-      if (current()) pendingLoad.current = null;
-    }
+    };
+    await runLoad(true);
   }, [isCurrent, api, projectId, mergeWorkItems, reportError]);
 
   // `thread-index-upserted` events patch membership directly; a full re-list
@@ -260,9 +428,11 @@ export function useProjectAgent(input: {
 
   useEffect(() => {
     if (!input.enabled || !input.projectId) {
-      setOverview(null);
-      setTasks([]);
-      setActivity([]);
+      if (!input.projectId) {
+        setOverview(null);
+        setTasks([]);
+        setActivity([]);
+      }
       return;
     }
     void load();
@@ -279,6 +449,7 @@ export function useProjectAgent(input: {
         if (event.overview.projectId === current) {
           pendingLoad.current?.add(event.type);
           applyOverview(event.overview);
+          reportError(null);
         }
         return;
       }
@@ -299,6 +470,7 @@ export function useProjectAgent(input: {
       if (event.type === "config-upserted") {
         if (event.config.projectId === current) {
           pendingLoad.current?.add(event.type);
+          reportError(null);
           const wasConfigured = overviewConfiguredRef.current;
           setOverview((overview) =>
             overview && overview.projectId === current
@@ -416,6 +588,7 @@ export function useProjectAgent(input: {
     refreshThreadIndex,
     applyOverview,
     mergeWorkItems,
+    reportError,
   ]);
 
   const runMutation = useCallback(
@@ -814,11 +987,18 @@ export function useProjectAgent(input: {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
       if (!isCurrent() || !api?.projectAgent || !projectId) return null;
-      return api.projectAgent.readDocument({
+      const result = await api.projectAgent.readDocument({
         projectId,
         logicalPath,
         ...(revision ? { revision } : {}),
       });
+      if (revision === undefined && result) {
+        ensureCachedProjectAgentEntry(api.projectAgent, projectId).documentsByPath.set(
+          logicalPath,
+          result,
+        );
+      }
+      return result;
     },
     [isCurrent],
   );
@@ -835,7 +1015,7 @@ export function useProjectAgent(input: {
       if (!isCurrent() || !api?.projectAgent || !projectId) {
         throw new Error("Project coordinator is unavailable.");
       }
-      return api.projectAgent.writeDocument({
+      const saved = await api.projectAgent.writeDocument({
         requestId: crypto.randomUUID(),
         projectId,
         logicalPath: input.logicalPath,
@@ -845,6 +1025,26 @@ export function useProjectAgent(input: {
           : {}),
         ...(input.importExternal ? { importExternal: true } : {}),
       });
+      const cachedDoc = readCachedProjectAgentEntry(
+        api.projectAgent,
+        projectId,
+      )?.documentsByPath.get(input.logicalPath);
+      if (cachedDoc) {
+        ensureCachedProjectAgentEntry(api.projectAgent, projectId).documentsByPath.set(
+          input.logicalPath,
+          {
+            ...cachedDoc,
+            document: saved,
+            head: {
+              ...cachedDoc.head,
+              revision: saved.revision,
+              contentHash: saved.contentHash,
+              conflictPending: false,
+            },
+          },
+        );
+      }
+      return saved;
     },
     [isCurrent],
   );

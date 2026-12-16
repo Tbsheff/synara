@@ -103,6 +103,8 @@ import {
   FolderIcon,
 } from "~/lib/icons";
 import { getLocalFolderBrowseRootPath } from "~/lib/localFolderMentions";
+import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { findProviderStatus, resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
 import { resolveProviderInstanceLabel } from "~/lib/providerInstancePresentation";
 import { holdQueuedComposerTurnsForStop } from "~/lib/queuedComposerDrain";
@@ -473,6 +475,7 @@ import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSum
 import { GroupPausedBanner } from "./chat/group/GroupPausedBanner";
 import { useProjectInstructionsSource } from "./chat/project/useProjectInstructionsSource";
 import { resolveProjectPanelEnabled } from "./chat/auxiliary/auxiliaryPanel.logic";
+import { resolveEffectiveChatAuxiliarySurface } from "./chat/rightSurfaceCoordination.logic";
 import { useAuxiliarySurface } from "./chat/auxiliary/useAuxiliarySurface";
 import {
   createGroupAttentionCountSelector,
@@ -668,6 +671,7 @@ interface ChatViewProps {
   panelState?: SplitViewPanePanelState;
   onToggleDiffPanel?: () => void;
   onToggleRightDock?: () => void;
+  onCloseRightDock?: () => void;
   onToggleDockTerminal?: () => void;
   onToggleBrowserPanel?: () => void;
   onToggleDevicePanel?: () => void;
@@ -687,6 +691,12 @@ interface ChatViewProps {
   /** The worker pane already renders approvals for this thread. */
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
+  externalProjectPanel?: {
+    readonly open: boolean;
+    readonly onOpenChange: (open: boolean) => void;
+    readonly onScratchpadSurfaceChange?: (surface: "environment" | "library" | null) => void;
+  };
+  requestedLibrarySeq?: number;
   /**
    * Mates (Beta): the thread draws its own rows in the transcript's place (a mate's thread).
    * The composer, its send paths, queue and model controls stay ChatView's; pending approvals
@@ -705,6 +715,7 @@ interface ChatViewProps {
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
   /** The composer's resting placeholder in place of "Do anything in Synara" (a mate's chat). */
   composerPlaceholder?: string;
+  composerHeaderSlot?: ReactNode;
   /**
    * Mates (Beta): the mate whose chat this is. Its composer's model picker is the mate's engine:
    * every provider is offered, and a pick is saved on the mate (its chat, check-ins and next
@@ -749,6 +760,7 @@ export default function ChatView({
   panelState,
   onToggleDiffPanel,
   onToggleRightDock,
+  onCloseRightDock,
   onToggleDockTerminal,
   onToggleBrowserPanel,
   onToggleDevicePanel,
@@ -762,10 +774,13 @@ export default function ChatView({
   onCloseHubWorker,
   openHubWorkerThreadId,
   requestedHubPanelTab,
+  externalProjectPanel,
+  requestedLibrarySeq,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
   composerPlaceholder,
+  composerHeaderSlot,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
   mateEngine,
@@ -1048,15 +1063,13 @@ export default function ChatView({
   };
 
   useEffect(() => {
-    // Async setState (post-paint) keeps this thread-change reset out of the
-    // render->effect->render cascade; the pickers already closed post-commit.
+    threadFindHighlightStore.set(null);
     const settle = window.setTimeout(() => {
-      setComposerCommandPicker(null);
-      setIsComposerExtrasPanelOpen(false);
-      setIsModelPickerOpen(false);
-      setIsTraitsPickerOpen(false);
-      setThreadFindOpen(false);
-      threadFindHighlightStore.set(null);
+      setComposerCommandPicker((current) => (current === null ? current : null));
+      setIsComposerExtrasPanelOpen((current) => (current ? false : current));
+      setIsModelPickerOpen((current) => (current ? false : current));
+      setIsTraitsPickerOpen((current) => (current ? false : current));
+      setThreadFindOpen((current) => (current ? false : current));
     }, 0);
     return () => window.clearTimeout(settle);
   }, [
@@ -3162,11 +3175,17 @@ export default function ChatView({
       () => openLinkInBrowser(url),
     );
   };
-  const chatLinkActions: ChatLinkActions = {
-    openInBrowserPanel: openLinkInBrowser,
-    openGitHubItem: openGitHubItemLink,
-    githubLinkOpenTarget: settings.githubLinkOpenTarget,
-  };
+  const openLinkInBrowserStable = useStableCallback(openLinkInBrowser);
+  const openGitHubItemLinkStable = useStableCallback(openGitHubItemLink);
+  const githubLinkOpenTarget = settings.githubLinkOpenTarget;
+  const chatLinkActions = useMemo<ChatLinkActions>(
+    () => ({
+      openInBrowserPanel: openLinkInBrowserStable,
+      openGitHubItem: openGitHubItemLinkStable,
+      githubLinkOpenTarget,
+    }),
+    [githubLinkOpenTarget, openGitHubItemLinkStable, openLinkInBrowserStable],
+  );
 
   const envLocked = Boolean(
     activeThread &&
@@ -3519,6 +3538,12 @@ export default function ChatView({
   const [mainContentElement, setMainContentElement] = useState<HTMLDivElement | null>(null);
   const [isNarrowChatColumn, setIsNarrowChatColumn] = useState(false);
   // A sidebar slide changes width every frame. Remember only the docking threshold.
+  const externalProjectPanelOpen = externalProjectPanel?.open ?? false;
+  useLayoutEffect(() => {
+    if (!mainContentElement) return;
+    const width = mainContentElement.clientWidth;
+    setIsNarrowChatColumn(width > 0 && width < ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX);
+  }, [mainContentElement, rightDockOpen, externalProjectPanelOpen]);
   useLayoutEffect(() => {
     if (!mainContentElement) return;
     const update = () => {
@@ -3539,7 +3564,8 @@ export default function ChatView({
     isMobileViewport ||
     rightDockOpen ||
     surfaceMode === "split" ||
-    hubWorkerPaneOpen;
+    hubWorkerPaneOpen ||
+    externalProjectPanelOpen;
   // The column-width threshold changes docking without changing the open preference.
   const environmentUsesFloatingOverlay = isConstrainedChatLayout || isNarrowChatColumn;
   const environmentDefaultOpen = resolveDefaultEnvironmentPanelOpen({
@@ -3600,26 +3626,43 @@ export default function ChatView({
   });
   const setEnvironmentFromAuxiliary = useCallback(
     (open: boolean) => {
+      if (open) {
+        if (externalProjectPanel?.onScratchpadSurfaceChange) {
+          externalProjectPanel.onScratchpadSurfaceChange("environment");
+        } else {
+          externalProjectPanel?.onOpenChange(false);
+        }
+        onCloseRightDock?.();
+      } else {
+        externalProjectPanel?.onScratchpadSurfaceChange?.(null);
+      }
       chooseAuxiliarySurface(open ? "environment" : null);
       setEnvironmentPanelOpenPreference(open);
     },
-    [chooseAuxiliarySurface, setEnvironmentPanelOpenPreference],
+    [
+      chooseAuxiliarySurface,
+      externalProjectPanel,
+      onCloseRightDock,
+      setEnvironmentPanelOpenPreference,
+    ],
   );
   const setProjectFromAuxiliary = useCallback(
     (open: boolean) => {
+      if (open) {
+        onCloseRightDock?.();
+      }
       chooseAuxiliarySurface(open ? "project" : null);
-      // The close is remembered per group (separate store) — never written into
-      // the env-panel preference, so a dismissed Groups panel stays closed on
-      // later visits without changing the Environment default.
       setGroupPanelClosed(!open);
-      // Another surface claims the dock, but the user's persisted env-panel
-      // preference stays untouched — environmentPanelVisibleEffective already
-      // hides Environment while a sibling panel is open.
       if (open) {
         closeEnvironmentPanelAfterAction();
       }
     },
-    [chooseAuxiliarySurface, setGroupPanelClosed, closeEnvironmentPanelAfterAction],
+    [
+      chooseAuxiliarySurface,
+      setGroupPanelClosed,
+      closeEnvironmentPanelAfterAction,
+      onCloseRightDock,
+    ],
   );
   const lastRequestedHubPanelTabSeqRef = useRef<number | null>(requestedHubPanelTab?.seq ?? null);
   useEffect(() => {
@@ -3633,16 +3676,94 @@ export default function ChatView({
     setProjectFromAuxiliary(true);
   }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
   const libraryReturnHub = useRef<ProjectId | null>(null);
-  const [activityVisit, setActivityVisit] = useState(0);
+  const lastRequestedLibrarySeqRef = useRef<number | null>(requestedLibrarySeq ?? null);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
-      chooseAuxiliarySurface(open ? "library" : null);
       if (open) {
+        if (externalProjectPanel?.onScratchpadSurfaceChange) {
+          externalProjectPanel.onScratchpadSurfaceChange("library");
+        } else {
+          externalProjectPanel?.onOpenChange(false);
+        }
+        onCloseRightDock?.();
         closeEnvironmentPanelAfterAction();
+      } else {
+        externalProjectPanel?.onScratchpadSurfaceChange?.(null);
       }
+      chooseAuxiliarySurface(open ? "library" : null);
     },
-    [chooseAuxiliarySurface, closeEnvironmentPanelAfterAction],
+    [
+      chooseAuxiliarySurface,
+      closeEnvironmentPanelAfterAction,
+      externalProjectPanel,
+      onCloseRightDock,
+    ],
   );
+  const prevRightDockOpenRef = useRef(rightDockOpen);
+  useEffect(() => {
+    const openedNow = rightDockOpen && !prevRightDockOpenRef.current;
+    prevRightDockOpenRef.current = rightDockOpen;
+    if (openedNow) {
+      chooseAuxiliarySurface(null);
+      closeEnvironmentPanelAfterAction();
+      externalProjectPanel?.onScratchpadSurfaceChange?.(null);
+    }
+  }, [
+    chooseAuxiliarySurface,
+    closeEnvironmentPanelAfterAction,
+    externalProjectPanel,
+    rightDockOpen,
+  ]);
+  useEffect(() => {
+    if (
+      requestedLibrarySeq === undefined ||
+      requestedLibrarySeq === 0 ||
+      lastRequestedLibrarySeqRef.current === requestedLibrarySeq
+    ) {
+      return;
+    }
+    lastRequestedLibrarySeqRef.current = requestedLibrarySeq;
+    libraryReturnHub.current = activeProjectId;
+    setLibraryFromAuxiliary(true);
+  }, [activeProjectId, requestedLibrarySeq, setLibraryFromAuxiliary]);
+  useEffect(() => {
+    if (!externalProjectPanel?.onScratchpadSurfaceChange) {
+      return;
+    }
+    if (auxiliarySurface !== "environment" && auxiliarySurface !== "library") {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        isTerminalFocused() ||
+        hasOpenDismissibleOverlay()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (auxiliarySurface === "library") {
+        setLibraryFromAuxiliary(false);
+      } else {
+        setEnvironmentFromAuxiliary(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [
+    auxiliarySurface,
+    externalProjectPanel?.onScratchpadSurfaceChange,
+    setEnvironmentFromAuxiliary,
+    setLibraryFromAuxiliary,
+  ]);
   const githubRepositoryQuery = useQuery(
     gitGithubRepositoryQueryOptions(gitBranchSourceCwd, environmentPanelVisible),
   );
@@ -3928,10 +4049,7 @@ export default function ChatView({
     composerFooterLayoutSyncRef,
     composerFormRef,
     composerFormHeightRef,
-    activeThread?.id,
     composerFooterHasWideActions,
-    // The landing and the transcript mount the composer form in different places, so moving
-    // between them replaces the node the observer watches.
     isCenteredEmptyLanding,
   ]);
   // A canvas selection is a composer attachment: it hides the prediction and gets the block
@@ -4058,7 +4176,11 @@ export default function ChatView({
     // shortcut is queued behind this commit and would land on <body> until the next frame.
     // The claim reports no change, so the draft store is not written while the route swaps.
     const target = resolveComposerFocusTarget();
-    if (target && target !== "owned-elsewhere") target.claimFocusAtEnd();
+    if (target === "owned-elsewhere") return;
+    if (target) {
+      target.claimFocusAtEnd();
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       focusComposer();
     });
@@ -5831,9 +5953,22 @@ export default function ChatView({
       if (!isCoordinatorConversation || isMateChat || !activeThread) {
         return onNavigateToThread(id);
       }
+      if (id === activeThread.id) {
+        return Promise.resolve();
+      }
       const storeState = useStore.getState();
       const targetThread =
         storeState.sidebarThreadSummaryById[id] ?? storeState.threadShellById?.[id] ?? null;
+      if (targetThread && isSidechatThread(targetThread)) {
+        return onNavigateToThread(id);
+      }
+      if (onOpenHubWorker) {
+        if (hubWorkerPaneOpen) {
+          chooseAuxiliarySurface(null);
+        }
+        onOpenHubWorker(id);
+        return Promise.resolve();
+      }
       const isWorker = isHubWorkerThread({
         targetThreadId: id,
         coordinatorThreadId: activeThread.id,
@@ -5843,13 +5978,6 @@ export default function ChatView({
       });
       if (!isWorker) {
         return onNavigateToThread(id);
-      }
-      if (onOpenHubWorker) {
-        if (hubWorkerPaneOpen) {
-          chooseAuxiliarySurface(null);
-        }
-        onOpenHubWorker(id);
-        return Promise.resolve();
       }
       if (isMobileViewport) {
         return onNavigateToThread(id);
@@ -6056,19 +6184,28 @@ export default function ChatView({
   // Full-width single chat: overlay plus transcript/composer inset. Floating overlay when the
   // column is already narrow — right dock open or a split pane (same as header compact mode).
   // Terminal surfaces always float so opening Environment never resizes the terminal workspace.
-  const projectPanelVisible = projectPanelEnabled && auxiliarySurface === "project";
-  const libraryPanelVisible = projectPanelEnabled && auxiliarySurface === "library";
+  const externalProjectPanelManaged = externalProjectPanel !== undefined;
+  const effectiveAuxiliarySurface = resolveEffectiveChatAuxiliarySurface({
+    rightDockOpen,
+    externalProjectPanelManaged,
+    externalProjectPanelOpen: externalProjectPanel?.open ?? false,
+    projectPanelEnabled,
+    environmentPanelVisible,
+    auxiliarySurface,
+  });
+  const projectPanelVisible = effectiveAuxiliarySurface === "project";
+  const libraryPanelVisible = effectiveAuxiliarySurface === "library";
   const [hasOpenedLibrary, setHasOpenedLibrary] = useState(false);
-  // Latched during render: once the library has been visible, keep it mounted.
   if (libraryPanelVisible && !hasOpenedLibrary) setHasOpenedLibrary(true);
-  const environmentPanelVisibleEffective =
-    environmentPanelVisible && auxiliarySurface !== "project" && auxiliarySurface !== "library";
+  const environmentPanelVisibleEffective = effectiveAuxiliarySurface === "environment";
   const environmentAppliesContentInset =
     (environmentPanelVisibleEffective || projectPanelVisible || libraryPanelVisible) &&
     !environmentUsesFloatingOverlay;
   const environmentOverlayVariant = environmentUsesFloatingOverlay ? "floating" : "docked";
   const environmentInsetPx = environmentAppliesContentInset
-    ? ENVIRONMENT_DOCKED_CONTENT_INSET_PX
+    ? projectPanelVisible
+      ? 344
+      : ENVIRONMENT_DOCKED_CONTENT_INSET_PX
     : 0;
   // The preview tracks its capped budget so column width alone does not trigger renders.
   const previewBudgetPx = useComputerPreviewBudgetPx({
@@ -6600,7 +6737,9 @@ export default function ChatView({
           },
         }
       : {}),
-    onClose: closeEnvironmentPanelAfterAction,
+    onClose: externalProjectPanel?.onScratchpadSurfaceChange
+      ? () => setEnvironmentFromAuxiliary(false)
+      : closeEnvironmentPanelAfterAction,
     onRegisterCommitAndPushTrigger,
   };
   // Ambient preview rail: the live card sits below the Environment card and
@@ -6616,8 +6755,8 @@ export default function ChatView({
   const previewInsetPx = previewReservesInset
     ? Math.min(previewLayout?.width ?? previewBudgetPx, previewBudgetPx) + 24
     : 0;
-  const contentInsetRightPx =
-    environmentInsetPx + previewInsetPx > 0 ? environmentInsetPx + previewInsetPx : undefined;
+  const maxRightInsetPx = Math.max(environmentInsetPx, previewInsetPx);
+  const contentInsetRightPx = maxRightInsetPx > 0 ? maxRightInsetPx : undefined;
   const environmentHeaderState = environmentEnabled
     ? {
         open: environmentPanelVisibleEffective,
@@ -6625,16 +6764,27 @@ export default function ChatView({
         onOpenChange: setEnvironmentFromAuxiliary,
       }
     : null;
+  const hubRightPaneVisible = externalProjectPanelManaged
+    ? externalProjectPanel.open || hubWorkerPaneOpen
+    : projectPanelVisible || hubWorkerPaneOpen;
   const projectHeaderState = projectPanelEnabled
     ? {
-        open: projectPanelVisible,
+        open: externalProjectPanelManaged ? externalProjectPanel.open : projectPanelVisible,
         onOpenChange: (open: boolean) => {
           libraryReturnHub.current = null;
-          if (open) setActivityVisit((visit) => visit + 1);
+          if (externalProjectPanel) {
+            if (open) {
+              chooseAuxiliarySurface(null);
+              closeEnvironmentPanelAfterAction();
+              externalProjectPanel.onScratchpadSurfaceChange?.(null);
+            }
+            externalProjectPanel.onOpenChange(open);
+            return;
+          }
           setProjectFromAuxiliary(open);
         },
-        attention: attentionCount > 0,
-        attentionCount,
+        attention: !hubRightPaneVisible && attentionCount > 0,
+        attentionCount: hubRightPaneVisible ? 0 : attentionCount,
       }
     : null;
   const libraryHeaderState = projectPanelEnabled
@@ -6743,6 +6893,7 @@ export default function ChatView({
             {/* Activity above the input floats as capsules; only queued follow-ups keep
                 the stacked rail fused onto the input. */}
             <ComposerCapsuleRow>
+              {composerHeaderSlot ?? null}
               <ComposerTransportNotice />
               <ComposerUsageLimitCapsules
                 {...usageLimitInputs}
@@ -6799,7 +6950,7 @@ export default function ChatView({
                   onShow={onShowRunningAgents}
                 />
               ) : null}
-              {isServerThread ? (
+              {isServerThread && !(projectPanelEnabled && isCoordinatorConversation) ? (
                 <ComposerDelegatedThreadsCapsule
                   creatorThreadId={activeThread.id}
                   onOpenThread={openHubThread}
@@ -7160,9 +7311,8 @@ export default function ChatView({
                       onRemoveImage={removeComposerImage}
                     />
                   )}
-                {/* Keep chrome mounted; reset only the editor's undo history per chat. */}
                 <ComposerPromptEditor
-                  key={threadId}
+                  historyResetKey={threadId}
                   ref={composerEditorRef}
                   value={
                     isComposerApprovalState
@@ -7201,13 +7351,15 @@ export default function ChatView({
                               : t("chat:orTypeYourOwnAnswer")
                           : showPlanFollowUpPrompt && activeProposedPlan
                             ? t("chat:placeholder_refinePlan")
-                            : activeThread?.parentThreadId
-                              ? t("chat:messageThisSubagent")
-                              : (hasLiveTurn || steerInFlight) && !isMateChat
-                                ? t("chat:placeholder_followUp")
-                                : standaloneSidechatContext
-                                  ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
-                                  : (composerPlaceholder ?? t("chat:doAnythingInSynara"))
+                            : composerPlaceholder !== undefined
+                              ? composerPlaceholder
+                              : activeThread?.parentThreadId
+                                ? t("chat:messageThisSubagent")
+                                : (hasLiveTurn || steerInFlight) && !isMateChat
+                                  ? t("chat:placeholder_followUp")
+                                  : standaloneSidechatContext
+                                    ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
+                                    : t("chat:doAnythingInSynara")
                   }
                   prediction={composerPrediction.ghost}
                   disabled={
@@ -7889,9 +8041,9 @@ export default function ChatView({
               }
             />
           ) : null}
-          {projectPanelEnabled ? (
+          {projectPanelEnabled && !externalProjectPanelManaged ? (
             <ProjectPanel
-              key={String(activeProjectId) + ":" + activityVisit}
+              key={String(activeProjectId)}
               onOpenLibrary={() => {
                 libraryReturnHub.current = activeProjectId;
                 setLibraryFromAuxiliary(true);
@@ -7942,8 +8094,18 @@ export default function ChatView({
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
                 onClose={() => {
-                  if (libraryReturnHub.current === activeProjectId) setProjectFromAuxiliary(true);
-                  else setLibraryFromAuxiliary(false);
+                  if (externalProjectPanel?.onScratchpadSurfaceChange) {
+                    setLibraryFromAuxiliary(false);
+                  } else if (libraryReturnHub.current === activeProjectId) {
+                    if (externalProjectPanel) {
+                      chooseAuxiliarySurface(null);
+                      externalProjectPanel.onOpenChange(true);
+                    } else {
+                      setProjectFromAuxiliary(true);
+                    }
+                  } else {
+                    setLibraryFromAuxiliary(false);
+                  }
                   libraryReturnHub.current = null;
                 }}
               />
@@ -7956,6 +8118,7 @@ export default function ChatView({
         {planSidebarOpen ? (
           <Suspense fallback={null}>
             <PlanSidebar
+              overlay={environmentUsesFloatingOverlay}
               activeTaskList={activeTaskList}
               activeProposedPlan={sidebarProposedPlan}
               markdownCwd={threadWorkspaceCwd ?? undefined}
@@ -7975,34 +8138,39 @@ export default function ChatView({
       </div>
       {/* end horizontal flex container */}
 
-      <ComposerSlashStatusDialog
-        open={isSlashStatusDialogOpen}
-        onOpenChange={setIsSlashStatusDialogOpen}
-        selectedModel={selectedModel}
-        fastModeEnabled={fastModeEnabled}
-        selectedPromptEffort={
-          composerTraitSelection.effortLevels.find((level) => level.value === selectedPromptEffort)
-            ?.label ?? selectedPromptEffort
-        }
-        interactionMode={interactionMode}
-        envMode={envMode}
-        envState={envState}
-        branch={activeThread?.branch ?? activeRootBranch}
-        contextWindow={activeContextWindow}
-        cumulativeCostUsd={activeCumulativeCostUsd}
-        rateLimitStatus={activeRateLimitStatus}
-        activeContextWindowLabel={contextWindowSelectionStatus.activeLabel}
-        pendingContextWindowLabel={contextWindowSelectionStatus.pendingSelectedLabel}
-      />
+      {isSlashStatusDialogOpen ? (
+        <ComposerSlashStatusDialog
+          open={isSlashStatusDialogOpen}
+          onOpenChange={setIsSlashStatusDialogOpen}
+          selectedModel={selectedModel}
+          fastModeEnabled={fastModeEnabled}
+          selectedPromptEffort={
+            composerTraitSelection.effortLevels.find(
+              (level) => level.value === selectedPromptEffort,
+            )?.label ?? selectedPromptEffort
+          }
+          interactionMode={interactionMode}
+          envMode={envMode}
+          envState={envState}
+          branch={activeThread?.branch ?? activeRootBranch}
+          contextWindow={activeContextWindow}
+          cumulativeCostUsd={activeCumulativeCostUsd}
+          rateLimitStatus={activeRateLimitStatus}
+          activeContextWindowLabel={contextWindowSelectionStatus.activeLabel}
+          pendingContextWindowLabel={contextWindowSelectionStatus.pendingSelectedLabel}
+        />
+      ) : null}
 
-      <ThreadWorktreeHandoffDialog
-        open={worktreeHandoffDialogOpen}
-        worktreeName={worktreeHandoffName}
-        busy={handoffBusy}
-        onWorktreeNameChange={setWorktreeHandoffName}
-        onOpenChange={setWorktreeHandoffDialogOpen}
-        onConfirm={handleConfirmWorktreeHandoff}
-      />
+      {worktreeHandoffDialogOpen ? (
+        <ThreadWorktreeHandoffDialog
+          open={worktreeHandoffDialogOpen}
+          worktreeName={worktreeHandoffName}
+          busy={handoffBusy}
+          onWorktreeNameChange={setWorktreeHandoffName}
+          onOpenChange={setWorktreeHandoffDialogOpen}
+          onConfirm={handleConfirmWorktreeHandoff}
+        />
+      ) : null}
       {!isInactiveSplitPane && activeProject && !isSidechatExpired ? (
         <TranscriptSelectionActionLayer
           key={threadId}

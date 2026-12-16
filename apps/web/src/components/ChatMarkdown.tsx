@@ -4,8 +4,10 @@
 // Exports: ChatMarkdown
 
 import {
+  ChatBubbleIcon,
   CheckIcon,
   CopyIcon,
+  GitPullRequestIcon,
   InfoIcon,
   LightbulbIcon,
   OctagonAlertIcon,
@@ -132,6 +134,8 @@ import {
 import { useTranslation } from "~/i18n";
 
 const EXTERNAL_HTTP_HREF_PATTERN = /^https?:\/\//i;
+const GITHUB_PULL_REQUEST_HREF_PATTERN =
+  /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+(?:[/?#].*)?$/i;
 // Trailing `:line` / `:line:col` position suffix on a resolved file link. Kept on
 // the href (so opening jumps to the line) but stripped for icon/title resolution.
 const MARKDOWN_LINK_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
@@ -538,9 +542,26 @@ function decodeSynaraThreadLinkTarget(target: string): string {
   }
 }
 
+function resolveMarkdownThreadLinkTarget(href: string | undefined): string | null {
+  if (!href) return null;
+  if (href.startsWith("thread://")) {
+    const target = href.slice("thread://".length).trim();
+    return target.length > 0 ? target : null;
+  }
+  if (href.startsWith("synara://threads/")) {
+    const target = decodeSynaraThreadLinkTarget(href.slice("synara://threads/".length));
+    return target.length > 0 ? target : null;
+  }
+  if (href.startsWith("synara://thread/")) {
+    const target = decodeSynaraThreadLinkTarget(href.slice("synara://thread/".length));
+    return target.length > 0 ? target : null;
+  }
+  return null;
+}
+
 function markdownUrlTransform(href: string): string {
   const restoredHref = restoreLiteralDollarPlaceholders(href);
-  if (restoredHref.startsWith("thread://") || restoredHref.startsWith("synara://thread/")) {
+  if (resolveMarkdownThreadLinkTarget(restoredHref) !== null) {
     return restoredHref;
   }
   return rewriteMarkdownFileUriHref(restoredHref) ?? defaultUrlTransform(restoredHref);
@@ -1728,11 +1749,7 @@ const MARKDOWN_COMPONENTS: Components = {
     );
     const linkActions = useContext(ChatLinkActionsContext);
     const restoredHref = href ? restoreLiteralDollarPlaceholders(href) : href;
-    const threadHref = restoredHref?.startsWith("thread://")
-      ? restoredHref.slice("thread://".length)
-      : restoredHref?.startsWith("synara://thread/")
-        ? decodeSynaraThreadLinkTarget(restoredHref.slice("synara://thread/".length))
-        : null;
+    const threadHref = resolveMarkdownThreadLinkTarget(restoredHref);
     const customThreadLink = threadHref
       ? (renderThreadLink?.(ThreadId.makeUnsafe(threadHref), linkedChildren) ?? null)
       : null;
@@ -1741,10 +1758,16 @@ const MARKDOWN_COMPONENTS: Components = {
       return (
         <button
           type="button"
-          className="chat-markdown-thread-link inline p-0 text-inherit underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+          className="chat-markdown-thread-link group/threadlink -mx-0.5 inline cursor-pointer rounded-sm px-0.5 font-medium text-foreground no-underline transition-[color,background-color] duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
-          {linkedChildren}
+          <ChatBubbleIcon
+            className="me-1 inline-block size-[0.92em] align-[-0.14em] shrink-0 text-muted-foreground/85 transition-colors duration-150 group-hover/threadlink:text-foreground"
+            aria-hidden
+          />
+          <span className="underline decoration-foreground/25 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/threadlink:decoration-foreground/65">
+            {linkedChildren}
+          </span>
         </button>
       );
     }
@@ -1771,17 +1794,23 @@ const MARKDOWN_COMPONENTS: Components = {
       ? null
       : resolveChatFileChipTarget(restoredHref, cwd, knownAbsoluteFilePaths);
     if (!targetPath) {
+      const isGitHubPullRequest =
+        isExternalHttp && GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref);
       return (
         <a
           {...props}
           href={restoredHref}
           target="_blank"
           rel="noopener noreferrer"
-          className={isExternalHttp ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME : props.className}
+          className={
+            isGitHubPullRequest
+              ? "chat-markdown-pr-link group/prlink inline font-medium text-foreground! no-underline!"
+              : isExternalHttp
+                ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
+                : props.className
+          }
           {...(isExternalHttp
             ? {
-                // A plain click on a pull request or issue follows the user's setting (in
-                // the app by default); cmd/ctrl-click keeps the default external open.
                 onClick: (event: React.MouseEvent) => {
                   if (event.metaKey || event.ctrlKey) return;
                   const openGitHubItem = resolveGitHubItemClickOpener(restoredHref, linkActions);
@@ -1801,10 +1830,27 @@ const MARKDOWN_COMPONENTS: Components = {
               }
             : {})}
         >
-          {isExternalHttp ? (
-            <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
-          ) : null}
-          {linkedChildren}
+          {isGitHubPullRequest ? (
+            <>
+              <GitPullRequestIcon
+                className="me-1 inline-block size-[0.92em] align-[-0.14em] shrink-0 text-emerald-600 dark:text-emerald-400"
+                aria-hidden
+              />
+              <span className="underline decoration-foreground/30 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-foreground/75">
+                {linkedChildren}
+              </span>
+            </>
+          ) : (
+            <>
+              {isExternalHttp ? (
+                <LinkChipIcon
+                  url={restoredHref}
+                  className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME}
+                />
+              ) : null}
+              {linkedChildren}
+            </>
+          )}
         </a>
       );
     }

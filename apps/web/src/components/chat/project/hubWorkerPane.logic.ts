@@ -171,7 +171,7 @@ export function resolveHubWorkerFit(
   },
 ): HubWorkerFit {
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
-    return "side-by-side";
+    return "overlay";
   }
   const fullWidthPx = options?.fullWidthPx ?? HUB_WORKER_FULL_WIDTH_PX;
   const sideBySideMinWidthPx =
@@ -231,6 +231,7 @@ export function resolveHubWorkerSwitchGroups(input: {
   readonly coordinatorThreadId: ThreadId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly queuedThreadIds?: ReadonlySet<ThreadId>;
   readonly taskByThreadId?: ReadonlyMap<ThreadId, ProjectTask>;
   readonly indexArchivedThreadIds?: ReadonlySet<ThreadId>;
   readonly pullRequests?: ReadonlyMap<ThreadId, ThreadPullRequest>;
@@ -251,6 +252,7 @@ export function resolveHubWorkerSwitchGroups(input: {
     groupProjectId: input.groupProjectId,
     groupProjectName: input.groupProjectName,
     ...(input.needsYouThreadIds ? { needsYouThreadIds: input.needsYouThreadIds } : {}),
+    ...(input.queuedThreadIds ? { queuedThreadIds: input.queuedThreadIds } : {}),
   });
   const partitioned = partitionGroupThreadRows(rows);
   const groups: HubWorkerSwitchGroup[] = [];
@@ -261,6 +263,48 @@ export function resolveHubWorkerSwitchGroups(input: {
     }
   }
   return groups;
+}
+
+export type HubWorkerEscapeAction = "none" | "unzoom" | "close";
+
+export function resolveHubWorkerEscapeAction(input: {
+  readonly key: string;
+  readonly defaultPrevented: boolean;
+  readonly isComposing: boolean;
+  readonly repeat: boolean;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+  readonly hasDismissibleOverlay: boolean;
+  readonly terminalFocused: boolean;
+  readonly fit?: HubWorkerFit | undefined;
+  readonly zoomed?: boolean | undefined;
+}): HubWorkerEscapeAction {
+  if (input.key !== "Escape") {
+    return "none";
+  }
+  if (
+    input.defaultPrevented ||
+    input.isComposing ||
+    input.repeat ||
+    input.metaKey ||
+    input.ctrlKey ||
+    input.altKey ||
+    input.shiftKey
+  ) {
+    return "none";
+  }
+  if (input.hasDismissibleOverlay || input.terminalFocused) {
+    return "none";
+  }
+  if (input.zoomed) {
+    return "unzoom";
+  }
+  if (input.fit === "side-by-side") {
+    return "none";
+  }
+  return "close";
 }
 
 export function shouldCloseHubWorkerOnEscape(input: {
@@ -274,20 +318,8 @@ export function shouldCloseHubWorkerOnEscape(input: {
   readonly shiftKey: boolean;
   readonly hasDismissibleOverlay: boolean;
   readonly terminalFocused: boolean;
+  readonly fit?: HubWorkerFit | undefined;
+  readonly zoomed?: boolean | undefined;
 }): boolean {
-  if (input.key !== "Escape") {
-    return false;
-  }
-  if (
-    input.defaultPrevented ||
-    input.isComposing ||
-    input.repeat ||
-    input.metaKey ||
-    input.ctrlKey ||
-    input.altKey ||
-    input.shiftKey
-  ) {
-    return false;
-  }
-  return !input.hasDismissibleOverlay && !input.terminalFocused;
+  return resolveHubWorkerEscapeAction(input) === "close";
 }

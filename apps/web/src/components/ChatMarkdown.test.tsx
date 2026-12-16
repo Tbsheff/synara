@@ -226,8 +226,30 @@ describe("ChatMarkdown", () => {
     });
 
     expect(markup).toContain("<button");
+    expect(markup).toContain("chat-markdown-thread-link");
     expect(markup).toContain("Mars research");
     expect(markup).not.toContain("thread://thread-abc-123");
+  });
+
+  it("renders synara://threads/ links as inline thread chips", () => {
+    const markup = renderMarkdown("Check [Open thread](synara://threads/demo-thread-working).", {
+      onOpenThread: () => {},
+    });
+
+    expect(markup).toContain("<button");
+    expect(markup).toContain("chat-markdown-thread-link");
+    expect(markup).toContain("Open thread");
+    expect(markup).not.toContain("synara://threads/demo-thread-working");
+  });
+
+  it("renders GitHub pull request links with inline PR icon and underline styling", () => {
+    const markup = renderMarkdown(
+      "Review [PR #104](https://github.com/Tbsheff/synara/pull/104) before merge.",
+    );
+
+    expect(markup).toContain("chat-markdown-pr-link");
+    expect(markup).toContain("PR #104");
+    expect(markup).toContain("https://github.com/Tbsheff/synara/pull/104");
   });
 
   it("keeps links and code intact when math is present", () => {

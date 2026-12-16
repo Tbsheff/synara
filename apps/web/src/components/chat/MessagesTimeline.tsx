@@ -1535,8 +1535,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [onEmbeddedScrollIntent, suppressTailExpansionScroll],
   );
   const inlineVisualActions = useMemo(
-    () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice }),
-    [markdownCwd, onSendVisualChoice],
+    () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice, onOpenThread }),
+    [markdownCwd, onSendVisualChoice, onOpenThread],
   );
   // Replies place visuals in their text with an embed fence; the markdown asks
   // for the visual by id and draws it right there, as part of the answer.
@@ -1704,6 +1704,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             shareParse
             onImageExpand={onImageExpand}
             knownAbsoluteFilePaths={knownAbsoluteFilePaths}
+            {...(onOpenThread ? { onOpenThread } : {})}
             {...threadFindMarkdownProps(findHighlight, item.message.id)}
           />
         </div>
@@ -2146,6 +2147,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   style={chatTypographyStyle}
                   shareParse
                   onImageExpand={onImageExpand}
+                  {...(onOpenThread ? { onOpenThread } : {})}
                   {...threadFindMarkdownProps(findHighlight, row.message.id, row.segmentIndex)}
                 />
               </InlineVisualEmbedContext.Provider>
@@ -2856,7 +2858,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         style={chatTypographyStyle}
                         onImageExpand={onImageExpand}
                         knownAbsoluteFilePaths={knownAbsoluteFilePaths}
-                        {...(conversationOnly && onOpenThread ? { onOpenThread } : {})}
+                        {...(onOpenThread ? { onOpenThread } : {})}
                         {...threadFindMarkdownProps(findHighlight, row.message.id)}
                       />
                     </InlineVisualEmbedContext.Provider>

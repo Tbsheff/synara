@@ -556,7 +556,7 @@ export default function CanvasLibraryView() {
           </div>
         </RouteSurfaceHeader>
         {/* 256px cards 24px apart, on the route card's own surface. */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-5 text-foreground sm:p-8">
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain p-5 text-foreground sm:p-8">
           <div className="mx-auto w-full max-w-6xl space-y-6">
             <div className="flex flex-wrap items-center gap-3">
               <SegmentedPicker<Section>

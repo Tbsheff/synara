@@ -21,6 +21,7 @@ import {
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
 } from "./transcriptScroll";
+import { isWarmTimelineThread } from "./WarmMessagesTimelinePool";
 
 interface ChatTranscriptScrollInput {
   activeThreadId: ThreadId | null;
@@ -480,26 +481,73 @@ export function useChatTranscriptScroll({
     scrollToEnd,
     setTranscriptScrollDetached,
   ]);
-  // A thread switch hands scroll ownership back to follow. This must be a
-  // layout effect declared before the auto-follow effect below: that effect
-  // reads the detached ref in the same commit, and a passive reset would run
-  // after it had already skipped the new thread, without re-triggering it.
+  const showScrollToBottomRef = useRef(showScrollToBottom);
+  const detachedByThreadIdRef = useRef<Map<ThreadId, boolean>>(new Map());
+  const lastAutoFollowSignalByThreadIdRef = useRef<Map<ThreadId, string>>(new Map());
+  const previousScrollThreadIdRef = useRef<ThreadId | null>(activeThreadId);
   useLayoutEffect(() => {
+    showScrollToBottomRef.current = showScrollToBottom;
+  }, [showScrollToBottom]);
+  useLayoutEffect(() => {
+    const previousThreadId = previousScrollThreadIdRef.current;
+    if (previousThreadId !== null && previousThreadId !== activeThreadId) {
+      detachedByThreadIdRef.current.set(previousThreadId, isUserScrollDetachedRef.current);
+      if (detachedByThreadIdRef.current.size > 24) {
+        const oldest = detachedByThreadIdRef.current.keys().next().value;
+        if (oldest !== undefined) detachedByThreadIdRef.current.delete(oldest);
+      }
+    }
+    previousScrollThreadIdRef.current = activeThreadId;
+
     cancelPendingFollowCorrection();
-    isAtEndRef.current = true;
     settledScrollRequestRef.current += 1;
     settledScrollInFlightRef.current = false;
     programmaticScrollUntilRef.current = 0;
-    setTranscriptScrollDetached(false);
     showScrollDebouncer.current.cancel();
-    const settle = window.setTimeout(() => setShowScrollToBottom(false), 0);
-    return () => window.clearTimeout(settle);
+
+    const restoreDetached =
+      activeThreadId !== null &&
+      isWarmTimelineThread(activeThreadId) &&
+      detachedByThreadIdRef.current.get(activeThreadId) === true;
+
+    if (restoreDetached) {
+      isAtEndRef.current = false;
+      setTranscriptScrollDetached(true);
+      if (!showScrollToBottomRef.current) {
+        const settle = window.setTimeout(() => setShowScrollToBottom(true), 0);
+        return () => window.clearTimeout(settle);
+      }
+      return undefined;
+    }
+
+    isAtEndRef.current = true;
+    setTranscriptScrollDetached(false);
+    if (showScrollToBottomRef.current) {
+      const settle = window.setTimeout(() => setShowScrollToBottom(false), 0);
+      return () => window.clearTimeout(settle);
+    }
+    return undefined;
   }, [activeThreadId, cancelPendingFollowCorrection, setTranscriptScrollDetached]);
   useLayoutEffect(() => {
     const shouldFollowPendingTurn =
       activeThreadId !== null && autoFollowThreadIdRef.current === activeThreadId;
     if (isUserScrollDetachedRef.current || (!isAtEndRef.current && !shouldFollowPendingTurn)) {
       return;
+    }
+    if (activeThreadId !== null) {
+      const previousSignal = lastAutoFollowSignalByThreadIdRef.current.get(activeThreadId);
+      lastAutoFollowSignalByThreadIdRef.current.set(activeThreadId, transcriptAutoFollowSignal);
+      if (lastAutoFollowSignalByThreadIdRef.current.size > 24) {
+        const oldest = lastAutoFollowSignalByThreadIdRef.current.keys().next().value;
+        if (oldest !== undefined) lastAutoFollowSignalByThreadIdRef.current.delete(oldest);
+      }
+      if (
+        !shouldFollowPendingTurn &&
+        isWarmTimelineThread(activeThreadId) &&
+        previousSignal === transcriptAutoFollowSignal
+      ) {
+        return;
+      }
     }
     // Re-apply the bottom stick only for real transcript messages; tool/work
     // rows can arrive quickly and should not churn scroll/layout work.

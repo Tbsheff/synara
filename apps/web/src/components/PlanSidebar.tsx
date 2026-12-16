@@ -24,6 +24,7 @@ interface PlanSidebarProps {
   markdownCwd: string | undefined;
   workspaceRoot: string | undefined;
   timestampFormat: TimestampFormat;
+  overlay?: boolean | undefined;
   onClose: () => void;
 }
 
@@ -33,6 +34,7 @@ const PlanSidebar = function PlanSidebar({
   markdownCwd,
   workspaceRoot,
   timestampFormat,
+  overlay = false,
   onClose,
 }: PlanSidebarProps) {
   const { t, formatLocale } = useTranslation();
@@ -43,7 +45,12 @@ const PlanSidebar = function PlanSidebar({
   const planTitle = planMarkdown ? proposedPlanTitle(planMarkdown) : null;
 
   return (
-    <div className="flex h-full w-[340px] shrink-0 flex-col border-l border-[color:var(--color-border)]">
+    <div
+      className={cn(
+        "flex h-full w-[min(340px,100%)] shrink-0 flex-col border-l border-[color:var(--color-border)] bg-background",
+        overlay && "absolute inset-y-0 right-0 z-30 shadow-xl",
+      )}
+    >
       {/* Header */}
       <DockPaneHeader
         title={

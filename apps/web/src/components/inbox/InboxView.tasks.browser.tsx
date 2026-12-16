@@ -69,9 +69,11 @@ vi.mock("../tasks/TaskCard", () => ({
 }));
 
 import InboxView from "./InboxView";
+import { useStore } from "~/store";
 import { toLocalDueDate } from "../tasks/tasks.logic";
 
 it("keeps today's tasks beside the recap when their card opens on a laptop", async () => {
+  useStore.setState({ threadsHydrated: true });
   await page.viewport(1440, 900);
   fixture.rows = [
     {
@@ -128,5 +130,6 @@ it("keeps today's tasks beside the recap when their card opens on a laptop", asy
   } finally {
     await view.unmount();
     client.clear();
+    useStore.setState(useStore.getInitialState(), true);
   }
 });

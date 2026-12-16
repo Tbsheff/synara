@@ -282,6 +282,8 @@ export function SurfaceTabChip({
   tabPanelId,
   onSelect,
   onPointerDown,
+  onPointerEnter,
+  onFocus,
   onClose,
   onLabelDoubleClick,
   onContextMenu,
@@ -308,6 +310,8 @@ export function SurfaceTabChip({
   tabPanelId?: string | undefined;
   onSelect?: (() => void) | undefined;
   onPointerDown?: (() => void) | undefined;
+  onPointerEnter?: (() => void) | undefined;
+  onFocus?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   onLabelDoubleClick?: (() => void) | undefined;
   /** Opens the tab's own menu at the pointer, in place of the default context menu. */
@@ -362,6 +366,8 @@ export function SurfaceTabChip({
       ref={sortable?.setNodeRef}
       style={sortable?.style}
       {...sortable?.listeners}
+      onPointerEnter={onPointerEnter}
+      onFocusCapture={onFocus}
       onPointerDown={(event) => {
         if (
           event.button === 0 &&

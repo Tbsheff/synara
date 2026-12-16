@@ -311,6 +311,33 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
       "Open the most urgent other chat: one waiting on you first, then unseen work, as Activity's Priority ranks them.",
   },
   {
+    command: "hub.focus.toggle",
+    label: "Toggle focus between orchestrator and worker",
+    description:
+      "Switch composer focus between the Hub coordinator and the open worker pane without closing it.",
+  },
+  {
+    command: "hub.worker.recent",
+    label: "Switch to previous Hub worker",
+    description: "Toggle back and forth between the two most recent workers in the active Hub.",
+  },
+  {
+    command: "hub.orchestrator.recent",
+    label: "Switch to previous orchestrator",
+    description: "Jump back and forth between the last two visited Hub orchestrators.",
+  },
+  {
+    command: "hub.pane.zoom",
+    label: "Zoom Hub right pane",
+    description: "Expand or restore the Hub right pane between side-by-side and full width.",
+  },
+  {
+    command: "hub.waiting.next",
+    label: "Jump to next waiting Hub worker",
+    description:
+      "Open the next Hub worker waiting for approval or input directly inside the right pane.",
+  },
+  {
     command: "threadTab.previous",
     label: "Previous tab",
     description: "Switch to the open thread tab on the left of the active one.",

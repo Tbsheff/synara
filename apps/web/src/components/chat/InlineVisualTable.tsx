@@ -80,7 +80,7 @@ export function InlineVisualTable({
 
   return (
     <InlineVisualSurface title={block.title} className="-mb-2">
-      <div className="-mx-(--visual-inset) overflow-x-auto px-(--visual-inset)">
+      <div className="overflow-x-auto overscroll-x-contain">
         <table
           role="table"
           className={cn(
@@ -179,7 +179,7 @@ export function InlineVisualTable({
         </table>
       </div>
       {foldable ? (
-        <div className="-mx-(--visual-inset) mt-0.5 mb-1 border-t border-[var(--rule)] px-(--visual-inset) pt-2">
+        <div className="mt-0.5 mb-1 border-t border-[var(--rule)] pt-2">
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}

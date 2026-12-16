@@ -131,18 +131,43 @@ it("updates Home candidates when a repository thread becomes a hub member", () =
   expect(after.groupThreads).toEqual([worker]);
 });
 
-it("lists a mate's task in Activity but leaves it out of the bell, Inbox and Home", () => {
+it("keeps mate tasks, hub workers, and orchestrator-spawned subthreads out of standalone Activity", () => {
   const mateId = ProjectId.makeUnsafe("mate");
-  const task = makeThread("task");
+  const hubId = ProjectId.makeUnsafe("hub");
+  const mateCoordinatorId = ThreadId.makeUnsafe("mate-coordinator");
+  const hubCoordinatorId = ThreadId.makeUnsafe("hub-coordinator");
+  const mateTask = makeThread("mate-task");
+  const hubWorker = makeThread("hub-worker");
+  const unindexedSpawnedWorker = makeThread("spawned-worker", {
+    sourceThreadId: mateCoordinatorId,
+  });
+  const nestedWorkerChild = makeThread("nested-child", {
+    sourceThreadId: unindexedSpawnedWorker.id,
+  });
+  const hubSpawnedWorker = makeThread("hub-spawned", {
+    sourceThreadId: hubCoordinatorId,
+  });
   const ordinary = makeThread("ordinary");
-  setThreads([task, ordinary]);
+  setThreads([
+    mateTask,
+    hubWorker,
+    unindexedSpawnedWorker,
+    nestedWorkerChild,
+    hubSpawnedWorker,
+    ordinary,
+  ]);
+  harness.coordinatorIds = new Set([mateCoordinatorId, hubCoordinatorId]);
   harness.state.projects = [
     { id: mateId, kind: "group", cwd: "/tmp/mate" },
+    { id: hubId, kind: "group", cwd: "/tmp/hub" },
   ] as AppState["projects"];
-  harness.summaries = new Map([[mateId, { memberThreadIds: [task.id] }]]);
+  harness.summaries = new Map([
+    [mateId, { memberThreadIds: [mateTask.id] }],
+    [hubId, { memberThreadIds: [hubWorker.id] }],
+  ]);
   harness.mateIds = new Set([mateId]);
   const result = useActivityThreads({ hideAutomationRunThreads: true });
-  expect(result.activityNonGroupThreads).toEqual([task, ordinary]);
+  expect(result.activityNonGroupThreads).toEqual([ordinary]);
   expect(result.visibleNonGroupThreads).toEqual([ordinary]);
-  expect(result.groupThreads).toEqual([]);
+  expect(result.groupThreads).toEqual([hubWorker]);
 });

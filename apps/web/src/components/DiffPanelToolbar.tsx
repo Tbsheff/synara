@@ -248,7 +248,7 @@ export const DiffPanelToolbar = function DiffPanelToolbar(props: DiffPanelToolba
   );
 
   return (
-    <div className="flex h-full w-full min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
+    <div className="@container flex h-full w-full min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
       <Menu
         {...(props.scopePickerOpen !== undefined ? { open: props.scopePickerOpen } : {})}
         onOpenChange={props.onScopePickerOpenChange}
@@ -259,7 +259,7 @@ export const DiffPanelToolbar = function DiffPanelToolbar(props: DiffPanelToolba
               type="button"
               className={cn(
                 DIFF_PANEL_PICKER_TRIGGER_CLASS_NAME,
-                "max-w-[min(70%,18rem)] overflow-hidden",
+                "min-w-24 max-w-[min(70%,18rem)] overflow-hidden",
               )}
               aria-label={t("common:diff_chooseDiffSource")}
               aria-description={scopePickerDescription}
@@ -338,8 +338,7 @@ export const DiffPanelToolbar = function DiffPanelToolbar(props: DiffPanelToolba
         </ComposerPickerMenuPopup>
       </Menu>
 
-      {/* Keep actions visible and leave an icon-sized source picker when the dock is narrow. */}
-      <div className="ml-auto flex min-w-0 max-w-[calc(100%-2.5rem)] shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
         <ButtonGroup label={t("common:diffTools")}>
           <IconButton
             variant="ghost"
@@ -446,17 +445,19 @@ export const DiffPanelToolbar = function DiffPanelToolbar(props: DiffPanelToolba
             </ComposerPickerMenuPopup>
           </Menu>
 
-          <DiffPanelChangeNavigationButtons
-            navigation={props.changeNavigation}
-            className={TOOLBAR_ICON_BUTTON_TONE_CLASS_NAME}
-          />
+          <span className="hidden @[460px]:contents">
+            <DiffPanelChangeNavigationButtons
+              navigation={props.changeNavigation}
+              className={TOOLBAR_ICON_BUTTON_TONE_CLASS_NAME}
+            />
 
-          <DiffPanelFileJumpMenu
-            renderableFiles={props.renderableFiles}
-            selectedFilePath={props.selectedFilePath}
-            resolvedTheme={props.resolvedTheme}
-            onSelectFile={props.onSelectFile}
-          />
+            <DiffPanelFileJumpMenu
+              renderableFiles={props.renderableFiles}
+              selectedFilePath={props.selectedFilePath}
+              resolvedTheme={props.resolvedTheme}
+              onSelectFile={props.onSelectFile}
+            />
+          </span>
 
           <IconButton
             variant="ghost"

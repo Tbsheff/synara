@@ -259,113 +259,113 @@ function SettingsRouteView() {
           </div>
         </div>
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-          <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
-            <div
-              className={cn(
-                "mx-auto w-full px-6 py-8",
-                activeSection === "connectors" || activeSection === "usage"
-                  ? "max-w-4xl"
-                  : activeSection === "profile"
-                    ? "max-w-3xl"
-                    : "max-w-2xl",
-              )}
-            >
-              <SettingsComputerPicker section={activeSection} />
-              {activeSection !== "profile" ? (
-                <div className="mb-8 flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
-                      {t(activeSectionItem.label)}
-                      {activeSectionItem.badge ? (
-                        <Badge
-                          variant="outline"
-                          className="rounded-full px-2 font-normal tracking-normal text-muted-foreground"
-                        >
-                          {t(activeSectionItem.badge)}
-                        </Badge>
-                      ) : null}
-                    </h1>
-                    <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
-                      {t(activeSectionItem.description)}
-                    </p>
+          <div ref={contentScrollRef} className="flex-1 overflow-y-auto overscroll-contain">
+            <div className="mx-auto w-full max-w-4xl px-6 py-8">
+              <div
+                className={cn(
+                  "w-full",
+                  activeSection === "connectors" || activeSection === "usage"
+                    ? "max-w-4xl"
+                    : activeSection === "profile"
+                      ? "max-w-3xl"
+                      : "max-w-2xl",
+                )}
+              >
+                <SettingsComputerPicker section={activeSection} />
+                {activeSection !== "profile" ? (
+                  <div className="mb-8 flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+                        {t(activeSectionItem.label)}
+                        {activeSectionItem.badge ? (
+                          <Badge
+                            variant="outline"
+                            className="rounded-full px-2 font-normal tracking-normal text-muted-foreground"
+                          >
+                            {t(activeSectionItem.badge)}
+                          </Badge>
+                        ) : null}
+                      </h1>
+                      <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
+                        {t(activeSectionItem.description)}
+                      </p>
+                    </div>
+                    {activeSection === "shortcuts" ? (
+                      <KeyboardShortcutsResetButton />
+                    ) : isController ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={changedSettingLabels.length === 0}
+                        onClick={() => void restoreDefaults()}
+                      >
+                        <ResetIcon className="size-3.5" />
+                        {t("settings:advanced_restoreDefaults")}
+                      </Button>
+                    ) : null}
                   </div>
-                  {activeSection === "shortcuts" ? (
-                    <KeyboardShortcutsResetButton />
-                  ) : isController ? (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="shrink-0"
-                      disabled={changedSettingLabels.length === 0}
-                      onClick={() => void restoreDefaults()}
-                    >
-                      <ResetIcon className="size-3.5" />
-                      {t("settings:advanced_restoreDefaults")}
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
+                ) : null}
 
-              {renderRouteOwnedPanel()}
-              {/* These workflow owners stay mounted so drafts, request guards, and pending
-                  mutations retain route lifetime while inactive panels render no DOM. */}
-              <div className="contents">
-                <NotificationsSettingsPanel
-                  active={activeSection === "notifications"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <AppSnapSettingsPanel
-                  active={activeSection === "appsnap"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <ComputerSettingsPanel
-                  active={activeSection === "computer"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                />
-                <WorktreesSettingsPanel active={activeSection === "worktrees"} />
-                <ArchivedSettingsPanel active={activeSection === "archived"} />
-                <ModelsSettingsPanel
-                  active={activeSection === "models"}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  resetEpoch={resetEpoch}
-                />
-                <AccountsSettingsPanel
-                  active={activeSection === "accounts"}
-                  accountId={settingsAccountTarget}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  updateSettingsAndWait={updateSettingsAndWait}
-                  onOpenAccount={openAccount}
-                />
-                <ProvidersSettingsPanel
-                  active={activeSection === "providers"}
-                  providerTarget={settingsProviderTarget}
-                  settings={settings}
-                  defaults={defaults}
-                  updateSettings={updateSettings}
-                  updateSettingsAndWait={updateSettingsAndWait}
-                  resetEpoch={resetEpoch}
-                  onManageAccounts={manageAccounts}
-                />
-                <McpConnectorsSettingsPanel active={activeSection === "connectors"} />
-                <ExternalMcpSettingsPanel active={activeSection === "integrations"} />
-                <ConnectionsSettingsPanel
-                  active={activeSection === "connections"}
-                  billingEnabled={billingEnabled}
-                />
-                <AdvancedSettingsPanel
-                  active={activeSection === "advanced"}
-                  resetEpoch={resetEpoch}
-                />
+                {renderRouteOwnedPanel()}
+                <div className="contents">
+                  <NotificationsSettingsPanel
+                    active={activeSection === "notifications"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <AppSnapSettingsPanel
+                    active={activeSection === "appsnap"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <ComputerSettingsPanel
+                    active={activeSection === "computer"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                  />
+                  <WorktreesSettingsPanel active={activeSection === "worktrees"} />
+                  <ArchivedSettingsPanel active={activeSection === "archived"} />
+                  <ModelsSettingsPanel
+                    active={activeSection === "models"}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    resetEpoch={resetEpoch}
+                  />
+                  <AccountsSettingsPanel
+                    active={activeSection === "accounts"}
+                    accountId={settingsAccountTarget}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    updateSettingsAndWait={updateSettingsAndWait}
+                    onOpenAccount={openAccount}
+                  />
+                  <ProvidersSettingsPanel
+                    active={activeSection === "providers"}
+                    providerTarget={settingsProviderTarget}
+                    settings={settings}
+                    defaults={defaults}
+                    updateSettings={updateSettings}
+                    updateSettingsAndWait={updateSettingsAndWait}
+                    resetEpoch={resetEpoch}
+                    onManageAccounts={manageAccounts}
+                  />
+                  <McpConnectorsSettingsPanel active={activeSection === "connectors"} />
+                  <ExternalMcpSettingsPanel active={activeSection === "integrations"} />
+                  <ConnectionsSettingsPanel
+                    active={activeSection === "connections"}
+                    billingEnabled={billingEnabled}
+                  />
+                  <AdvancedSettingsPanel
+                    active={activeSection === "advanced"}
+                    resetEpoch={resetEpoch}
+                  />
+                </div>
               </div>
             </div>
           </div>

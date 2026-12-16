@@ -240,6 +240,30 @@ describe("collectGroupThreadSummaries", () => {
     });
     expect(result.map((thread) => thread.id)).toEqual([groupThread.id, linkedMember.id]);
   });
+
+  it("includes coordinator-spawned linked-repo workers and nested children while excluding unrelated threads", () => {
+    const spawned = makeThread({
+      id: ThreadId.makeUnsafe("t-spawned"),
+      projectId: LINKED_ID,
+      sourceThreadId: COORDINATOR_THREAD_ID,
+    });
+    const nested = makeThread({
+      id: ThreadId.makeUnsafe("t-nested"),
+      projectId: LINKED_ID,
+      sourceThreadId: spawned.id,
+    });
+    const unrelated = makeThread({
+      id: ThreadId.makeUnsafe("t-unrelated"),
+      projectId: LINKED_ID,
+    });
+    const result = collectGroupThreadSummaries({
+      threads: [spawned, nested, unrelated],
+      groupProjectId: GROUP_ID,
+      memberThreadIds: new Set(),
+      coordinatorThreadId: COORDINATOR_THREAD_ID,
+    });
+    expect(result.map((thread) => thread.id)).toEqual([spawned.id, nested.id]);
+  });
 });
 
 describe("buildGroupThreadRows", () => {

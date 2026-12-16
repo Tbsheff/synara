@@ -274,6 +274,7 @@ import {
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { shouldRenderTerminalWorkspace } from "./ChatView.logic";
+import { isWarmTimelineThread } from "./chat/WarmMessagesTimelinePool";
 import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.logic";
 import {
   APP_RAIL_GLYPH_CLASS_NAME,
@@ -467,6 +468,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useOptionalSidebar,
 } from "./ui/sidebar";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import {
@@ -485,6 +487,7 @@ import {
   getVisibleSidebarEntriesForPreview,
   groupSidebarThreadsByProjectId,
   mergeGroupMemberThreadsIntoProjectBuckets,
+  collectOrchestratorOwnedThreadIds,
   partitionSidebarThreadsByProjectIds,
   filterSidebarThreadsBySpace,
   isLatestPinnedProjectMutation,
@@ -1613,11 +1616,31 @@ export default function Sidebar() {
   const chatWorkspaceRoot = useWorkspacePathsStore((store) => store.chatWorkspaceRoot);
   const studioWorkspaceRoot = useWorkspacePathsStore((store) => store.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((store) => store.groupsWorkspaceRoot);
-  const navigate = useNavigate();
+  const rawNavigate = useNavigate();
+  const sidebarContext = useOptionalSidebar();
+  const navigate = useCallback(
+    ((options: Parameters<typeof rawNavigate>[0]) => {
+      if (sidebarContext?.isMobile && sidebarContext.openMobile) {
+        sidebarContext.setOpenMobile(false);
+      }
+      return rawNavigate(options);
+    }) as typeof rawNavigate,
+    [rawNavigate, sidebarContext],
+  );
   const queryClient = useQueryClient();
   const pathname = useCommittedPathname();
   const isOnGroupsRoute = pathname.startsWith("/hubs") || pathname.startsWith("/groups");
   const activeWorkspaceSearch = useLocation({ select: (location) => location.searchStr });
+  const previousNavigationKeyRef = useRef(`${pathname}${activeWorkspaceSearch}`);
+  useEffect(() => {
+    const nextNavigationKey = `${pathname}${activeWorkspaceSearch}`;
+    if (previousNavigationKeyRef.current !== nextNavigationKey) {
+      previousNavigationKeyRef.current = nextNavigationKey;
+      if (sidebarContext?.isMobile && sidebarContext.openMobile) {
+        sidebarContext.setOpenMobile(false);
+      }
+    }
+  }, [activeWorkspaceSearch, pathname, sidebarContext]);
   const workspaceSurfaceHref =
     pathname === "/remote" ? (new URLSearchParams(activeWorkspaceSearch).get("path") ?? "") : null;
   const workspaceSurfacePath =
@@ -2097,12 +2120,32 @@ export default function Sidebar() {
       ),
     [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
   );
+  const orchestratorOwnedTreeThreadIds = useMemo(
+    () =>
+      collectOrchestratorOwnedThreadIds({
+        threads: displaySidebarTreeThreads,
+        groupProjectIds: groupProjectIdSet,
+        summariesByProjectId,
+        coordinatorThreadIds,
+        mateProjectIds,
+      }),
+    [
+      coordinatorThreadIds,
+      displaySidebarTreeThreads,
+      groupProjectIdSet,
+      mateProjectIds,
+      summariesByProjectId,
+    ],
+  );
   const standaloneSidebarTreeThreads = useMemo(
     () =>
-      mateTaskThreadIds.size === 0
+      mateTaskThreadIds.size === 0 && orchestratorOwnedTreeThreadIds.size === 0
         ? nonGroupSidebarTreeThreads
-        : nonGroupSidebarTreeThreads.filter((thread) => !mateTaskThreadIds.has(thread.id)),
-    [mateTaskThreadIds, nonGroupSidebarTreeThreads],
+        : nonGroupSidebarTreeThreads.filter(
+            (thread) =>
+              !mateTaskThreadIds.has(thread.id) && !orchestratorOwnedTreeThreadIds.has(thread.id),
+          ),
+    [mateTaskThreadIds, nonGroupSidebarTreeThreads, orchestratorOwnedTreeThreadIds],
   );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
@@ -2233,13 +2276,12 @@ export default function Sidebar() {
       return;
     }
     if (routeThreadId === optimisticActiveThreadId) {
-      // The route caught up; drop the optimistic override on the next tick. Async
-      // setState keeps this out of render, and activeSidebarThreadId already resolves
-      // to the same thread via `optimistic ?? route`, so the deferral is invisible.
       const settle = window.setTimeout(() => {
-        setOptimisticActiveThreadId((current) =>
-          current === optimisticActiveThreadId ? null : current,
-        );
+        startTransition(() => {
+          setOptimisticActiveThreadId((current) =>
+            current === optimisticActiveThreadId ? null : current,
+          );
+        });
       }, 0);
       return () => window.clearTimeout(settle);
     }
@@ -3616,7 +3658,9 @@ export default function Sidebar() {
       }
       cancelHoverPrewarm();
       prewarmThreadDetailForActivation(threadId);
-      setOptimisticActiveThreadId(threadId);
+      if (!isWarmTimelineThread(threadId)) {
+        setOptimisticActiveThreadId(threadId);
+      }
     },
     [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
   );
@@ -9376,43 +9420,49 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      <CreateProjectDialog
-        open={createProjectDialogOpen}
-        githubProvisioningAvailable={githubProvisioningAvailable}
-        spaces={spaces}
-        activeSpaceId={createProjectSpaceId === undefined ? activeSpaceId : createProjectSpaceId}
-        defaultCloneParent={homeDir ?? "~"}
-        onOpenChange={(open) => {
-          setCreateProjectDialogOpen(open);
-          if (!open) setCreateProjectSpaceId(undefined);
-        }}
-        onSubmit={handleCreateProjectSubmit}
-      />
+      {createProjectDialogOpen ? (
+        <CreateProjectDialog
+          open={createProjectDialogOpen}
+          githubProvisioningAvailable={githubProvisioningAvailable}
+          spaces={spaces}
+          activeSpaceId={createProjectSpaceId === undefined ? activeSpaceId : createProjectSpaceId}
+          defaultCloneParent={homeDir ?? "~"}
+          onOpenChange={(open) => {
+            setCreateProjectDialogOpen(open);
+            if (!open) setCreateProjectSpaceId(undefined);
+          }}
+          onSubmit={handleCreateProjectSubmit}
+        />
+      ) : null}
 
-      <SpaceEditorDialog
-        open={spaceEditorOpen}
-        mode={spaceEditorMode}
-        {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
-        existingNames={spaceEditorExistingNames}
-        onOpenChange={(open) => {
-          if (!open) closeSpaceEditor();
-        }}
-        onSubmit={handleSpaceEditorSubmit}
-      />
+      {spaceEditorOpen ? (
+        <SpaceEditorDialog
+          open={spaceEditorOpen}
+          mode={spaceEditorMode}
+          {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
+          existingNames={spaceEditorExistingNames}
+          onOpenChange={(open) => {
+            if (!open) closeSpaceEditor();
+          }}
+          onSubmit={handleSpaceEditorSubmit}
+        />
+      ) : null}
 
-      <SpaceProjectPickerDialog
-        open={spaceProjectPickerTarget !== null}
-        targetSpace={spaceProjectPickerTarget}
-        projects={allStandardProjectsBase}
-        spaces={spaces}
-        onOpenChange={(open) => {
-          if (!open) closeSpaceProjectPicker();
-        }}
-        onSubmit={(projectIds) => {
-          if (!spaceProjectPickerTarget) return;
-          return handleBulkMoveProjects(projectIds, spaceProjectPickerTarget.id);
-        }}
-      />
+      {spaceProjectPickerTarget !== null ? (
+        <SpaceProjectPickerDialog
+          open
+          targetSpace={spaceProjectPickerTarget}
+          projects={allStandardProjectsBase}
+          spaces={spaces}
+          onOpenChange={(open) => {
+            if (!open) closeSpaceProjectPicker();
+          }}
+          onSubmit={(projectIds) => {
+            if (!spaceProjectPickerTarget) return;
+            return handleBulkMoveProjects(projectIds, spaceProjectPickerTarget.id);
+          }}
+        />
+      ) : null}
 
       {projectContextMenuState && projectContextMenuProject && projectContextMenuAnchor ? (
         <Menu

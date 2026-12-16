@@ -61,6 +61,31 @@ describe("estimateTimelineRowHeight", () => {
     });
     expect(larger).toBeGreaterThan(user);
   });
+
+  it("accounts for markdown tables and synara-ui blocks beyond raw line count", () => {
+    const plain = estimateTimelineRowHeight(messageRow("plain", "assistant", "Summary."), LAYOUT);
+    const tableMd = [
+      "| File | Status |",
+      "| --- | --- |",
+      "| a.ts | Pass |",
+      "| b.ts | Pass |",
+      "| c.ts | Pass |",
+      "| d.ts | Pass |",
+    ].join("\n");
+    const tableHeight = estimateTimelineRowHeight(messageRow("tbl", "assistant", tableMd), LAYOUT);
+    const synaraUi = [
+      "Overview:",
+      "```synara-ui",
+      '{"title":"Flow","blocks":[{"type":"diagram","direction":"TD","nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"c","label":"C"},{"id":"d","label":"D"}],"edges":[]}]}',
+      "```",
+    ].join("\n");
+    const visualHeight = estimateTimelineRowHeight(
+      messageRow("vis", "assistant", synaraUi),
+      LAYOUT,
+    );
+    expect(tableHeight).toBeGreaterThan(plain + 160);
+    expect(visualHeight).toBeGreaterThan(360);
+  });
 });
 
 describe("createTimelineRowHeightEstimator", () => {

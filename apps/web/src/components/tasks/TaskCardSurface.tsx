@@ -97,7 +97,7 @@ export function TaskCardSurface({
       {/* With the card open on a wide window, the content re-centres in the space left of it. */}
       <div
         className={cn(
-          "h-full overflow-y-auto transition-[padding] duration-200",
+          "h-full overflow-y-auto overscroll-contain transition-[padding] duration-200",
           selectedRow && "xl:pr-[24rem]",
         )}
       >

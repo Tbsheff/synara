@@ -22,7 +22,7 @@ import type {
 } from "@synara/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode } from "react";
+import { lazy, memo, type ReactNode } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
@@ -253,9 +253,30 @@ function EnvironmentRecapSection({
   );
 }
 
-export function EnvironmentPanel({
+export function EnvironmentPanel(props: EnvironmentPanelProps) {
+  const { open, variant, railBottom } = props;
+  return (
+    <SidePanelOverlay
+      open={open}
+      variant={variant}
+      className="items-end gap-3"
+      cardClassName="max-h-full w-72"
+      trailing={railBottom}
+    >
+      <div className="min-h-0 overflow-y-auto overscroll-contain">
+        <MountOnFirstOpen open={open}>
+          <FrozenEnvironmentPanelBody {...props} />
+        </MountOnFirstOpen>
+      </div>
+    </SidePanelOverlay>
+  );
+}
+
+const FrozenEnvironmentPanelBody = memo(EnvironmentPanelBody, (_previous, next) => !next.open);
+
+function EnvironmentPanelBody({
   open,
-  variant,
+  variant: _variant,
   gitCwd,
   openInTarget,
   githubRepository: githubRepositoryProp,
@@ -300,7 +321,7 @@ export function EnvironmentPanel({
   onOpenEditorView: onOpenEditorViewProp,
   onClose,
   onRegisterCommitAndPushTrigger,
-  railBottom,
+  railBottom: _railBottom,
 }: EnvironmentPanelProps) {
   const { t } = useTranslation();
 
@@ -650,18 +671,5 @@ export function EnvironmentPanel({
     </div>
   );
 
-  // Top-right overlay pinned to the chat column with p-3 edge gutters (same footprint in
-  // split panes and when the right dock is open). Docked mode additionally insets transcript
-  // content; floating overlays only without stealing flex width from the narrow chat pane.
-  return (
-    <SidePanelOverlay
-      open={open}
-      variant={variant}
-      className="items-end gap-3 overflow-y-auto"
-      cardClassName="max-h-full w-72"
-      trailing={railBottom}
-    >
-      <div className="min-h-0 overflow-y-auto">{content}</div>
-    </SidePanelOverlay>
-  );
+  return content;
 }

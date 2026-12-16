@@ -4,6 +4,7 @@
 // Layer: Chat transcript context
 // Exports: InlineVisualEmbedContext
 
+import type { ThreadId } from "@synara/contracts";
 import { createContext, type ReactNode } from "react";
 
 /**
@@ -18,6 +19,7 @@ export const InlineVisualEmbedContext = createContext<((visualId: string) => Rea
 export interface InlineVisualContextActions {
   readonly cwd: string | undefined;
   readonly onSendChoice?: ((message: string) => void) | undefined;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
 
 export const InlineVisualActionsContext = createContext<InlineVisualContextActions | null>(null);

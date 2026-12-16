@@ -12,6 +12,7 @@ import {
   nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
   resolveHubRightPaneNavAction,
+  resolveHubWorkerEscapeAction,
   resolveHubWorkerFit,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
@@ -203,7 +204,7 @@ describe("isHubWorkerThread", () => {
 
 describe("resolveHubWorkerFit", () => {
   it("switches cleanly across side-by-side, overlay, and full-width breakpoints", () => {
-    expect(resolveHubWorkerFit(0)).toBe("side-by-side");
+    expect(resolveHubWorkerFit(0)).toBe("overlay");
     expect(resolveHubWorkerFit(HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX)).toBe("side-by-side");
     expect(resolveHubWorkerFit(HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX - 1)).toBe("overlay");
     expect(resolveHubWorkerFit(HUB_WORKER_FULL_WIDTH_PX)).toBe("overlay");
@@ -354,6 +355,16 @@ describe("shouldCloseHubWorkerOnEscape", () => {
       false,
     );
     expect(shouldCloseHubWorkerOnEscape({ ...baseEscape, terminalFocused: true })).toBe(false);
+    expect(shouldCloseHubWorkerOnEscape({ ...baseEscape, fit: "side-by-side" })).toBe(false);
+    expect(
+      resolveHubWorkerEscapeAction({ ...baseEscape, fit: "side-by-side", zoomed: false }),
+    ).toBe("none");
+    expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "full", zoomed: true })).toBe(
+      "unzoom",
+    );
+    expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "overlay", zoomed: false })).toBe(
+      "close",
+    );
   });
 });
 

@@ -29,6 +29,7 @@ import {
   getUnpinnedThreadsForSidebar,
   hasUnseenCompletion,
   canSnoozeSidebarThread,
+  collectOrchestratorOwnedThreadIds,
   partitionSidebarThreadsByProjectIds,
   normalizeSidebarView,
   isLatestPinnedThreadMutation,
@@ -1609,6 +1610,100 @@ describe("partitionSidebarThreadsByProjectIds", () => {
       "thread-group",
       "thread-studio",
     ]);
+  });
+});
+
+describe("collectOrchestratorOwnedThreadIds", () => {
+  it("separates Hub, Mate, coordinator-spawned, and nested worker threads from standalone threads", () => {
+    const hubId = ProjectId.makeUnsafe("project-hub");
+    const mateId = ProjectId.makeUnsafe("project-mate");
+    const repoId = ProjectId.makeUnsafe("project-repo");
+    const chatId = ProjectId.makeUnsafe("project-chat");
+    const hubCoordinatorId = ThreadId.makeUnsafe("coord-hub");
+    const mateCoordinatorId = ThreadId.makeUnsafe("coord-mate");
+
+    const hubContainerThread = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("hub-container"),
+      projectId: hubId,
+    });
+    const hubIndexedWorker = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("hub-worker"),
+      projectId: repoId,
+    });
+    const mateIndexedWorker = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("mate-worker"),
+      projectId: repoId,
+    });
+    const freshlySpawnedWorker = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("fresh-worker"),
+      projectId: repoId,
+      sourceThreadId: mateCoordinatorId,
+    });
+    const nestedSubthread = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("nested-subthread"),
+      projectId: repoId,
+      sourceThreadId: freshlySpawnedWorker.id,
+    });
+    const standaloneRepoThread = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("standalone-repo"),
+      projectId: repoId,
+    });
+    const standaloneChatThread = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("standalone-chat"),
+      projectId: chatId,
+    });
+    const standaloneChildThread = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("standalone-child"),
+      projectId: repoId,
+      sourceThreadId: standaloneRepoThread.id,
+    });
+
+    const owned = collectOrchestratorOwnedThreadIds({
+      threads: [
+        hubContainerThread,
+        hubIndexedWorker,
+        mateIndexedWorker,
+        freshlySpawnedWorker,
+        nestedSubthread,
+        standaloneRepoThread,
+        standaloneChatThread,
+        standaloneChildThread,
+      ],
+      groupProjectIds: new Set([hubId, mateId]),
+      summariesByProjectId: new Map([
+        [
+          hubId,
+          {
+            configured: true,
+            coordinatorThreadId: hubCoordinatorId,
+            memberThreadIds: [hubIndexedWorker.id],
+          },
+        ],
+        [
+          mateId,
+          {
+            configured: true,
+            coordinatorThreadId: mateCoordinatorId,
+            memberThreadIds: [mateIndexedWorker.id],
+          },
+        ],
+      ]),
+      coordinatorThreadIds: new Set([hubCoordinatorId, mateCoordinatorId]),
+      mateProjectIds: new Set([mateId]),
+    });
+
+    expect([...owned].toSorted()).toEqual(
+      [
+        hubContainerThread.id,
+        hubIndexedWorker.id,
+        mateIndexedWorker.id,
+        freshlySpawnedWorker.id,
+        nestedSubthread.id,
+      ].toSorted(),
+    );
+    expect(owned.has(standaloneRepoThread.id)).toBe(false);
+    expect(owned.has(standaloneChatThread.id)).toBe(false);
+    expect(owned.has(standaloneChildThread.id)).toBe(false);
   });
 });
 

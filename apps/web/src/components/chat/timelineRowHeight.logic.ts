@@ -29,7 +29,11 @@ const GLYPH_WIDTH_EM = 0.5;
 const PROSE_LINE_HEIGHT_EM = 1.7;
 const PARAGRAPH_GAP_EM = 1.4;
 const CODE_LINE_HEIGHT_EM = 1.55;
-const CODE_BLOCK_CHROME_PX = 40;
+const CODE_BLOCK_CHROME_PX = 72;
+const TABLE_CHROME_PX = 24;
+const TABLE_ROW_HEIGHT_EM = 2.85;
+const SYNARA_UI_CARD_CHROME_PX = 92;
+const SYNARA_UI_DEFAULT_HEIGHT_PX = 240;
 const USER_BUBBLE_WIDTH_RATIO = 0.75;
 const USER_CHROME_PX = 64;
 // "Show more" under a clamped user message: one chat-sized line plus its top margin.
@@ -54,7 +58,61 @@ const WORKTREE_SETUP_ROW_PX = 48;
 const WORKTREE_SETUP_STEP_PX = 32;
 const MIN_ROW_HEIGHT_PX = 24;
 
-/** Height of Markdown-ish text laid out in `widthPx`, counting fences and blank lines. */
+function isMarkdownTableRow(sample: string, lineStart: number, lineEnd: number): boolean {
+  if (lineEnd - lineStart < 3) return false;
+  if (sample.charCodeAt(lineStart) !== 124 || sample.charCodeAt(lineEnd - 1) !== 124) return false;
+  return sample.indexOf("|", lineStart + 1) < lineEnd - 1;
+}
+
+function isMarkdownTableDivider(sample: string, lineStart: number, lineEnd: number): boolean {
+  let hasDash = false;
+  for (let i = lineStart; i < lineEnd; i += 1) {
+    const code = sample.charCodeAt(i);
+    if (code === 45) {
+      hasDash = true;
+    } else if (code !== 124 && code !== 58 && code !== 32 && code !== 9) {
+      return false;
+    }
+  }
+  return hasDash;
+}
+
+function estimateSynaraUiBlockHeight(blockText: string): number {
+  let contentHeight = 0;
+  if (/"type"\s*:\s*"diagram"/.test(blockText)) {
+    const nodeCount = blockText.match(/"id"\s*:/g)?.length ?? 3;
+    const isTd = /"direction"\s*:\s*"TD"/.test(blockText);
+    contentHeight += isTd ? Math.min(540, 140 + nodeCount * 58) : 210;
+  }
+  if (/"type"\s*:\s*"table"/.test(blockText)) {
+    const rowsIndex = blockText.indexOf('"rows"');
+    const rowsSlice = rowsIndex === -1 ? "" : blockText.slice(rowsIndex);
+    const rowCount = Math.min(12, Math.max(2, (rowsSlice.match(/\],/g)?.length ?? 2) + 1));
+    contentHeight += 88 + rowCount * 38;
+  }
+  if (/"type"\s*:\s*"(bar-chart|line-chart|compare|calculator|tabs)"/.test(blockText)) {
+    contentHeight += 260;
+  }
+  if (/"type"\s*:\s*"stats"/.test(blockText)) {
+    contentHeight += 110;
+  }
+  if (/"type"\s*:\s*"(list|choices)"/.test(blockText)) {
+    contentHeight += 150;
+  }
+  if (/"type"\s*:\s*"callout"/.test(blockText)) {
+    contentHeight += 96;
+  }
+  if (contentHeight === 0) {
+    return SYNARA_UI_CARD_CHROME_PX + SYNARA_UI_DEFAULT_HEIGHT_PX;
+  }
+  const isDiagramOnly =
+    /"type"\s*:\s*"diagram"/.test(blockText) &&
+    !/"type"\s*:\s*"(table|bar-chart|line-chart|compare|calculator|tabs|stats|list|choices|callout)"/.test(
+      blockText,
+    );
+  return (isDiagramOnly ? 44 : SYNARA_UI_CARD_CHROME_PX) + contentHeight;
+}
+
 function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): number {
   const sample = text.length > MAX_TEXT_SAMPLE_CHARS ? text.slice(0, MAX_TEXT_SAMPLE_CHARS) : text;
   const charsPerLine = Math.max(8, Math.floor(widthPx / (fontSizePx * GLYPH_WIDTH_EM)));
@@ -62,7 +120,13 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
   let blankLines = 0;
   let codeLines = 0;
   let codeBlocks = 0;
+  let tableRows = 0;
+  let tableBlocks = 0;
+  let synaraUiHeight = 0;
   let inCode = false;
+  let inSynaraUi = false;
+  let synaraUiStart = 0;
+  let inTable = false;
   let start = 0;
   while (start <= sample.length) {
     const newline = sample.indexOf("\n", start);
@@ -72,13 +136,45 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
     while (lineStart < lineEnd && sample.charCodeAt(lineStart) <= 32) lineStart += 1;
     while (lineEnd > lineStart && sample.charCodeAt(lineEnd - 1) <= 32) lineEnd -= 1;
     if (sample.startsWith("```", lineStart)) {
-      if (!inCode) codeBlocks += 1;
-      inCode = !inCode;
+      inTable = false;
+      if (!inCode) {
+        const fenceInfo = sample
+          .slice(lineStart + 3, lineEnd)
+          .trim()
+          .toLowerCase();
+        inCode = true;
+        if (fenceInfo === "synara-ui") {
+          inSynaraUi = true;
+          synaraUiStart = newline === -1 ? sample.length : newline + 1;
+        } else {
+          codeBlocks += 1;
+        }
+      } else {
+        if (inSynaraUi) {
+          synaraUiHeight += estimateSynaraUiBlockHeight(sample.slice(synaraUiStart, lineStart));
+          inSynaraUi = false;
+        }
+        inCode = false;
+      }
+    } else if (inSynaraUi) {
+      if (newline === -1) {
+        synaraUiHeight += estimateSynaraUiBlockHeight(sample.slice(synaraUiStart));
+      }
     } else if (inCode) {
       codeLines += 1;
     } else if (lineEnd === lineStart) {
+      inTable = false;
       blankLines += 1;
+    } else if (isMarkdownTableRow(sample, lineStart, lineEnd)) {
+      if (!inTable) {
+        tableBlocks += 1;
+        inTable = true;
+      }
+      if (!isMarkdownTableDivider(sample, lineStart, lineEnd)) {
+        tableRows += 1;
+      }
     } else {
+      inTable = false;
       proseLines += Math.ceil((lineEnd - lineStart) / charsPerLine);
     }
     if (newline === -1) break;
@@ -88,7 +184,10 @@ function estimateTextHeight(text: string, widthPx: number, fontSizePx: number): 
     proseLines * fontSizePx * PROSE_LINE_HEIGHT_EM +
     blankLines * fontSizePx * PARAGRAPH_GAP_EM +
     codeLines * fontSizePx * CODE_LINE_HEIGHT_EM +
-    codeBlocks * CODE_BLOCK_CHROME_PX;
+    codeBlocks * CODE_BLOCK_CHROME_PX +
+    tableRows * fontSizePx * TABLE_ROW_HEIGHT_EM +
+    tableBlocks * TABLE_CHROME_PX +
+    synaraUiHeight;
   return sampledHeight * (sample.length > 0 ? text.length / sample.length : 1);
 }
 

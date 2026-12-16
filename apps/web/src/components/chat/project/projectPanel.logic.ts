@@ -45,7 +45,7 @@ export function rewriteThreadIdsAsMarkdownLinks(
     if (title.length > 0) threadByKey.set(title.toLowerCase(), thread);
   }
   next = next.replace(
-    /\[([^\]]+)\]\(synara:\/\/thread\/([^)\s]+(?:\s[^)\s]+)*)\)/g,
+    /\[([^\]]+)\]\(synara:\/\/threads?\/([^)\s]+(?:\s[^)\s]+)*)\)/g,
     (match, label: string, target: string) => {
       let decoded = target;
       try {

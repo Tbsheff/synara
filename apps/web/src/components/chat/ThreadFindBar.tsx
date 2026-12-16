@@ -5,6 +5,7 @@
 // Depends on: projected-message matching in threadFind.logic (not the DOM list).
 
 import {
+  memo,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import {
 } from "react";
 
 import { IconButton } from "~/components/ui/icon-button";
+import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { ArrowDownIcon, ArrowUpIcon, SearchIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -259,6 +261,8 @@ export function ThreadFindBar({
   );
 }
 
+const FrozenThreadFindBar = memo(ThreadFindBar, (previous, next) => !previous.open && !next.open);
+
 export function ChatThreadFindHost({
   open,
   focusNonce,
@@ -283,16 +287,18 @@ export function ChatThreadFindHost({
       {/* Content padding keeps the panel shadow inside the disclosure clip box
           and keeps the card off the pane borders. */}
       <DisclosureRegion open={open} contentClassName="pointer-events-auto p-3">
-        <ThreadFindBar
-          key={threadId}
-          open={open}
-          focusNonce={focusNonce}
-          timelineEntries={timelineEntries}
-          onClose={onClose}
-          onJump={onJump}
-          onHighlightChange={onHighlightChange}
-          onActiveMatchChange={onActiveMatchChange}
-        />
+        <MountOnFirstOpen open={open}>
+          <FrozenThreadFindBar
+            key={open ? threadId : "closed"}
+            open={open}
+            focusNonce={focusNonce}
+            timelineEntries={timelineEntries}
+            onClose={onClose}
+            onJump={onJump}
+            onHighlightChange={onHighlightChange}
+            onActiveMatchChange={onActiveMatchChange}
+          />
+        </MountOnFirstOpen>
       </DisclosureRegion>
     </div>
   );

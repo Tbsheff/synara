@@ -729,6 +729,7 @@ export default function InboxView() {
         })
       : "";
   const showsTaskColumn = hasTasks || tasksAvailable;
+  const awaitingThreadHydration = !threadsHydrated;
 
   if (!inboxAvailable) return null;
 
@@ -780,88 +781,110 @@ export default function InboxView() {
               ) : null}
             </div>
 
-            <div className={cn("grid gap-3 @2xl:gap-4", showsTaskColumn && "@5xl:grid-cols-12")}>
-              {showsTaskColumn ? (
+            {awaitingThreadHydration ? (
+              <div aria-busy="true" className="grid gap-3 @2xl:gap-4 @5xl:grid-cols-12">
                 <div className="flex min-w-0 flex-col gap-3 self-start @2xl:gap-4 @5xl:col-span-4">
-                  {hasTasks ? (
-                    <Tile className="px-2 py-3">
-                      <InboxTaskList
-                        groups={groups}
-                        projectById={projectById}
-                        reviewRequests={reviewRequests}
-                        automationAttention={automationAttention}
-                        onOpenThread={openThread}
-                        onOpenPullRequests={() =>
-                          void navigate({
-                            to: "/pull-requests",
-                            search: {
-                              type: "pullRequest",
-                              involvement: "reviewRequested",
-                              state: "open",
-                            },
-                          })
-                        }
-                        onOpenAutomations={() => void navigate({ to: "/automations" })}
-                      />
-                    </Tile>
-                  ) : null}
+                  <Tile className="space-y-3 px-4 py-4">
+                    <div className="h-3.5 w-24 animate-pulse rounded bg-muted/70" />
+                    <div className="h-11 w-full animate-pulse rounded-lg bg-muted/50" />
+                    <div className="h-11 w-full animate-pulse rounded-lg bg-muted/40" />
+                    <div className="h-11 w-5/6 animate-pulse rounded-lg bg-muted/35" />
+                  </Tile>
                   {tasksAvailable ? (
-                    <Tile className="px-2 py-3">
-                      <InboxTasks
-                        tasks={inboxTasks}
-                        today={toLocalDueDate(now)}
-                        now={now}
-                        selection={taskSelection}
-                        onUpdate={todoMutations.updateTodo}
-                        onOpenTasks={() => void navigate({ to: "/tasks" })}
-                      />
+                    <Tile className="space-y-2.5 px-4 py-4">
+                      <div className="h-3.5 w-28 animate-pulse rounded bg-muted/70" />
+                      <div className="h-8 w-full animate-pulse rounded-lg bg-muted/45" />
+                      <div className="h-8 w-4/5 animate-pulse rounded-lg bg-muted/35" />
                     </Tile>
                   ) : null}
                 </div>
-              ) : null}
-              <div className={cn("@container min-w-0", showsTaskColumn && "@5xl:col-span-8")}>
-                {/* A failed refresh keeps the last good recap on screen. */}
-                {recapQuery.data ? (
-                  <RecapDigest
-                    day={day}
-                    nowMs={nowMs}
-                    recap={recapQuery.data}
-                    previousRecap={previousRecapQuery.data}
-                    quota={quota}
-                    tasks={taskCounts}
-                    projectById={projectById}
-                  />
-                ) : recapQuery.isError ? (
-                  <div className="flex flex-col gap-3">
-                    {taskDigest ? (
-                      <DigestCard sentences={[taskDigest]} slots={[]} projectById={projectById} />
-                    ) : null}
-                    {isRecapUnavailableError(recapQuery.error) ? (
-                      <Tile className="p-5 @lg:px-7 @lg:py-6">
-                        <span className="text-ui text-muted-foreground">
-                          {t("common:theDayRecapNeedsANewerSynaraServer")}
-                        </span>
-                      </Tile>
-                    ) : (
-                      <Tile className="flex items-center justify-between gap-3 p-5 @lg:px-7 @lg:py-6">
-                        <span className="text-ui text-muted-foreground">
-                          {t("common:theRecapDidnTLoad")}
-                        </span>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => void recapQuery.refetch()}
-                        >
-                          {t("chat:profile_tryAgain")}
-                        </Button>
-                      </Tile>
-                    )}
-                  </div>
-                ) : (
+                <div className="@container min-w-0 @5xl:col-span-8">
                   <RecapSkeleton />
-                )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className={cn("grid gap-3 @2xl:gap-4", showsTaskColumn && "@5xl:grid-cols-12")}>
+                {showsTaskColumn ? (
+                  <div className="flex min-w-0 flex-col gap-3 self-start @2xl:gap-4 @5xl:col-span-4">
+                    {hasTasks ? (
+                      <Tile className="px-2 py-3">
+                        <InboxTaskList
+                          groups={groups}
+                          projectById={projectById}
+                          reviewRequests={reviewRequests}
+                          automationAttention={automationAttention}
+                          onOpenThread={openThread}
+                          onOpenPullRequests={() =>
+                            void navigate({
+                              to: "/pull-requests",
+                              search: {
+                                type: "pullRequest",
+                                involvement: "reviewRequested",
+                                state: "open",
+                              },
+                            })
+                          }
+                          onOpenAutomations={() => void navigate({ to: "/automations" })}
+                        />
+                      </Tile>
+                    ) : null}
+                    {tasksAvailable ? (
+                      <Tile className="px-2 py-3">
+                        <InboxTasks
+                          tasks={inboxTasks}
+                          today={toLocalDueDate(now)}
+                          now={now}
+                          selection={taskSelection}
+                          onUpdate={todoMutations.updateTodo}
+                          onOpenTasks={() => void navigate({ to: "/tasks" })}
+                        />
+                      </Tile>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className={cn("@container min-w-0", showsTaskColumn && "@5xl:col-span-8")}>
+                  {recapQuery.data ? (
+                    <RecapDigest
+                      day={day}
+                      nowMs={nowMs}
+                      recap={recapQuery.data}
+                      previousRecap={previousRecapQuery.data}
+                      quota={quota}
+                      tasks={taskCounts}
+                      projectById={projectById}
+                    />
+                  ) : recapQuery.isError ? (
+                    <div className="flex flex-col gap-3">
+                      {taskDigest ? (
+                        <DigestCard sentences={[taskDigest]} slots={[]} projectById={projectById} />
+                      ) : null}
+                      {isRecapUnavailableError(recapQuery.error) ? (
+                        <Tile className="p-5 @lg:px-7 @lg:py-6">
+                          <span className="text-ui text-muted-foreground">
+                            {t("common:theDayRecapNeedsANewerSynaraServer")}
+                          </span>
+                        </Tile>
+                      ) : (
+                        <Tile className="flex items-center justify-between gap-3 p-5 @lg:px-7 @lg:py-6">
+                          <span className="text-ui text-muted-foreground">
+                            {t("common:theRecapDidnTLoad")}
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void recapQuery.refetch()}
+                          >
+                            {t("chat:profile_tryAgain")}
+                          </Button>
+                        </Tile>
+                      )}
+                    </div>
+                  ) : (
+                    <RecapSkeleton />
+                  )}
+                </div>
+              </div>
+            )}
             {ACCOUNT_INBOX_ON ? (
               <InboxRecapHistory
                 recap={recapQuery.data}

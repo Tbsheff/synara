@@ -255,6 +255,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+[", command: "chat.visible.previous", when: "!terminalFocus" },
   // Codex's chord for the same jump; Cmd+Option+Shift+A stays Archive.
   { key: "mod+alt+a", command: "chat.attention.next", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+f", command: "hub.focus.toggle", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+w", command: "hub.worker.recent", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+h", command: "hub.orchestrator.recent", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+z", command: "hub.pane.zoom", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+g", command: "hub.waiting.next", when: "!terminalFocus || isMac" },
   // Open thread tabs, browser-style: Cmd+Ctrl+Left/Right on macOS (Cmd+Shift+Left/Right
   // selects to the line edge in the composer, Cmd+Option+Arrow switches spaces, and
   // xterm never sees a Cmd-chord), and

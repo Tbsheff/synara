@@ -57,6 +57,10 @@ import {
 } from "./rightDockPaneMeta";
 import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
 import {
+  RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX,
+  resolveRightDockWidthPx,
+} from "./rightSurfaceCoordination.logic";
+import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
 } from "~/hooks/useDesktopTopBarGutter";
@@ -106,6 +110,7 @@ interface RightDockProps {
   onOpenChange: (open: boolean) => void;
   onAddPane: (kind: RightDockPaneKind) => void;
   motionKey?: string;
+  suppressMotion?: boolean;
   activePaneRuntimeMode?: DockPaneRuntimeMode;
   browserRuntimeMode?: DockPaneRuntimeMode;
   renderPane: (
@@ -127,7 +132,7 @@ function RightDockLauncher(props: {
   return (
     <nav
       aria-label={t("chat:openAPanel")}
-      className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-6"
+      className="flex h-full min-h-0 items-center justify-center overflow-y-auto overscroll-contain p-6"
     >
       <div className="flex w-full max-w-sm flex-col gap-1.5">
         {props.items.map(({ kind, Icon, label }) => (
@@ -200,11 +205,14 @@ export function RightDock(props: RightDockProps) {
   const keepMountedPaneIds = useKeepMountedPaneIds(props.state.panes, activePane);
   // Measure the shell for the initial width; a saved resize takes precedence on
   // reopen and thread changes. CSS alone cannot observe the resizable left sidebar.
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const expansionKey = props.motionKey ?? "dock";
   const isMobile = useIsMobile();
-  const maximized = !isMobile && props.state.open && expandedKey === expansionKey;
+  const [shellTooNarrowForSplit, setShellTooNarrowForSplit] = useState(false);
+  const useOverlaySheet = isMobile || shellTooNarrowForSplit;
+  const maximized = !useOverlaySheet && props.state.open && expandedKey === expansionKey;
   const [expandedWidth, setExpandedWidth] = useState(0);
   const onCollapse = props.onCollapse;
   useLayoutEffect(() => {
@@ -215,7 +223,7 @@ export function RightDock(props: RightDockProps) {
   }, [maximized, props.state.panes.length, onCollapse]);
   useLayoutEffect(() => {
     if (!maximized) return;
-    const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+    const wrapper = wrapperRef.current;
     const shell = wrapper?.parentElement;
     if (!shell || !wrapper) return;
     const update = () => setExpandedWidth(shell.getBoundingClientRect().width);
@@ -264,46 +272,47 @@ export function RightDock(props: RightDockProps) {
     }),
     [minWidth, shouldAcceptWidth, widthStorageKey],
   );
-  useEffect(() => {
-    if (!props.state.open) {
-      return;
-    }
-    const wrapper = contentRef.current?.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
     const shell = wrapper?.parentElement;
     if (!wrapper || !shell) {
       return;
     }
-    // A phone-shaped pane has a natural width: half the shell leaves the device
-    // stranded in empty space, so kinds that render a fixed-aspect object open
-    // at their own comfortable size instead of the even split.
     const preferredWidth = activePaneKind ? RIGHT_DOCK_PREFERRED_WIDTH[activePaneKind] : undefined;
     const readStoredWidth = () =>
       widthStorageKey ? getLocalStorageItem(widthStorageKey, Schema.Finite) : null;
     const updateWidth = (storedWidth: number | null) => {
-      const defaultWidth =
-        preferredWidth ?? Math.round(shell.getBoundingClientRect().width * openWidthFraction);
-      // A resize saved in a larger window must still leave room for the host composer.
+      const shellWidth = shell.getBoundingClientRect().width;
+      const nextTooNarrow = shellWidth > 0 && shellWidth < RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX;
+      setShellTooNarrowForSplit((current) => (current === nextTooNarrow ? current : nextTooNarrow));
+      if (!props.state.open || isMobile || nextTooNarrow) {
+        return;
+      }
       const savedWidth = storedWidth === null ? null : Math.max(minWidth, storedWidth);
-      let openWidth = defaultWidth;
-      if (
+      const acceptedStoredWidth =
         savedWidth !== null &&
         probeSidebarWidth(wrapper, () => shouldAcceptWidth({ nextWidth: savedWidth, wrapper }))
-      ) {
-        openWidth = savedWidth;
-      }
+          ? savedWidth
+          : null;
+      const openWidth = resolveRightDockWidthPx({
+        shellWidthPx: shellWidth,
+        minWidthPx: minWidth,
+        openWidthFraction,
+        preferredWidthPx: preferredWidth,
+        acceptedStoredWidthPx: acceptedStoredWidth,
+      });
       if (openWidth > 0) {
-        wrapper.style.setProperty("--sidebar-width", `${Math.max(minWidth, openWidth)}px`);
+        wrapper.style.setProperty("--sidebar-width", `${openWidth}px`);
       }
     };
     updateWidth(readStoredWidth());
-    if (!widthStorageKey) return;
     const observer = new ResizeObserver(() => {
-      const storedWidth = readStoredWidth();
-      if (storedWidth !== null) updateWidth(storedWidth);
+      updateWidth(readStoredWidth());
     });
     observer.observe(shell);
     return () => observer.disconnect();
   }, [
+    isMobile,
     props.state.open,
     minWidth,
     openWidthFraction,
@@ -320,21 +329,32 @@ export function RightDock(props: RightDockProps) {
   // remount) derives straight back to "suppressed" in that same render, and the
   // rAF below re-enables motion once the suppressed frame has painted. Mounting
   // with the dock open starts suppressed for the same reason.
+  const [seenMaximized, setSeenMaximized] = useState(maximized);
   const [motionState, setMotionState] = useState<{
     key: RightDockProps["motionKey"];
     allow: boolean;
-  }>(() => ({ key: props.motionKey, allow: !props.state.open }));
-  const shouldSuppressChromeMotion = !(motionState.key === props.motionKey && motionState.allow);
+  }>(() => ({ key: props.motionKey, allow: !props.state.open && !props.suppressMotion }));
+  if (maximized !== seenMaximized) {
+    setSeenMaximized(maximized);
+    if (motionState.allow) {
+      setMotionState({ key: props.motionKey, allow: false });
+    }
+  }
+  if (props.suppressMotion && (motionState.key !== props.motionKey || motionState.allow)) {
+    setMotionState({ key: props.motionKey, allow: false });
+  }
+  const shouldSuppressChromeMotion =
+    props.suppressMotion === true || !(motionState.key === props.motionKey && motionState.allow);
 
   useEffect(() => {
-    if (!shouldSuppressChromeMotion) {
+    if (props.suppressMotion || !shouldSuppressChromeMotion) {
       return;
     }
     const frameId = window.requestAnimationFrame(() => {
       setMotionState({ key: props.motionKey, allow: true });
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, [props.motionKey, shouldSuppressChromeMotion]);
+  }, [props.motionKey, props.suppressMotion, shouldSuppressChromeMotion]);
 
   // Smooth drawer-style easing for the open/close slide. `ease-linear` (the
   // sidebar default) reads as stepped/janky on the wide dock; this curve front-
@@ -346,22 +366,30 @@ export function RightDock(props: RightDockProps) {
 
   return (
     <SidebarProvider
+      ref={wrapperRef}
       defaultOpen={false}
       open={props.state.open}
       onOpenChange={props.onOpenChange}
+      openMobile={props.state.open}
+      onOpenMobileChange={props.onOpenChange}
+      forceMobile={useOverlaySheet}
       className="w-auto min-h-0 flex-none bg-transparent"
       style={{ "--sidebar-width": props.defaultWidth } as CSSProperties}
     >
       <Sidebar
         side="right"
         collapsible="offcanvas"
+        mobileWidth={isMobile ? undefined : "min(36rem, calc(100vw - 2rem))"}
         className={cn(
           "border-l border-[var(--app-surface-divider)] text-foreground",
           chromeMotionClass,
         )}
         style={maximized ? { width: expandedWidth || undefined, zIndex: 30 } : undefined}
         data-dock-maximized={maximized ? "true" : undefined}
-        innerClassName={CHAT_BACKGROUND_CLASS_NAME}
+        innerClassName={cn(
+          CHAT_BACKGROUND_CLASS_NAME,
+          shouldSuppressChromeMotion && SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS,
+        )}
         gapClassName={chromeMotionClass}
         transparentSurface
         rail={!maximized && <SidebarRail />}
@@ -442,7 +470,7 @@ export function RightDock(props: RightDockProps) {
                 ) : null
               }
             />
-            {!isMobile && (maximized || activePane !== null) ? (
+            {!useOverlaySheet && (maximized || activePane !== null) ? (
               <IconButton
                 variant="chrome"
                 size="icon-xs"
@@ -451,7 +479,14 @@ export function RightDock(props: RightDockProps) {
                 tooltipSide="bottom"
                 aria-pressed={maximized}
                 className={DOCK_HEADER_ICON_BUTTON_CLASS}
-                onClick={() => setExpandedKey(maximized ? null : expansionKey)}
+                onClick={() => {
+                  if (!maximized) {
+                    const shellWidth =
+                      wrapperRef.current?.parentElement?.getBoundingClientRect().width ?? 0;
+                    if (shellWidth > 0) setExpandedWidth(shellWidth);
+                  }
+                  setExpandedKey(maximized ? null : expansionKey);
+                }}
               >
                 {maximized ? (
                   <PanelCollapseIcon className="size-4" />

@@ -8,6 +8,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -204,24 +205,47 @@ function SplitPaneEmbeddedPanel(props: {
     });
   };
 
-  if (
-    (!props.panelOpen && !terminalPane && !subagentsPane && !backgroundTasksPane) ||
-    !props.threadId
-  ) {
+  const panelVisible =
+    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane) &&
+    Boolean(props.threadId);
+  const [paneWidth, setPaneWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!panelVisible) return;
+    const parent = wrapperRef.current?.parentElement;
+    if (!parent) return;
+    const update = () => setPaneWidth(parent.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [panelVisible]);
+
+  if (!panelVisible || !props.threadId) {
     return null;
   }
+
+  const useOverlay = paneWidth > 0 && paneWidth < minPanelWidth + SPLIT_PANE_CHAT_MIN_WIDTH;
 
   return (
     <div
       ref={wrapperRef}
       data-native-browser-surface={panel === "browser" ? "true" : undefined}
-      className="relative flex h-full min-h-0 min-w-0 flex-none border-l border-[var(--app-surface-divider)] bg-card text-foreground"
+      className={cn(
+        "flex h-full min-h-0 min-w-0 flex-none border-l border-[var(--app-surface-divider)] bg-card text-foreground",
+        useOverlay ? "absolute inset-y-0 right-0 z-30 shadow-xl" : "relative",
+      )}
       style={
-        {
-          width: `${panelWidth}px`,
-          maxWidth: `calc(100% - ${SPLIT_PANE_CHAT_MIN_WIDTH}px)`,
-          minWidth: minPanelWidth,
-        } as CSSProperties
+        (useOverlay
+          ? {
+              width: `min(${panelWidth}px, 100%)`,
+              maxWidth: "100%",
+              minWidth: 0,
+            }
+          : {
+              width: `${panelWidth}px`,
+              maxWidth: `calc(100% - ${SPLIT_PANE_CHAT_MIN_WIDTH}px)`,
+              minWidth: `min(${minPanelWidth}px, max(0px, calc(100% - ${SPLIT_PANE_CHAT_MIN_WIDTH}px)))`,
+            }) as CSSProperties
       }
     >
       <div

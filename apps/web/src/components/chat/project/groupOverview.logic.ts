@@ -10,6 +10,7 @@ import type { AutomationDefinition, ProjectId, ProjectTask, ThreadId } from "@sy
 import type { AppState } from "../../../storeState";
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
 import type { SidebarThreadSummary } from "../../../types";
+import { isSidechatThread } from "@synara/shared/sidechatThread";
 import {
   groupThreadNeedsAttention as sharedGroupThreadNeedsAttention,
   resolveGroupThreadState,
@@ -82,17 +83,59 @@ export { resolveGroupThreadState };
  * shows as its own row. `sidebarThreadSummaryById` covers every orchestration thread
  * the client knows, so linked-repo threads join through `memberThreadIds`.
  */
+function hasIncludedAncestor(
+  thread: Pick<SidebarThreadSummary, "sourceThreadId" | "parentThreadId">,
+  includedIds: ReadonlySet<ThreadId>,
+): boolean {
+  return (
+    (thread.sourceThreadId != null && includedIds.has(thread.sourceThreadId)) ||
+    (thread.parentThreadId != null && includedIds.has(thread.parentThreadId))
+  );
+}
+
+function isDirectGroupMemberThread(
+  thread: SidebarThreadSummary,
+  input: {
+    readonly groupProjectId: ProjectId;
+    readonly memberThreadIds: ReadonlySet<ThreadId>;
+    readonly coordinatorThreadId: ThreadId | null;
+  },
+): boolean {
+  if (thread.projectId === input.groupProjectId || input.memberThreadIds.has(thread.id)) {
+    return true;
+  }
+  return (
+    input.coordinatorThreadId !== null &&
+    (thread.sourceThreadId === input.coordinatorThreadId ||
+      thread.parentThreadId === input.coordinatorThreadId)
+  );
+}
+
 export function collectGroupThreadSummaries(input: {
   readonly threads: readonly SidebarThreadSummary[];
   readonly groupProjectId: ProjectId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly coordinatorThreadId: ThreadId | null;
 }): SidebarThreadSummary[] {
-  return input.threads.filter(
-    (thread) =>
-      thread.id !== input.coordinatorThreadId &&
-      (thread.projectId === input.groupProjectId || input.memberThreadIds.has(thread.id)),
+  const candidates = input.threads.filter(
+    (thread) => thread.id !== input.coordinatorThreadId && !isSidechatThread(thread),
   );
+  const includedIds = new Set<ThreadId>(
+    candidates
+      .filter((thread) => isDirectGroupMemberThread(thread, input))
+      .map((thread) => thread.id),
+  );
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const thread of candidates) {
+      if (!includedIds.has(thread.id) && hasIncludedAncestor(thread, includedIds)) {
+        includedIds.add(thread.id);
+        changed = true;
+      }
+    }
+  }
+  return candidates.filter((thread) => includedIds.has(thread.id));
 }
 
 export interface GroupThreadRow {
@@ -123,6 +166,7 @@ export function buildGroupThreadRows(input: {
   readonly groupProjectName: string;
   /** Managed workers the recovery ladder flagged "Waiting on you". */
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly queuedThreadIds?: ReadonlySet<ThreadId>;
 }): GroupThreadRow[] {
   const rows: GroupThreadRow[] = [];
   for (const thread of input.threads) {
@@ -132,6 +176,7 @@ export function buildGroupThreadRows(input: {
       thread: {
         ...thread,
         needsYou: input.needsYouThreadIds?.has(thread.id) === true,
+        isQueued: input.queuedThreadIds?.has(thread.id) === true,
       },
       task,
       indexArchived: input.indexArchivedThreadIds.has(thread.id),

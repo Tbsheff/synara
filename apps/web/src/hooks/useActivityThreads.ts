@@ -15,6 +15,7 @@ import {
   useProjectAgentSummariesStore,
 } from "../components/chat/project/useProjectAgentSummaries";
 import {
+  collectOrchestratorOwnedThreadIds,
   excludeHiddenProjectAgentCoordinatorThreads,
   partitionSidebarThreadsByProjectIds,
 } from "../components/Sidebar.logic";
@@ -93,17 +94,25 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
     summariesByProjectId,
     mateProjectIds,
   );
+  const orchestratorOwnedThreadIds = collectOrchestratorOwnedThreadIds({
+    threads: displaySidebarThreads,
+    groupProjectIds: groupProjectIdSet,
+    summariesByProjectId,
+    coordinatorThreadIds,
+    mateProjectIds,
+  });
+  const standaloneThreads = nonGroupThreads.filter(
+    (thread) => !mateTaskThreadIds.has(thread.id) && !orchestratorOwnedThreadIds.has(thread.id),
+  );
   const result: ActivityThreads = {
     sidebarThreads,
     displaySidebarThreads,
     groupProjectIdSet,
     groupThreads,
-    visibleNonGroupThreads: nonGroupThreads.filter(
-      (thread) =>
-        !mateTaskThreadIds.has(thread.id) &&
-        isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+    visibleNonGroupThreads: standaloneThreads.filter((thread) =>
+      isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
     ),
-    activityNonGroupThreads: nonGroupThreads.filter((thread) =>
+    activityNonGroupThreads: standaloneThreads.filter((thread) =>
       isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
     ),
   };

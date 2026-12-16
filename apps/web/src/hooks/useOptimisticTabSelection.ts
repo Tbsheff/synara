@@ -22,8 +22,9 @@ export function useOptimisticTabSelection<Key extends string>(input: {
   // Whether a key still has a tab to highlight (it may close while its switch is pending).
   hasTab: (key: Key) => boolean;
   activate: (key: Key) => Promise<unknown>;
+  isImmediate?: ((key: Key) => boolean) | undefined;
 }): { shownKey: Key; select: (key: Key) => void; cancel: () => void } {
-  const { activeKey, hasTab, activate } = input;
+  const { activeKey, hasTab, activate, isImmediate } = input;
   const [pending, setPending] = useState<{ from: Key; to: Key } | null>(null);
   const cancelPendingRef = useRef<(() => void) | null>(null);
   const activationRef = useRef<Promise<unknown> | null>(null);
@@ -72,6 +73,10 @@ export function useOptimisticTabSelection<Key extends string>(input: {
       return;
     }
     setPending({ from: activeKey, to: key });
+    if (isImmediate?.(key)) {
+      activatePending(activeKey, key);
+      return;
+    }
     cancelPendingRef.current = scheduleAfterNextPaint(window, () => {
       cancelPendingRef.current = null;
       activatePending(activeKey, key);

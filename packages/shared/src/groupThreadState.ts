@@ -65,8 +65,11 @@ export interface GroupThreadStateThread {
   readonly archivedAt?: string | null | undefined;
   readonly hasPendingApprovals?: boolean | undefined;
   readonly hasPendingUserInput?: boolean | undefined;
+  readonly hasActionableProposedPlan?: boolean | undefined;
   /** Live work attached behind the latest turn (web-only; absent server-side). */
   readonly hasLiveTailWork?: boolean | undefined;
+  readonly isQueued?: boolean | undefined;
+  readonly lastVisitedAt?: string | null | undefined;
   /** The coordinator's recovery ladder gave up on this thread — the managed
    * worker is latched "needs you" and waits on a human decision. */
   readonly needsYou?: boolean | undefined;
@@ -251,13 +254,36 @@ export function resolveGroupCoordinatorStatus(input: {
   return "idle";
 }
 
+function hasUnvisitedCompletedTurn(
+  latestTurn: GroupThreadLatestTurnView | null | undefined,
+  session: GroupThreadSessionView | null | undefined,
+  lastVisitedAt: string | null | undefined,
+): boolean {
+  if (latestTurn?.state !== "completed" || !latestTurn.completedAt) {
+    return false;
+  }
+  if (!isLatestTurnSettled(latestTurn, session)) {
+    return false;
+  }
+  const completedMs = Date.parse(latestTurn.completedAt);
+  if (Number.isNaN(completedMs)) {
+    return false;
+  }
+  if (!lastVisitedAt) {
+    return true;
+  }
+  const visitedMs = Date.parse(lastVisitedAt);
+  return Number.isNaN(visitedMs) || visitedMs < completedMs;
+}
+
 /**
  * Live-state bucket for one group thread, derived from the same inputs the
  * sidebar uses (pending request flags, session status, latest turn) plus the
  * group's task and PR data. Thread archive wins over stale flags. A live request
- * takes precedence over a historical task outcome; an open non-draft PR only counts as "review" once the
- * thread is not still producing work, and a merged/closed PR resolves the
- * thread. A "starting" session counts the same as "connecting".
+ * takes precedence over a historical task outcome; an open non-draft PR or a
+ * settled completed turn awaiting review counts as "review" once the thread is
+ * not still producing work, and a merged/closed PR resolves the thread. A
+ * "starting" session or queued work item counts as "working".
  */
 export function resolveGroupThreadState(input: {
   readonly thread: GroupThreadStateThread;
@@ -281,6 +307,7 @@ export function resolveGroupThreadState(input: {
     : groupThreadNeedsAttention(thread);
   if (needsAttention) return "waiting";
   if (
+    thread.isQueued === true ||
     isThreadActivelyWorking(thread) ||
     (session != null &&
       (resolveGroupSessionStatus(session) === "connecting" ||
@@ -295,6 +322,13 @@ export function resolveGroupThreadState(input: {
   }
   if (pullRequest !== null && pullRequest.state !== "open") {
     return "resolved";
+  }
+  if (
+    pullRequest?.isDraft !== true &&
+    (thread.hasActionableProposedPlan === true ||
+      hasUnvisitedCompletedTurn(thread.latestTurn, session, thread.lastVisitedAt))
+  ) {
+    return "review";
   }
   return "idle";
 }

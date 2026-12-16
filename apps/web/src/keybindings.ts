@@ -126,6 +126,31 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     whenAst: whenModChordAllowed,
   },
   {
+    command: "hub.focus.toggle",
+    shortcut: commandShortcut("f", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
+    command: "hub.worker.recent",
+    shortcut: commandShortcut("w", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
+    command: "hub.orchestrator.recent",
+    shortcut: commandShortcut("h", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
+    command: "hub.pane.zoom",
+    shortcut: commandShortcut("z", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
+    command: "hub.waiting.next",
+    shortcut: commandShortcut("g", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
     command: "sidebar.addProject",
     shortcut: commandShortcut("o", { shiftKey: true }),
     whenAst: whenNotTerminalFocus,

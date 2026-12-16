@@ -38,10 +38,17 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
   noopChatSurfaceAction: () => {},
   DeferredChatView: (props: {
     threadId: ThreadId;
+    composerPlaceholder?: string;
+    composerHeaderSlot?: React.ReactNode;
     onOpenLinkedThread?: (threadId: ThreadId) => void;
   }) => (
-    <div data-testid="embedded-worker-chat" data-thread-id={props.threadId}>
+    <div
+      data-testid="embedded-worker-chat"
+      data-thread-id={props.threadId}
+      data-composer-placeholder={props.composerPlaceholder ?? ""}
+    >
       <span>Worker chat {props.threadId}</span>
+      {props.composerHeaderSlot}
       <button
         type="button"
         data-testid="link-to-coordinator"
@@ -173,10 +180,17 @@ describe("HubWorkerPane", () => {
     await expect
       .element(page.getByTestId("embedded-worker-chat"))
       .toHaveAttribute("data-thread-id", WORKER_A);
+    await expect
+      .element(page.getByTestId("embedded-worker-chat"))
+      .toHaveAttribute("data-composer-placeholder", "Reply in thread...");
+    await expect
+      .element(page.getByTestId("hub-worker-status-pill"))
+      .toHaveTextContent("Waiting on you");
+    await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
 
     await page.getByRole("button", { name: "Switch Hub thread" }).click();
-    await expect.element(page.getByText("Waiting on you")).toBeVisible();
-    await expect.element(page.getByText("Working")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /Audit API contract/ })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /Fix sidebar layout/ })).toBeVisible();
     await page.getByRole("menuitem", { name: /Fix sidebar layout/ }).click();
     expect(onSelectThread).toHaveBeenCalledWith(WORKER_B);
 
@@ -314,5 +328,63 @@ describe("HubWorkerPane", () => {
 
     await page.getByTestId("hub-worker-new-thread").click();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Ready for review status pill and linked PR pills in the worker footer", async () => {
+    const pr = {
+      number: 42,
+      title: "Polish orchestrator pane",
+      url: "https://github.com/Tbsheff/synara/pull/42",
+      baseBranch: "main",
+      headBranch: "synara/orchestrator",
+      state: "open" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+    };
+    const prWorker = ThreadId.makeUnsafe("thread-worker-pr");
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), prWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [prWorker]: makeSidebarThread({
+          id: prWorker,
+          projectId: LINKED_REPO_ID,
+          title: "Polish orchestrator pane",
+          branch: "synara/orchestrator",
+          lastKnownPr: pr,
+          pullRequests: [
+            {
+              pullRequest: pr,
+              source: "agent",
+              linkedAt: "2026-12-15T10:00:00.000Z",
+            },
+          ],
+        }),
+      },
+    }));
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={prWorker}
+          memberThreadIds={new Set([WORKER_A, WORKER_B, prWorker])}
+          needsYouThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect
+      .element(page.getByTestId("hub-worker-status-pill"))
+      .toHaveTextContent("Ready for review");
+    await expect.element(page.getByTestId("hub-worker-pr-footer")).toHaveTextContent("#42");
   });
 });

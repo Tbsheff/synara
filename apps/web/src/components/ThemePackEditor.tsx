@@ -176,7 +176,7 @@ export function ThemePackEditor({
             </button>
           ) : null}
         </div>
-        <div className="flex w-full min-w-0 items-center gap-1 sm:w-auto">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-1 sm:w-auto sm:flex-nowrap">
           <ImportThemeDialog variant={variant} onImport={handleImport} />
           <button
             type="button"
@@ -196,7 +196,7 @@ export function ThemePackEditor({
               size="sm"
               className={cn(
                 SETTINGS_CONTROL_RADIUS_CLASS_NAME,
-                "ml-1 min-w-0 flex-1 gap-2 sm:min-w-52 sm:flex-none",
+                "ml-1 w-auto max-w-full min-w-0 flex-1 gap-2 sm:w-auto sm:min-w-44 sm:flex-none",
               )}
               aria-label={t("common:codeTheme", { value0: titleLabel })}
             >

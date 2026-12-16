@@ -153,22 +153,64 @@ function extractCompletedBlocksFromPartialJson(trimmed: string): unknown[] {
   return completed;
 }
 
+const SETTLED_VISUAL_CACHE_LIMIT = 200;
+const settledVisualCache = new Map<string, ParsedStreamingInlineVisual | null>();
+
 export function parseStreamingInlineVisual(
   code: string,
   isStreaming: boolean,
 ): ParsedStreamingInlineVisual | null {
+  if (!isStreaming) {
+    const cached = settledVisualCache.get(code);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
   const trimmed = code.trim();
-  if (!trimmed.startsWith("{")) return null;
+  if (!trimmed.startsWith("{")) {
+    if (!isStreaming) {
+      if (settledVisualCache.size >= SETTLED_VISUAL_CACHE_LIMIT) {
+        const oldest = settledVisualCache.keys().next().value;
+        if (oldest !== undefined) settledVisualCache.delete(oldest);
+      }
+      settledVisualCache.set(code, null);
+    }
+    return null;
+  }
 
   try {
     const parsed = JSON.parse(trimmed);
     const result = normalizeStreamingVisualObject(parsed);
-    if (result) return { ...result, partial: false };
+    if (result) {
+      const resolved: ParsedStreamingInlineVisual = { ...result, partial: false };
+      if (!isStreaming) {
+        if (settledVisualCache.size >= SETTLED_VISUAL_CACHE_LIMIT) {
+          const oldest = settledVisualCache.keys().next().value;
+          if (oldest !== undefined) settledVisualCache.delete(oldest);
+        }
+        settledVisualCache.set(code, resolved);
+      }
+      return resolved;
+    }
   } catch {
-    if (!isStreaming) return null;
+    if (!isStreaming) {
+      if (settledVisualCache.size >= SETTLED_VISUAL_CACHE_LIMIT) {
+        const oldest = settledVisualCache.keys().next().value;
+        if (oldest !== undefined) settledVisualCache.delete(oldest);
+      }
+      settledVisualCache.set(code, null);
+      return null;
+    }
   }
 
-  if (!isStreaming) return null;
+  if (!isStreaming) {
+    if (settledVisualCache.size >= SETTLED_VISUAL_CACHE_LIMIT) {
+      const oldest = settledVisualCache.keys().next().value;
+      if (oldest !== undefined) settledVisualCache.delete(oldest);
+    }
+    settledVisualCache.set(code, null);
+    return null;
+  }
 
   const titleMatch = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(trimmed);
   const subtitleMatch = /"subtitle"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(trimmed);

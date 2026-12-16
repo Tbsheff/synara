@@ -17,6 +17,8 @@ import { CopyTextButton } from "~/components/ui/copyTextButton";
 import {
   Dialog,
   dialogFieldLabelClassName,
+  DialogFooter,
+  DialogPanel,
   DialogPopup,
   DialogTitle,
 } from "~/components/ui/dialog";
@@ -204,140 +206,148 @@ export function McpConnectorConnectDialog(props: {
     >
       <DialogPopup className="max-w-[440px]">
         {target ? (
-          <div className="flex min-h-0 flex-col items-center gap-5 overflow-y-auto px-6 pt-9 pb-6">
-            <span className="flex items-center gap-3" aria-hidden="true">
-              <AppIconTile
-                size="xl"
-                glow="right"
-                glowColor={NEUTRAL_GLOW}
-                className="bg-black text-white"
-              >
-                <SynaraLogo className="size-8 text-white" />
-              </AppIconTile>
-              <ConnectorDots
-                size="xl"
-                dotClassNames={["bg-foreground/20", "bg-foreground/20", "bg-foreground/20"]}
-              />
-              <AppIconTile
-                size="xl"
-                glow="left"
-                glowColor={
-                  brandColor ? `color-mix(in srgb, ${brandColor} 60%, transparent)` : NEUTRAL_GLOW
-                }
-                className="bg-background"
-              >
-                <ConnectorIcon name={target.name} url={target.url} className="size-8" />
-              </AppIconTile>
-            </span>
+          <>
+            <DialogPanel className="flex flex-col items-center gap-5 px-6 pt-9 pb-4">
+              <span className="flex items-center gap-3" aria-hidden="true">
+                <AppIconTile
+                  size="xl"
+                  glow="right"
+                  glowColor={NEUTRAL_GLOW}
+                  className="bg-black text-white"
+                >
+                  <SynaraLogo className="size-8 text-white" />
+                </AppIconTile>
+                <ConnectorDots
+                  size="xl"
+                  dotClassNames={["bg-foreground/20", "bg-foreground/20", "bg-foreground/20"]}
+                />
+                <AppIconTile
+                  size="xl"
+                  glow="left"
+                  glowColor={
+                    brandColor ? `color-mix(in srgb, ${brandColor} 60%, transparent)` : NEUTRAL_GLOW
+                  }
+                  className="bg-background"
+                >
+                  <ConnectorIcon name={target.name} url={target.url} className="size-8" />
+                </AppIconTile>
+              </span>
 
-            <DialogTitle className="text-center text-2xl">
-              {t("settings:connectorConnectTitle", { name })}
-            </DialogTitle>
+              <DialogTitle className="text-center text-2xl">
+                {t("settings:connectorConnectTitle", { name })}
+              </DialogTitle>
 
-            <SettingsCard className="w-full">
-              <ConsentSection title={t("settings:connectorControlTitle")}>
-                {t("settings:connectorControlDescription", { name })}
-              </ConsentSection>
-              <ConsentSection title={t("settings:connectorRiskTitle")}>
-                {t("settings:connectorRiskDescription", { name })}
-              </ConsentSection>
-              <ConsentSection title={t("settings:connectorDataTitle")}>
-                {t("settings:connectorDataDescription", { name })}
-                {target.docsUrl ? (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      className="rounded-sm text-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
-                      onClick={() => {
-                        const url = target.docsUrl;
-                        if (url) void ensureNativeApi().shell.openExternal(url);
-                      }}
-                    >
-                      {t("common:learnMore")}
-                    </button>
-                  </>
-                ) : null}
-              </ConsentSection>
-            </SettingsCard>
-
-            {needsOwnApp ? (
               <SettingsCard className="w-full">
-                <div className="space-y-3 px-4 py-3.5">
-                  <div>
-                    <h3 className="text-ui-lg font-medium text-foreground">
-                      {t("settings:connectorOwnAppTitle", { name })}
-                    </h3>
-                    <p className="mt-1 text-ui leading-relaxed text-muted-foreground">
-                      <Translation
-                        message="settings:connectorOwnAppDescription"
-                        values={{ name }}
-                        components={{
-                          appLink: target.appSetupUrl ? (
-                            <button
-                              type="button"
-                              className="rounded-sm text-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
-                              onClick={() => {
-                                const url = target.appSetupUrl;
-                                if (url) void ensureNativeApi().shell.openExternal(url);
-                              }}
-                            />
-                          ) : (
-                            <span />
-                          ),
+                <ConsentSection title={t("settings:connectorControlTitle")}>
+                  {t("settings:connectorControlDescription", { name })}
+                </ConsentSection>
+                <ConsentSection title={t("settings:connectorRiskTitle")}>
+                  {t("settings:connectorRiskDescription", { name })}
+                </ConsentSection>
+                <ConsentSection title={t("settings:connectorDataTitle")}>
+                  {t("settings:connectorDataDescription", { name })}
+                  {target.docsUrl ? (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="rounded-sm text-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
+                        onClick={() => {
+                          const url = target.docsUrl;
+                          if (url) void ensureNativeApi().shell.openExternal(url);
                         }}
-                      />
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={dialogFieldLabelClassName}>
-                        {t("settings:connectorRedirectUrl")}
-                      </span>
-                      {setupQuery.data ? (
-                        <CopyTextButton text={setupQuery.data.redirectUrl} label="URL" />
-                      ) : null}
-                    </div>
-                    <Input
-                      readOnly
-                      value={setupQuery.data?.redirectUrl ?? ""}
-                      aria-label={t("settings:connectorRedirectUrl")}
-                    />
-                  </div>
-                  <label className="block space-y-1.5">
-                    <span className={dialogFieldLabelClassName}>
-                      {t("settings:connectorClientId")}
-                    </span>
-                    <Input
-                      value={clientId}
-                      maxLength={256}
-                      autoComplete="off"
-                      onChange={(event) => setClientId(event.target.value)}
-                    />
-                  </label>
-                  <label className="block space-y-1.5">
-                    <span className={dialogFieldLabelClassName}>
-                      {t("settings:connectorClientSecret")}
-                    </span>
-                    <Input
-                      type="password"
-                      value={clientSecret}
-                      maxLength={512}
-                      autoComplete="off"
-                      onChange={(event) => setClientSecret(event.target.value)}
-                    />
-                  </label>
-                </div>
+                      >
+                        {t("common:learnMore")}
+                      </button>
+                    </>
+                  ) : null}
+                </ConsentSection>
               </SettingsCard>
-            ) : null}
 
-            {error ? (
-              <p role="alert" className="w-full text-center text-ui leading-snug text-destructive">
-                {error}
-              </p>
-            ) : null}
+              {needsOwnApp ? (
+                <SettingsCard className="w-full">
+                  <div className="space-y-3 px-4 py-3.5">
+                    <div>
+                      <h3 className="text-ui-lg font-medium text-foreground">
+                        {t("settings:connectorOwnAppTitle", { name })}
+                      </h3>
+                      <p className="mt-1 text-ui leading-relaxed text-muted-foreground">
+                        <Translation
+                          message="settings:connectorOwnAppDescription"
+                          values={{ name }}
+                          components={{
+                            appLink: target.appSetupUrl ? (
+                              <button
+                                type="button"
+                                className="rounded-sm text-foreground underline decoration-muted-foreground/40 underline-offset-[3px] hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
+                                onClick={() => {
+                                  const url = target.appSetupUrl;
+                                  if (url) void ensureNativeApi().shell.openExternal(url);
+                                }}
+                              />
+                            ) : (
+                              <span />
+                            ),
+                          }}
+                        />
+                      </p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={dialogFieldLabelClassName}>
+                          {t("settings:connectorRedirectUrl")}
+                        </span>
+                        {setupQuery.data ? (
+                          <CopyTextButton text={setupQuery.data.redirectUrl} label="URL" />
+                        ) : null}
+                      </div>
+                      <Input
+                        readOnly
+                        value={setupQuery.data?.redirectUrl ?? ""}
+                        aria-label={t("settings:connectorRedirectUrl")}
+                      />
+                    </div>
+                    <label className="block space-y-1.5">
+                      <span className={dialogFieldLabelClassName}>
+                        {t("settings:connectorClientId")}
+                      </span>
+                      <Input
+                        value={clientId}
+                        maxLength={256}
+                        autoComplete="off"
+                        onChange={(event) => setClientId(event.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className={dialogFieldLabelClassName}>
+                        {t("settings:connectorClientSecret")}
+                      </span>
+                      <Input
+                        type="password"
+                        value={clientSecret}
+                        maxLength={512}
+                        autoComplete="off"
+                        onChange={(event) => setClientSecret(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                </SettingsCard>
+              ) : null}
 
-            <div className="flex w-full flex-col items-center gap-2">
+              {error ? (
+                <p
+                  role="alert"
+                  className="w-full text-center text-ui leading-snug text-destructive"
+                >
+                  {error}
+                </p>
+              ) : null}
+            </DialogPanel>
+
+            <DialogFooter
+              variant="bare"
+              className="flex-col items-center gap-2 px-6 pt-3 pb-6 sm:flex-col sm:justify-center"
+            >
               <Button
                 variant="prominent"
                 shape="capsule"
@@ -367,8 +377,8 @@ export function McpConnectorConnectDialog(props: {
                   {t("settings:connectorFinishSignIn")}
                 </p>
               ) : null}
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ) : null}
       </DialogPopup>
     </Dialog>

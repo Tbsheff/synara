@@ -20,7 +20,10 @@ import { useTranslation } from "~/i18n";
 import { ChevronLeftIcon } from "~/lib/icons";
 import { isProviderListedOnAccounts, isProviderOnAccountsPage } from "~/lib/providerAccountSummary";
 import { providerStatusesByInstance } from "~/lib/providerAvailability";
-import { serverAllProviderUsageQueryOptions } from "~/lib/serverReactQuery";
+import {
+  serverAllProviderUsageQueryOptions,
+  serverConfigQueryOptions,
+} from "~/lib/serverReactQuery";
 
 import { Button } from "../../ui/button";
 import { ProviderUsageCard } from "../ProviderUsageSettingsPanel";
@@ -47,6 +50,7 @@ export function AccountsSettingsPanel({
   onOpenAccount,
 }: AccountsSettingsPanelProps) {
   const { t } = useTranslation();
+  const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const statuses = useProviderStatusesForLocalConfig();
   const statusByInstance = useMemo(() => providerStatusesByInstance(statuses), [statuses]);
   // One usage fetch for the whole page; nothing is fetched while the page is closed.
@@ -117,6 +121,21 @@ export function AccountsSettingsPanel({
 
   if (enabledConfigs.length === 0) {
     return <SettingsEmptyState>{t("settings:accounts_noProviders")}</SettingsEmptyState>;
+  }
+
+  if (serverConfigQuery.isPending && statuses.length === 0) {
+    return (
+      <div aria-busy="true" className="space-y-6">
+        <div className="space-y-2">
+          <div className="h-4 w-28 animate-pulse rounded bg-muted/60" />
+          <div className="h-24 w-full animate-pulse rounded-xl bg-muted/40" />
+        </div>
+        <div className="space-y-2">
+          <div className="h-4 w-24 animate-pulse rounded bg-muted/60" />
+          <div className="h-24 w-full animate-pulse rounded-xl bg-muted/35" />
+        </div>
+      </div>
+    );
   }
 
   const accounts = getProviderInstanceOptions(settings);
