@@ -8,7 +8,7 @@
 //             thread context menu.
 
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId } from "@synara/contracts";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
@@ -44,6 +44,8 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { DOCK_HEADER_ICON_BUTTON_CLASS } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { isWarmTimelineThread } from "./WarmMessagesTimelinePool";
+import { hasThreadDetailResumeCursor } from "~/threadDetailResumeCursors";
 import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { useTranslation } from "~/i18n";
 
@@ -74,12 +76,30 @@ export function OpenThreadTabStrip(props: {
   const pruneThreadTabs = useOpenThreadTabsStore((state) => state.pruneThreadTabs);
   const moveThreadTab = useOpenThreadTabsStore((state) => state.moveThreadTab);
   const activateThreadTab = useActivateThreadTab();
-  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
+  const { prewarmThreadDetail, prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
+  const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrewarm = () => {
+    if (hoverPrewarmTimerRef.current !== null) {
+      clearTimeout(hoverPrewarmTimerRef.current);
+      hoverPrewarmTimerRef.current = null;
+    }
+  };
+  useEffect(() => cancelHoverPrewarm, []);
+  const scheduleTabHoverPrewarm = (threadId: ThreadId) => {
+    cancelHoverPrewarm();
+    if (threadId === activeThreadId) return;
+    if (hasThreadDetailResumeCursor(threadId)) {
+      prewarmThreadDetail(threadId);
+      return;
+    }
+    hoverPrewarmTimerRef.current = setTimeout(() => {
+      hoverPrewarmTimerRef.current = null;
+      prewarmThreadDetailForActivation(threadId);
+    }, 80);
+  };
   const { handleNewThread, projects } = useHandleNewThread();
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
-  // The clicked tab paints as active at once, like a selected sidebar row; the
-  // thread itself (a whole chat to render) follows once that frame is on screen.
   const {
     shownKey: shownThreadId,
     select: selectTab,
@@ -88,6 +108,7 @@ export function OpenThreadTabStrip(props: {
     activeKey: activeThreadId,
     hasTab: (threadId) => tabs.some((tab) => tab.threadId === threadId),
     activate: activateThreadTab,
+    isImmediate: isWarmTimelineThread,
   });
 
   // Previous/next tab, wrapping at either end like a browser. Steps from the tab painted
@@ -259,11 +280,19 @@ export function OpenThreadTabStrip(props: {
             ) : (
               <ProviderIcon provider={tab.provider} className="size-3.5" />
             ),
+          onPointerEnter: () => {
+            if (!active) scheduleTabHoverPrewarm(tab.threadId);
+          },
+          onFocus: () => {
+            if (!active) scheduleTabHoverPrewarm(tab.threadId);
+          },
           onPointerDown: () => {
+            cancelHoverPrewarm();
             if (!active) prewarmThreadDetailForActivation(tab.threadId);
           },
           onSelect: () => {
             if (!active) {
+              cancelHoverPrewarm();
               // Start warming immediately rather than waiting for the post-paint
               // optimistic-selection frame before navigation kicks off subscribeThread.
               prewarmThreadDetailForActivation(tab.threadId);

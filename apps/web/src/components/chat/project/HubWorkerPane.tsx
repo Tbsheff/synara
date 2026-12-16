@@ -37,6 +37,7 @@ import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
+import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 
 import { PrStateCountChip } from "../../pullRequest/PrStateChip";
 import {
@@ -97,6 +98,7 @@ export interface HubWorkerPaneProps {
   readonly zoomed?: boolean | undefined;
   readonly canZoom?: boolean | undefined;
   readonly isFocused: boolean;
+  readonly isActive?: boolean | undefined;
   readonly embedded?: boolean | undefined;
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
@@ -122,6 +124,7 @@ export function HubWorkerPane({
   zoomed = false,
   canZoom = false,
   isFocused,
+  isActive = true,
   embedded = false,
   onFocus,
   onSelectThread,
@@ -137,10 +140,15 @@ export function HubWorkerPane({
   const navigate = useNavigate();
   const hubViewState = useHubViewStateStore(selectHubViewState(projectId));
   const toggleWorkerPinned = useHubViewStateStore((state) => state.toggleWorkerPinned);
-
-  useEffect(() => retainThreadDetailSubscription(workerThreadId), [workerThreadId]);
+  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
 
   useEffect(() => {
+    if (!isActive) return;
+    return retainThreadDetailSubscription(workerThreadId);
+  }, [isActive, workerThreadId]);
+
+  useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const action = resolveHubWorkerEscapeAction({
         key: event.key,
@@ -169,7 +177,7 @@ export function HubWorkerPane({
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [fit, onClose, onToggleZoom, zoomed]);
+  }, [fit, isActive, onClose, onToggleZoom, zoomed]);
 
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
   const sidebarThreads = useStore(selectSidebarThreads);
@@ -422,6 +430,7 @@ export function HubWorkerPane({
         onTogglePin={() => toggleWorkerPinned(projectId, workerThreadId)}
         onToggleZoom={onToggleZoom}
         onJumpToNextWaiting={waitingThreadCount > 0 ? handleJumpToNextWaiting : undefined}
+        onPrewarmThread={prewarmThreadDetailForActivation}
         onSelectThread={onSelectThread}
         onOpenFullThread={onOpenFullThread}
         onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
@@ -437,13 +446,12 @@ export function HubWorkerPane({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <DeferredChatView
-          key={workerThreadId}
           threadId={workerThreadId}
           hideHeader
           paneScopeId={hubWorkerPaneScopeId(workerThreadId)}
           deferMount={false}
           surfaceMode="split"
-          isFocusedPane={isFocused}
+          isFocusedPane={isActive && isFocused}
           composerPlaceholder={
             activeState === "resolved"
               ? t("workspace:hubReplyToReopenThread")
@@ -583,6 +591,7 @@ function HubWorkerPaneHeader({
   onTogglePin,
   onToggleZoom,
   onJumpToNextWaiting,
+  onPrewarmThread,
   onSelectThread,
   onOpenFullThread,
   onReopen,
@@ -610,6 +619,7 @@ function HubWorkerPaneHeader({
   readonly onTogglePin: () => void;
   readonly onToggleZoom?: (() => void) | undefined;
   readonly onJumpToNextWaiting?: (() => void) | undefined;
+  readonly onPrewarmThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
   readonly onReopen?: (() => void) | undefined;
@@ -773,6 +783,16 @@ function HubWorkerPaneHeader({
                         return (
                           <MenuItem
                             key={row.thread.id}
+                            onPointerEnter={
+                              !selected && onPrewarmThread
+                                ? () => onPrewarmThread(row.thread.id)
+                                : undefined
+                            }
+                            onPointerDown={
+                              !selected && onPrewarmThread
+                                ? () => onPrewarmThread(row.thread.id)
+                                : undefined
+                            }
                             onClick={() => onSelectThread(row.thread.id)}
                             className="flex items-center gap-2"
                           >
@@ -870,6 +890,12 @@ function HubWorkerPaneHeader({
               aria-current={item.active ? "true" : undefined}
               title={item.title}
               data-testid="hub-worker-mru-pill"
+              onPointerEnter={
+                !item.active && onPrewarmThread ? () => onPrewarmThread(item.threadId) : undefined
+              }
+              onPointerDown={
+                !item.active && onPrewarmThread ? () => onPrewarmThread(item.threadId) : undefined
+              }
               onClick={() => onSelectThread(item.threadId)}
               className={cn(
                 "inline-flex h-6 max-w-40 shrink-0 cursor-pointer items-center gap-1.5 rounded-md ps-2 pe-2.5 text-ui-xs transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:active:scale-[0.97] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",

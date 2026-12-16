@@ -64,6 +64,8 @@ export interface SurfaceContentTab<Key extends string> {
   onSelect?: (() => void) | undefined;
   /** Fires on primary pointer-down so navigation targets can begin prewarming before click. */
   onPointerDown?: (() => void) | undefined;
+  onPointerEnter?: (() => void) | undefined;
+  onFocus?: (() => void) | undefined;
   /** Omitted for a tab that cannot close: no X, and a middle click does nothing. */
   onClose?: (() => void) | undefined;
   onTitleDoubleClick?: (() => void) | undefined;
@@ -225,6 +227,8 @@ export function SurfaceContentTabs<Key extends string>(props: {
           closeLabel: t("common:closeNamedItem", { title: tab.title }),
           onSelect: tab.onSelect,
           onPointerDown: tab.onPointerDown,
+          onPointerEnter: tab.onPointerEnter,
+          onFocus: tab.onFocus,
           onClose: onClose
             ? () => {
                 freezeTabWidths();

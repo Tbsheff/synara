@@ -30,6 +30,10 @@ import { type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ChatEmptyStateHero } from "./ChatEmptyStateHero";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { MessagesTimeline, type MessagesTimelineController } from "./MessagesTimeline";
+import {
+  WarmMessagesTimelinePool,
+  type WarmMessagesTimelineProps,
+} from "./WarmMessagesTimelinePool";
 import { composerOverlayAffordanceBottomPx } from "./composerOverlay";
 import { MessageTrail } from "./MessageTrail";
 import { createActiveTrailStore, deriveMessageTrailItems } from "./messageTrail.logic";
@@ -359,6 +363,100 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
     }
   }, [subagentChipEntryId, timelineControllerRef]);
 
+  const timelineProps: WarmMessagesTimelineProps = {
+    heightCacheScope: activeThreadId,
+    subagentThread: subagentThread ?? null,
+    historyHeader:
+      importedHistory.nextCursor || importedHistory.error || importedHistory.loading ? (
+        <ImportedHistoryButton history={importedHistory} />
+      ) : subagentThread ? (
+        <SubagentThreadIntro subagent={subagentThread} onOpenThread={onOpenThread} />
+      ) : undefined,
+    hasMessages,
+    isWorking,
+    ...(workingLabel ? { workingLabel } : {}),
+    worktreeSetup,
+    worktreeSetupPendingAction: worktreeSetupPendingAction ?? null,
+    ...(onResolveWorktreeSetup ? { onResolveWorktreeSetup } : {}),
+    activeTurnId: activeTurnId ?? null,
+    activeTurnInProgress,
+    ...(liveSubagentRunEntryIds ? { liveSubagentRunEntryIds } : {}),
+    collapseFinishedTurns: collapseFinishedTurns !== false,
+    activeTurnStartedAt,
+    ...(pinnedMessageIds ? { pinnedMessageIds } : {}),
+    canPinMessage: canActOnMessage,
+    ...(onTogglePinMessage ? { onTogglePinMessage } : {}),
+    ...(onForkFromMessage ? { onForkFromMessage } : {}),
+    ...(goalAchievements ? { goalAchievements } : {}),
+    ...(enteringUserMessageIds ? { enteringUserMessageIds } : {}),
+    tailAnchorMessageId: tailAnchorMessageId ?? null,
+    ...(tailAnchorScrollInFlightRef ? { tailAnchorScrollInFlightRef } : {}),
+    ...(crossTaskOrigin ? { crossTaskOrigin } : {}),
+    ...(forkSource ? { forkSource } : {}),
+    isTemporaryThread: isTemporaryThread ?? false,
+    timelineEntries: visibleTimelineEntries,
+    ...(recoverableTurnId !== undefined ? { recoverableTurnId } : {}),
+    ...(turnRecoveryDisabled !== undefined ? { turnRecoveryDisabled } : {}),
+    ...(onContinueFailedTurn ? { onContinueFailedTurn } : {}),
+    ...(onChangeRecoveryModel ? { onChangeRecoveryModel } : {}),
+    hubWorkItemsByMessageId,
+    messageChangeSignal: messageChangeSignal ?? timelineEntries,
+    turnDiffSummaryByAssistantMessageId,
+    turnTimingByTurnId,
+    conversationOnly: conversationOnly === true,
+    onOpenTurnDiff,
+    onOpenThread,
+    ...(onOpenAutomation ? { onOpenAutomation } : {}),
+    ...(computerControlEnabled !== undefined ? { computerControlEnabled } : {}),
+    ...(onEnableComputerControl ? { onEnableComputerControl } : {}),
+    revertTurnCountByUserMessageId,
+    onRevertUserMessage,
+    ...(onUndoTurnFiles ? { onUndoTurnFiles } : {}),
+    ...(onEditUserMessage ? { onEditUserMessage } : {}),
+    ...(onRespondToAsyncUserInput ? { onRespondToAsyncUserInput } : {}),
+    editableUserMessageId: editableUserMessageId ?? null,
+    isRevertingCheckpoint,
+    onImageExpand: onExpandTimelineImage,
+    followLiveOutput,
+    ...(animateTailAnchorSlide !== undefined ? { animateTailAnchorSlide } : {}),
+    onIsAtEndChange,
+    ...(onNavigate ? { onNavigate } : {}),
+    onTrailHighlightsChange: activeTrailStore.set,
+    onMessagesScroll,
+    onMessagesClickCapture,
+    onMessagesMouseUp,
+    onMessagesWheel,
+    onEmbeddedScrollIntent,
+    onSendVisualChoice,
+    threadId: activeThreadId,
+    onMessagesPointerDown,
+    onMessagesPointerUp,
+    onMessagesPointerCancel,
+    onMessagesTouchStart,
+    onMessagesTouchMove,
+    onMessagesTouchEnd,
+    markdownCwd,
+    resolvedTheme,
+    chatFontSizePx,
+    timestampFormat,
+    workspaceRoot,
+    ...(keybindings ? { keybindings } : {}),
+    ...(availableEditors ? { availableEditors } : {}),
+    contentInsetRightPx,
+    contentInsetBottomPx,
+    contentInsetBottomClearancePx,
+    ...(onOpenAgentActivity ? { onOpenAgentActivity } : {}),
+    findHighlight,
+    emptyStateContent:
+      emptyStateContent === undefined ? (
+        <ChatEmptyStateHero projectName={emptyStateProjectName} />
+      ) : (
+        emptyStateContent
+      ),
+    ...(expandedWorkGroups ? { expandedWorkGroups } : {}),
+    ...(onToggleWorkGroup ? { onToggleWorkGroup } : {}),
+  };
+
   return (
     <div
       data-chat-transcript-pane="true"
@@ -395,103 +493,12 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
           inert={agentDetailOpen}
         >
           <SubagentRunContext.Provider value={subagentRunContextValue}>
-            <MessagesTimeline
-              key={activeThreadId}
-              heightCacheScope={activeThreadId}
-              subagentThread={subagentThread ?? null}
-              historyHeader={
-                importedHistory.nextCursor || importedHistory.error || importedHistory.loading ? (
-                  <ImportedHistoryButton history={importedHistory} />
-                ) : subagentThread ? (
-                  <SubagentThreadIntro subagent={subagentThread} onOpenThread={onOpenThread} />
-                ) : undefined
-              }
-              hasMessages={hasMessages}
-              isWorking={isWorking}
-              {...(workingLabel ? { workingLabel } : {})}
-              worktreeSetup={worktreeSetup}
-              worktreeSetupPendingAction={worktreeSetupPendingAction ?? null}
-              {...(onResolveWorktreeSetup ? { onResolveWorktreeSetup } : {})}
-              activeTurnId={activeTurnId ?? null}
-              activeTurnInProgress={activeTurnInProgress}
-              {...(liveSubagentRunEntryIds ? { liveSubagentRunEntryIds } : {})}
-              collapseFinishedTurns={collapseFinishedTurns !== false}
-              activeTurnStartedAt={activeTurnStartedAt}
+            <WarmMessagesTimelinePool
+              activeThreadId={activeThreadId}
+              canRetainActive={hasMessages || visibleTimelineEntries.length > 0}
+              timelineProps={timelineProps}
               listRef={listRef}
-              {...(timelineControllerRef ? { controllerRef: timelineControllerRef } : {})}
-              {...(pinnedMessageIds ? { pinnedMessageIds } : {})}
-              canPinMessage={canActOnMessage}
-              {...(onTogglePinMessage ? { onTogglePinMessage } : {})}
-              {...(onForkFromMessage ? { onForkFromMessage } : {})}
-              {...(goalAchievements ? { goalAchievements } : {})}
-              {...(enteringUserMessageIds ? { enteringUserMessageIds } : {})}
-              tailAnchorMessageId={tailAnchorMessageId ?? null}
-              {...(tailAnchorScrollInFlightRef ? { tailAnchorScrollInFlightRef } : {})}
-              {...(crossTaskOrigin ? { crossTaskOrigin } : {})}
-              {...(forkSource ? { forkSource } : {})}
-              isTemporaryThread={isTemporaryThread ?? false}
-              timelineEntries={visibleTimelineEntries}
-              {...(recoverableTurnId !== undefined ? { recoverableTurnId } : {})}
-              {...(turnRecoveryDisabled !== undefined ? { turnRecoveryDisabled } : {})}
-              {...(onContinueFailedTurn ? { onContinueFailedTurn } : {})}
-              {...(onChangeRecoveryModel ? { onChangeRecoveryModel } : {})}
-              hubWorkItemsByMessageId={hubWorkItemsByMessageId}
-              messageChangeSignal={messageChangeSignal ?? timelineEntries}
-              turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
-              turnTimingByTurnId={turnTimingByTurnId}
-              conversationOnly={conversationOnly === true}
-              onOpenTurnDiff={onOpenTurnDiff}
-              onOpenThread={onOpenThread}
-              {...(onOpenAutomation ? { onOpenAutomation } : {})}
-              {...(computerControlEnabled !== undefined ? { computerControlEnabled } : {})}
-              {...(onEnableComputerControl ? { onEnableComputerControl } : {})}
-              revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
-              onRevertUserMessage={onRevertUserMessage}
-              {...(onUndoTurnFiles ? { onUndoTurnFiles } : {})}
-              {...(onEditUserMessage ? { onEditUserMessage } : {})}
-              {...(onRespondToAsyncUserInput ? { onRespondToAsyncUserInput } : {})}
-              editableUserMessageId={editableUserMessageId ?? null}
-              isRevertingCheckpoint={isRevertingCheckpoint}
-              onImageExpand={onExpandTimelineImage}
-              followLiveOutput={followLiveOutput}
-              {...(animateTailAnchorSlide !== undefined ? { animateTailAnchorSlide } : {})}
-              onIsAtEndChange={onIsAtEndChange}
-              {...(onNavigate ? { onNavigate } : {})}
-              onTrailHighlightsChange={activeTrailStore.set}
-              onMessagesScroll={onMessagesScroll}
-              onMessagesClickCapture={onMessagesClickCapture}
-              onMessagesMouseUp={onMessagesMouseUp}
-              onMessagesWheel={onMessagesWheel}
-              onEmbeddedScrollIntent={onEmbeddedScrollIntent}
-              onSendVisualChoice={onSendVisualChoice}
-              threadId={activeThreadId}
-              onMessagesPointerDown={onMessagesPointerDown}
-              onMessagesPointerUp={onMessagesPointerUp}
-              onMessagesPointerCancel={onMessagesPointerCancel}
-              onMessagesTouchStart={onMessagesTouchStart}
-              onMessagesTouchMove={onMessagesTouchMove}
-              onMessagesTouchEnd={onMessagesTouchEnd}
-              markdownCwd={markdownCwd}
-              resolvedTheme={resolvedTheme}
-              chatFontSizePx={chatFontSizePx}
-              timestampFormat={timestampFormat}
-              workspaceRoot={workspaceRoot}
-              {...(keybindings ? { keybindings } : {})}
-              {...(availableEditors ? { availableEditors } : {})}
-              contentInsetRightPx={contentInsetRightPx}
-              contentInsetBottomPx={contentInsetBottomPx}
-              contentInsetBottomClearancePx={contentInsetBottomClearancePx}
-              {...(onOpenAgentActivity ? { onOpenAgentActivity } : {})}
-              findHighlight={findHighlight}
-              emptyStateContent={
-                emptyStateContent === undefined ? (
-                  <ChatEmptyStateHero projectName={emptyStateProjectName} />
-                ) : (
-                  emptyStateContent
-                )
-              }
-              {...(expandedWorkGroups ? { expandedWorkGroups } : {})}
-              {...(onToggleWorkGroup ? { onToggleWorkGroup } : {})}
+              controllerRef={timelineControllerRef}
             />
           </SubagentRunContext.Provider>
         </div>

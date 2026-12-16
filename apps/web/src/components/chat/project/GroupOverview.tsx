@@ -9,8 +9,10 @@
 
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ProjectId, ThreadId } from "@synara/contracts";
-import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
+import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
+import { hasThreadDetailResumeCursor } from "~/threadDetailResumeCursors";
 
 import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
@@ -151,6 +153,31 @@ export function GroupThreadsSection({
       return;
     }
     setLocalSortBy(next);
+  };
+  const { prewarmThreadDetail, prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
+  const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrewarm = () => {
+    if (hoverPrewarmTimerRef.current !== null) {
+      clearTimeout(hoverPrewarmTimerRef.current);
+      hoverPrewarmTimerRef.current = null;
+    }
+  };
+  useEffect(() => cancelHoverPrewarm, []);
+  const handleHoverThread = (threadId: ThreadId) => {
+    cancelHoverPrewarm();
+    if (threadId === activeThreadId) return;
+    if (hasThreadDetailResumeCursor(threadId)) {
+      prewarmThreadDetail(threadId);
+      return;
+    }
+    hoverPrewarmTimerRef.current = setTimeout(() => {
+      hoverPrewarmTimerRef.current = null;
+      prewarmThreadDetailForActivation(threadId);
+    }, 80);
+  };
+  const handlePointerDownThread = (threadId: ThreadId) => {
+    cancelHoverPrewarm();
+    prewarmThreadDetailForActivation(threadId);
   };
 
   const allRows = useMemo(() => {
@@ -357,6 +384,8 @@ export function GroupThreadsSection({
                     }
                     agent={agent}
                     active={activeThreadId === row.thread.id}
+                    onHoverThread={handleHoverThread}
+                    onPointerDownThread={handlePointerDownThread}
                     onOpenThread={onOpenThread}
                     onOpenFullThread={onOpenFullThread}
                     onOpenThreadSplit={onOpenThreadSplit}
@@ -392,6 +421,8 @@ export function GroupThreadsSection({
                     }
                     agent={agent}
                     active={activeThreadId === row.thread.id}
+                    onHoverThread={handleHoverThread}
+                    onPointerDownThread={handlePointerDownThread}
                     onOpenThread={onOpenThread}
                     onOpenFullThread={onOpenFullThread}
                     onOpenThreadSplit={onOpenThreadSplit}
@@ -464,6 +495,8 @@ export function GroupThreadRow({
   onTogglePin,
   agent,
   active,
+  onHoverThread,
+  onPointerDownThread,
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
@@ -475,6 +508,8 @@ export function GroupThreadRow({
   readonly onTogglePin?: (() => void) | undefined;
   readonly agent: ProjectAgent;
   readonly active?: boolean | undefined;
+  readonly onHoverThread?: ((threadId: ThreadId) => void) | undefined;
+  readonly onPointerDownThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
@@ -612,6 +647,9 @@ export function GroupThreadRow({
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
             : threadTitle
         }
+        onPointerEnter={onHoverThread ? () => onHoverThread(row.thread.id) : undefined}
+        onFocus={onHoverThread ? () => onHoverThread(row.thread.id) : undefined}
+        onPointerDown={onPointerDownThread ? () => onPointerDownThread(row.thread.id) : undefined}
         onClick={() => onOpenThread(row.thread.id)}
       >
         {showStatusDot ? (

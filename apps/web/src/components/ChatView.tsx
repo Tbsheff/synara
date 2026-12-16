@@ -1063,15 +1063,13 @@ export default function ChatView({
   };
 
   useEffect(() => {
-    // Async setState (post-paint) keeps this thread-change reset out of the
-    // render->effect->render cascade; the pickers already closed post-commit.
+    threadFindHighlightStore.set(null);
     const settle = window.setTimeout(() => {
-      setComposerCommandPicker(null);
-      setIsComposerExtrasPanelOpen(false);
-      setIsModelPickerOpen(false);
-      setIsTraitsPickerOpen(false);
-      setThreadFindOpen(false);
-      threadFindHighlightStore.set(null);
+      setComposerCommandPicker((current) => (current === null ? current : null));
+      setIsComposerExtrasPanelOpen((current) => (current ? false : current));
+      setIsModelPickerOpen((current) => (current ? false : current));
+      setIsTraitsPickerOpen((current) => (current ? false : current));
+      setThreadFindOpen((current) => (current ? false : current));
     }, 0);
     return () => window.clearTimeout(settle);
   }, [
@@ -3177,11 +3175,17 @@ export default function ChatView({
       () => openLinkInBrowser(url),
     );
   };
-  const chatLinkActions: ChatLinkActions = {
-    openInBrowserPanel: openLinkInBrowser,
-    openGitHubItem: openGitHubItemLink,
-    githubLinkOpenTarget: settings.githubLinkOpenTarget,
-  };
+  const openLinkInBrowserStable = useStableCallback(openLinkInBrowser);
+  const openGitHubItemLinkStable = useStableCallback(openGitHubItemLink);
+  const githubLinkOpenTarget = settings.githubLinkOpenTarget;
+  const chatLinkActions = useMemo<ChatLinkActions>(
+    () => ({
+      openInBrowserPanel: openLinkInBrowserStable,
+      openGitHubItem: openGitHubItemLinkStable,
+      githubLinkOpenTarget,
+    }),
+    [githubLinkOpenTarget, openGitHubItemLinkStable, openLinkInBrowserStable],
+  );
 
   const envLocked = Boolean(
     activeThread &&
@@ -4045,10 +4049,7 @@ export default function ChatView({
     composerFooterLayoutSyncRef,
     composerFormRef,
     composerFormHeightRef,
-    activeThread?.id,
     composerFooterHasWideActions,
-    // The landing and the transcript mount the composer form in different places, so moving
-    // between them replaces the node the observer watches.
     isCenteredEmptyLanding,
   ]);
   // A canvas selection is a composer attachment: it hides the prediction and gets the block
@@ -4175,7 +4176,11 @@ export default function ChatView({
     // shortcut is queued behind this commit and would land on <body> until the next frame.
     // The claim reports no change, so the draft store is not written while the route swaps.
     const target = resolveComposerFocusTarget();
-    if (target && target !== "owned-elsewhere") target.claimFocusAtEnd();
+    if (target === "owned-elsewhere") return;
+    if (target) {
+      target.claimFocusAtEnd();
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       focusComposer();
     });
@@ -7306,9 +7311,8 @@ export default function ChatView({
                       onRemoveImage={removeComposerImage}
                     />
                   )}
-                {/* Keep chrome mounted; reset only the editor's undo history per chat. */}
                 <ComposerPromptEditor
-                  key={threadId}
+                  historyResetKey={threadId}
                   ref={composerEditorRef}
                   value={
                     isComposerApprovalState
@@ -8134,34 +8138,39 @@ export default function ChatView({
       </div>
       {/* end horizontal flex container */}
 
-      <ComposerSlashStatusDialog
-        open={isSlashStatusDialogOpen}
-        onOpenChange={setIsSlashStatusDialogOpen}
-        selectedModel={selectedModel}
-        fastModeEnabled={fastModeEnabled}
-        selectedPromptEffort={
-          composerTraitSelection.effortLevels.find((level) => level.value === selectedPromptEffort)
-            ?.label ?? selectedPromptEffort
-        }
-        interactionMode={interactionMode}
-        envMode={envMode}
-        envState={envState}
-        branch={activeThread?.branch ?? activeRootBranch}
-        contextWindow={activeContextWindow}
-        cumulativeCostUsd={activeCumulativeCostUsd}
-        rateLimitStatus={activeRateLimitStatus}
-        activeContextWindowLabel={contextWindowSelectionStatus.activeLabel}
-        pendingContextWindowLabel={contextWindowSelectionStatus.pendingSelectedLabel}
-      />
+      {isSlashStatusDialogOpen ? (
+        <ComposerSlashStatusDialog
+          open={isSlashStatusDialogOpen}
+          onOpenChange={setIsSlashStatusDialogOpen}
+          selectedModel={selectedModel}
+          fastModeEnabled={fastModeEnabled}
+          selectedPromptEffort={
+            composerTraitSelection.effortLevels.find(
+              (level) => level.value === selectedPromptEffort,
+            )?.label ?? selectedPromptEffort
+          }
+          interactionMode={interactionMode}
+          envMode={envMode}
+          envState={envState}
+          branch={activeThread?.branch ?? activeRootBranch}
+          contextWindow={activeContextWindow}
+          cumulativeCostUsd={activeCumulativeCostUsd}
+          rateLimitStatus={activeRateLimitStatus}
+          activeContextWindowLabel={contextWindowSelectionStatus.activeLabel}
+          pendingContextWindowLabel={contextWindowSelectionStatus.pendingSelectedLabel}
+        />
+      ) : null}
 
-      <ThreadWorktreeHandoffDialog
-        open={worktreeHandoffDialogOpen}
-        worktreeName={worktreeHandoffName}
-        busy={handoffBusy}
-        onWorktreeNameChange={setWorktreeHandoffName}
-        onOpenChange={setWorktreeHandoffDialogOpen}
-        onConfirm={handleConfirmWorktreeHandoff}
-      />
+      {worktreeHandoffDialogOpen ? (
+        <ThreadWorktreeHandoffDialog
+          open={worktreeHandoffDialogOpen}
+          worktreeName={worktreeHandoffName}
+          busy={handoffBusy}
+          onWorktreeNameChange={setWorktreeHandoffName}
+          onOpenChange={setWorktreeHandoffDialogOpen}
+          onConfirm={handleConfirmWorktreeHandoff}
+        />
+      ) : null}
       {!isInactiveSplitPane && activeProject && !isSidechatExpired ? (
         <TranscriptSelectionActionLayer
           key={threadId}

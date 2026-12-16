@@ -1,10 +1,13 @@
 import type { ProjectId, ThreadId } from "@synara/contracts";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
 import { AddPlusIcon, BotIcon, HubIcon, SettingsIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
 import { useMatesStore } from "../mates/matesStore";
+import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
+import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
+import { prefetchProjectAgent } from "./chat/project/useProjectAgent";
 import {
   SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
@@ -54,6 +57,37 @@ export function SidebarOrchestratorsSection({
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const mates = useMatesStore((state) => state.data.mates);
   const { summariesByProjectId } = useProjectAgentSummaries();
+  const { prewarmThreadDetail, prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
+  const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrewarm = () => {
+    if (hoverPrewarmTimerRef.current !== null) {
+      clearTimeout(hoverPrewarmTimerRef.current);
+      hoverPrewarmTimerRef.current = null;
+    }
+  };
+  useEffect(() => cancelHoverPrewarm, []);
+  const handleHoverRow = (row: SidebarOrchestratorRow) => {
+    cancelHoverPrewarm();
+    if (row.active) return;
+    prefetchProjectAgent(row.id);
+    if (!row.coordinatorThreadId) return;
+    if (hasThreadDetailResumeCursor(row.coordinatorThreadId)) {
+      prewarmThreadDetail(row.coordinatorThreadId);
+      return;
+    }
+    const targetThreadId = row.coordinatorThreadId;
+    hoverPrewarmTimerRef.current = setTimeout(() => {
+      hoverPrewarmTimerRef.current = null;
+      prewarmThreadDetailForActivation(targetThreadId);
+    }, 80);
+  };
+  const handlePointerDownRow = (row: SidebarOrchestratorRow) => {
+    cancelHoverPrewarm();
+    prefetchProjectAgent(row.id);
+    if (row.coordinatorThreadId && !row.active) {
+      prewarmThreadDetailForActivation(row.coordinatorThreadId);
+    }
+  };
 
   const rows = useMemo(
     () =>
@@ -132,6 +166,8 @@ export function SidebarOrchestratorsSection({
             <OrchestratorRow
               key={row.id}
               row={row}
+              onHover={() => handleHoverRow(row)}
+              onPointerDown={() => handlePointerDownRow(row)}
               onClick={() => {
                 if (row.coordinatorThreadId) {
                   onOpenHubCoordinator(row.id, row.coordinatorThreadId);
@@ -168,9 +204,13 @@ export function SidebarOrchestratorsSection({
 
 function OrchestratorRow({
   row,
+  onHover,
+  onPointerDown,
   onClick,
 }: {
   readonly row: SidebarOrchestratorRow;
+  readonly onHover: () => void;
+  readonly onPointerDown: () => void;
   readonly onClick: () => void;
 }) {
   const { t } = useTranslation();
@@ -182,6 +222,9 @@ function OrchestratorRow({
       data-testid={`sidebar-orchestrator-${row.id}`}
       aria-current={row.active ? "page" : undefined}
       title={row.name}
+      onPointerEnter={onHover}
+      onFocus={onHover}
+      onPointerDown={onPointerDown}
       onClick={onClick}
       className={cn(
         SIDEBAR_HEADER_ROW_CLASS_NAME,

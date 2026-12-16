@@ -6,6 +6,7 @@ import { flushWorkspaceEditors } from "~/lib/workspaceEditorSession";
 import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
+  memo,
   type ReactNode,
   startTransition,
   Suspense,
@@ -151,7 +152,9 @@ import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
 import { collectGroupThreadSummaries } from "./project/groupOverview.logic";
 import { HubRightPaneShell } from "./project/HubRightPaneShell";
 import { useHubWorkItems } from "./project/useHubWorkItems";
+import { prefetchProjectAgent } from "./project/useProjectAgent";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
+import { useThreadDetailPrewarm } from "../../threadDetailPrewarm";
 import {
   nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
@@ -172,6 +175,13 @@ const LazyHubProjectPanel = lazy(() =>
   import("./project/ProjectPanel").then((module) => ({
     default: module.ProjectPanel,
   })),
+);
+
+const FrozenHubLayer = memo(
+  function FrozenHubLayer(props: { readonly isActive: boolean; readonly children: ReactNode }) {
+    return <>{props.children}</>;
+  },
+  (_previous, next) => !next.isActive,
 );
 
 const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
@@ -319,14 +329,16 @@ export function SingleChatSurface(props: {
     baseRev: DiffEditBaseRev;
     returnMode: "file" | "diff";
   } | null>(null);
-  // This route component is reused across thread navigations; reload the
-  // persisted editor view state when the thread changes.
   const editorViewStateThreadIdRef = useRef(props.threadId);
+  const editorViewActive = props.search.view === "editor";
   useEffect(() => {
     if (editorViewStateThreadIdRef.current === props.threadId) {
       return;
     }
     editorViewStateThreadIdRef.current = props.threadId;
+    if (!editorViewActive && !props.search.editorFilePath) {
+      return;
+    }
     const persisted = readEditorViewState(props.threadId);
     // Re-seed editor view state from storage asynchronously so the reset is not a
     // synchronous setState in the effect body; both setters are user-mutable
@@ -343,8 +355,7 @@ export function SingleChatSurface(props: {
       setEditorCenterMode(props.search.editorFilePath ? "file" : (persisted?.centerMode ?? "diff"));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [props.search.editorFilePath, props.threadId]);
-  const editorViewActive = props.search.view === "editor";
+  }, [editorViewActive, props.search.editorFilePath, props.threadId]);
   useEffect(() => {
     if (!editorViewActive) {
       return;
@@ -683,7 +694,7 @@ export function SingleChatSurface(props: {
     handoffFolderExternally(path, position);
     return true;
   };
-  const dockFileOpener: WorkspaceFileOpener = {
+  const dockFileOpenerLatest: WorkspaceFileOpener = {
     openFile: (path, beforeOpen) => {
       const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
       if (directoryPath !== null) {
@@ -747,6 +758,21 @@ export function SingleChatSurface(props: {
     },
     prefetchFile: prefetchOpenerFile,
   };
+  const dockFileOpenerRef = useRef<WorkspaceFileOpener>(dockFileOpenerLatest);
+  useLayoutEffect(() => {
+    dockFileOpenerRef.current = dockFileOpenerLatest;
+  });
+  const dockFileOpener = useMemo<WorkspaceFileOpener>(
+    () => ({
+      openFile: (path, beforeOpen) => dockFileOpenerRef.current.openFile(path, beforeOpen),
+      openFileReference: (path, beforeOpen, position) =>
+        dockFileOpenerRef.current.openFileReference
+          ? dockFileOpenerRef.current.openFileReference(path, beforeOpen, position)
+          : Promise.resolve(dockFileOpenerRef.current.openFile(path, beforeOpen)),
+      prefetchFile: (path) => dockFileOpenerRef.current.prefetchFile?.(path),
+    }),
+    [],
+  );
   // Folder references without a trailing separator reach the file preview as a
   // normal read. The preview reports the directory error here so the dock can
   // replace that tab with Explorer, or hand an out-of-workspace folder to the
@@ -1155,10 +1181,33 @@ export function SingleChatSurface(props: {
 
   useEffect(() => {
     if (!hubCoordinatorContext) return;
+    prefetchProjectAgent(hubCoordinatorContext.projectId);
     void import("./project/HubWorkerPane");
     void import("./project/ProjectPanel");
     void import("./group/LibraryPanel");
   }, [hubCoordinatorContext]);
+
+  const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
+  const [lastHubWorkerByProject, setLastHubWorkerByProject] = useState<{
+    projectId: ProjectId;
+    threadId: ThreadId;
+  } | null>(null);
+  useEffect(() => {
+    if (!hubProjectId || !activeHubWorkerThreadId) return;
+    setLastHubWorkerByProject((previous) =>
+      previous?.projectId === hubProjectId && previous.threadId === activeHubWorkerThreadId
+        ? previous
+        : { projectId: hubProjectId, threadId: activeHubWorkerThreadId },
+    );
+  }, [activeHubWorkerThreadId, hubProjectId]);
+  const warmHubWorkerThreadId =
+    activeHubWorkerThreadId ??
+    (hubProjectId !== null &&
+    lastHubWorkerByProject?.projectId === hubProjectId &&
+    lastHubWorkerByProject.threadId !== props.threadId &&
+    existingThreadIds.has(lastHubWorkerByProject.threadId)
+      ? lastHubWorkerByProject.threadId
+      : null);
 
   const [hubWorkerFit, setHubWorkerFit] = useState<HubWorkerFit>(() =>
     resolveHubWorkerFit(
@@ -1190,6 +1239,7 @@ export function SingleChatSurface(props: {
   const [focusedHubPane, setFocusedHubPane] = useState<"coordinator" | "worker">("coordinator");
   const handleOpenHubWorker = useCallback(
     (workerThreadId: ThreadId) => {
+      prewarmThreadDetailForActivation(workerThreadId);
       if (dockState.open) {
         setDockOpen(props.threadId, false);
       }
@@ -1214,6 +1264,7 @@ export function SingleChatSurface(props: {
       dockState.open,
       hubProjectId,
       navigate,
+      prewarmThreadDetailForActivation,
       props.threadId,
       setDockOpen,
       setGroupPanelClosed,
@@ -2038,63 +2089,89 @@ export function SingleChatSurface(props: {
               activeHubWorkerThreadId ? handleCloseHubWorker : () => handleToggleHubRightPane(false)
             }
           >
-            {activeHubWorkerThreadId ? (
-              <Suspense fallback={null}>
-                <HubWorkerPane
-                  embedded
-                  projectId={hubCoordinatorContext.projectId}
-                  projectName={activeProject?.name ?? "Hub"}
-                  coordinatorThreadId={hubCoordinatorContext.coordinatorThreadId}
-                  workerThreadId={activeHubWorkerThreadId}
-                  memberThreadIds={hubCoordinatorContext.memberThreadIds}
-                  needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
-                  queuedThreadIds={hubWorkerQueuedThreadIds}
-                  pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
-                  fit={effectiveHubWorkerFit}
-                  zoomed={hubRightPaneZoomed}
-                  canZoom={hubWorkerFit === "side-by-side"}
-                  isFocused={focusedHubPane === "worker"}
-                  onFocus={() => setFocusedHubPane("worker")}
-                  onSelectThread={handleOpenHubWorker}
-                  onOpenFullThread={handleOpenFullHubWorker}
-                  onOpenTurnDiff={(turnId, filePath) =>
-                    handleOpenWorkerTurnDiff(activeHubWorkerThreadId, turnId, filePath)
-                  }
-                  onOpenBrowserUrl={() => handleOpenWorkerBrowser(activeHubWorkerThreadId)}
-                  onToggleZoom={handleToggleHubRightPaneZoom}
-                  onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
-                  onOpenContext={() => handleCloseHubWorkerToTab("context")}
-                  onClose={handleCloseHubWorker}
-                />
-              </Suspense>
-            ) : (
-              <Suspense fallback={null}>
-                <LazyHubProjectPanel
-                  open
-                  variant="pane"
-                  projectId={hubCoordinatorContext.projectId}
-                  projectName={activeProject?.name ?? "Hub"}
-                  workspacePath={activeProject?.cwd ?? ""}
-                  defaultModelSelection={activeProject?.defaultModelSelection ?? null}
-                  activeThreadId={null}
-                  isCoordinatorThreadActive
-                  zoomed={hubRightPaneZoomed}
-                  canZoom={hubWorkerFit === "side-by-side"}
-                  onToggleZoom={handleToggleHubRightPaneZoom}
-                  onJumpToNextWaiting={
-                    hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined
-                  }
-                  onOpenCoordinator={handleCloseHubWorker}
-                  onOpenThread={handleOpenHubWorker}
-                  onOpenFullThread={handleOpenFullHubWorker}
-                  onOpenThreadSplit={handleOpenHubThreadSplit}
-                  onOpenAutomation={handleOpenHubAutomation}
-                  onOpenLibrary={handleOpenHubLibrary}
-                  onClose={() => handleToggleHubRightPane(false)}
-                  requestedTab={scopedRequestedHubPanelTab ?? undefined}
-                />
-              </Suspense>
-            )}
+            <div
+              aria-hidden={activeHubWorkerThreadId !== null || undefined}
+              inert={activeHubWorkerThreadId !== null}
+              className={cn(
+                "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
+                activeHubWorkerThreadId !== null
+                  ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
+                  : "visible z-0 [content-visibility:visible]",
+              )}
+            >
+              <FrozenHubLayer isActive={activeHubWorkerThreadId === null}>
+                <Suspense fallback={null}>
+                  <LazyHubProjectPanel
+                    open
+                    variant="pane"
+                    projectId={hubCoordinatorContext.projectId}
+                    projectName={activeProject?.name ?? "Hub"}
+                    workspacePath={activeProject?.cwd ?? ""}
+                    defaultModelSelection={activeProject?.defaultModelSelection ?? null}
+                    activeThreadId={activeHubWorkerThreadId}
+                    isCoordinatorThreadActive
+                    zoomed={hubRightPaneZoomed}
+                    canZoom={hubWorkerFit === "side-by-side"}
+                    onToggleZoom={handleToggleHubRightPaneZoom}
+                    onJumpToNextWaiting={
+                      hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined
+                    }
+                    onOpenCoordinator={handleCloseHubWorker}
+                    onOpenThread={handleOpenHubWorker}
+                    onOpenFullThread={handleOpenFullHubWorker}
+                    onOpenThreadSplit={handleOpenHubThreadSplit}
+                    onOpenAutomation={handleOpenHubAutomation}
+                    onOpenLibrary={handleOpenHubLibrary}
+                    onClose={() => handleToggleHubRightPane(false)}
+                    requestedTab={scopedRequestedHubPanelTab ?? undefined}
+                  />
+                </Suspense>
+              </FrozenHubLayer>
+            </div>
+            {warmHubWorkerThreadId ? (
+              <div
+                aria-hidden={activeHubWorkerThreadId === null || undefined}
+                inert={activeHubWorkerThreadId === null}
+                className={cn(
+                  "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
+                  activeHubWorkerThreadId === null
+                    ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
+                    : "visible z-0 [content-visibility:visible]",
+                )}
+              >
+                <FrozenHubLayer isActive={activeHubWorkerThreadId !== null}>
+                  <Suspense fallback={null}>
+                    <HubWorkerPane
+                      embedded
+                      isActive={activeHubWorkerThreadId !== null}
+                      projectId={hubCoordinatorContext.projectId}
+                      projectName={activeProject?.name ?? "Hub"}
+                      coordinatorThreadId={hubCoordinatorContext.coordinatorThreadId}
+                      workerThreadId={warmHubWorkerThreadId}
+                      memberThreadIds={hubCoordinatorContext.memberThreadIds}
+                      needsYouThreadIds={hubCoordinatorContext.needsYouThreadIds}
+                      queuedThreadIds={hubWorkerQueuedThreadIds}
+                      pullRequestsByThreadId={hubWorkerPullRequestsByThreadId}
+                      fit={effectiveHubWorkerFit}
+                      zoomed={hubRightPaneZoomed}
+                      canZoom={hubWorkerFit === "side-by-side"}
+                      isFocused={focusedHubPane === "worker"}
+                      onFocus={() => setFocusedHubPane("worker")}
+                      onSelectThread={handleOpenHubWorker}
+                      onOpenFullThread={handleOpenFullHubWorker}
+                      onOpenTurnDiff={(turnId, filePath) =>
+                        handleOpenWorkerTurnDiff(warmHubWorkerThreadId, turnId, filePath)
+                      }
+                      onOpenBrowserUrl={() => handleOpenWorkerBrowser(warmHubWorkerThreadId)}
+                      onToggleZoom={handleToggleHubRightPaneZoom}
+                      onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
+                      onOpenContext={() => handleCloseHubWorkerToTab("context")}
+                      onClose={handleCloseHubWorker}
+                    />
+                  </Suspense>
+                </FrozenHubLayer>
+              </div>
+            ) : null}
           </HubRightPaneShell>
         ) : null}
         <RightDock

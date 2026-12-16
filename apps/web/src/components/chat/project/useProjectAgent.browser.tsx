@@ -56,7 +56,7 @@ vi.mock("~/nativeApi", () => ({
   ensureNativeApi: () => harness.api,
 }));
 
-import { useProjectAgent } from "./useProjectAgent";
+import { clearProjectAgentCacheForTests, useProjectAgent } from "./useProjectAgent";
 
 function overview(overrides: Partial<ProjectAgentOverview> = {}): ProjectAgentOverview {
   return {
@@ -140,6 +140,7 @@ function workerIndex(): { threads: ProjectThreadIndexEntry[] } {
 describe("useProjectAgent", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearProjectAgentCacheForTests();
     harness.listeners.clear();
     harness.api.projectAgent.getOverview.mockResolvedValue(overview());
   });
