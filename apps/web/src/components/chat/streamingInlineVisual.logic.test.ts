@@ -294,4 +294,213 @@ describe("parseStreamingInlineVisual", () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.spec.blocks).toEqual([{ type: "callout", tone: "info", text: "Kept" }]);
   });
+
+  it("normalizes keyed table columns and object rows from real LLM output", () => {
+    const json = JSON.stringify({
+      title: "QA Reviews Refactor Stack – Live Status",
+      blocks: [
+        {
+          type: "table",
+          columns: [
+            { key: "pr", label: "Slice" },
+            { key: "target", label: "GitHub / Local" },
+            { key: "status", label: "Status" },
+            { key: "notes", label: "Details" },
+          ],
+          rows: [
+            {
+              pr: "[1/10] Context moves & CI",
+              target: "PR #19005",
+              status: "Merged",
+              notes: "Landed on main (f7760484b7...)",
+            },
+          ],
+        },
+      ],
+    });
+    const parsed = parseStreamingInlineVisual(json, false);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.title).toBe("QA Reviews Refactor Stack – Live Status");
+    const block = parsed?.spec.blocks[0];
+    expect(block?.type).toBe("table");
+    if (block?.type === "table") {
+      expect(block.columns).toEqual([
+        { label: "Slice" },
+        { label: "GitHub / Local" },
+        { label: "Status" },
+        { label: "Details" },
+      ]);
+      expect(block.rows).toEqual([
+        ["[1/10] Context moves & CI", "PR #19005", "Merged", "Landed on main (f7760484b7...)"],
+      ]);
+    }
+  });
+
+  it("supports field/accessor/name column keys, plain-string positional fallback, inferred columns, and non-primitive cells", () => {
+    const aliasedKeys = parseStreamingInlineVisual(
+      JSON.stringify({
+        type: "table",
+        columns: [
+          { field: "slice", label: "Slice" },
+          { accessor: "passed", label: "Passed" },
+          { name: "tags", label: "Tags" },
+          { id: "badge", label: "Badge" },
+        ],
+        rows: [
+          {
+            SLICE: { text: "Core" },
+            passed: true,
+            tags: ["web", "server"],
+            badge: { label: "Ready" },
+          },
+          {
+            slice: { value: 2 },
+            passed: false,
+            tags: [],
+          },
+        ],
+      }),
+      false,
+    );
+    expect(aliasedKeys?.spec.blocks[0]).toEqual({
+      type: "table",
+      columns: [{ label: "Slice" }, { label: "Passed" }, { label: "Tags" }, { label: "Badge" }],
+      rows: [
+        ["Core", "true", "web, server", "Ready"],
+        [2, "false", null, null],
+      ],
+    });
+
+    const plainStringCols = parseStreamingInlineVisual(
+      JSON.stringify({
+        type: "table",
+        columns: ["Slice", "GitHub / Local", "Details"],
+        rows: [{ pr: "#1", target: "PR #19005", notes: "Merged" }],
+      }),
+      false,
+    );
+    expect(plainStringCols?.spec.blocks[0]).toEqual({
+      type: "table",
+      columns: [{ label: "Slice" }, { label: "GitHub / Local" }, { label: "Details" }],
+      rows: [["#1", "PR #19005", "Merged"]],
+    });
+
+    const inferredUnionCols = parseStreamingInlineVisual(
+      JSON.stringify({
+        type: "table",
+        columns: [],
+        rows: [
+          { pr: "#1", status: "Merged" },
+          { pr: "#2", status: "Open", owner: "Tyler" },
+        ],
+      }),
+      false,
+    );
+    expect(inferredUnionCols?.spec.blocks[0]).toEqual({
+      type: "table",
+      columns: [{ label: "pr" }, { label: "status" }, { label: "owner" }],
+      rows: [
+        ["#1", "Merged", null],
+        ["#2", "Open", "Tyler"],
+      ],
+    });
+  });
+
+  it("normalizes bar-chart, line-chart, choices, callout, and markdown aliases", () => {
+    const json = JSON.stringify({
+      title: "Alias Sweep",
+      blocks: [
+        {
+          type: "bar-chart",
+          title: "Builds",
+          data: [
+            { name: "Web", value: 12 },
+            { title: "Server", value: 18 },
+          ],
+        },
+        {
+          type: "line-chart",
+          title: "Trend",
+          labels: ["Mon", "Tue"],
+          data: [{ title: "Errors", data: [5, 2] }],
+        },
+        {
+          type: "line-chart",
+          title: "Points",
+          data: [
+            { name: "v1", value: 10 },
+            { title: "v2", value: 20 },
+          ],
+        },
+        {
+          type: "choices",
+          title: "Next step?",
+          options: [{ title: "Merge PR" }, { text: "Re-run CI", detail: "Checks only" }],
+        },
+        {
+          type: "callout",
+          tone: "warning",
+          body: "Watch rate limits",
+        },
+        {
+          type: "callout",
+          message: "All green",
+        },
+        {
+          type: "markdown",
+          content: "Summary **done**",
+        },
+        {
+          type: "markdown",
+          body: "Follow-up notes",
+        },
+      ],
+    });
+    const parsed = parseStreamingInlineVisual(json, false);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.spec.blocks).toEqual([
+      {
+        type: "bar-chart",
+        title: "Builds",
+        items: [
+          { label: "Web", value: 12 },
+          { label: "Server", value: 18 },
+        ],
+      },
+      {
+        type: "line-chart",
+        title: "Trend",
+        labels: ["Mon", "Tue"],
+        series: [{ name: "Errors", values: [5, 2] }],
+      },
+      {
+        type: "line-chart",
+        title: "Points",
+        labels: ["v1", "v2"],
+        series: [{ name: "Points", values: [10, 20] }],
+      },
+      {
+        type: "choices",
+        prompt: "Next step?",
+        options: [{ label: "Merge PR" }, { label: "Re-run CI", description: "Checks only" }],
+      },
+      {
+        type: "callout",
+        tone: "warning",
+        text: "Watch rate limits",
+      },
+      {
+        type: "callout",
+        text: "All green",
+      },
+      {
+        type: "markdown",
+        text: "Summary **done**",
+      },
+      {
+        type: "markdown",
+        text: "Follow-up notes",
+      },
+    ]);
+  });
 });

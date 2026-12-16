@@ -233,18 +233,42 @@ function resolveBlockType(rawType: unknown): BlockTypeAliasResolution | null {
   return BLOCK_TYPE_ALIASES[lowered] ?? null;
 }
 
-function normalizeTableCell(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value === "string") return value.length <= 400 ? value : `${value.slice(0, 399)}…`;
-  if (typeof value === "boolean") return String(value);
+function clampTableText(value: string): string {
+  return value.length <= 400 ? value : `${value.slice(0, 399)}…`;
+}
+
+function serializeTableCellFallback(value: unknown): string | null {
   try {
     const serialized = JSON.stringify(value);
-    if (typeof serialized !== "string") return null;
-    return serialized.length <= 400 ? serialized : `${serialized.slice(0, 399)}…`;
+    return typeof serialized === "string" ? clampTableText(serialized) : null;
   } catch {
     return null;
   }
+}
+
+function normalizeComplexTableCell(value: unknown, depth: number): string | number | null {
+  if (depth < 2 && Array.isArray(value)) {
+    const parts = value
+      .map((entry) => normalizeTableCell(entry, depth + 1))
+      .filter((entry): entry is string | number => entry !== null && entry !== "")
+      .map(String);
+    return parts.length > 0 ? clampTableText(parts.join(", ")) : null;
+  }
+  if (depth < 2 && isRecord(value)) {
+    const inner = value.value ?? value.label ?? value.text ?? value.title ?? value.name;
+    if (inner !== undefined && inner !== null) {
+      return normalizeTableCell(inner, depth + 1);
+    }
+  }
+  return serializeTableCellFallback(value);
+}
+
+function normalizeTableCell(value: unknown, depth = 0): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") return clampTableText(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return normalizeComplexTableCell(value, depth);
 }
 
 function parseCompareStringPoint(
@@ -360,7 +384,7 @@ function normalizeStatsBlock(raw: Record<string, unknown>): Record<string, unkno
 function normalizeBarChartItem(item: unknown): Record<string, unknown> | null {
   if (!isRecord(item)) return null;
   const label = firstOptionalText([item.label, item.title, item.name], 60);
-  const value = toFiniteNumber(item.value);
+  const value = toFiniteNumber(item.value ?? item.count ?? item.y);
   if (!label || value === undefined) return null;
   const baseline = toFiniteNumber(item.baseline);
   const highlight = typeof item.highlight === "boolean" ? item.highlight : undefined;
@@ -375,7 +399,7 @@ function normalizeBarChartItem(item: unknown): Record<string, unknown> | null {
 }
 
 function normalizeBarChartBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
-  const rawItems = raw.items ?? raw.data;
+  const rawItems = raw.items ?? raw.data ?? raw.bars;
   if (!Array.isArray(rawItems)) return null;
   const items = rawItems
     .slice(0, 40)
@@ -400,26 +424,81 @@ function normalizeBarChartBlock(raw: Record<string, unknown>): Record<string, un
   };
 }
 
-function normalizeLineChartBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
-  if (!Array.isArray(raw.labels) || !Array.isArray(raw.series)) return null;
-  const labels = raw.labels
-    .slice(0, 200)
-    .map((label) => toOptionalText(label, 24))
-    .filter((label): label is string => label !== undefined);
-  if (labels.length < 2) return null;
-
-  const series: Array<{ readonly name: string; readonly values: Array<number | null> }> = [];
-  for (const entry of raw.series.slice(0, 6)) {
-    if (!isRecord(entry)) continue;
-    const name = firstOptionalText([entry.name, entry.label, entry.title], 40);
-    const rawValues = entry.values ?? entry.data;
-    if (!name || !Array.isArray(rawValues)) continue;
-    const values: Array<number | null> = [];
-    for (let i = 0; i < labels.length; i += 1) {
-      values.push(toFiniteNumber(rawValues[i]) ?? null);
-    }
-    series.push({ name, values });
+function normalizeLineChartSeriesEntry(
+  entry: unknown,
+  labelCount: number,
+): { readonly name: string; readonly values: Array<number | null> } | null {
+  if (!isRecord(entry)) return null;
+  const name = firstOptionalText([entry.name, entry.label, entry.title], 40);
+  const rawValues = entry.values ?? entry.data;
+  if (!name || !Array.isArray(rawValues)) return null;
+  const values: Array<number | null> = [];
+  for (let i = 0; i < labelCount; i += 1) {
+    values.push(toFiniteNumber(rawValues[i]) ?? null);
   }
+  return { name, values };
+}
+
+function normalizeLineChartPointData(
+  raw: Record<string, unknown>,
+  rawData: readonly unknown[],
+): {
+  readonly labels: string[];
+  readonly series: Array<{ readonly name: string; readonly values: Array<number | null> }>;
+} | null {
+  const labels: string[] = [];
+  const values: Array<number | null> = [];
+  for (const entry of rawData.slice(0, 200)) {
+    if (!isRecord(entry)) continue;
+    const label = firstOptionalText([entry.label, entry.name, entry.title, entry.x], 24);
+    if (!label) continue;
+    labels.push(label);
+    values.push(toFiniteNumber(entry.value ?? entry.y) ?? null);
+  }
+  if (labels.length < 2 || values.every((value) => value === null)) return null;
+  const seriesName = firstOptionalText([raw.seriesName, raw.valueLabel, raw.title], 40) ?? "Value";
+  return { labels, series: [{ name: seriesName, values }] };
+}
+
+function extractRawLineChartLabels(raw: Record<string, unknown>): unknown[] | null {
+  if (Array.isArray(raw.labels)) return raw.labels;
+  if (Array.isArray(raw.xLabels)) return raw.xLabels;
+  if (Array.isArray(raw.categories)) return raw.categories;
+  return null;
+}
+
+function extractRawLineChartSeries(raw: Record<string, unknown>): unknown[] | null {
+  if (Array.isArray(raw.series)) return raw.series;
+  if (Array.isArray(raw.datasets)) return raw.datasets;
+  if (Array.isArray(raw.data)) return raw.data;
+  return null;
+}
+
+function normalizeLineChartBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawLabels = extractRawLineChartLabels(raw);
+  const rawSeries = extractRawLineChartSeries(raw);
+  let labels: string[];
+  let series: Array<{ readonly name: string; readonly values: Array<number | null> }>;
+
+  if (rawLabels && rawSeries) {
+    labels = rawLabels
+      .slice(0, 200)
+      .map((label) => toOptionalText(label, 24))
+      .filter((label): label is string => label !== undefined);
+    if (labels.length < 2) return null;
+    series = rawSeries
+      .slice(0, 6)
+      .map((entry) => normalizeLineChartSeriesEntry(entry, labels.length))
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  } else if (!rawLabels && Array.isArray(raw.data)) {
+    const derived = normalizeLineChartPointData(raw, raw.data);
+    if (!derived) return null;
+    labels = derived.labels;
+    series = derived.series;
+  } else {
+    return null;
+  }
+
   if (series.length === 0) return null;
   const title = toOptionalText(raw.title, 120);
   const unit = toOptionalText(raw.unit, 12);
@@ -433,7 +512,8 @@ function normalizeLineChartBlock(raw: Record<string, unknown>): Record<string, u
 }
 
 interface NormalizedTableColumnEntry {
-  readonly key: string;
+  readonly keys: readonly string[];
+  readonly hasExplicitKey: boolean;
   readonly column: {
     readonly label: string;
     readonly format?: "text" | "number" | "percent";
@@ -441,22 +521,45 @@ interface NormalizedTableColumnEntry {
   };
 }
 
+function collectColumnKeys(
+  col: Record<string, unknown>,
+  label: string,
+): {
+  readonly keys: readonly string[];
+  readonly hasExplicitKey: boolean;
+} {
+  const explicitCandidates = [col.key, col.id, col.field, col.accessor, col.name];
+  const explicitKeys: string[] = [];
+  for (const candidate of explicitCandidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      const trimmed = candidate.trim();
+      if (!explicitKeys.includes(trimmed)) explicitKeys.push(trimmed);
+    }
+  }
+  const keys = explicitKeys.includes(label) ? explicitKeys : [...explicitKeys, label];
+  return { keys, hasExplicitKey: explicitKeys.length > 0 };
+}
+
 function normalizeTableColumn(col: unknown): NormalizedTableColumnEntry | null {
   if (typeof col === "string" || typeof col === "number") {
     const label = toOptionalText(col, 60);
-    return label ? { key: String(col), column: { label } } : null;
+    return label ? { keys: [String(col).trim()], hasExplicitKey: false, column: { label } } : null;
   }
   if (!isRecord(col)) return null;
-  const label = firstOptionalText([col.label, col.title, col.name, col.header, col.key], 60);
+  const label = firstOptionalText(
+    [col.label, col.title, col.header, col.name, col.key, col.id, col.field, col.accessor],
+    60,
+  );
   if (!label) return null;
   const format =
     col.format === "text" || col.format === "number" || col.format === "percent"
       ? col.format
       : undefined;
   const tones = normalizeToneRecord(col.tones);
-  const key = typeof col.key === "string" ? col.key : typeof col.id === "string" ? col.id : label;
+  const { keys, hasExplicitKey } = collectColumnKeys(col, label);
   return {
-    key,
+    keys,
+    hasExplicitKey,
     column: {
       label,
       ...(format !== undefined ? { format } : {}),
@@ -475,6 +578,60 @@ function normalizeToneRecord(raw: unknown): Record<string, InlineVisualTone> | u
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
+function lookupRowValue(
+  rawRow: Record<string, unknown>,
+  lowered: ReadonlyMap<string, { readonly key: string; readonly value: unknown }>,
+  keys: readonly string[],
+): { readonly matchedKey: string | null; readonly value: unknown } {
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(rawRow, key)) {
+      return { matchedKey: key, value: rawRow[key] };
+    }
+  }
+  for (const key of keys) {
+    const found = lowered.get(key.toLowerCase());
+    if (found !== undefined) {
+      return { matchedKey: found.key, value: found.value };
+    }
+  }
+  return { matchedKey: null, value: undefined };
+}
+
+function normalizeObjectTableRow(
+  rawRow: Record<string, unknown>,
+  columnsWithKeys: readonly NormalizedTableColumnEntry[],
+): Array<string | number | null> {
+  const lowered = new Map<string, { readonly key: string; readonly value: unknown }>();
+  const rowEntries = Object.entries(rawRow);
+  for (const [key, value] of rowEntries) {
+    const lower = key.toLowerCase();
+    if (!lowered.has(lower)) lowered.set(lower, { key, value });
+  }
+
+  const matches = columnsWithKeys.map((col) => lookupRowValue(rawRow, lowered, col.keys));
+  const matchedKeys = new Set(
+    matches.map((entry) => entry.matchedKey).filter((key): key is string => key !== null),
+  );
+  if (matchedKeys.size === 0) {
+    return columnsWithKeys.map((_, index) => normalizeTableCell(rowEntries[index]?.[1]));
+  }
+
+  const allowPositionalFallback =
+    !columnsWithKeys.some((col) => col.hasExplicitKey) &&
+    matchedKeys.size < columnsWithKeys.length &&
+    rowEntries.length === columnsWithKeys.length;
+  return matches.map((entry, index) => {
+    if (entry.matchedKey !== null) return normalizeTableCell(entry.value);
+    if (allowPositionalFallback) {
+      const positional = rowEntries[index];
+      if (positional && !matchedKeys.has(positional[0])) {
+        return normalizeTableCell(positional[1]);
+      }
+    }
+    return null;
+  });
+}
+
 function normalizeTableRow(
   rawRow: unknown,
   columnsWithKeys: readonly NormalizedTableColumnEntry[],
@@ -486,30 +643,29 @@ function normalizeTableRow(
     }
     return row;
   }
-  if (!isRecord(rawRow)) return null;
-  const lowered = new Map<string, unknown>();
-  for (const [key, value] of Object.entries(rawRow)) {
-    lowered.set(key.toLowerCase(), value);
+  return isRecord(rawRow) ? normalizeObjectTableRow(rawRow, columnsWithKeys) : null;
+}
+
+function inferTableColumnKeys(rawRows: readonly unknown[]): string[] {
+  const keys = new Set<string>();
+  for (const row of rawRows.slice(0, 200)) {
+    if (!isRecord(row)) continue;
+    for (const key of Object.keys(row)) {
+      if (key.trim().length > 0) keys.add(key);
+    }
   }
-  return columnsWithKeys.map(({ key, column }) => {
-    const cell =
-      key in rawRow
-        ? rawRow[key]
-        : column.label in rawRow
-          ? rawRow[column.label]
-          : (lowered.get(key.toLowerCase()) ?? lowered.get(column.label.toLowerCase()));
-    return normalizeTableCell(cell);
-  });
+  return Array.from(keys);
 }
 
 function extractRawTableColumns(
   raw: Record<string, unknown>,
   rawRows: readonly unknown[],
 ): unknown[] | null {
-  if (Array.isArray(raw.columns)) return raw.columns;
-  if (Array.isArray(raw.headers)) return raw.headers;
-  if (Array.isArray(raw.cols)) return raw.cols;
-  return isRecord(rawRows[0]) ? Object.keys(rawRows[0]) : null;
+  if (Array.isArray(raw.columns) && raw.columns.length > 0) return raw.columns;
+  if (Array.isArray(raw.headers) && raw.headers.length > 0) return raw.headers;
+  if (Array.isArray(raw.cols) && raw.cols.length > 0) return raw.cols;
+  const inferred = inferTableColumnKeys(rawRows);
+  return inferred.length > 0 ? inferred : null;
 }
 
 function normalizeHighlightRow(value: unknown, rowCount: number): number | undefined {
