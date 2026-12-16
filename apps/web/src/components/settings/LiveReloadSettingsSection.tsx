@@ -37,22 +37,23 @@ import { SettingsListRow, SettingsSection, SettingsSelectPopup } from "./Setting
 
 function serverTierSubtitle(state: DesktopLiveReloadState | null): string {
   if (!state) return "Bundled server";
-  if (state.tiers.server.pendingReload) {
-    const turns = state.tiers.server.activeTurnCount;
-    const bg = state.tiers.server.backgroundTaskCount;
+  const server = state.tiers?.server;
+  if (server?.pendingReload) {
+    const turns = server.activeTurnCount;
+    const bg = server.backgroundTaskCount;
     return turns > 0 || bg > 0 ? `Waiting on ${turns} turn(s)` : "Auto-reloading on idle";
   }
-  if (state.tiers.server.lastError) return "Fallback / build issue";
+  if (server?.lastError) return "Fallback / build issue";
   if (state.watchMode === "web-only") return "Web-only mode";
-  if (state.tiers.server.lastBuildAt) return "Snapshot synced";
+  if (server?.lastBuildAt) return "Snapshot synced";
   return "Bundled server";
 }
 
 function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | null }) {
   const { state } = props;
-  const webTier = webTierPresentation(state?.tiers.web.status ?? "off");
+  const webTier = webTierPresentation(state?.tiers?.web?.status ?? "off");
   const promptTier = promptTierPresentation(state);
-  const serverTier = serverTierPresentation(state?.tiers.server.status ?? "off");
+  const serverTier = serverTierPresentation(state?.tiers?.server?.status ?? "off");
   const warnings = state?.warnings ?? [];
 
   return (
@@ -72,7 +73,7 @@ function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | n
             </span>
           </div>
           <div className="mt-1 truncate font-mono text-ui-xs tabular-nums text-foreground">
-            {state?.tiers.web.url ?? "Bundled UI"}
+            {state?.tiers?.web?.url ?? "Bundled UI"}
           </div>
         </div>
 
@@ -90,7 +91,7 @@ function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | n
             </span>
           </div>
           <div className="mt-1 truncate text-ui-xs tabular-nums text-muted-foreground">
-            {state?.tiers.prompts.status === "active"
+            {state?.tiers?.prompts?.status === "active"
               ? `${promptTier.activeCount} of ${promptTier.totalCount} overrides`
               : "Inactive"}
           </div>
@@ -141,7 +142,7 @@ function LiveReloadPromptOverridesDrawer(props: {
 }) {
   const [open, setOpen] = useState(false);
   const promptTier = promptTierPresentation(props.state);
-  const overrides = props.state?.tiers.prompts.activeOverrides ?? [];
+  const overrides = props.state?.tiers?.prompts?.activeOverrides ?? [];
 
   return (
     <div className={SETTINGS_CARD_ROW_CLASS_NAME}>
@@ -302,7 +303,7 @@ function LiveReloadUrlRow(props: {
           <span>
             Loopback origin for Vite HMR (auto-picks a free port if occupied by another process).
           </span>
-          {props.state?.tiers.web.portAutoPicked && props.state.tiers.web.url ? (
+          {props.state?.tiers?.web?.portAutoPicked && props.state.tiers.web.url ? (
             <span className="block font-mono text-ui-xs text-amber-600 dark:text-amber-400">
               Active session URL: {props.state.tiers.web.url}
             </span>
@@ -633,14 +634,14 @@ export function LiveReloadSettingsSection() {
       <SettingsListRow
         title="Backend server"
         description={
-          state?.tiers.server.pendingReload
+          state?.tiers?.server?.pendingReload
             ? "A newer server snapshot is staged and waiting to apply."
             : "Auto-reloads on idle after rebuilds, or restart immediately without losing open drafts."
         }
         actions={
           <Button
             size="xs"
-            variant={state?.tiers.server.pendingReload ? "default" : "outline"}
+            variant={state?.tiers?.server?.pendingReload ? "default" : "outline"}
             disabled={isReloadingBackend}
             onClick={() => void reloadBackendNow()}
           >

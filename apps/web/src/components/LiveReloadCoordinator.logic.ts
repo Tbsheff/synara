@@ -21,7 +21,8 @@ export function describePendingReloadPill(
   state: DesktopLiveReloadState | null,
   dismissedSnapshotKey: string | null,
 ): PendingReloadPillSummary {
-  if (!state?.enabled || !state.tiers.server.pendingReload) {
+  const serverTier = state?.tiers?.server;
+  if (!state?.enabled || !serverTier?.pendingReload) {
     return {
       visible: false,
       snapshotKey: null,
@@ -30,7 +31,7 @@ export function describePendingReloadPill(
       busy: false,
     };
   }
-  const snapshotKey = state.tiers.server.latestSnapshotDir ?? "pending";
+  const snapshotKey = serverTier.latestSnapshotDir ?? "pending";
   if (dismissedSnapshotKey === snapshotKey) {
     return {
       visible: false,
@@ -40,8 +41,8 @@ export function describePendingReloadPill(
       busy: false,
     };
   }
-  const turns = state.tiers.server.activeTurnCount;
-  const bg = state.tiers.server.backgroundTaskCount;
+  const turns = serverTier.activeTurnCount;
+  const bg = serverTier.backgroundTaskCount;
   const busy = turns > 0 || bg > 0;
 
   let detail: string;

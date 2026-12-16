@@ -92,6 +92,8 @@ describe("LiveReloadCoordinator.logic", () => {
         null,
       ).visible,
     ).toBe(false);
+    const legacyState = { ...state, tiers: undefined } as unknown as DesktopLiveReloadState;
+    expect(describePendingReloadPill(legacyState, null).visible).toBe(false);
   });
 
   it("formats dedicated reload confirmation copy without mentioning Quit", () => {
