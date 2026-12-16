@@ -8,17 +8,34 @@ export interface SidebarOrchestratorRow {
   readonly name: string;
   readonly coordinatorThreadId: ThreadId | null;
   readonly active: boolean;
+  readonly working: boolean;
   readonly needsYou: boolean;
   readonly threadCount: number;
+  readonly coordinatorIcon?: string | null | undefined;
+  readonly coordinatorColor?: string | null | undefined;
   readonly mate?: Mate | undefined;
 }
 
 export interface SidebarHubSummaryInput {
   readonly coordinatorThreadId?: ThreadId | null | undefined;
   readonly coordinatorName?: string | null | undefined;
+  readonly coordinatorIcon?: string | null | undefined;
+  readonly coordinatorColor?: string | null | undefined;
+  readonly coordinatorStatus?:
+    | "unconfigured"
+    | "idle"
+    | "running"
+    | "paused"
+    | "stopped"
+    | undefined;
   readonly memberThreadIds?: ReadonlyArray<ThreadId> | undefined;
   readonly needsYouCount?: number | undefined;
+  readonly needsYouThreadIds?: ReadonlyArray<ThreadId> | undefined;
   readonly archivedAt?: string | null | undefined;
+}
+
+function hasSummaryNeedsYou(summary: SidebarHubSummaryInput | undefined): boolean {
+  return (summary?.needsYouCount ?? 0) > 0 || (summary?.needsYouThreadIds?.length ?? 0) > 0;
 }
 
 function countMemberThreads(
@@ -42,7 +59,8 @@ function buildMateOrchestratorRow(
     coordinatorThreadId: mate.threadId,
     active:
       activeMateId === mate.id || (activeThreadId !== null && activeThreadId === mate.threadId),
-    needsYou: mate.status === "waiting" || (summary?.needsYouCount ?? 0) > 0,
+    working: mate.status === "working" || summary?.coordinatorStatus === "running",
+    needsYou: mate.status === "waiting" || hasSummaryNeedsYou(summary),
     threadCount: countMemberThreads(summary, mate.threadId),
     mate,
   };
@@ -61,8 +79,11 @@ function buildHubOrchestratorRow(
     name: project.name.trim() || summary?.coordinatorName?.trim() || "Hub",
     coordinatorThreadId,
     active: coordinatorThreadId !== null && activeThreadId === coordinatorThreadId,
-    needsYou: (summary?.needsYouCount ?? 0) > 0,
+    working: summary?.coordinatorStatus === "running",
+    needsYou: hasSummaryNeedsYou(summary),
     threadCount: countMemberThreads(summary, coordinatorThreadId),
+    coordinatorIcon: summary?.coordinatorIcon ?? null,
+    coordinatorColor: summary?.coordinatorColor ?? null,
   };
 }
 
