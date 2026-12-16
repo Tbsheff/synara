@@ -4291,7 +4291,7 @@ it.effect("posts a settle row into the coordinator thread and wakes it", () => {
     const row = rows[0]!;
     assert.equal(row.type === "thread.activity.append" ? row.threadId : null, coordinatorThreadId);
     if (row.type === "thread.activity.append") {
-      assert.equal(row.activity.summary, "✓ Mars rocket research finished — no result filed");
+      assert.equal(row.activity.summary, "✓ Mars rocket research finished");
     }
     const worker = yield* repository.findManagedWorkerByThread(workerThreadId);
     assert.equal(Option.isSome(worker) ? worker.value.settleOutcome : null, "completed");
@@ -4472,7 +4472,7 @@ it.effect("posts one roll-up when every worker in the creation batch settles", (
     if (rollup.type === "thread.activity.append") {
       assert.equal(
         rollup.activity.summary,
-        "All 3 threads finished: Alpha research ✓ — no result filed, Beta survey ✓ — no result filed, Gamma page ✓ — no result filed",
+        "All 3 threads finished: Alpha research ✓, Beta survey ✓, Gamma page ✓",
       );
       assert.equal(rollup.threadId, coordinatorThreadId);
     }
@@ -4865,7 +4865,7 @@ it.effect("rolls up one created worker only after its unstarted Hub peers fail o
     if (rollup.type === "thread.activity.append")
       assert.equal(
         rollup.activity.summary,
-        "All 1 thread finished: Alpha ✓ — no result filed\nhub-roll-failed: failed before starting.\nhub-roll-cancelled: cancelled before starting.",
+        "All 1 thread finished: Alpha ✓\nhub-roll-failed: failed before starting.\nhub-roll-cancelled: cancelled before starting.",
       );
     yield* service.notifyWorkItemChanged!({ projectId: groupId, workItemId: cancelled!.id });
     assert.equal(rollups().length, 1);
@@ -5347,17 +5347,107 @@ it.effect("quotes report_result in the settle row and roll-up", () => {
       summaryOf(settledRows[0]!),
       "\u2713 Alpha work Shipped the migration — 12 files changed",
     );
-    assert.equal(summaryOf(settledRows[1]!), "\u2713 Beta work finished — no result filed");
+    assert.equal(summaryOf(settledRows[1]!), "\u2713 Beta work finished");
     const rollups = activityRows(harness, "synara.workers.settled");
     assert.equal(rollups.length, 1);
     if (rollups[0]!.type === "thread.activity.append") {
       assert.equal(
         rollups[0]!.activity.summary,
-        "All 2 threads finished: Alpha work: Shipped the migration — 12 files changed, Beta work \u2713 — no result filed",
+        "All 2 threads finished: Alpha work: Shipped the migration — 12 files changed, Beta work \u2713",
       );
     }
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "falls back to the worker's last assistant reply when no explicit result was filed",
+  () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const overview = yield* configureTestGroup(service, "req-reply-fallback-setup");
+      const coordinatorThreadId = overview.config!.coordinatorThreadId!;
+      const threadA = ThreadId.makeUnsafe("thread-fallback-a");
+      const threadB = ThreadId.makeUnsafe("thread-fallback-b");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "req-reply-fallback-record",
+        batchId: "batch-reply-fallback",
+        callerThreadId: coordinatorThreadId,
+        threadIds: [threadA, threadB],
+        titles: ["Sidebar tiles", "Silent worker"],
+      });
+      harness.threadShells[threadA] = {
+        projectId: groupId,
+        title: "Sidebar tiles",
+        session: { status: "ready", updatedAt: now, lastError: null },
+      };
+      harness.threadShells[threadB] = {
+        projectId: groupId,
+        title: "Silent worker",
+        session: { status: "ready", updatedAt: now, lastError: null },
+      };
+      harness.threadDetails[threadA] = {
+        messages: [
+          { id: "m-1", role: "user", text: "Redesign the sidebar tiles" },
+          {
+            id: "m-2",
+            role: "assistant",
+            text: '```synara-ui\n{"blocks":[]}\n```\n\n## Redesigned **sidebar** tiles in [Sidebar.tsx](file:///repo/Sidebar.tsx)\n\nVerified in browser.',
+          },
+        ],
+      };
+      harness.threadDetails[threadB] = {
+        messages: [{ id: "m-3", role: "assistant", text: "```ts\nconst onlyCode = true;\n```" }],
+      };
+      harness.dispatched.length = 0;
+
+      yield* service.ingestSettledThreadEvent({
+        threadId: threadA,
+        sourceEventId: "fallback-a-done",
+        eventType: "thread.turn-diff-completed",
+        createdAt: "2026-09-20T00:05:00.000Z",
+      });
+      yield* service.ingestSettledThreadEvent({
+        threadId: threadB,
+        sourceEventId: "fallback-b-done",
+        eventType: "thread.turn-diff-completed",
+        createdAt: "2026-09-20T00:06:00.000Z",
+      });
+
+      const settledRows = activityRows(harness, "synara.worker.settled");
+      assert.equal(settledRows.length, 2);
+      if (settledRows[0]!.type === "thread.activity.append") {
+        assert.equal(
+          settledRows[0]!.activity.summary,
+          "\u2713 Sidebar tiles Redesigned sidebar tiles in Sidebar.tsx",
+        );
+        const payload = settledRows[0]!.activity.payload as {
+          phrase: string;
+          thread: { result?: string };
+        };
+        assert.equal(payload.phrase, "Redesigned sidebar tiles in Sidebar.tsx");
+        assert.equal(payload.thread.result, "Redesigned sidebar tiles in Sidebar.tsx");
+      }
+      if (settledRows[1]!.type === "thread.activity.append") {
+        assert.equal(settledRows[1]!.activity.summary, "\u2713 Silent worker finished");
+        const payload = settledRows[1]!.activity.payload as {
+          phrase: string;
+          thread: { result?: string };
+        };
+        assert.equal(payload.phrase, "finished");
+        assert.equal(payload.thread.result, undefined);
+      }
+      const rollups = activityRows(harness, "synara.workers.settled");
+      assert.equal(rollups.length, 1);
+      if (rollups[0]!.type === "thread.activity.append") {
+        assert.equal(
+          rollups[0]!.activity.summary,
+          "All 2 threads finished: Sidebar tiles: Redesigned sidebar tiles in Sidebar.tsx, Silent worker \u2713",
+        );
+      }
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("adds the tracked PR link to finished rows and the roll-up", () => {
   const harness = makeTestLayer();
@@ -5409,15 +5499,15 @@ it.effect("adds the tracked PR link to finished rows and the roll-up", () => {
       row.type === "thread.activity.append" ? row.activity.summary : "";
     assert.equal(
       summaryOf(settledRows[0]!),
-      "\u2713 Linked work finished — no result filed — https://github.com/diliprt/synara/pull/42",
+      "\u2713 Linked work finished — https://github.com/diliprt/synara/pull/42",
     );
-    assert.equal(summaryOf(settledRows[1]!), "\u2713 Plain work finished — no result filed");
+    assert.equal(summaryOf(settledRows[1]!), "\u2713 Plain work finished");
     const rollups = activityRows(harness, "synara.workers.settled");
     assert.equal(rollups.length, 1);
     if (rollups[0]!.type === "thread.activity.append") {
       assert.equal(
         rollups[0]!.activity.summary,
-        "All 2 threads finished: Linked work \u2713 — no result filed — https://github.com/diliprt/synara/pull/42, Plain work \u2713 — no result filed",
+        "All 2 threads finished: Linked work \u2713 — https://github.com/diliprt/synara/pull/42, Plain work \u2713",
       );
     }
   }).pipe(Effect.provide(harness.layer));

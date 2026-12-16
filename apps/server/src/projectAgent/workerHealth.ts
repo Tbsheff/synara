@@ -93,6 +93,7 @@ export function formatWorkerWatchLine(input: {
 
 export const WORKER_INBOX_REPORT_FILE = "report.md";
 const WORKER_REPORT_ASSISTANT_TEXT_MAX_CHARS = 4_000;
+const WORKER_SUMMARY_MAX_CHARS = 140;
 
 const WORKER_SETTLEMENT_REPORT_EVENTS = new Set([
   "thread.turn-diff-completed",
@@ -309,16 +310,108 @@ export function formatWorkerBatchRollup(input: {
     const result = thread.result?.split("\n")[0]?.trim();
     const pr = thread.pr?.trim() ? ` — ${thread.pr}` : "";
     if (result) {
-      const clipped = result.length > 140 ? `${result.slice(0, 137)}...` : result;
+      const clipped =
+        result.length > WORKER_SUMMARY_MAX_CHARS
+          ? `${result.slice(0, WORKER_SUMMARY_MAX_CHARS - 3)}...`
+          : result;
       return `${thread.title}: ${clipped}${pr}`;
     }
-    const missingResult = thread.outcome === "completed" ? " — no result filed" : "";
-    return `${thread.title} ${WORKER_ROLLUP_ENTRY_LABELS[thread.outcome]}${missingResult}${pr}`;
+    return `${thread.title} ${WORKER_ROLLUP_ENTRY_LABELS[thread.outcome]}${pr}`;
   });
   if (allFinished) {
     return `All ${count} ${noun} finished: ${entries.join(", ")}`;
   }
   return `All ${count} ${noun} are done: ${entries.join(", ")}`;
+}
+
+function stripInlineMarkdown(line: string): string {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, "$1$2")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, "$1$2")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function truncateWorkerSummary(text: string, maxLength = WORKER_SUMMARY_MAX_CHARS): string {
+  if (text.length <= maxLength) return text;
+  const sentenceMatch = /^(.{15,}?[.!?])(?:\s|$)/.exec(text);
+  if (sentenceMatch?.[1] && sentenceMatch[1].length <= maxLength) {
+    return sentenceMatch[1];
+  }
+  const cutoff = maxLength - 3;
+  const candidate = text.slice(0, cutoff);
+  const lastSpace = candidate.lastIndexOf(" ");
+  const clipped = lastSpace >= Math.floor(cutoff * 0.6) ? candidate.slice(0, lastSpace) : candidate;
+  return `${clipped.trimEnd()}...`;
+}
+
+type FenceState = { readonly char: "`" | "~"; readonly length: number } | null;
+
+function advanceFenceState(
+  trimmed: string,
+  fence: FenceState,
+): {
+  readonly fence: FenceState;
+  readonly isFenceLine: boolean;
+} {
+  const match = /^(`{3,}|~{3,})/.exec(trimmed);
+  if (!match?.[1]) return { fence, isFenceLine: false };
+  const char = match[1][0] as "`" | "~";
+  const length = match[1].length;
+  if (fence === null) {
+    return { fence: { char, length }, isFenceLine: true };
+  }
+  const closes =
+    fence.char === char && length >= fence.length && trimmed.slice(length).trim().length === 0;
+  return { fence: closes ? null : fence, isFenceLine: true };
+}
+
+function isSkippableMarkdownLine(trimmed: string): boolean {
+  return (
+    trimmed.length === 0 ||
+    /^[-*_]{3,}$/.test(trimmed) ||
+    (/^\|?[\s:|-]+\|?$/.test(trimmed) && trimmed.includes("-"))
+  );
+}
+
+function stripBlockMarkdownPrefix(trimmed: string): string {
+  let candidate = trimmed;
+  let previous = "";
+  while (candidate !== previous) {
+    previous = candidate;
+    candidate = candidate
+      .replace(/^>\s*/, "")
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/^\[[ xX]\]\s+/, "")
+      .trim();
+  }
+  return candidate;
+}
+
+export function summarizeWorkerReply(
+  text: string | null | undefined,
+  maxLength = WORKER_SUMMARY_MAX_CHARS,
+): string | null {
+  if (!text) return null;
+  let fence: FenceState = null;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    const next = advanceFenceState(trimmed, fence);
+    fence = next.fence;
+    if (next.isFenceLine || fence !== null || isSkippableMarkdownLine(trimmed)) continue;
+
+    const cleaned = stripInlineMarkdown(stripBlockMarkdownPrefix(trimmed));
+    if (cleaned.length > 0) return truncateWorkerSummary(cleaned, maxLength);
+  }
+  return null;
 }
 
 export function lastAssistantTextFromMessages(
