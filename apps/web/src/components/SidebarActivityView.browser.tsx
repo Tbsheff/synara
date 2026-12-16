@@ -424,6 +424,79 @@ describe("SidebarActivityView", () => {
     await expect.element(page.getByText("1 needs you")).toBeVisible();
   });
 
+  it("docks quiet sub-threads inside the parent card on shared alignment edges", async () => {
+    const parent = makeThread(10, {
+      title: "Swarm review refactoring",
+      latestReplyPreview: "PR #19010 merged into main.",
+      branch: "bp-worktree-ceiling",
+      lastVisitedAt: "2026-08-02T09:00:00.000Z",
+    });
+    const doneChildren = Array.from({ length: 3 }, (_, index) =>
+      makeThread(11 + index, {
+        title: `Done worker ${index + 1}`,
+        creationSource: "synara_mcp",
+        sourceThreadId: parent.id,
+      }),
+    );
+    const plain = makeThread(20, {
+      title: "Standalone activity card",
+      latestReplyPreview: "Single card preview line.",
+      branch: "main",
+      lastVisitedAt: "2026-08-02T09:00:00.000Z",
+    });
+
+    const mounted = await render(
+      <div className="w-80">
+        <SidebarProvider>
+          {renderActivity({
+            threads: [parent, ...doneChildren, plain],
+            resolveThreadStatus: realThreadStatus,
+            nestChildThreads: true,
+          })}
+        </SidebarProvider>
+      </div>,
+    );
+
+    try {
+      const parentCard = activityRowButton(parent).closest<HTMLElement>(
+        '[data-slot="activity-thread-card"]',
+      )!;
+      const plainCard = activityRowButton(plain).closest<HTMLElement>(
+        '[data-slot="activity-thread-card"]',
+      )!;
+      expect(parentCard).not.toBeNull();
+      expect(plainCard).not.toBeNull();
+
+      const doneToggle = page.getByRole("button", { name: "+3 done" }).element() as HTMLElement;
+      expect(parentCard.contains(doneToggle)).toBe(true);
+      expect(doneToggle.closest('[data-slot="activity-child-threads-tray"]')).not.toBeNull();
+
+      const parentPreviewLeft = activityRowPart(parent, "p")!.getBoundingClientRect().left;
+      const plainPreviewLeft = activityRowPart(plain, "p")!.getBoundingClientRect().left;
+      const parentFooterLeft = activityRowFooter(parent).getBoundingClientRect().left;
+      expect(Math.abs(parentPreviewLeft - plainPreviewLeft)).toBeLessThanOrEqual(1);
+      expect(Math.abs(parentFooterLeft - parentPreviewLeft)).toBeLessThanOrEqual(1);
+
+      await page.getByRole("button", { name: "+3 done" }).click();
+      await vi.waitFor(() => expect(childRowIds()).toEqual(["11", "12", "13"]));
+      const firstChild = page
+        .getByTestId(`activity-child-thread-${doneChildren[0]!.id}`)
+        .element() as HTMLElement;
+      expect(parentCard.contains(firstChild)).toBe(true);
+      const firstChildIconLeft = firstChild.querySelector("svg")!.getBoundingClientRect().left;
+      expect(Math.abs(firstChildIconLeft - (parentPreviewLeft + 16))).toBeLessThanOrEqual(1);
+
+      await page.getByRole("button", { name: "Hide 3 child threads" }).click();
+      await vi.waitFor(() => expect(childRowIds()).toEqual([]));
+      const showToggle = page
+        .getByRole("button", { name: "Show 3 child threads" })
+        .element() as HTMLElement;
+      expect(parentCard.contains(showToggle)).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it.each(["working", "unread"] as const)(
     "keeps a %s child in Priority when its creator is Done",
     async (state) => {
