@@ -36,9 +36,17 @@ const DESCRIPTION = [
   "Send blocks: a list of components the app draws with its own design system, in its font size. Use blocks for everything they can express. Data blocks share one panel headed by the title, with an optional subtitle line under it and an optional footnote (where the data comes from) at its foot; the reader can copy the data or expand the panel. Prose, callouts, and choices alone show without a panel.",
   "Block types (field? is optional): " +
     "markdown {text} short prose, lists, links, or a code fence. " +
-    "stats {items:[{label, value, detail?, trend?: up|down|flat, tone?, lead?}]} 1-6 headline numbers in a strip; lead: true sets the one number that answers the question large above the rest (at most one). " +
-    "bar-chart {title?, unit?, items:[{label, value, baseline?, highlight?, detail?}], sort?: none|value, baselineLabel?, valueLabel?, better?: lower|higher} horizontal bars; highlight the one that matters; detail is a short line under the label, such as the sample size. For before/after, give each item its old value as baseline and its new value as value instead of separate before and after bars; name them with baselineLabel and valueLabel, and set better so changes are colored. " +
+    "stats {items:[{label, value, detail?, trend?: up|down|flat, tone?, lead?, sparkline?: number[]}]} 1-6 headline numbers in a strip; lead: true sets the one number that answers the question large above the rest (at most one); optional sparkline draws an inline trendline. " +
+    "bar-chart {title?, unit?, items:[{label, value, baseline?, highlight?, detail?}], sort?: none|value, baselineLabel?, valueLabel?, better?: lower|higher} vertical or before/after comparison bars; highlight the one that matters; detail is a short line under the label. For before/after, give each item its old value as baseline and its new value as value instead of separate before and after bars; name them with baselineLabel and valueLabel, and set better so changes are colored. " +
     "line-chart {title?, unit?, labels:[x labels], series:[{name, values:[number|null, one per label]}]} trends over time. " +
+    "donut-chart {title?, unit?, centerLabel?, items:[{label, value, tone?, detail?}]} category breakdowns and proportions. " +
+    "slope-chart {title?, unit?, fromLabel, toLabel, better?: lower|higher, items:[{label, from, to, highlight?}]} before vs after multi-metric shifts. " +
+    "gauge {title?, label, value, min?, max?, unit?, detail?, tone?, thresholds?: {warn?, danger?}} single score, quota, or utilization against a range. " +
+    "activity-heatmap {title?, unit?, items:[{date, value, label?}]} time-series intensity grid. " +
+    "timeline {title?, items:[{title, timestamp?, detail?, status?: done|current|pending|failed, tone?, meta?}]} chronological events, milestones, and traces. " +
+    "json-viewer {title?, data, defaultExpandDepth?} collapsible structured JSON inspection. " +
+    "image-compare {title?, before:{src, label?, alt?}, after:{src, label?, alt?}, initialPosition?} interactive before/after screenshot slider. " +
+    "tree-table {title?, columns:[{label, format?: text|number|percent, tones?: {cell text: tone}}], rows:[{id, cells, expanded?, children?}]} expandable hierarchical or grouped tables. " +
     "table {title?, columns:[{label, format?: text|number|percent, tones?: {cell text: tone}}], rows:[[cell per column]], highlightRow?} cells are strings, numbers, or null; tones makes a status column whose cells show as colored pills, such as {Merged: success, Blocked: danger}. " +
     "list {title?, style?: bullets|numbered|checklist|steps, items:[{title, detail?, status?: done|current|pending|failed, tone?}]} a checklist the reader can tick, or steps on a progress rail. " +
     "callout {tone?: info|success|warning|danger, title?, text} one important note. " +
@@ -68,6 +76,45 @@ interface InlineVisualDraft {
 
 const decodeSpec = Schema.decodeUnknownSync(InlineVisualSpec);
 
+function readInlineVisualHtmlDraft(
+  args: Record<string, unknown>,
+  title: string,
+): InlineVisualDraft {
+  const html = args.html;
+  if (typeof html !== "string" || html.trim().length === 0) {
+    throw new ToolInputError('Argument "html" must be a non-empty HTML document.');
+  }
+  const byteLength = Buffer.byteLength(html, "utf8");
+  if (byteLength > INLINE_VISUAL_MAX_HTML_BYTES) {
+    throw new ToolInputError(
+      `The page is ${Math.ceil(byteLength / 1024)} KiB; the limit is ${INLINE_VISUAL_MAX_HTML_BYTES / 1024} KiB. Remove embedded data or simplify the page.`,
+    );
+  }
+  const requestedHeight = readNumberArg(args, "height");
+  const websitePayloadBytes = args.website
+    ? Buffer.byteLength(
+        JSON.stringify({
+          artifactId: "0".repeat(32),
+          title,
+          language: "html",
+          source: html.trim(),
+        }),
+      )
+    : 0;
+  if (args.website && (html.includes("\0") || websitePayloadBytes > INLINE_VISUAL_MAX_HTML_BYTES)) {
+    throw new ToolInputError(
+      "A local website must fit in 256 KiB including JSON escaping and contain no null bytes.",
+    );
+  }
+  return {
+    title,
+    format: args.website ? "website" : "html",
+    source: html,
+    height: clampHeight(requestedHeight),
+    byteLength,
+  };
+}
+
 function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft {
   const rawTitle = args.title;
   if (typeof rawTitle !== "string") {
@@ -93,61 +140,29 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   if (
     args.website !== undefined &&
     (hasBlocks || (args.website !== "local" && args.website !== "share"))
-  )
+  ) {
     throw new ToolInputError("A local website requires HTML and website=local or share.");
+  }
   const subtitle = readSpecLine(args, "subtitle", 160);
   const footnote = readSpecLine(args, "footnote", 200);
   if (hasHtml && (subtitle !== undefined || footnote !== undefined)) {
     throw new ToolInputError('"subtitle" and "footnote" go with blocks; put them in the HTML.');
   }
-  if (hasBlocks) {
-    const blocks = readSpecBlocks(args.blocks);
-    const source = JSON.stringify({ blocks, subtitle, footnote });
-    const byteLength = Buffer.byteLength(source, "utf8");
-    if (byteLength > INLINE_VISUAL_MAX_SPEC_BYTES) {
-      throw new ToolInputError(
-        `The blocks are ${Math.ceil(byteLength / 1024)} KiB; the limit is ${INLINE_VISUAL_MAX_SPEC_BYTES / 1024} KiB. Show fewer rows or points.`,
-      );
-    }
-    return {
-      title,
-      format: "components",
-      source,
-      height: estimateSpecHeight(blocks, subtitle !== undefined),
-      byteLength,
-    };
-  }
-  const html = args.html;
-  if (typeof html !== "string" || html.trim().length === 0) {
-    throw new ToolInputError('Argument "html" must be a non-empty HTML document.');
-  }
-  const byteLength = Buffer.byteLength(html, "utf8");
-  if (byteLength > INLINE_VISUAL_MAX_HTML_BYTES) {
+  if (!hasBlocks) return readInlineVisualHtmlDraft(args, title);
+
+  const blocks = readSpecBlocks(args.blocks);
+  const source = JSON.stringify({ blocks, subtitle, footnote });
+  const byteLength = Buffer.byteLength(source, "utf8");
+  if (byteLength > INLINE_VISUAL_MAX_SPEC_BYTES) {
     throw new ToolInputError(
-      `The page is ${Math.ceil(byteLength / 1024)} KiB; the limit is ${INLINE_VISUAL_MAX_HTML_BYTES / 1024} KiB. Remove embedded data or simplify the page.`,
+      `The blocks are ${Math.ceil(byteLength / 1024)} KiB; the limit is ${INLINE_VISUAL_MAX_SPEC_BYTES / 1024} KiB. Show fewer rows or points.`,
     );
   }
-  const requestedHeight = readNumberArg(args, "height");
-  if (
-    args.website &&
-    (html.includes("\0") ||
-      Buffer.byteLength(
-        JSON.stringify({
-          artifactId: "0".repeat(32),
-          title,
-          language: "html",
-          source: html.trim(),
-        }),
-      ) > INLINE_VISUAL_MAX_HTML_BYTES)
-  )
-    throw new ToolInputError(
-      "A local website must fit in 256 KiB including JSON escaping and contain no null bytes.",
-    );
   return {
     title,
-    format: args.website ? "website" : "html",
-    source: html,
-    height: clampHeight(requestedHeight),
+    format: "components",
+    source,
+    height: estimateSpecHeight(blocks, subtitle !== undefined),
     byteLength,
   };
 }
@@ -252,71 +267,77 @@ const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
 );
 
+const ESTIMATE_GAP = 16;
+
+function estimateLeafBlockHeight(block: Exclude<InlineVisualBlock, { type: "tabs" }>): number {
+  const titled = "title" in block && block.title !== undefined ? 28 : 0;
+  const estimators: {
+    [K in typeof block.type]: (entry: Extract<typeof block, { type: K }>) => number;
+  } = {
+    markdown: (entry) => 24 * Math.max(1, Math.ceil(entry.text.length / 90)),
+    stats: (entry) =>
+      (entry.items.some((item) => !item.lead) ? 88 : 0) +
+      (entry.items.some((item) => item.lead) ? 100 : 0),
+    "bar-chart": (entry) => {
+      const rowHeight = entry.items.some((item) => item.baseline !== undefined) ? 40 : 28;
+      return (
+        titled + entry.items.reduce((sum, item) => sum + rowHeight + (item.detail ? 18 : 0), 0)
+      );
+    },
+    "line-chart": () => titled + 220,
+    table: (entry) => titled + 36 + Math.min(entry.rows.length, 12) * 34,
+    list: (entry) =>
+      titled + entry.items.length * (entry.items.some((item) => item.detail) ? 48 : 30),
+    callout: () => 64,
+    compare: (entry) => 72 + Math.max(...entry.options.map((option) => option.points.length)) * 28,
+    calculator: (entry) => titled + 32 + entry.inputs.length * 52 + entry.outputs.length * 32,
+    choices: (entry) => (entry.prompt ? 28 : 0) + entry.options.length * 36,
+    diagram: (entry) => titled + Math.min(480, Math.max(180, entry.nodes.length * 44)),
+    "donut-chart": () => titled + 220,
+    "slope-chart": (entry) => titled + Math.max(180, entry.items.length * 36),
+    gauge: () => titled + 180,
+    "activity-heatmap": () => titled + 170,
+    timeline: (entry) => titled + entry.items.length * 52,
+    "json-viewer": () => titled + 220,
+    "image-compare": () => titled + 300,
+    "tree-table": (entry) => titled + 40 + Math.min(entry.rows.length, 12) * 36,
+  };
+  return (estimators[block.type] as (entry: typeof block) => number)(block);
+}
+
+function estimateBlockHeight(block: InlineVisualBlock): number {
+  if (block.type !== "tabs") return estimateLeafBlockHeight(block);
+  return (
+    44 +
+    Math.max(
+      ...block.tabs.map((tab) =>
+        tab.blocks.reduce(
+          (sum, child) => sum + estimateLeafBlockHeight(child) + ESTIMATE_GAP,
+          -ESTIMATE_GAP,
+        ),
+      ),
+    )
+  );
+}
+
 function estimateSpecHeight(
   blocks: ReadonlyArray<InlineVisualBlock>,
   hasSubtitle: boolean,
 ): number {
-  const GAP = 16;
   const PANEL_HEADER = 52;
   const SUBTITLE = 20;
   const PANEL_FOOTER = 36;
   const SECTION_PADDING = 32;
-  const estimate = (block: InlineVisualBlock): number => {
-    const titled = "title" in block && block.title !== undefined ? 28 : 0;
-    switch (block.type) {
-      case "markdown":
-        return 24 * Math.max(1, Math.ceil(block.text.length / 90));
-      case "stats":
-        return (
-          (block.items.some((item) => !item.lead) ? 88 : 0) +
-          (block.items.some((item) => item.lead) ? 100 : 0)
-        );
-      case "bar-chart":
-        return (
-          titled +
-          block.items.reduce(
-            (sum, item) =>
-              sum +
-              (block.items.some((entry) => entry.baseline !== undefined) ? 40 : 28) +
-              (item.detail ? 18 : 0),
-            0,
-          )
-        );
-      case "line-chart":
-        return titled + 220;
-      case "table":
-        return titled + 36 + Math.min(block.rows.length, 12) * 34;
-      case "list":
-        return titled + block.items.length * (block.items.some((item) => item.detail) ? 48 : 30);
-      case "callout":
-        return 64;
-      case "compare":
-        return 72 + Math.max(...block.options.map((option) => option.points.length)) * 28;
-      case "calculator":
-        return titled + 32 + block.inputs.length * 52 + block.outputs.length * 32;
-      case "choices":
-        return (block.prompt ? 28 : 0) + block.options.length * 36;
-      case "diagram":
-        return titled + Math.min(480, Math.max(180, block.nodes.length * 44));
-      case "tabs":
-        return (
-          44 +
-          Math.max(
-            ...block.tabs.map((tab) =>
-              tab.blocks.reduce((sum, child) => sum + estimate(child) + GAP, -GAP),
-            ),
-          )
-        );
-    }
-  };
   if (blocks.every((block) => UNFRAMED_BLOCK_TYPES.has(block.type))) {
-    return clampHeight(blocks.reduce((sum, block) => sum + estimate(block) + GAP, -GAP));
+    return clampHeight(
+      blocks.reduce((sum, block) => sum + estimateBlockHeight(block) + ESTIMATE_GAP, -ESTIMATE_GAP),
+    );
   }
   const height = blocks.reduce(
     (sum, block) =>
       sum +
-      estimate(block) +
-      (block.type === "choices" ? GAP : block.type === "stats" ? 0 : SECTION_PADDING),
+      estimateBlockHeight(block) +
+      (block.type === "choices" ? ESTIMATE_GAP : block.type === "stats" ? 0 : SECTION_PADDING),
     PANEL_HEADER + (hasSubtitle ? SUBTITLE : 0) + PANEL_FOOTER,
   );
   return clampHeight(height);

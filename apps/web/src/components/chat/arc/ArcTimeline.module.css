@@ -1,0 +1,149 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 12px;
+  padding-bottom: 16px;
+}
+
+.item:last-child {
+  padding-bottom: 0;
+}
+
+.rail {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  left: 9.5px;
+  width: 1px;
+  background: var(--rule);
+}
+
+.item:last-child .rail {
+  display: none;
+}
+
+.dotWrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--chart-muted);
+}
+
+.dotDone {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--success);
+  color: var(--background);
+}
+
+.dotFailed {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--destructive);
+  color: var(--background);
+}
+
+.dotCurrent {
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2px solid var(--chart-accent);
+  background: var(--background);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chart-accent) 16%, transparent);
+}
+
+.dotCurrentCore {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chart-accent);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.title {
+  color: var(--foreground);
+  font-size: var(--app-font-size-chat);
+  font-weight: 500;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.titleCurrent {
+  font-weight: 600;
+}
+
+.titlePending {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.timestamp {
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-2xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.detail {
+  color: var(--muted-foreground);
+  font-size: var(--text-chat-sm);
+  line-height: 1.45;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}

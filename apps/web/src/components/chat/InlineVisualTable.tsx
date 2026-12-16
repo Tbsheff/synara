@@ -1,8 +1,12 @@
-import type { InlineVisualBlock, InlineVisualTone } from "@synara/contracts";
+import type { InlineVisualBlock, InlineVisualTone, ThreadId } from "@synara/contracts";
+import { motion, useReducedMotion } from "motion/react";
+import type { ReactNode } from "react";
 
-import { ArrowDownIcon, ArrowUpIcon } from "~/lib/icons";
+import { useTranslation } from "~/i18n";
+import { ArrowUpIcon, ChatBubbleIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-
+import { StatusChip } from "../ui/status-chip";
+import { motionTokens } from "./arc/motion-tokens";
 import {
   formatVisualNumber,
   sortTableRows,
@@ -10,9 +14,7 @@ import {
   type TableCell,
   type TableSort,
 } from "./inlineVisualBlocks.logic";
-import { StatusChip } from "../ui/status-chip";
 import { InlineVisualScrollArea, InlineVisualSurface } from "./InlineVisualSurface";
-import { useTranslation } from "~/i18n";
 
 type TableBlock = Extract<InlineVisualBlock, { type: "table" }>;
 type TableColumn = TableBlock["columns"][number];
@@ -20,6 +22,46 @@ type ColumnFormat = TableColumn["format"];
 
 const FOLDED_ROWS = 10;
 const NARROW_ROW_CHARACTERS = 40;
+
+const AUTO_STATUS_TONES: Readonly<Record<string, InlineVisualTone>> = {
+  done: "success",
+  merged: "success",
+  pass: "success",
+  passed: "success",
+  complete: "success",
+  completed: "success",
+  ready: "success",
+  healthy: "success",
+  ok: "success",
+  clean: "success",
+  working: "accent",
+  "still working": "accent",
+  running: "accent",
+  active: "accent",
+  "in progress": "accent",
+  "in review": "accent",
+  open: "accent",
+  pending: "warning",
+  queued: "warning",
+  waiting: "warning",
+  paused: "warning",
+  stale: "warning",
+  warn: "warning",
+  warning: "warning",
+  failed: "danger",
+  fail: "danger",
+  error: "danger",
+  blocked: "danger",
+  broken: "danger",
+  stuck: "danger",
+};
+
+const STATUS_COLUMN_HEADER = /\b(status|state|result|health|verdict|ci|check)\b/i;
+const INLINE_TOKEN_PATTERN =
+  /(\[[^\]]+\]\((?:thread:\/\/|synara:\/\/threads?\/)[^)\s]+\)|`[^`]+`|\b(?:[0-9a-f]{7,40}|[a-z0-9._-]+\/[a-z0-9._/-]+)\b|#[0-9]{2,6}\b)/g;
+const THREAD_MD_LINK = /^\[([^\]]+)\]\((?:thread:\/\/|synara:\/\/threads?\/)([^)\s]+)\)$/;
+const COMMIT_HASH = /^[0-9a-f]{7,40}$/;
+const BRANCH_NAME = /^[a-z0-9._-]+\/[a-z0-9._/-]+$/;
 
 function widestRowLength(block: TableBlock): number {
   return block.columns.reduce(
@@ -30,17 +72,64 @@ function widestRowLength(block: TableBlock): number {
   );
 }
 
+function isShortNowrapColumn(
+  column: TableColumn,
+  rows: ReadonlyArray<ReadonlyArray<TableCell>>,
+  columnIndex: number,
+  isNumeric: boolean,
+): boolean {
+  if (isNumeric || column.tones !== undefined) return true;
+  if (STATUS_COLUMN_HEADER.test(column.label)) return true;
+  let maxLen = column.label.length;
+  for (const row of rows) {
+    const cell = row[columnIndex];
+    if (typeof cell === "string") {
+      if (cell.length > maxLen) maxLen = cell.length;
+    }
+  }
+  return maxLen <= 16;
+}
+
+function SortGlyph({
+  active,
+  descending,
+  reduced,
+}: {
+  readonly active: boolean;
+  readonly descending: boolean;
+  readonly reduced: boolean;
+}) {
+  return (
+    <motion.span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex size-3.5 shrink-0 items-center justify-center transition-opacity duration-150",
+        active
+          ? "text-foreground opacity-100"
+          : "text-muted-foreground/60 opacity-0 group-hover/sort:opacity-70",
+      )}
+      animate={{ rotate: descending ? 180 : 0 }}
+      transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
+    >
+      <ArrowUpIcon className="size-3" strokeWidth={1.85} />
+    </motion.span>
+  );
+}
+
 export function InlineVisualTable({
   block,
   stateKey,
   edgeToEdge: edgeToEdgeProp,
+  onOpenThread,
 }: {
   readonly block: TableBlock;
   readonly stateKey: string;
   readonly edgeToEdge?: boolean;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const edgeToEdge = edgeToEdgeProp ?? false;
   const { t, formatLocale } = useTranslation();
+  const reduced = useReducedMotion() ?? false;
 
   const [sort, setSort] = useInlineVisualState<TableSort>(`${stateKey}:sort`, null);
   const [expanded, setExpanded] = useInlineVisualState(`${stateKey}:expanded`, false);
@@ -54,6 +143,13 @@ export function InlineVisualTable({
       (column.format === undefined &&
         block.rows.every((row) => row[index] === null || typeof row[index] === "number")),
   );
+  const nowrapColumn = block.columns.map((column, index) =>
+    isShortNowrapColumn(column, block.rows, index, numeric[index]!),
+  );
+  const statusColumn = block.columns.map(
+    (column) => column.tones !== undefined || STATUS_COLUMN_HEADER.test(column.label),
+  );
+
   const toggleSort = (column: number) =>
     setSort((previous) =>
       previous?.column !== column
@@ -67,11 +163,8 @@ export function InlineVisualTable({
   const stacked = (className: string) => (stacks ? className : undefined);
   const textMinWidth = block.columns.length >= 4 ? "min-w-28" : undefined;
   const lastColumnIndex = block.columns.length - 1;
-  const edgeStartPad = edgeToEdge ? "ps-(--visual-inset)" : "ps-2.5";
-  const edgeEndPad = edgeToEdge ? "pe-(--visual-inset)" : "pe-2.5";
-  const stackedRowXPad = edgeToEdge
-    ? "@max-lg/visual:px-(--visual-inset)"
-    : "@max-lg/visual:px-2.5";
+  const edgeStartPad = edgeToEdge ? "ps-0" : "ps-0";
+  const edgeEndPad = edgeToEdge ? "pe-0" : "pe-0";
 
   const tableContent = (
     <>
@@ -87,11 +180,7 @@ export function InlineVisualTable({
             <tr
               role="row"
               className={stacked(
-                cn(
-                  "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
-                  stackedRowXPad,
-                  edgeToEdge && !block.title && "@max-lg/visual:pt-3",
-                ),
+                "@max-lg/visual:flex @max-lg/visual:flex-wrap @max-lg/visual:gap-x-4 @max-lg/visual:gap-y-1 @max-lg/visual:border-b @max-lg/visual:border-(--rule) @max-lg/visual:pb-2",
               )}
             >
               {block.columns.map((column, index) => {
@@ -105,11 +194,12 @@ export function InlineVisualTable({
                       active === "asc" ? "ascending" : active === "desc" ? "descending" : undefined
                     }
                     className={cn(
-                      "border-b border-[var(--rule)] p-0 pb-2.5 align-bottom font-medium text-muted-foreground",
-                      edgeToEdge && (block.title ? "pt-1" : "pt-3"),
+                      "border-b border-[var(--rule)] p-0 pb-2.5 align-bottom text-ui-xs font-medium text-muted-foreground",
                       numeric[index]
                         ? "text-right whitespace-nowrap"
-                        : cn("text-left", textMinWidth),
+                        : nowrapColumn[index]
+                          ? "text-left whitespace-nowrap"
+                          : cn("text-left", textMinWidth),
                       index === 0 ? edgeStartPad : "ps-4",
                       index === lastColumnIndex && edgeEndPad,
                       stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
@@ -119,17 +209,17 @@ export function InlineVisualTable({
                       type="button"
                       onClick={() => toggleSort(index)}
                       className={cn(
-                        "inline-visual-press inline-visual-hit-target-y inline-flex cursor-pointer items-center gap-1 rounded-sm px-0 text-balance hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                        "group/sort inline-visual-press inline-visual-hit-target-y inline-flex cursor-pointer items-center gap-1 rounded-sm px-0 text-balance hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                         numeric[index] ? "flex-row-reverse text-right" : "text-left",
                         active && "text-foreground",
                       )}
                     >
                       <span>{column.label}</span>
-                      {active === "asc" ? (
-                        <ArrowUpIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-                      ) : active === "desc" ? (
-                        <ArrowDownIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-                      ) : null}
+                      <SortGlyph
+                        active={active !== null}
+                        descending={active === "desc"}
+                        reduced={reduced}
+                      />
                     </button>
                   </th>
                 );
@@ -144,15 +234,12 @@ export function InlineVisualTable({
                   key={row.index}
                   role="row"
                   className={cn(
-                    "border-b border-[var(--rule)] transition-colors duration-100 last:border-b-0",
+                    "transition-colors duration-100",
                     isHighlighted
                       ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] font-medium shadow-[inset_2px_0_0_var(--chart-accent)]"
                       : "hover:bg-[var(--visual-surface-hover)]",
                     stacked(
-                      cn(
-                        "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
-                        stackedRowXPad,
-                      ),
+                      "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
                     ),
                   )}
                 >
@@ -163,12 +250,14 @@ export function InlineVisualTable({
                       data-label={index === 0 ? undefined : column.label}
                       className={cn(
                         "py-2.5 align-top leading-snug text-foreground",
-                        index === 0 ? edgeStartPad : "ps-4",
+                        index === 0 ? cn(edgeStartPad, isHighlighted && "ps-2.5") : "ps-4",
                         index === lastColumnIndex && edgeEndPad,
                         index === 0 && "font-medium",
                         numeric[index]
                           ? "text-right whitespace-nowrap tabular-nums"
-                          : cn("text-left text-pretty [overflow-wrap:break-word]", textMinWidth),
+                          : nowrapColumn[index]
+                            ? "text-left whitespace-nowrap"
+                            : cn("text-left text-pretty [overflow-wrap:break-word]", textMinWidth),
                         stacked(
                           index === 0
                             ? "@max-lg/visual:block @max-lg/visual:min-w-0 @max-lg/visual:p-0 @max-lg/visual:pb-0.5"
@@ -176,10 +265,12 @@ export function InlineVisualTable({
                         ),
                       )}
                     >
-                      <TableCellContent
+                      <InlineVisualCellContent
                         cell={row.cells[index] ?? null}
                         column={column}
+                        isStatusColumn={statusColumn[index]!}
                         formatLocale={formatLocale}
+                        onOpenThread={onOpenThread}
                       />
                     </td>
                   ))}
@@ -190,12 +281,7 @@ export function InlineVisualTable({
         </table>
       </InlineVisualScrollArea>
       {foldable ? (
-        <div
-          className={cn(
-            "border-t border-[var(--rule)]",
-            edgeToEdge ? "px-(--visual-inset) py-2" : "mt-1 pt-2",
-          )}
-        >
+        <div className="mt-1 pt-2">
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
@@ -212,7 +298,7 @@ export function InlineVisualTable({
     return (
       <section className="min-w-0">
         {block.title !== undefined ? (
-          <header className="px-(--visual-inset) pt-3.5 pb-1.5">
+          <header className="mb-2.5">
             <h4 className="m-0 min-w-0 text-chat font-semibold tracking-[-0.012em] text-balance text-foreground">
               {block.title}
             </h4>
@@ -226,20 +312,110 @@ export function InlineVisualTable({
   return <InlineVisualSurface title={block.title}>{tableContent}</InlineVisualSurface>;
 }
 
-function TableCellContent({
+export function InlineVisualCellContent({
   cell,
   column,
+  isStatusColumn,
   formatLocale,
+  onOpenThread,
 }: {
   readonly cell: TableCell;
-  readonly column: TableColumn;
+  readonly column: Pick<TableColumn, "label" | "format" | "tones">;
+  readonly isStatusColumn?: boolean;
   readonly formatLocale: string;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
-  if (column.tones !== undefined && typeof cell === "string") {
-    const tone = column.tones[cell] ?? column.tones[cell.trim().toLowerCase()];
-    return <StatusPill text={cell} tone={tone} />;
+  if (typeof cell === "string") {
+    const trimmed = cell.trim();
+    const explicitTone = column.tones?.[cell] ?? column.tones?.[trimmed.toLowerCase()];
+    if (column.tones !== undefined) {
+      return <StatusPill text={cell} tone={explicitTone} />;
+    }
+    if (isStatusColumn) {
+      const autoTone = AUTO_STATUS_TONES[trimmed.toLowerCase()];
+      if (autoTone !== undefined) {
+        return <StatusPill text={cell} tone={autoTone} />;
+      }
+    }
+    return renderRichCellText(cell, onOpenThread);
   }
   return formatCell(cell, column.format, formatLocale);
+}
+
+function isMonoToken(token: string): boolean {
+  const isCommit = COMMIT_HASH.test(token) && /[a-f]/.test(token) && /[0-9]/.test(token);
+  const isBranch = BRANCH_NAME.test(token) && !token.startsWith("http") && token.includes("/");
+  return isCommit || isBranch;
+}
+
+function renderRichToken(
+  token: string,
+  matchIndex: number,
+  onOpenThread: ((threadId: ThreadId) => void) | undefined,
+): ReactNode {
+  const threadMatch = THREAD_MD_LINK.exec(token);
+  if (threadMatch) {
+    const label = threadMatch[1]!;
+    const targetId = threadMatch[2]!;
+    if (!onOpenThread) return label;
+    return (
+      <button
+        key={`t-${matchIndex}`}
+        type="button"
+        title={label}
+        className="chat-markdown-entity-pill chat-markdown-thread-link"
+        onClick={() => onOpenThread(targetId as ThreadId)}
+      >
+        <ChatBubbleIcon className="chat-markdown-entity-pill__icon" aria-hidden />
+        <span className="chat-markdown-entity-pill__label">{label}</span>
+      </button>
+    );
+  }
+  if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
+    return (
+      <code
+        key={`c-${matchIndex}`}
+        className="rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono text-ui-xs whitespace-nowrap text-foreground"
+      >
+        {token.slice(1, -1)}
+      </code>
+    );
+  }
+  if (isMonoToken(token)) {
+    return (
+      <code
+        key={`m-${matchIndex}`}
+        className="rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono text-ui-xs whitespace-nowrap text-foreground"
+      >
+        {token}
+      </code>
+    );
+  }
+  return token;
+}
+
+function renderRichCellText(
+  text: string,
+  onOpenThread: ((threadId: ThreadId) => void) | undefined,
+): ReactNode {
+  const hasCandidate = /[`/#]/.test(text) || text.includes("thread://") || /[0-9a-f]{7}/.test(text);
+  if (!hasCandidate) return text;
+
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = 0;
+  for (const match of text.matchAll(INLINE_TOKEN_PATTERN)) {
+    const index = match.index ?? 0;
+    const token = match[0];
+    if (index > cursor) parts.push(text.slice(cursor, index));
+    parts.push(renderRichToken(token, matchIndex, onOpenThread));
+    cursor = index + token.length;
+    matchIndex += 1;
+  }
+
+  if (parts.length === 0) return text;
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts;
 }
 
 const STATUS_DOT_CLASS_NAME: Record<InlineVisualTone, string> = {
@@ -250,6 +426,14 @@ const STATUS_DOT_CLASS_NAME: Record<InlineVisualTone, string> = {
   danger: "bg-[var(--destructive)]",
 };
 
+const STATUS_PILL_BG_CLASS: Record<InlineVisualTone, string> = {
+  neutral: "bg-[var(--surface)] text-foreground",
+  accent: "bg-[color:color-mix(in_srgb,var(--chart-accent)_11%,transparent)] text-foreground",
+  success: "bg-[color:color-mix(in_srgb,var(--success)_11%,transparent)] text-foreground",
+  warning: "bg-[color:color-mix(in_srgb,var(--warning)_13%,transparent)] text-foreground",
+  danger: "bg-[color:color-mix(in_srgb,var(--destructive)_11%,transparent)] text-foreground",
+};
+
 function StatusPill({
   text,
   tone,
@@ -257,11 +441,15 @@ function StatusPill({
   readonly text: string;
   readonly tone: InlineVisualTone | undefined;
 }) {
+  const resolved = tone ?? "neutral";
   return (
     <StatusChip
       variant="pill"
-      dotClassName={STATUS_DOT_CLASS_NAME[tone ?? "neutral"]}
-      className="w-fit justify-self-start bg-[var(--surface)] font-normal whitespace-nowrap text-foreground"
+      dotClassName={STATUS_DOT_CLASS_NAME[resolved]}
+      className={cn(
+        "inline-flex w-fit justify-self-start font-normal whitespace-nowrap",
+        STATUS_PILL_BG_CLASS[resolved],
+      )}
     >
       {text}
     </StatusChip>

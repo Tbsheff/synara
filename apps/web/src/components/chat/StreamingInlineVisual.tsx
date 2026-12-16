@@ -1,4 +1,5 @@
 import { memo, useContext, useId, useMemo } from "react";
+import { ArcTextShimmer } from "./arc/ArcTextShimmer";
 import { InlineVisualSpecView } from "./InlineVisualBlocks";
 import { InlineVisualActionsContext } from "./inlineVisualEmbedContext";
 import { parseStreamingInlineVisual } from "./streamingInlineVisual.logic";
@@ -27,13 +28,8 @@ export const StreamingInlineVisual = memo(function StreamingInlineVisual({
   if (!parsed) {
     if (!isStreaming) return null;
     return (
-      <div
-        role="status"
-        aria-label="Rendering visual"
-        className="inline-visual-card flex h-24 flex-col justify-center gap-2.5 rounded-2xl px-5"
-      >
-        <div className="h-3 w-1/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
-        <div className="h-2.5 w-2/3 animate-pulse rounded-full bg-[var(--chart-grid)]" />
+      <div role="status" aria-label="Rendering visual" className="py-2">
+        <ArcTextShimmer>Building visual…</ArcTextShimmer>
       </div>
     );
   }

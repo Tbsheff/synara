@@ -1,0 +1,166 @@
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 16px 24px;
+  min-width: 0;
+}
+
+@container visual (width >= 26rem) {
+  .root {
+    grid-template-columns: 164px minmax(0, 1fr);
+  }
+}
+
+.ringWrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 164px;
+  height: 164px;
+  margin-inline: auto;
+}
+
+.svg {
+  display: block;
+  width: 164px;
+  height: 164px;
+  overflow: visible;
+}
+
+.track {
+  fill: none;
+  stroke: var(--chart-grid);
+}
+
+.slice {
+  fill: none;
+  cursor: pointer;
+  outline: none;
+  transition:
+    opacity 140ms ease-out,
+    stroke-width 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.center {
+  position: absolute;
+  inset: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.centerValue {
+  color: var(--foreground);
+  font-size: calc(var(--app-font-size-chat) * 1.28);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.centerLabel {
+  margin-top: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-2xs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.legendRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-chat-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    opacity 140ms ease-out;
+}
+
+.legendRow:hover,
+.legendRowActive {
+  background: var(--visual-surface-hover);
+}
+
+.legendRowDim {
+  opacity: 0.48;
+}
+
+.legendRow:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.swatch {
+  width: 8px;
+  height: 8px;
+  align-self: center;
+  border-radius: 999px;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.val {
+  color: var(--foreground);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.share {
+  min-width: 3.2em;
+  text-align: right;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slice,
+  .legendRow {
+    transition: none;
+  }
+}

@@ -1,0 +1,105 @@
+.root {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  outline: 1px solid rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:global(.dark) .root {
+  outline-color: rgb(255 255 255 / 0.1);
+}
+
+.img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 440px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.beforeOverlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.beforeOverlay .img {
+  width: 100%;
+  height: 100%;
+}
+
+.divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.28);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.handle {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--visual-popover-shadow);
+  transform: translate(-50%, -50%);
+  cursor: ew-resize;
+}
+
+.handle::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.badge {
+  position: absolute;
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--popover) 88%, transparent);
+  color: var(--foreground);
+  font-size: var(--app-font-size-ui-2xs);
+  font-weight: 500;
+  backdrop-filter: blur(6px);
+  box-shadow: var(--visual-card-shadow);
+  pointer-events: none;
+}
+
+.badgeBefore {
+  left: 10px;
+}
+
+.badgeAfter {
+  right: 10px;
+}
+
+.fallback {
+  padding: 16px;
+  color: var(--muted-foreground);
+  font-size: var(--text-chat-sm);
+}

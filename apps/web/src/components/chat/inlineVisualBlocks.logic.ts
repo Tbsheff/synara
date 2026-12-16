@@ -209,145 +209,265 @@ const withUnit = (label: string, unit: string | undefined) => (unit ? `${label} 
 const titled = (title: string | undefined, body: string) =>
   title === undefined ? body : `**${title}**\n\n${body}`;
 
-function blockMarkdown(block: InlineVisualBlock, labels: InlineVisualExportLabels): string {
-  switch (block.type) {
-    case "markdown":
-      return block.text;
-    case "stats":
-      return block.items
-        .map(
-          (item) => `- **${item.label}:** ${item.value}${item.detail ? ` (${item.detail})` : ""}`,
-        )
-        .join("\n");
-    case "bar-chart": {
-      const compared = block.items.some((item) => item.baseline !== undefined);
-      const table = compared
-        ? markdownTable(
-            [
-              "",
-              withUnit(block.baselineLabel ?? labels.before, block.unit),
-              withUnit(block.valueLabel ?? labels.after, block.unit),
-              labels.change,
-            ],
-            block.items.map((item) => {
-              const change =
-                item.baseline === undefined ? null : percentChange(item.baseline, item.value);
-              return [
-                item.label,
-                item.baseline,
-                item.value,
-                change === null ? null : `${change > 0 ? "+" : ""}${change.toFixed(1)}%`,
-              ];
-            }),
-            [false, true, true, true],
-          )
-        : markdownTable(
-            ["", withUnit(block.valueLabel ?? labels.value, block.unit)],
-            block.items.map((item) => [item.label, item.value]),
-            [false, true],
-          );
-      return titled(block.title, table);
-    }
-    case "line-chart":
-      return titled(
-        block.title === undefined ? undefined : withUnit(block.title, block.unit),
-        markdownTable(
-          [
-            "",
-            ...block.series.map((series) =>
-              block.title === undefined ? withUnit(series.name, block.unit) : series.name,
-            ),
-          ],
-          block.labels.map((label, index) => [
-            label,
-            ...block.series.map((series) => series.values[index] ?? null),
-          ]),
-          [false, ...block.series.map(() => true)],
-        ),
-      );
-    case "table":
-      return titled(
-        block.title,
-        markdownTable(
-          block.columns.map((column) => column.label),
-          block.rows.map((row) =>
-            row.map((cell, index) =>
-              typeof cell === "number" && block.columns[index]?.format === "percent"
-                ? `${cell}%`
-                : cell,
-            ),
-          ),
-          block.columns.map((column) => column.format === "number" || column.format === "percent"),
-        ),
-      );
-    case "list":
-      return titled(
-        block.title,
-        block.items
-          .map((item, index) => {
-            const marker =
-              block.style === "numbered" || block.style === "steps"
-                ? `${index + 1}.`
-                : block.style === "checklist"
-                  ? `- [${item.status === "done" ? "x" : " "}]`
-                  : "-";
-            return `${marker} ${item.title}${item.detail ? ` - ${item.detail}` : ""}`;
-          })
-          .join("\n"),
-      );
-    case "callout":
-      return `> ${block.title ? `**${block.title}** ` : ""}${block.text.replace(/\n/g, "\n> ")}`;
-    case "compare": {
-      const points = [
-        ...new Set(block.options.flatMap((option) => option.points.map((point) => point.label))),
-      ];
-      return markdownTable(
-        ["", ...block.options.map((option) => option.title)],
-        points.map((point) =>
-          [point].concat(
-            block.options.map(
-              (option) => option.points.find((entry) => entry.label === point)?.value ?? "",
-            ),
-          ),
-        ),
-      );
-    }
-    case "calculator":
-      return titled(
-        block.title,
+function barChartMarkdown(
+  block: Extract<InlineVisualBlock, { type: "bar-chart" }>,
+  labels: InlineVisualExportLabels,
+): string {
+  const compared = block.items.some((item) => item.baseline !== undefined);
+  const table = compared
+    ? markdownTable(
         [
-          ...block.inputs.map(
-            (input) => `- ${input.label}: ${input.value}${input.unit ? ` ${input.unit}` : ""}`,
-          ),
-          ...block.outputs.map((output) => `- ${output.label} = ${output.formula}`),
-        ].join("\n"),
+          "",
+          withUnit(block.baselineLabel ?? labels.before, block.unit),
+          withUnit(block.valueLabel ?? labels.after, block.unit),
+          labels.change,
+        ],
+        block.items.map((item) => {
+          const change =
+            item.baseline === undefined ? null : percentChange(item.baseline, item.value);
+          return [
+            item.label,
+            item.baseline,
+            item.value,
+            change === null ? null : `${change > 0 ? "+" : ""}${change.toFixed(1)}%`,
+          ];
+        }),
+        [false, true, true, true],
+      )
+    : markdownTable(
+        ["", withUnit(block.valueLabel ?? labels.value, block.unit)],
+        block.items.map((item) => [item.label, item.value]),
+        [false, true],
       );
-    case "choices":
-      return "";
-    case "diagram": {
-      const dir = block.direction ?? "LR";
-      const lines = [
-        `\`\`\`mermaid`,
-        `flowchart ${dir}`,
-        ...block.nodes.map((node) => `  ${node.id}["${node.label}"]`),
-        ...block.edges.map((edge) =>
-          edge.label
-            ? `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"}|${edge.label}| ${edge.to}`
-            : `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"} ${edge.to}`,
+  return titled(block.title, table);
+}
+
+function listBlockMarkdown(block: Extract<InlineVisualBlock, { type: "list" }>): string {
+  return titled(
+    block.title,
+    block.items
+      .map((item, index) => {
+        const marker =
+          block.style === "numbered" || block.style === "steps"
+            ? `${index + 1}.`
+            : block.style === "checklist"
+              ? `- [${item.status === "done" ? "x" : " "}]`
+              : "-";
+        return `${marker} ${item.title}${item.detail ? ` - ${item.detail}` : ""}`;
+      })
+      .join("\n"),
+  );
+}
+
+function treeTableMarkdown(block: Extract<InlineVisualBlock, { type: "tree-table" }>): string {
+  const flatRows: Array<ReadonlyArray<string | number | null>> = [];
+  const pushRow = (
+    row: {
+      readonly cells: ReadonlyArray<string | number | null>;
+      readonly children?:
+        | ReadonlyArray<{
+            readonly cells: ReadonlyArray<string | number | null>;
+            readonly children?:
+              | ReadonlyArray<{
+                  readonly cells: ReadonlyArray<string | number | null>;
+                }>
+              | undefined;
+          }>
+        | undefined;
+    },
+    depth: number,
+  ) => {
+    const prefix = depth > 0 ? `${"  ".repeat(depth)}↳ ` : "";
+    flatRows.push(
+      row.cells.map((cell, index) =>
+        index === 0 && typeof cell === "string" ? `${prefix}${cell}` : cell,
+      ),
+    );
+    row.children?.forEach((child) => pushRow(child, depth + 1));
+  };
+  block.rows.forEach((row) => pushRow(row, 0));
+  return titled(
+    block.title,
+    markdownTable(
+      block.columns.map((column) => column.label),
+      flatRows,
+      block.columns.map((column) => column.format === "number" || column.format === "percent"),
+    ),
+  );
+}
+
+const BLOCK_MARKDOWN_HANDLERS: {
+  [K in InlineVisualBlock["type"]]: (
+    block: Extract<InlineVisualBlock, { type: K }>,
+    labels: InlineVisualExportLabels,
+  ) => string;
+} = {
+  markdown: (block) => block.text,
+  stats: (block) =>
+    block.items
+      .map((item) => `- **${item.label}:** ${item.value}${item.detail ? ` (${item.detail})` : ""}`)
+      .join("\n"),
+  "bar-chart": barChartMarkdown,
+  "line-chart": (block) =>
+    titled(
+      block.title === undefined ? undefined : withUnit(block.title, block.unit),
+      markdownTable(
+        [
+          "",
+          ...block.series.map((series) =>
+            block.title === undefined ? withUnit(series.name, block.unit) : series.name,
+          ),
+        ],
+        block.labels.map((label, index) => [
+          label,
+          ...block.series.map((series) => series.values[index] ?? null),
+        ]),
+        [false, ...block.series.map(() => true)],
+      ),
+    ),
+  table: (block) =>
+    titled(
+      block.title,
+      markdownTable(
+        block.columns.map((column) => column.label),
+        block.rows.map((row) =>
+          row.map((cell, index) =>
+            typeof cell === "number" && block.columns[index]?.format === "percent"
+              ? `${cell}%`
+              : cell,
+          ),
         ),
-        `\`\`\``,
-      ];
-      return titled(block.title, lines.join("\n"));
-    }
-    case "tabs":
-      return block.tabs
-        .map((tab) =>
-          [`#### ${tab.label}`, ...tab.blocks.map((child) => blockMarkdown(child, labels))]
-            .filter(Boolean)
-            .join("\n\n"),
+        block.columns.map((column) => column.format === "number" || column.format === "percent"),
+      ),
+    ),
+  list: listBlockMarkdown,
+  callout: (block) =>
+    `> ${block.title ? `**${block.title}** ` : ""}${block.text.replace(/\n/g, "\n> ")}`,
+  compare: (block) => {
+    const points = [
+      ...new Set(block.options.flatMap((option) => option.points.map((point) => point.label))),
+    ];
+    return markdownTable(
+      ["", ...block.options.map((option) => option.title)],
+      points.map((point) =>
+        [point].concat(
+          block.options.map(
+            (option) => option.points.find((entry) => entry.label === point)?.value ?? "",
+          ),
+        ),
+      ),
+    );
+  },
+  calculator: (block) =>
+    titled(
+      block.title,
+      [
+        ...block.inputs.map(
+          (input) => `- ${input.label}: ${input.value}${input.unit ? ` ${input.unit}` : ""}`,
+        ),
+        ...block.outputs.map((output) => `- ${output.label} = ${output.formula}`),
+      ].join("\n"),
+    ),
+  choices: () => "",
+  diagram: (block) => {
+    const dir = block.direction ?? "LR";
+    const lines = [
+      "```mermaid",
+      `flowchart ${dir}`,
+      ...block.nodes.map((node) => `  ${node.id}["${node.label}"]`),
+      ...block.edges.map((edge) =>
+        edge.label
+          ? `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"}|${edge.label}| ${edge.to}`
+          : `  ${edge.from} ${edge.style === "dashed" ? "-.->" : "-->"} ${edge.to}`,
+      ),
+      "```",
+    ];
+    return titled(block.title, lines.join("\n"));
+  },
+  "donut-chart": (block, labels) => {
+    const total = block.items.reduce((sum, item) => sum + item.value, 0);
+    return titled(
+      block.title,
+      markdownTable(
+        ["", withUnit(labels.value, block.unit), "Share"],
+        block.items.map((item) => [
+          item.label,
+          item.value,
+          total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : "0%",
+        ]),
+        [false, true, true],
+      ),
+    );
+  },
+  "slope-chart": (block) =>
+    titled(
+      block.title,
+      markdownTable(
+        ["", withUnit(block.fromLabel, block.unit), withUnit(block.toLabel, block.unit)],
+        block.items.map((item) => [item.label, item.from, item.to]),
+        [false, true, true],
+      ),
+    ),
+  gauge: (block) => {
+    const min = block.min ?? 0;
+    const max = block.max ?? 100;
+    const unitSuffix = block.unit ? (block.unit === "%" ? "%" : ` ${block.unit}`) : "";
+    return titled(
+      block.title,
+      `- **${block.label}:** ${block.value}${unitSuffix} (${min}–${max})${block.detail ? ` — ${block.detail}` : ""}`,
+    );
+  },
+  "activity-heatmap": (block, labels) =>
+    titled(
+      block.title,
+      markdownTable(
+        ["Date", withUnit(labels.value, block.unit)],
+        block.items.map((item) => [item.date, item.value]),
+        [false, true],
+      ),
+    ),
+  timeline: (block) =>
+    titled(
+      block.title,
+      block.items
+        .map(
+          (item) =>
+            `- ${item.timestamp ? `\`${item.timestamp}\` ` : ""}**${item.title}**${item.detail ? ` — ${item.detail}` : ""}`,
         )
-        .join("\n\n");
-  }
+        .join("\n"),
+    ),
+  "json-viewer": (block) => {
+    let pretty = "";
+    try {
+      pretty = JSON.stringify(block.data, null, 2) ?? "null";
+    } catch {
+      pretty = String(block.data);
+    }
+    return titled(block.title, `\`\`\`json\n${pretty}\n\`\`\``);
+  },
+  "image-compare": (block, labels) =>
+    titled(
+      block.title,
+      `- **${block.before.label ?? labels.before}:** ${block.before.alt ?? block.before.src}\n- **${block.after.label ?? labels.after}:** ${block.after.alt ?? block.after.src}`,
+    ),
+  "tree-table": treeTableMarkdown,
+  tabs: (block, labels) =>
+    block.tabs
+      .map((tab) =>
+        [`#### ${tab.label}`, ...tab.blocks.map((child) => blockMarkdown(child, labels))]
+          .filter(Boolean)
+          .join("\n\n"),
+      )
+      .join("\n\n"),
+};
+
+function blockMarkdown(block: InlineVisualBlock, labels: InlineVisualExportLabels): string {
+  return (
+    BLOCK_MARKDOWN_HANDLERS[block.type] as (
+      entry: InlineVisualBlock,
+      exportLabels: InlineVisualExportLabels,
+    ) => string
+  )(block, labels);
 }
 
 export function inlineVisualToMarkdown(

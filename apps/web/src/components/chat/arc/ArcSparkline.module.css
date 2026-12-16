@@ -1,0 +1,39 @@
+.root {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke: var(--spark-color, var(--chart-accent));
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.area {
+  stroke: none;
+}
+
+.crosshair {
+  stroke: var(--rule);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.dot {
+  fill: var(--spark-color, var(--chart-accent));
+  stroke: var(--background);
+  stroke-width: 1.5;
+}

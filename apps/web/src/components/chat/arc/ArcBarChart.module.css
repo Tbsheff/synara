@@ -1,0 +1,193 @@
+.figure {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  margin: 0;
+  color: var(--foreground);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  min-width: 0;
+}
+
+.readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.readoutValue {
+  color: var(--foreground);
+  font-size: calc(var(--app-font-size-chat) * 1.45);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.readoutMeta {
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  white-space: nowrap;
+}
+
+.chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 50px;
+  grid-template-rows: auto 24px;
+  min-width: 0;
+}
+
+.plot {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.svg {
+  display: block;
+  overflow: hidden;
+}
+
+.grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.baseline {
+  stroke: var(--rule);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.cursor {
+  stroke: color-mix(in srgb, var(--foreground) 22%, transparent);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.mean {
+  stroke: var(--muted-foreground);
+  stroke-opacity: 0.55;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  shape-rendering: crispEdges;
+}
+
+.bar {
+  fill: color-mix(in srgb, var(--chart-accent) 68%, var(--background));
+  transition: fill 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.barHighlight {
+  fill: var(--chart-accent);
+}
+
+.barMuted {
+  fill: var(--chart-muted);
+}
+
+.chart[data-scrubbing] .bar {
+  fill: color-mix(in srgb, var(--chart-accent) 26%, var(--background));
+}
+
+.chart[data-scrubbing] .bar[data-active] {
+  fill: var(--chart-accent);
+}
+
+.gutter {
+  position: relative;
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+
+.tick,
+.meanLabel {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  display: block;
+  height: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tickText {
+  display: block;
+  transform: translateY(-50%);
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.meanLabel .tickText {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.axis {
+  position: relative;
+  grid-area: 2 / 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.axisLabel {
+  position: absolute;
+  top: 7px;
+  color: var(--muted-foreground);
+  font-size: var(--app-font-size-ui-xs);
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: color 100ms ease-out;
+}
+
+.axisLabelActive {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.scrubber {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  outline: none;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scrubber:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .axisLabel {
+    transition: none;
+  }
+}

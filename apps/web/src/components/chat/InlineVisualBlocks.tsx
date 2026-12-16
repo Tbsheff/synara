@@ -1,5 +1,4 @@
 import {
-  INLINE_VISUAL_DEFAULT_HEIGHT,
   INLINE_VISUAL_UNFRAMED_BLOCK_TYPES,
   type InlineVisualActivityPayload,
   type InlineVisualBlock,
@@ -12,40 +11,40 @@ import { useQuery } from "@tanstack/react-query";
 import { memo, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  InfoIcon,
-  Maximize2,
-  MinusIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "~/lib/icons";
+import { useTranslation } from "~/i18n";
+import { CheckIcon, Maximize2, XIcon } from "~/lib/icons";
 import { inlineVisualQueryOptions } from "~/lib/providerReactQuery";
 import { cn } from "~/lib/utils";
-
 import ChatMarkdown from "../ChatMarkdown";
-import { SegmentedPicker } from "../SegmentedPicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { CopyTextButton } from "../ui/copyTextButton";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
-import { ComposerChoiceRow } from "./ComposerChoiceRow";
+import { ArcActivityHeatmap } from "./arc/ArcActivityHeatmap";
+import { ArcAlert } from "./arc/ArcAlert";
+import { ArcComparisonTable } from "./arc/ArcComparisonTable";
+import { ArcCopyButton } from "./arc/ArcCopyButton";
+import { ArcDonutChart } from "./arc/ArcDonutChart";
+import { ArcGauge } from "./arc/ArcGauge";
+import { ArcImageCompare } from "./arc/ArcImageCompare";
+import { ArcJsonViewer } from "./arc/ArcJsonViewer";
+import { ArcMetricStrip } from "./arc/ArcMetricStrip";
+import { ArcRadioCards } from "./arc/ArcRadioCards";
+import { ArcSlopeChart } from "./arc/ArcSlopeChart";
+import { ArcTabs } from "./arc/ArcTabs";
+import { ArcTextShimmer } from "./arc/ArcTextShimmer";
+import { ArcTimeline } from "./arc/ArcTimeline";
+import { ArcTreeTable } from "./arc/ArcTreeTable";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
-import { InlineVisualTable } from "./InlineVisualTable";
+import { InlineVisualCellContent, InlineVisualTable } from "./InlineVisualTable";
 import {
   decodeInlineVisualSpec,
   inlineVisualToMarkdown,
   useInlineVisualState,
 } from "./inlineVisualBlocks.logic";
 import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
-import { useTranslation } from "~/i18n";
 
 export interface InlineVisualBlocksActions {
   readonly cwd: string | undefined;
@@ -87,7 +86,7 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
           seriesStyle={seriesStyle}
         />
       ) : (
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-5">
           {spec.subtitle ? (
             <p className="m-0 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
           ) : null}
@@ -95,7 +94,7 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
             <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
           ))}
           {spec.footnote ? (
-            <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground">
+            <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground/85">
               {spec.footnote}
             </figcaption>
           ) : null}
@@ -132,12 +131,9 @@ export function InlineVisualBlocks({
           : { onRetry: () => void source.refetch() })}
       />
     ) : (
-      <div
-        role="status"
-        aria-label={t("chat:loading", { value0: visual.title })}
-        className="inline-visual-card animate-pulse rounded-2xl"
-        style={{ height: visual.height || INLINE_VISUAL_DEFAULT_HEIGHT }}
-      />
+      <div role="status" aria-label={t("chat:loading", { value0: visual.title })} className="py-2">
+        <ArcTextShimmer>{t("chat:loading", { value0: visual.title })}</ArcTextShimmer>
+      </div>
     );
   }
   if (spec === null) {
@@ -168,7 +164,7 @@ function VisualFigure({
 }) {
   return (
     <figure
-      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-4 text-chat"
+      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-5 text-chat"
       style={style}
       aria-label={title}
       data-inline-visual-blocks=""
@@ -227,7 +223,7 @@ function PanelledVisual({
         ))}
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
-          className="max-w-[min(64rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+          className="max-w-[min(64rem,calc(100vw-2rem))] gap-0 overflow-hidden p-5"
           bottomStickOnMobile={false}
           aria-label={t("chat:expandVisual")}
         >
@@ -265,44 +261,59 @@ function VisualPanel({
     () => inlineVisualToMarkdown(spec, title, { before, after, value, change }),
     [spec, title, before, after, value, change],
   );
+  const copyLabel = t("settings:copy", { value0: t("chat:visualData") });
+  const copiedLabel = t("common:copied", { value0: t("chat:visualData") });
   const heading =
     "m-0 min-w-0 text-chat font-semibold tracking-[-0.015em] text-balance text-foreground";
+
   return (
-    <section
-      className={cn("min-w-0 overflow-hidden", !inDialog && "inline-visual-panel rounded-2xl")}
-    >
-      <header className={cn("px-(--visual-inset) pt-4 pb-3", inDialog && "pe-12")}>
-        {inDialog ? (
-          <DialogTitle className={heading}>{title}</DialogTitle>
-        ) : (
-          <h3 className={heading}>{title}</h3>
-        )}
-        {spec.subtitle ? (
-          <p className="m-0 mt-1 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
-        ) : null}
-      </header>
-      <div className="flex flex-col divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
-        {children}
-      </div>
-      <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--rule)] py-2 ps-(--visual-inset) pe-3">
-        <span className="min-w-0 flex-1 basis-48 text-ui-xs text-pretty text-muted-foreground">
-          {spec.footnote}
-        </span>
-        <span className="ms-auto flex shrink-0 items-center gap-2 text-muted-foreground">
-          <CopyTextButton text={data} label={t("chat:visualData")} />
-          {onExpand ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="inline-visual-press inline-visual-hit-target-y gap-1 whitespace-nowrap"
-              onClick={onExpand}
-            >
-              <Maximize2 className="-ms-0.5 size-3" strokeWidth={1.75} />
-              {t("chat:expandVisual")}
-            </Button>
+    <section className="group/visual flex min-w-0 flex-col gap-4">
+      <header className={cn("flex items-start justify-between gap-3", inDialog && "pe-8")}>
+        <div className="min-w-0 flex-1">
+          {inDialog ? (
+            <DialogTitle className={heading}>{title}</DialogTitle>
+          ) : (
+            <h3 className={heading}>{title}</h3>
+          )}
+          {spec.subtitle ? (
+            <p className="m-0 mt-0.5 text-chat-sm text-pretty text-muted-foreground">
+              {spec.subtitle}
+            </p>
           ) : null}
-        </span>
-      </footer>
+        </div>
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-1 text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none",
+            !inDialog &&
+              "opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/visual:opacity-100 [@media(hover:hover)]:group-focus-within/visual:opacity-100",
+          )}
+        >
+          <ArcCopyButton
+            value={data}
+            label={copyLabel}
+            copiedLabel={copiedLabel}
+            iconOnly
+            size={14}
+          />
+          {onExpand ? (
+            <button
+              type="button"
+              aria-label={t("chat:expandVisual")}
+              title={t("chat:expandVisual")}
+              onClick={onExpand}
+              className="inline-visual-press inline-visual-hit-target inline-flex size-[26px] cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </header>
+      <div className="flex min-w-0 flex-col gap-5">{children}</div>
+      {spec.footnote ? (
+        <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground/85">
+          {spec.footnote}
+        </figcaption>
+      ) : null}
     </section>
   );
 }
@@ -316,15 +327,18 @@ function PanelSection({
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
 }) {
-  if (block.type === "stats") return <StatsBlock block={block} edgeToEdge />;
+  if (block.type === "stats") return <ArcMetricStrip items={block.items} />;
   if (block.type === "table") {
-    return <InlineVisualTable block={block} stateKey={stateKey} edgeToEdge />;
+    return (
+      <InlineVisualTable
+        block={block}
+        stateKey={stateKey}
+        edgeToEdge
+        onOpenThread={actions.onOpenThread}
+      />
+    );
   }
-  return (
-    <div className="min-w-0 px-(--visual-inset) py-4">
-      <Block block={block} stateKey={stateKey} actions={actions} />
-    </div>
-  );
+  return <Block block={block} stateKey={stateKey} actions={actions} />;
 }
 
 function BlocksNotice(props: {
@@ -336,7 +350,7 @@ function BlocksNotice(props: {
 
   return (
     <div
-      className="inline-visual-card flex items-center gap-2 rounded-xl px-3 py-2 text-muted-foreground text-ui-sm"
+      className="flex items-center gap-2 border-s-2 border-[var(--rule)] py-1.5 ps-3 text-ui-sm text-muted-foreground"
       role="status"
     >
       <span className="max-w-[40%] truncate font-medium text-foreground">{props.title}</span>
@@ -359,9 +373,128 @@ function Block({
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
 }) {
-  if (block.type === "tabs")
+  if (block.type === "tabs") {
     return <TabsBlock block={block} stateKey={stateKey} actions={actions} />;
+  }
   return <LeafBlock block={block} stateKey={stateKey} actions={actions} />;
+}
+
+type ArcExtendedBlock = Extract<
+  InlineVisualLeafBlock,
+  {
+    type:
+      | "donut-chart"
+      | "slope-chart"
+      | "gauge"
+      | "activity-heatmap"
+      | "timeline"
+      | "json-viewer"
+      | "image-compare"
+      | "tree-table";
+  }
+>;
+
+function ArcExtendedLeafBlock({
+  block,
+  actions,
+}: {
+  readonly block: ArcExtendedBlock;
+  readonly actions: InlineVisualBlocksActions;
+}) {
+  const { formatLocale } = useTranslation();
+  switch (block.type) {
+    case "donut-chart":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcDonutChart
+            items={block.items}
+            label={block.title ?? "Breakdown"}
+            unit={block.unit}
+            centerLabel={block.centerLabel}
+          />
+        </InlineVisualSurface>
+      );
+    case "slope-chart":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcSlopeChart
+            items={block.items}
+            label={block.title ?? `${block.fromLabel} to ${block.toLabel}`}
+            fromLabel={block.fromLabel}
+            toLabel={block.toLabel}
+            unit={block.unit}
+            better={block.better}
+          />
+        </InlineVisualSurface>
+      );
+    case "gauge":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcGauge
+            label={block.label}
+            value={block.value}
+            min={block.min}
+            max={block.max}
+            unit={block.unit}
+            detail={block.detail}
+            tone={block.tone}
+            thresholds={block.thresholds}
+          />
+        </InlineVisualSurface>
+      );
+    case "activity-heatmap":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcActivityHeatmap
+            items={block.items}
+            label={block.title ?? "Activity"}
+            unit={block.unit}
+          />
+        </InlineVisualSurface>
+      );
+    case "timeline":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcTimeline
+            items={block.items}
+            renderDetail={(text) => <InlineVisualDetail text={text} actions={actions} />}
+          />
+        </InlineVisualSurface>
+      );
+    case "json-viewer":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcJsonViewer data={block.data} defaultExpandDepth={block.defaultExpandDepth ?? 2} />
+        </InlineVisualSurface>
+      );
+    case "image-compare":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcImageCompare
+            before={block.before}
+            after={block.after}
+            initialPosition={block.initialPosition ?? 50}
+          />
+        </InlineVisualSurface>
+      );
+    case "tree-table":
+      return (
+        <InlineVisualSurface title={block.title}>
+          <ArcTreeTable
+            columns={block.columns}
+            rows={block.rows}
+            renderCell={(cell, column) => (
+              <InlineVisualCellContent
+                cell={cell}
+                column={column}
+                formatLocale={formatLocale}
+                onOpenThread={actions.onOpenThread}
+              />
+            )}
+          />
+        </InlineVisualSurface>
+      );
+  }
 }
 
 function LeafBlock({
@@ -386,136 +519,33 @@ function LeafBlock({
         </div>
       );
     case "stats":
-      return <StatsBlock block={block} />;
+      return <ArcMetricStrip items={block.items} />;
     case "bar-chart":
       return <InlineVisualBarChart block={block} />;
     case "line-chart":
       return <InlineVisualLineChart block={block} />;
     case "table":
-      return <InlineVisualTable block={block} stateKey={stateKey} />;
+      return (
+        <InlineVisualTable block={block} stateKey={stateKey} onOpenThread={actions.onOpenThread} />
+      );
     case "list":
       return <ListBlock block={block} stateKey={stateKey} actions={actions} />;
     case "callout":
-      return <CalloutBlock block={block} />;
+      return <ArcAlert tone={block.tone ?? "info"} title={block.title} text={block.text} />;
     case "compare":
-      return <CompareBlock block={block} />;
+      return <ArcComparisonTable options={block.options} />;
     case "calculator":
       return <InlineVisualCalculator block={block} stateKey={stateKey} />;
     case "choices":
       return <ChoicesBlock block={block} stateKey={stateKey} onSendChoice={actions.onSendChoice} />;
     case "diagram":
       return <InlineVisualDiagram block={block} />;
+    default:
+      return <ArcExtendedLeafBlock block={block} actions={actions} />;
   }
 }
 
 type BlockOf<T extends InlineVisualBlock["type"]> = Extract<InlineVisualBlock, { type: T }>;
-
-type StatItem = BlockOf<"stats">["items"][number];
-
-function StatsBlock({
-  block,
-  edgeToEdge: edgeToEdgeProp,
-}: {
-  readonly block: BlockOf<"stats">;
-  readonly edgeToEdge?: boolean;
-}) {
-  const edgeToEdge = edgeToEdgeProp ?? false;
-  const lead = block.items.find((item) => item.lead);
-  const rest = block.items.filter((item) => item !== lead);
-  const rows = rest.some((item) => item.detail || item.trend) ? 3 : 2;
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-col divide-y divide-[var(--rule)]",
-        !edgeToEdge && "inline-visual-panel overflow-hidden rounded-2xl",
-      )}
-    >
-      {lead ? <LeadStat item={lead} /> : null}
-      {rest.length > 0 ? (
-        <div className="inline-visual-stats" data-count={rest.length}>
-          {rest.map((item, index) => (
-            <div
-              key={`${item.label}:${index}`}
-              className="grid min-w-0 grid-rows-subgrid gap-y-1 px-(--visual-inset) pt-3 pb-3.5"
-              style={{ gridRow: `span ${rows}` }}
-            >
-              <span className="text-chat-sm font-medium text-pretty text-muted-foreground">
-                {item.label}
-              </span>
-              <span
-                className={cn(
-                  "inline-visual-stat-value self-start font-semibold text-balance text-foreground tabular-nums [overflow-wrap:anywhere]",
-                  item.tone === "accent" && toneTextClassName("accent"),
-                )}
-              >
-                {item.value}
-              </span>
-              {item.detail || item.trend ? <StatDetail item={item} /> : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function LeadStat({ item }: { readonly item: StatItem }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1 px-(--visual-inset) pt-3.5 pb-4">
-      <span className="text-chat-sm font-medium text-pretty text-muted-foreground">
-        {item.label}
-      </span>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span
-          className={cn(
-            "inline-visual-lead-value font-semibold text-balance text-foreground tabular-nums [overflow-wrap:anywhere]",
-            item.tone === "accent" && toneTextClassName("accent"),
-          )}
-        >
-          {item.value}
-        </span>
-        {item.detail || item.trend ? (
-          <StatDetail item={item} className="max-w-[42ch] flex-1 basis-48" />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function StatDetail({ item, className }: { readonly item: StatItem; readonly className?: string }) {
-  const { t } = useTranslation();
-
-  return (
-    <span
-      className={cn(
-        "flex min-w-0 items-start gap-1 text-chat-sm text-pretty tabular-nums",
-        toneTextClassName(item.tone === "accent" ? undefined : item.tone),
-        className,
-      )}
-    >
-      {item.trend === "up" ? (
-        <ArrowUpIcon
-          className="mt-[0.2em] size-3.5 shrink-0"
-          strokeWidth={2}
-          aria-label={t("computer:up")}
-        />
-      ) : item.trend === "down" ? (
-        <ArrowDownIcon
-          className="mt-[0.2em] size-3.5 shrink-0"
-          strokeWidth={2}
-          aria-label={t("computer:down")}
-        />
-      ) : item.trend === "flat" ? (
-        <MinusIcon
-          className="mt-[0.2em] size-3.5 shrink-0"
-          strokeWidth={2}
-          aria-label={t("chat:flat")}
-        />
-      ) : null}
-      {item.detail ? <span className="min-w-0">{item.detail}</span> : null}
-    </span>
-  );
-}
 
 function InlineVisualDetail({
   text,
@@ -593,7 +623,7 @@ function ListBlock({
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {block.items.map((item, index) => (
           <li key={index}>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
               <Checkbox
                 className="mt-[0.18em]"
                 checked={checked[index] ?? false}
@@ -749,100 +779,6 @@ function StepMarker({ status }: { readonly status: BlockOf<"list">["items"][numb
   }
 }
 
-const CALLOUT_ICONS = {
-  info: InfoIcon,
-  success: CircleCheckIcon,
-  warning: TriangleAlertIcon,
-  danger: CircleAlertIcon,
-} as const;
-
-function CalloutBlock({ block }: { readonly block: BlockOf<"callout"> }) {
-  const tone = block.tone ?? "info";
-  const Icon = CALLOUT_ICONS[tone];
-  const color = toneColor(tone)!;
-  return (
-    <aside
-      className="inline-visual-card flex gap-3 rounded-xl px-4 py-3"
-      style={{
-        boxShadow: `inset 2px 0 0 ${color}, var(--visual-card-shadow)`,
-      }}
-    >
-      <Icon
-        className="mt-[0.18em] size-4 shrink-0"
-        strokeWidth={1.75}
-        style={{ color }}
-        aria-hidden
-      />
-      <div className="min-w-0">
-        {block.title ? (
-          <div className="font-semibold tracking-[-0.01em] text-balance text-foreground">
-            {block.title}
-          </div>
-        ) : null}
-        <div
-          className={cn(
-            "leading-relaxed text-pretty break-words",
-            block.title ? "mt-0.5 text-chat-sm text-muted-foreground" : "text-foreground",
-          )}
-        >
-          {block.text}
-        </div>
-      </div>
-    </aside>
-  );
-}
-
-function CompareBlock({ block }: { readonly block: BlockOf<"compare"> }) {
-  const { t } = useTranslation();
-
-  const rows = 1 + Math.max(...block.options.map((option) => option.points.length));
-  return (
-    <div className="inline-visual-compare" data-count={block.options.length}>
-      {block.options.map((option, index) => (
-        <InlineVisualSurface
-          key={`${option.title}:${index}`}
-          card
-          highlighted={option.highlight ?? false}
-          className="grid grid-rows-subgrid gap-y-2"
-          style={{ gridRow: `span ${rows}` }}
-        >
-          <div className="min-w-0 pb-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 font-semibold tracking-[-0.012em] text-balance text-foreground">
-                {option.title}
-              </span>
-              {option.highlight ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-ui-xs font-medium whitespace-nowrap text-[color:color-mix(in_srgb,var(--chart-accent)_82%,var(--foreground))]">
-                  <span aria-hidden className="size-1.5 rounded-full bg-[var(--chart-accent)]" />
-                  {t("chat:recommended")}
-                </span>
-              ) : null}
-            </div>
-            {option.subtitle ? (
-              <div className="mt-0.5 text-chat-sm text-pretty text-muted-foreground">
-                {option.subtitle}
-              </div>
-            ) : null}
-          </div>
-          <dl className="m-0 contents">
-            {option.points.map((point, pointIndex) => (
-              <div
-                key={`${point.label}:${pointIndex}`}
-                className="min-w-0 border-t border-[var(--rule)] pt-2"
-              >
-                <dt className="text-ui-xs font-medium text-muted-foreground">{point.label}</dt>
-                <dd className="m-0 mt-0.5 leading-snug text-pretty break-words text-foreground">
-                  {point.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </InlineVisualSurface>
-      ))}
-    </div>
-  );
-}
-
 function ChoicesBlock({
   block,
   stateKey,
@@ -855,37 +791,23 @@ function ChoicesBlock({
   const [chosen, setChosen] = useInlineVisualState<number | null>(stateKey, null);
   // A selection is consumed synchronously before React commits its disabled state.
   const selectionPending = useRef(false);
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      {block.prompt ? (
-        <div className="text-chat-sm font-medium text-pretty text-muted-foreground">
-          {block.prompt}
-        </div>
-      ) : null}
-      <div className="flex min-w-0 flex-col gap-0.5">
-        {block.options.map((option, index) => (
-          <ComposerChoiceRow
-            key={`${option.label}:${index}`}
-            shortcut={index + 1}
-            label={option.label}
-            description={option.description ?? null}
-            {...(chosen === null ? {} : { selected: chosen === index })}
-            disabled={onSendChoice === undefined || (chosen !== null && chosen !== index)}
-            onSelect={() => {
-              if (onSendChoice === undefined || chosen !== null || selectionPending.current) return;
-              selectionPending.current = true;
-              setChosen(index);
-              onSendChoice(option.message ?? option.label);
-            }}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
 
-function compactTabs(tabs: BlockOf<"tabs">["tabs"]): boolean {
-  return tabs.length <= 3 && tabs.every((tab) => tab.label.length <= 12);
+  return (
+    <ArcRadioCards
+      prompt={block.prompt}
+      options={block.options}
+      selectedIndex={chosen}
+      disabled={onSendChoice === undefined}
+      onSelect={(index) => {
+        if (onSendChoice === undefined || chosen !== null || selectionPending.current) return;
+        const option = block.options[index];
+        if (!option) return;
+        selectionPending.current = true;
+        setChosen(index);
+        onSendChoice(option.message ?? option.label);
+      }}
+    />
+  );
 }
 
 function TabsBlock({
@@ -898,28 +820,25 @@ function TabsBlock({
   readonly actions: InlineVisualBlocksActions;
 }) {
   const { t } = useTranslation();
-
   const [active, setActive] = useInlineVisualState(stateKey, "0");
-  const tab = block.tabs[Number(active)] ?? block.tabs[0]!;
+
+  const tabs = block.tabs.map((entry, tabIndex) => {
+    const value = String(tabIndex);
+    return {
+      value,
+      label: entry.label,
+      content: entry.blocks.map((child, blockIndex) => (
+        <LeafBlock
+          key={`${value}:${blockIndex}`}
+          block={child}
+          stateKey={`${stateKey}:${value}:${blockIndex}`}
+          actions={actions}
+        />
+      )),
+    };
+  });
+
   return (
-    <div className="flex min-w-0 flex-col gap-3.5">
-      <SegmentedPicker
-        value={active}
-        options={block.tabs.map((entry, index) => ({ value: String(index), label: entry.label }))}
-        onValueChange={setActive}
-        ariaLabel={t("chat:views")}
-        {...(compactTabs(block.tabs) ? { className: "max-w-md" } : { variant: "buttons" as const })}
-      />
-      <div className="flex min-w-0 flex-col gap-4 [contain:layout_style]">
-        {tab.blocks.map((child, index) => (
-          <LeafBlock
-            key={`${active}:${index}`}
-            block={child}
-            stateKey={`${stateKey}:${active}:${index}`}
-            actions={actions}
-          />
-        ))}
-      </div>
-    </div>
+    <ArcTabs value={active} onValueChange={setActive} tabs={tabs} ariaLabel={t("chat:views")} />
   );
 }
