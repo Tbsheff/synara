@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSidebarOrchestratorRows,
   type SidebarHubSummaryInput,
+  type SidebarOrchestratorThreadInput,
 } from "./SidebarOrchestratorsSection.logic";
 
 function makeMate(input: {
@@ -28,6 +29,20 @@ function makeMate(input: {
     createdAt: "2026-12-14T00:00:00.000Z",
     updatedAt: "2026-12-14T00:00:00.000Z",
   } as unknown as Mate;
+}
+
+function makeThreadState(
+  overrides: Partial<SidebarOrchestratorThreadInput> = {},
+): SidebarOrchestratorThreadInput {
+  return {
+    archivedAt: null,
+    session: null,
+    latestTurn: null,
+    hasLiveTailWork: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    ...overrides,
+  };
 }
 
 describe("buildSidebarOrchestratorRows", () => {
@@ -76,6 +91,7 @@ describe("buildSidebarOrchestratorRows", () => {
         working: r.working,
         needsYou: r.needsYou,
         threadCount: r.threadCount,
+        activeThreadCount: r.activeThreadCount,
       })),
     ).toEqual([
       {
@@ -85,6 +101,7 @@ describe("buildSidebarOrchestratorRows", () => {
         working: false,
         needsYou: false,
         threadCount: 0,
+        activeThreadCount: 0,
       },
       {
         id: "mate-leo",
@@ -93,6 +110,7 @@ describe("buildSidebarOrchestratorRows", () => {
         working: false,
         needsYou: true,
         threadCount: 0,
+        activeThreadCount: 0,
       },
       {
         id: "hub-1",
@@ -101,6 +119,7 @@ describe("buildSidebarOrchestratorRows", () => {
         working: false,
         needsYou: false,
         threadCount: 2,
+        activeThreadCount: 0,
       },
     ]);
   });
@@ -141,15 +160,199 @@ describe("buildSidebarOrchestratorRows", () => {
         id: mateWorker.id,
         working: true,
         needsYou: false,
+        activeThreadCount: 0,
       }),
       expect.objectContaining({
         id: hubId,
         working: true,
         needsYou: true,
         threadCount: 1,
+        activeThreadCount: 1,
+        needsYouThreadCount: 1,
+        runningThreadCount: 0,
         coordinatorIcon: "brain",
         coordinatorColor: "violet",
       }),
+    ]);
+  });
+
+  it("counts only running and needs-you member threads without double-counting or counting coordinator/archived threads", () => {
+    const mateIdle = makeMate({ id: "mate-idle", name: "SynMate", kind: "main", status: "idle" });
+    const hubRunningId = "hub-run" as ProjectId;
+    const hubNeedsYouId = "hub-wait" as ProjectId;
+    const hubCombinedId = "hub-combined" as ProjectId;
+
+    const coordIdle = mateIdle.threadId;
+    const coordRun = "coord-run" as ThreadId;
+    const coordWait = "coord-wait" as ThreadId;
+    const coordCombined = "coord-combined" as ThreadId;
+
+    const wIdle1 = "w-idle-1" as ThreadId;
+    const wIdle2 = "w-idle-2" as ThreadId;
+    const wRun1 = "w-run-1" as ThreadId;
+    const wRun2 = "w-run-2" as ThreadId;
+    const wWaitApproval = "w-wait-approval" as ThreadId;
+    const wWaitSummary = "w-wait-summary" as ThreadId;
+    const wBoth = "w-both" as ThreadId;
+    const wArchived = "w-archived" as ThreadId;
+    const wClosedApproval = "w-closed-approval" as ThreadId;
+
+    const threadsById: Record<string, SidebarOrchestratorThreadInput> = {
+      [coordCombined]: makeThreadState({
+        session: {
+          provider: "codex",
+          status: "running",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "running",
+        },
+      }),
+      [wIdle1]: makeThreadState({
+        session: {
+          provider: "codex",
+          status: "ready",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "ready",
+        },
+      }),
+      [wIdle2]: makeThreadState(),
+      [wRun1]: makeThreadState({
+        session: {
+          provider: "codex",
+          status: "running",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "running",
+        },
+      }),
+      [wRun2]: makeThreadState({ hasLiveTailWork: true }),
+      [wWaitApproval]: makeThreadState({
+        hasPendingApprovals: true,
+        session: {
+          provider: "codex",
+          status: "ready",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "ready",
+        },
+      }),
+      [wClosedApproval]: makeThreadState({
+        hasPendingApprovals: true,
+        session: {
+          provider: "codex",
+          status: "closed",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "stopped",
+        },
+      }),
+      [wBoth]: makeThreadState({
+        hasLiveTailWork: true,
+        hasPendingUserInput: true,
+        session: {
+          provider: "codex",
+          status: "running",
+          createdAt: "2026-12-16T00:00:00Z",
+          updatedAt: "2026-12-16T00:00:00Z",
+          orchestrationStatus: "running",
+        },
+      }),
+      [wArchived]: makeThreadState({
+        archivedAt: "2026-12-16T01:00:00Z",
+        hasLiveTailWork: true,
+      }),
+    };
+
+    const summaries = new Map<ProjectId, SidebarHubSummaryInput>([
+      [
+        mateIdle.id,
+        {
+          coordinatorThreadId: coordIdle,
+          memberThreadIds: [coordIdle, wIdle1, wIdle2, wClosedApproval],
+          needsYouThreadIds: [],
+        },
+      ],
+      [
+        hubRunningId,
+        {
+          coordinatorThreadId: coordRun,
+          memberThreadIds: [coordRun, wRun1, wRun2, wIdle1],
+          needsYouThreadIds: [],
+        },
+      ],
+      [
+        hubNeedsYouId,
+        {
+          coordinatorThreadId: coordWait,
+          memberThreadIds: [coordWait, wWaitApproval, wIdle1],
+          needsYouThreadIds: [wWaitSummary],
+        },
+      ],
+      [
+        hubCombinedId,
+        {
+          coordinatorThreadId: coordCombined,
+          memberThreadIds: [coordCombined, wRun1, wBoth, wWaitApproval, wIdle1, wArchived],
+          needsYouThreadIds: [coordCombined, wBoth, wArchived],
+        },
+      ],
+    ]);
+
+    const rows = buildSidebarOrchestratorRows({
+      mates: [mateIdle],
+      groupProjects: [
+        { id: hubRunningId, name: "Runner" },
+        { id: hubNeedsYouId, name: "Reviewer" },
+        { id: hubCombinedId, name: "Combined" },
+      ],
+      hubSummariesByProjectId: summaries,
+      activeThreadId: null,
+      threadsById,
+    });
+
+    expect(
+      rows.map((r) => ({
+        id: r.id,
+        threadCount: r.threadCount,
+        activeThreadCount: r.activeThreadCount,
+        runningThreadCount: r.runningThreadCount,
+        needsYouThreadCount: r.needsYouThreadCount,
+        needsYou: r.needsYou,
+      })),
+    ).toEqual([
+      {
+        id: mateIdle.id,
+        threadCount: 3,
+        activeThreadCount: 0,
+        runningThreadCount: 0,
+        needsYouThreadCount: 0,
+        needsYou: false,
+      },
+      {
+        id: hubRunningId,
+        threadCount: 3,
+        activeThreadCount: 2,
+        runningThreadCount: 2,
+        needsYouThreadCount: 0,
+        needsYou: false,
+      },
+      {
+        id: hubNeedsYouId,
+        threadCount: 2,
+        activeThreadCount: 2,
+        runningThreadCount: 0,
+        needsYouThreadCount: 2,
+        needsYou: true,
+      },
+      {
+        id: hubCombinedId,
+        threadCount: 4,
+        activeThreadCount: 3,
+        runningThreadCount: 1,
+        needsYouThreadCount: 2,
+        needsYou: true,
+      },
     ]);
   });
 
@@ -195,6 +398,7 @@ describe("buildSidebarOrchestratorRows", () => {
         active: r.active,
         needsYou: r.needsYou,
         threadCount: r.threadCount,
+        activeThreadCount: r.activeThreadCount,
       })),
     ).toEqual([
       {
@@ -204,6 +408,7 @@ describe("buildSidebarOrchestratorRows", () => {
         active: true,
         needsYou: true,
         threadCount: 1,
+        activeThreadCount: 1,
       },
       {
         id: namedFromCoordId,
@@ -212,6 +417,7 @@ describe("buildSidebarOrchestratorRows", () => {
         active: false,
         needsYou: false,
         threadCount: 0,
+        activeThreadCount: 0,
       },
       {
         id: unconfiguredHubId,
@@ -220,6 +426,7 @@ describe("buildSidebarOrchestratorRows", () => {
         active: false,
         needsYou: false,
         threadCount: 0,
+        activeThreadCount: 0,
       },
     ]);
   });
