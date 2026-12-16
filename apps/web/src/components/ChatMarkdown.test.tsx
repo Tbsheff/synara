@@ -240,7 +240,7 @@ describe("ChatMarkdown", () => {
     expect(markup).not.toContain("synara://threads/demo-thread-working");
   });
 
-  it("renders GitHub pull request links with inline PR icon and underline styling", () => {
+  it("renders GitHub pull request links as inline PR pills", () => {
     const markup = renderMarkdown(
       "Review [PR #104](https://github.com/Tbsheff/synara/pull/104) before merge.",
     );

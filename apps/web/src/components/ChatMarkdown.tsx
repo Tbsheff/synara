@@ -1598,19 +1598,16 @@ const MARKDOWN_COMPONENTS: Components = {
       : null;
     if (customThreadLink !== null) return customThreadLink;
     if (threadHref && onOpenThread) {
+      const threadTitle = nodeToPlainText(children).trim();
       return (
         <button
           type="button"
-          className="chat-markdown-thread-link group/threadlink mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 align-baseline font-medium text-foreground no-underline ring-1 ring-border transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.11] hover:ring-[var(--border-strong,var(--color-border-heavy))] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          title={threadTitle || undefined}
+          className="chat-markdown-entity-pill chat-markdown-thread-link"
           onClick={() => onOpenThread(ThreadId.makeUnsafe(threadHref))}
         >
-          <ChatBubbleIcon
-            className="inline-block size-[0.92em] shrink-0 text-info transition-colors duration-150 group-hover/threadlink:text-info"
-            aria-hidden
-          />
-          <span className="underline decoration-info/55 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/threadlink:decoration-info">
-            {linkedChildren}
-          </span>
+          <ChatBubbleIcon className="chat-markdown-entity-pill__icon" aria-hidden />
+          <span className="chat-markdown-entity-pill__label">{linkedChildren}</span>
         </button>
       );
     }
@@ -1635,15 +1632,17 @@ const MARKDOWN_COMPONENTS: Components = {
     if (!targetPath) {
       const isGitHubPullRequest =
         isExternalHttp && GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref);
+      const prTitle = isGitHubPullRequest ? nodeToPlainText(children).trim() : "";
       return (
         <a
           {...props}
           href={restoredHref}
           target="_blank"
           rel="noopener noreferrer"
+          {...(isGitHubPullRequest && prTitle && !props.title ? { title: prTitle } : {})}
           className={
             isGitHubPullRequest
-              ? "chat-markdown-pr-link group/prlink mx-0.5 inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 align-baseline font-medium text-foreground! no-underline! ring-1 ring-border transition-[background-color,box-shadow] duration-150 ease-out hover:bg-foreground/[0.11] hover:ring-[var(--border-strong,var(--color-border-heavy))]"
+              ? "chat-markdown-entity-pill chat-markdown-pr-link"
               : isExternalHttp
                 ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
                 : props.className
@@ -1671,13 +1670,8 @@ const MARKDOWN_COMPONENTS: Components = {
         >
           {isGitHubPullRequest ? (
             <>
-              <GitPullRequestIcon
-                className="inline-block size-[0.92em] shrink-0 text-status-open"
-                aria-hidden
-              />
-              <span className="underline decoration-status-open/60 decoration-from-font underline-offset-[3px] [text-decoration-skip-ink:auto] transition-[text-decoration-color] duration-150 group-hover/prlink:decoration-status-open">
-                {linkedChildren}
-              </span>
+              <GitPullRequestIcon className="chat-markdown-entity-pill__icon" aria-hidden />
+              <span className="chat-markdown-entity-pill__label">{linkedChildren}</span>
             </>
           ) : (
             <>
