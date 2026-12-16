@@ -557,6 +557,12 @@ it("contains wide tables and choices with zero horizontal bleed and supports lin
   expect(panel.getBoundingClientRect().left).toBeGreaterThanOrEqual(figureRect.left - 1);
   expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(figureRect.right + 1);
 
+  const tableRows = panel.querySelectorAll<HTMLTableRowElement>("tbody tr");
+  const lastRowRect = tableRows[tableRows.length - 1]!.getBoundingClientRect();
+  const panelRect = panel.getBoundingClientRect();
+  expect(Math.abs(lastRowRect.left - panelRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(lastRowRect.right - panelRect.right)).toBeLessThanOrEqual(1);
+
   const choiceBtn = screen.getByRole("button", { name: /Keep polish/ }).element();
   expect(choiceBtn.getBoundingClientRect().left).toBeGreaterThanOrEqual(figureRect.left - 1);
   expect(choiceBtn.getBoundingClientRect().right).toBeLessThanOrEqual(figureRect.right + 1);

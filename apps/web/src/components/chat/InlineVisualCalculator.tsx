@@ -63,7 +63,7 @@ export function InlineVisualCalculator({
             <button
               type="button"
               onClick={() => setValues(defaults)}
-              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-2 py-0.5 font-medium text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               Reset
             </button>
