@@ -13,7 +13,7 @@ import {
 import { cn } from "~/lib/utils";
 import type { derivePendingUserInputProgress } from "../../pendingUserInput";
 import type { SessionPhase } from "../../types";
-import { Button } from "../ui/button";
+import { Button, buttonVariants } from "../ui/button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { ComposerStopButton } from "./ComposerStopButton";
@@ -294,13 +294,12 @@ export function ChatComposerFooter({
         ) : showStop ? (
           <>
             {voice.enabled &&
-            !submission.connecting &&
             !voice.recording &&
             !voice.transcribing &&
             !submission.hasPendingUserInputs ? (
               <ComposerVoiceButton
                 appearance="circle"
-                disabled={submission.busy || submission.expired}
+                disabled={submission.connecting || submission.busy || submission.expired}
                 isRecording={false}
                 isStarting={voice.starting}
                 isTranscribing={false}
@@ -328,28 +327,32 @@ export function ChatComposerFooter({
           </>
         ) : !submission.hasPendingUserInputs && !voice.recording && !voice.transcribing ? (
           submission.showPlanFollowUp ? (
-            submission.hasPrompt ? (
-              <Button
-                type="submit"
-                size="sm"
-                className="h-9 rounded-full px-4 sm:h-8"
-                disabled={
-                  submission.busy ||
-                  submission.connecting ||
-                  submission.expired ||
-                  submission.hasPendingCacheReview
-                }
+            <div className="inline-grid shrink-0 items-center">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none invisible col-start-1 row-start-1 inline-flex select-none items-center"
               >
-                {submission.connecting || submission.busy
-                  ? t("chat:composer_sending")
-                  : t("chat:composer_refine")}
-              </Button>
-            ) : (
-              <div className="flex items-center">
+                <span className={cn(buttonVariants({ size: "sm" }), "h-9 px-4 sm:h-8")}>
+                  {t("chat:composer_implement")}
+                </span>
+                <span className={cn(buttonVariants({ size: "sm" }), "h-9 px-2 sm:h-8")}>
+                  <ChevronDownIcon className="size-3.5" />
+                </span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  buttonVariants({ size: "sm" }),
+                  "pointer-events-none invisible col-start-1 row-start-1 h-9 select-none px-4 sm:h-8",
+                )}
+              >
+                {t("chat:composer_refine")}
+              </span>
+              {submission.hasPrompt ? (
                 <Button
                   type="submit"
                   size="sm"
-                  className="h-9 rounded-l-full rounded-r-none px-4 sm:h-8"
+                  className="col-start-1 row-start-1 h-9 w-full justify-center rounded-full px-4 sm:h-8"
                   disabled={
                     submission.busy ||
                     submission.connecting ||
@@ -359,43 +362,61 @@ export function ChatComposerFooter({
                 >
                   {submission.connecting || submission.busy
                     ? t("chat:composer_sending")
-                    : t("chat:composer_implement")}
+                    : t("chat:composer_refine")}
                 </Button>
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        size="sm"
-                        variant="default"
-                        className="h-9 rounded-l-none rounded-r-full border-l-white/12 px-2 sm:h-8"
-                        aria-label={t("chat:composer_implementationActions")}
+              ) : (
+                <div className="col-start-1 row-start-1 flex w-full items-center">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-9 flex-1 justify-center rounded-l-full rounded-r-none px-4 sm:h-8"
+                    disabled={
+                      submission.busy ||
+                      submission.connecting ||
+                      submission.expired ||
+                      submission.hasPendingCacheReview
+                    }
+                  >
+                    {submission.connecting || submission.busy
+                      ? t("chat:composer_sending")
+                      : t("chat:composer_implement")}
+                  </Button>
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="sm"
+                          variant="default"
+                          className="h-9 shrink-0 rounded-l-none rounded-r-full border-l-white/12 px-2 sm:h-8"
+                          aria-label={t("chat:composer_implementationActions")}
+                          disabled={
+                            submission.busy ||
+                            submission.connecting ||
+                            submission.expired ||
+                            submission.hasPendingCacheReview
+                          }
+                        />
+                      }
+                    >
+                      <ChevronDownIcon className="size-3.5" />
+                    </MenuTrigger>
+                    <ComposerPickerMenuPopup align="end" side="top">
+                      <MenuItem
                         disabled={
                           submission.busy ||
                           submission.connecting ||
                           submission.expired ||
                           submission.hasPendingCacheReview
                         }
-                      />
-                    }
-                  >
-                    <ChevronDownIcon className="size-3.5" />
-                  </MenuTrigger>
-                  <ComposerPickerMenuPopup align="end" side="top">
-                    <MenuItem
-                      disabled={
-                        submission.busy ||
-                        submission.connecting ||
-                        submission.expired ||
-                        submission.hasPendingCacheReview
-                      }
-                      onClick={() => void submission.onImplementInNewThread()}
-                    >
-                      {t("chat:composer_implementNewThread")}
-                    </MenuItem>
-                  </ComposerPickerMenuPopup>
-                </Menu>
-              </div>
-            )
+                        onClick={() => void submission.onImplementInNewThread()}
+                      >
+                        {t("chat:composer_implementNewThread")}
+                      </MenuItem>
+                    </ComposerPickerMenuPopup>
+                  </Menu>
+                </div>
+              )}
+            </div>
           ) : (
             <>
               {voice.enabled ? (

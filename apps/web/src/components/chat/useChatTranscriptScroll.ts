@@ -574,6 +574,13 @@ export function useChatTranscriptScroll({
 
     const scrollContainer = getScrollContainer(legendListRef);
     if (!scrollContainer) return;
+    const composerInsetShrank = insetDeltaPx < 0;
+    if (composerInsetShrank) {
+      if (!isUserScrollDetachedRef.current) {
+        programmaticScrollUntilRef.current = performance.now() + 200;
+      }
+      return;
+    }
     const wasNearEndBeforeResize = isScrollContainerNearBottom({
       scrollTop: scrollContainer.scrollTop,
       clientHeight: scrollContainer.clientHeight,

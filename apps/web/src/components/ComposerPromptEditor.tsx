@@ -99,7 +99,8 @@ import {
 
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 
-const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto overscroll-contain";
+const COMPOSER_TEXT_SCROLL_CLASS_NAME =
+  "max-h-[200px] overflow-y-auto overscroll-contain [scrollbar-gutter:stable]";
 
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
