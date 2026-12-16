@@ -92,8 +92,34 @@ describe("LiveReloadCoordinator.logic", () => {
         null,
       ).visible,
     ).toBe(false);
-    const legacyState = { ...state, tiers: undefined } as unknown as DesktopLiveReloadState;
+    const legacyState = {
+      enabled: true,
+      autoStart: true,
+      repoRoot: "/repo/synara",
+      webDevUrl: "http://localhost:5733",
+      serverEntry: null,
+      mode: "active",
+      viteManaged: true,
+      serverWatcherManaged: true,
+      lastError: null,
+    } as unknown as DesktopLiveReloadState;
     expect(describePendingReloadPill(legacyState, null).visible).toBe(false);
+
+    const partialServerTierState = makeState({
+      tiers: {
+        ...state.tiers,
+        server: {
+          ...state.tiers.server,
+          pendingReload: true,
+          activeTurnCount: undefined as unknown as number,
+          backgroundTaskCount: undefined as unknown as number,
+        },
+      },
+    });
+    const partialPill = describePendingReloadPill(partialServerTierState, null);
+    expect(partialPill.visible).toBe(true);
+    expect(partialPill.busy).toBe(false);
+    expect(partialPill.detail).toContain("Threads idle");
   });
 
   it("formats dedicated reload confirmation copy without mentioning Quit", () => {
@@ -107,5 +133,10 @@ describe("LiveReloadCoordinator.logic", () => {
     expect(copy.description).toContain("1 active turn");
     expect(copy.description).toContain("2 background tasks");
     expect(copy.title.toLowerCase()).not.toContain("quit");
+
+    const missingCountsCopy = describeReloadConfirmationCopy({
+      requestId: "req-2",
+    } as unknown as Parameters<typeof describeReloadConfirmationCopy>[0]);
+    expect(missingCountsCopy.title).toBe("Reload backend server now?");
   });
 });

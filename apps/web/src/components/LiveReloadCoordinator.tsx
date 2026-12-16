@@ -49,20 +49,20 @@ export function LiveReloadCoordinator() {
     if (!liveReloadBridge) return;
     let active = true;
     void liveReloadBridge
-      .getState()
-      .then((initial) => {
-        if (active) setState(initial);
+      .getState?.()
+      ?.then((initial) => {
+        if (active && initial) setState(initial);
       })
       .catch(() => undefined);
-    const unsubState = liveReloadBridge.onState((next) => {
-      if (active) setState(next);
+    const unsubState = liveReloadBridge.onState?.((next) => {
+      if (active && next) setState(next);
     });
     const unsubConfirm = liveReloadBridge.onReloadConfirmationRequest?.((request) => {
-      if (active) setConfirmRequest(request);
+      if (active && request) setConfirmRequest(request);
     });
     return () => {
       active = false;
-      unsubState();
+      unsubState?.();
       unsubConfirm?.();
     };
   }, [liveReloadBridge]);
@@ -78,7 +78,7 @@ export function LiveReloadCoordinator() {
   );
 
   const handleReloadNowFromPill = useCallback(async () => {
-    if (!liveReloadBridge || reloadingNow) return;
+    if (!liveReloadBridge?.reloadBackend || reloadingNow) return;
     setReloadingNow(true);
     try {
       const reloaded = await liveReloadBridge.reloadBackend();
@@ -106,6 +106,9 @@ export function LiveReloadCoordinator() {
 
   const pill = describePendingReloadPill(state, dismissedSnapshotKey);
   const confirmCopy = confirmRequest ? describeReloadConfirmationCopy(confirmRequest) : null;
+  const confirmActiveThreads = Array.isArray(confirmRequest?.activeThreads)
+    ? confirmRequest.activeThreads
+    : [];
 
   return (
     <>
@@ -178,9 +181,9 @@ export function LiveReloadCoordinator() {
                     >
                       {confirmCopy.description}
                     </AlertDialogPrimitive.Description>
-                    {confirmRequest.activeThreads.length > 0 ? (
+                    {confirmActiveThreads.length > 0 ? (
                       <ul className="m-0 mt-3 flex max-h-[35vh] list-none flex-col gap-2 overflow-y-auto p-0">
-                        {confirmRequest.activeThreads.map((thread) => (
+                        {confirmActiveThreads.map((thread) => (
                           <li key={thread.id} className="flex min-w-0 items-center gap-2.5">
                             <ThreadRunningSpinner />
                             <span className="truncate text-ui text-foreground">{thread.title}</span>

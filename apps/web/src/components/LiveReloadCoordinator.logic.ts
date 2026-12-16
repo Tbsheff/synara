@@ -41,8 +41,8 @@ export function describePendingReloadPill(
       busy: false,
     };
   }
-  const turns = serverTier.activeTurnCount;
-  const bg = serverTier.backgroundTaskCount;
+  const turns = serverTier.activeTurnCount ?? 0;
+  const bg = serverTier.backgroundTaskCount ?? 0;
   const busy = turns > 0 || bg > 0;
 
   let detail: string;
@@ -73,7 +73,8 @@ export interface ReloadConfirmationCopy {
 export function describeReloadConfirmationCopy(
   request: DesktopLiveReloadConfirmationRequest,
 ): ReloadConfirmationCopy {
-  const { activeTurnCount, backgroundTaskCount } = request;
+  const activeTurnCount = request.activeTurnCount ?? 0;
+  const backgroundTaskCount = request.backgroundTaskCount ?? 0;
   if (activeTurnCount > 0 && backgroundTaskCount > 0) {
     return {
       title: "Reload backend server now?",

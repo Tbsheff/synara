@@ -51,7 +51,7 @@ export const HIBERNATION_OPTIONS: ReadonlyArray<{
 ];
 
 export function overallStatusPresentation(
-  mode: DesktopLiveReloadMode,
+  mode: DesktopLiveReloadMode | undefined,
   hibernated = false,
 ): StatusBadgePresentation {
   if (hibernated) {
@@ -83,6 +83,7 @@ export function overallStatusPresentation(
         badgeClassName: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
       };
     case "off":
+    default:
       return {
         label: "Off",
         dotClassName: "bg-muted-foreground/50",
@@ -92,7 +93,7 @@ export function overallStatusPresentation(
 }
 
 export function webTierPresentation(
-  status: DesktopLiveReloadWebTierStatus,
+  status: DesktopLiveReloadWebTierStatus | undefined,
 ): StatusBadgePresentation {
   switch (status) {
     case "active":
@@ -127,6 +128,7 @@ export function webTierPresentation(
         badgeClassName: "text-destructive",
       };
     case "off":
+    default:
       return {
         label: "Off",
         dotClassName: "bg-muted-foreground/45",
@@ -136,7 +138,7 @@ export function webTierPresentation(
 }
 
 export function serverTierPresentation(
-  status: DesktopLiveReloadServerTierStatus,
+  status: DesktopLiveReloadServerTierStatus | undefined,
 ): StatusBadgePresentation {
   switch (status) {
     case "ready":
@@ -184,6 +186,7 @@ export function serverTierPresentation(
         badgeClassName: "text-destructive",
       };
     case "off":
+    default:
       return {
         label: "Off",
         dotClassName: "bg-muted-foreground/45",
@@ -192,10 +195,40 @@ export function serverTierPresentation(
   }
 }
 
+export function resolveWebTierStatus(
+  state: DesktopLiveReloadState | null,
+): DesktopLiveReloadWebTierStatus {
+  const explicit = state?.tiers?.web?.status;
+  if (explicit) return explicit;
+  if (!state?.enabled) return "off";
+  if (state.hibernated) return "hibernated";
+  return state.mode ?? "off";
+}
+
+export function resolveWebTierUrl(state: DesktopLiveReloadState | null): string | null {
+  const explicit = state?.tiers?.web?.url;
+  if (explicit !== undefined) return explicit;
+  if (!state?.enabled || state.mode === "fallback") return null;
+  return state.webDevUrl || null;
+}
+
+export function resolveServerTierStatus(
+  state: DesktopLiveReloadState | null,
+): DesktopLiveReloadServerTierStatus {
+  const explicit = state?.tiers?.server?.status;
+  if (explicit) return explicit;
+  if (!state?.enabled || state.watchMode === "web-only") return "off";
+  if (state.hibernated) return "hibernated";
+  if (state.mode === "fallback") return "fallback";
+  if (state.serverWatcherManaged) return "watching";
+  return state.serverEntry ? "ready" : "off";
+}
+
 export function promptTierPresentation(
   state: DesktopLiveReloadState | null,
 ): StatusBadgePresentation & { readonly activeCount: number; readonly totalCount: number } {
-  const overrides = state?.tiers?.prompts?.activeOverrides ?? [];
+  const rawOverrides = state?.tiers?.prompts?.activeOverrides;
+  const overrides = Array.isArray(rawOverrides) ? rawOverrides : [];
   const activeCount = overrides.filter((item) => item.exists).length;
   const totalCount = overrides.length;
   if (state?.tiers?.prompts?.status !== "active") {
@@ -250,8 +283,8 @@ export function validateLoopbackUrlDraft(
   return { ok: true, origin: parsed.origin };
 }
 
-export function formatByteSize(bytes: number | null): string {
-  if (bytes === null || bytes < 0) return "—";
+export function formatByteSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
   return `${(bytes / 1024).toFixed(1)} KB`;
 }

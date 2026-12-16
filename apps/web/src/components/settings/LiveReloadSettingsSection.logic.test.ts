@@ -5,6 +5,9 @@ import {
   formatByteSize,
   overallStatusPresentation,
   promptTierPresentation,
+  resolveServerTierStatus,
+  resolveWebTierStatus,
+  resolveWebTierUrl,
   serverTierPresentation,
   validateLoopbackUrlDraft,
   webTierPresentation,
@@ -99,7 +102,48 @@ describe("LiveReloadSettingsSection.logic", () => {
     expect(validateLoopbackUrlDraft("   ").ok).toBe(false);
 
     expect(formatByteSize(null)).toBe("—");
+    expect(formatByteSize(undefined)).toBe("—");
+    expect(formatByteSize(Number.NaN)).toBe("—");
     expect(formatByteSize(420)).toBe("420 B");
     expect(formatByteSize(2048)).toBe("2.0 KB");
+  });
+
+  it("degrades cleanly for legacy pre-PR #36 DesktopLiveReloadState and unknown status values", () => {
+    const legacyActiveState = {
+      enabled: true,
+      autoStart: true,
+      repoRoot: "/repo/synara",
+      webDevUrl: "http://localhost:5733",
+      serverEntry: null,
+      mode: "active",
+      viteManaged: true,
+      serverWatcherManaged: true,
+      lastError: null,
+    } as unknown as DesktopLiveReloadState;
+
+    expect(resolveWebTierStatus(legacyActiveState)).toBe("active");
+    expect(resolveWebTierUrl(legacyActiveState)).toBe("http://localhost:5733");
+    expect(resolveServerTierStatus(legacyActiveState)).toBe("watching");
+    expect(promptTierPresentation(legacyActiveState)).toMatchObject({
+      label: "Off",
+      activeCount: 0,
+      totalCount: 0,
+    });
+
+    const legacyFallbackState = {
+      ...legacyActiveState,
+      mode: "fallback",
+      serverWatcherManaged: false,
+    } as unknown as DesktopLiveReloadState;
+    expect(resolveWebTierStatus(legacyFallbackState)).toBe("fallback");
+    expect(resolveWebTierUrl(legacyFallbackState)).toBeNull();
+    expect(resolveServerTierStatus(legacyFallbackState)).toBe("fallback");
+
+    expect(overallStatusPresentation(undefined).label).toBe("Off");
+    expect(overallStatusPresentation("future-mode" as never).label).toBe("Off");
+    expect(webTierPresentation(undefined).label).toBe("Off");
+    expect(webTierPresentation("future-status" as never).label).toBe("Off");
+    expect(serverTierPresentation(undefined).label).toBe("Off");
+    expect(serverTierPresentation("future-status" as never).label).toBe("Off");
   });
 });
