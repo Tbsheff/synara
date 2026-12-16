@@ -114,16 +114,21 @@ export interface ThemeDerivedTokens {
   buttonTertiaryBackground: string;
   buttonTertiaryBackgroundActive: string;
   buttonTertiaryBackgroundHover: string;
+  canvasSurface: string;
+  chromeSurface: string;
   controlBackground: string;
   controlBackgroundOpaque: string;
   elevatedPrimary: string;
   elevatedPrimaryOpaque: string;
   elevatedSecondary: string;
   elevatedSecondaryOpaque: string;
+  elevatedSurface: string;
   iconAccent: string;
   iconPrimary: string;
   iconSecondary: string;
   iconTertiary: string;
+  insetSurface: string;
+  paneSurface: string;
   simpleScrim: string;
   textAccent: string;
   textButtonPrimary: string;
@@ -132,6 +137,7 @@ export interface ThemeDerivedTokens {
   textForeground: string;
   textForegroundSecondary: string;
   textForegroundTertiary: string;
+  textPlaceholder: string;
 }
 
 export interface ResolvedThemeTokens {
@@ -169,17 +175,11 @@ const BLACK: RgbColor = { blue: 0, green: 0, red: 0 };
 const WHITE: RgbColor = { blue: 255, green: 255, red: 255 };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const THEME_SHARE_PREFIX = "codex-theme-v1:";
-const CONTRAST_CURVE_BELOW_BASELINE = 0.7;
 const CONTRAST_CURVE_ABOVE_BASELINE = 2;
-// Keep Codex's original curve anchors even though Synara presets start at zero.
-// This makes the new default render exactly like manually moving the old slider to zero.
 const CONTRAST_CURVE_BASELINE: Record<ThemeVariant, number> = {
   dark: 60,
   light: 45,
 };
-// Normalized strength of Codex's default light contrast (45 on the slider): the lowest the
-// light tertiary text tone goes.
-const LIGHT_TERTIARY_CONTRAST_FLOOR = CONTRAST_CURVE_BASELINE.light / 100;
 // Secondary and tertiary text and icons take their hue from a faintly cool version of the
 // ink: a pure neutral gray reads warm next to a warm accent. The shift is an OKLab offset
 // toward blue, at full strength for a neutral ink and fading to nothing as the ink's own
@@ -190,25 +190,9 @@ const GRAY_INK_OWN_HUE_CHROMA = 0.03;
 const GRAY_INK_MIN_LIGHTNESS = 0.16;
 const GRAY_INK_GAMUT_LIGHTNESS_STEP = 0.002;
 const GRAY_INK_GAMUT_MAX_STEPS = 60;
-const SURFACE_UNDER_BASE_ALPHA: Record<ThemeVariant, number> = {
-  dark: 0.16,
-  light: 0.04,
-};
-const SURFACE_UNDER_CONTRAST_STEP: Record<ThemeVariant, number> = {
-  dark: 0.0015,
-  light: 0.0012,
-};
 const WARNING_COLOR_BY_VARIANT: Record<ThemeVariant, string> = {
-  dark: "#f5b44a",
-  light: "#d97706",
-};
-const PANEL_BASE_ALPHA: Record<ThemeVariant, number> = {
-  dark: 0.03,
-  light: 0.18,
-};
-const PANEL_CONTRAST_STEP: Record<ThemeVariant, number> = {
-  dark: 0.03,
-  light: 0.008,
+  dark: "#f2b94b",
+  light: "#945500",
 };
 const CODE_THEME_SEED_PATCH_METADATA: Partial<
   Record<string, Partial<Record<ThemeVariant, CodeThemeSeedPatchMetadata>>>
@@ -864,12 +848,8 @@ export function buildThemeCssVariables(
   const translucencyScope: WindowTranslucencyScope =
     material === "opaque" ? "none" : translucency.sidebarOnly ? "sidebar" : "window";
   const wholeWindowGlass = translucencyScope === "window";
-  // Codex paints the app sidebar with the PRIMARY surface (--color-background-surface,
-  // mapped through --color-token-side-bar-background), not the darker "under" surface.
-  // The under-surface is reserved for the window body behind the content (see
-  // --app-shell-background / --background). Sourcing the sidebar from the primary
-  // surface keeps its pure color matching Codex in both light and dark.
-  const sidebarSurface = readCodexVariable("--color-background-surface");
+  const chromeSurface = resolvedTokens.derived.chromeSurface;
+  const paneSurface = resolvedTokens.derived.paneSurface;
   const settingsSurface = readCodexVariable("--color-background-surface");
   const contentSurface = readCodexVariable("--color-background-surface");
   // The glass fill at the chosen opacity. Dark themes deepen it toward black so it reads
@@ -877,8 +857,17 @@ export function buildThemeCssVariables(
   // index.css.
   const glassSurface =
     variant === "dark"
-      ? `color-mix(in srgb, color-mix(in srgb, ${sidebarSurface} 80%, black) ${translucentOpacity}%, transparent)`
-      : `color-mix(in srgb, ${sidebarSurface} ${translucentOpacity}%, transparent)`;
+      ? `color-mix(in srgb, color-mix(in srgb, ${paneSurface} 80%, black) ${translucentOpacity}%, transparent)`
+      : `color-mix(in srgb, ${paneSurface} ${translucentOpacity}%, transparent)`;
+  const paneSurfaceToken = wholeWindowGlass
+    ? variant === "dark"
+      ? "color-mix(in srgb, black 18%, transparent)"
+      : "color-mix(in srgb, var(--foreground) 3.5%, transparent)"
+    : paneSurface;
+  const elevatedShadow =
+    variant === "dark"
+      ? "0 0 0 1px rgba(255, 255, 255, 0.12)"
+      : "0 0 0 1px rgba(17, 19, 24, 0.08), 0 2px 6px -1px rgba(17, 19, 24, 0.06)";
   const composerSurface =
     variant === "dark"
       ? readCodexVariable("--color-background-control-opaque")
@@ -918,7 +907,13 @@ export function buildThemeCssVariables(
         : readCodexVariable("--color-background-surface-under"),
     // Route content surfaces (chat column, route wrappers, dock body); see
     // `.app-content-surface` in index.css.
+    "--app-chrome-surface": chromeSurface,
     "--app-content-surface": wholeWindowGlass ? "transparent" : contentSurface,
+    "--app-elevated-shadow": elevatedShadow,
+    "--app-elevated-surface": resolvedTokens.derived.elevatedSurface,
+    "--app-inset-surface": resolvedTokens.derived.insetSurface,
+    "--app-pane-surface": paneSurfaceToken,
+    "--app-pane-surface-opaque": paneSurface,
     // Rail layout shell (top strip + rail): a solid tone on opaque windows, a sheer tint
     // over the desktop blur so the glass still shows through (see index.css rail rules).
     // Light keeps a denser tint so the shell stays a light grey over bright wallpapers.
@@ -958,13 +953,15 @@ export function buildThemeCssVariables(
         ? glassSurface
         : wholeWindowGlass
           ? "transparent"
-          : sidebarSurface,
+          : paneSurface,
     // Sidebar icon chips need a fill of their own so overlapping chips stay separated.
-    "--app-sidebar-chip-surface": translucencyScope === "none" ? sidebarSurface : glassSurface,
+    "--app-sidebar-chip-surface": translucencyScope === "none" ? paneSurface : glassSurface,
     // Matches the chat surface exactly: opaque unless the whole window is glass.
     "--app-settings-surface": wholeWindowGlass ? "transparent" : settingsSurface,
     "--background": readCodexVariable("--color-background-surface-under"),
     "--border": readCodexVariable("--color-border"),
+    "--border-strong": readCodexVariable("--color-border-heavy"),
+    "--border-subtle": readCodexVariable("--color-border-light"),
     "--card": readCodexVariable("--color-background-panel"),
     "--card-foreground": readCodexVariable("--color-text-foreground"),
     "--composer-surface": composerSurface,
@@ -985,7 +982,7 @@ export function buildThemeCssVariables(
     "--ring": readCodexVariable("--color-border-focus"),
     "--secondary": readCodexVariable("--color-background-button-secondary"),
     "--secondary-foreground": readCodexVariable("--color-text-button-secondary"),
-    "--sidebar": readCodexVariable("--color-background-surface"),
+    "--sidebar": paneSurface,
     "--sidebar-accent": readCodexVariable("--color-background-button-secondary-hover"),
     "--sidebar-accent-active": readCodexVariable("--color-background-button-secondary-hover"),
     // Selected sidebar row shares the user-message bubble gray so it pairs with the theme.
@@ -1045,16 +1042,21 @@ function buildComputedTheme(theme: ChromeTheme, variant: ThemeVariant) {
   const contrast = normalizeContrastStrength(theme.contrast, variant);
   const surface = parseHexColor(theme.surface);
   const ink = parseHexColor(theme.ink);
+  const grayInk = buildGrayInk(ink);
+  const elevation = buildSurfaceElevation(surface, grayInk, contrast, variant);
 
   return {
     accent: parseHexColor(theme.accent),
     contrast,
     editorBackground:
-      variant === "light" ? mixRgb(surface, WHITE, 0.12) : mixRgb(surface, ink, 0.07),
-    grayInk: buildGrayInk(ink),
+      variant === "light"
+        ? mixRgb(elevation.canvasRgb, WHITE, 0.12)
+        : mixRgb(elevation.canvasRgb, ink, 0.05),
+    elevation,
+    grayInk,
     ink,
     surface,
-    surfaceUnder: buildSurfaceUnder(theme, surface, ink, variant),
+    surfaceUnder: elevation.chromeHex,
     theme,
     variant,
   };
@@ -1101,8 +1103,8 @@ function buildCodexCssVariables(
     "--color-background-elevated-secondary": derivedTokens.elevatedSecondary,
     "--color-background-elevated-secondary-opaque": derivedTokens.elevatedSecondaryOpaque,
     "--color-background-panel": panelBackground,
-    "--color-background-surface": theme.theme.surface,
-    "--color-background-surface-under": theme.surfaceUnder,
+    "--color-background-surface": derivedTokens.canvasSurface,
+    "--color-background-surface-under": derivedTokens.chromeSurface,
     // The user message bubble has always reused the subtle secondary surface
     // (theme ink at ~4% over the background); keep it sourced from there.
     "--color-background-user-message": derivedTokens.buttonSecondaryBackground,
@@ -1132,9 +1134,9 @@ function buildCodexCssVariables(
     "--color-text-button-tertiary": derivedTokens.textButtonTertiary,
     "--color-text-foreground": derivedTokens.textForeground,
     "--color-text-foreground-secondary": derivedTokens.textForegroundSecondary,
-    // Codex's everyday secondary text (`--color-text-secondary`): ink at a fixed 65%.
-    "--color-text-secondary": formatRgba(theme.grayInk, 0.65),
+    "--color-text-secondary": derivedTokens.textForegroundSecondary,
     "--color-text-foreground-tertiary": derivedTokens.textForegroundTertiary,
+    "--color-text-placeholder": derivedTokens.textPlaceholder,
     "--vscode-terminal-ansiBlack": derivedTokens.textForegroundTertiary,
     "--vscode-terminal-ansiBlue": theme.theme.accent,
     "--vscode-terminal-ansiBrightBlack": derivedTokens.textForegroundSecondary,
@@ -1183,16 +1185,14 @@ function buildThemeTokenAliases(codexVariables: Record<string, string>): Record<
     ),
     "--color-token-checkbox-active-foreground": readCodexVariable("--color-text-foreground"),
     "--color-token-description-foreground": readCodexVariable("--color-text-foreground-secondary"),
-    "--color-token-disabled-foreground": readCodexVariable("--color-text-foreground-tertiary"),
+    "--color-token-disabled-foreground": readCodexVariable("--color-text-placeholder"),
     "--color-token-dropdown-background": readCodexVariable("--color-background-control-opaque"),
     "--color-token-focus-border": readCodexVariable("--color-border-focus"),
     "--color-token-foreground": readCodexVariable("--color-text-foreground"),
     "--color-token-input-background": readCodexVariable("--color-background-control"),
     "--color-token-input-border": readCodexVariable("--color-border"),
     "--color-token-input-foreground": readCodexVariable("--color-text-foreground"),
-    "--color-token-input-placeholder-foreground": readCodexVariable(
-      "--color-text-foreground-tertiary",
-    ),
+    "--color-token-input-placeholder-foreground": readCodexVariable("--color-text-placeholder"),
     "--color-token-link": readCodexVariable("--color-text-accent"),
     "--color-token-list-active-selection-background": readCodexVariable(
       "--color-background-button-secondary",
@@ -1270,123 +1270,246 @@ function getRequiredVariable(variables: Record<string, string>, name: string): s
 }
 
 function buildLightDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
-  // Mirrors Codex Electron's light chrome derivation from chrome-theme-C3NmvE0H.js.
-  const controlBase = mixRgb(theme.surface, WHITE, 0.09 + theme.contrast * 0.04);
-  const elevatedSecondaryBase = mixRgb(theme.surface, WHITE, 0.08 + theme.contrast * 0.08);
-  const elevatedPrimaryBase = mixRgb(theme.surface, WHITE, 0.16 + theme.contrast * 0.12);
+  const { elevation } = theme;
+  const controlBase = elevation.elevatedRgb;
+  const elevatedSecondaryBase = mixRgb(
+    elevation.canvasRgb,
+    theme.grayInk,
+    Math.min(0.18, 0.065 + theme.contrast * 0.025),
+  );
+  const elevatedPrimaryBase = elevation.popoverRgb;
+
+  const borderLightAlpha = Math.min(0.24, 0.08 + theme.contrast * 0.03);
+  const borderAlpha = Math.min(0.32, 0.13 + theme.contrast * 0.04);
+  const borderHeavyAlpha = Math.min(0.45, 0.21 + theme.contrast * 0.06);
+
+  const secondaryAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.paneRgb,
+    Math.min(0.9, 0.75 + theme.contrast * 0.08),
+    7,
+    0.92,
+  );
+  const tertiaryAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.paneRgb,
+    Math.min(0.84, 0.65 + theme.contrast * 0.08),
+    5.5,
+    0.85,
+  );
+  const placeholderAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.insetRgb,
+    Math.min(0.74, 0.56 + theme.contrast * 0.08),
+    4.2,
+    0.74,
+  );
 
   return {
-    accentBackground: mixHex(theme.theme.surface, theme.theme.accent, 0.11 + theme.contrast * 0.04),
-    accentBackgroundActive: mixHex(
-      theme.theme.surface,
+    accentBackground: mixHex(
+      elevation.canvasHex,
       theme.theme.accent,
-      0.13 + theme.contrast * 0.05,
+      Math.min(0.3, 0.11 + theme.contrast * 0.04),
+    ),
+    accentBackgroundActive: mixHex(
+      elevation.canvasHex,
+      theme.theme.accent,
+      Math.min(0.35, 0.14 + theme.contrast * 0.05),
     ),
     accentBackgroundHover: mixHex(
-      theme.theme.surface,
+      elevation.canvasHex,
       theme.theme.accent,
-      0.12 + theme.contrast * 0.045,
+      Math.min(0.32, 0.12 + theme.contrast * 0.045),
     ),
-    // Light borders run slightly stronger than Codex's base derivation so the chat
-    // seam (--color-border) and chat/header dividers (--color-border-light) read
-    // clearly on white surfaces. Keep the bump small; don't exceed borderHeavy.
-    border: formatRgba(theme.ink, 0.09 + theme.contrast * 0.04),
+    border: formatRgba(theme.ink, borderAlpha),
     // The border composited onto the surface: lines that cross or meet (the tool-call
     // branches) keep one even tone instead of darkening where they overlap.
-    borderOpaque: formatOpaqueRgb(
-      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.09 + theme.contrast * 0.04),
-    ),
+    borderOpaque: formatOpaqueRgb(mixRgb(elevation.canvasRgb, theme.ink, borderAlpha)),
     borderFocus: theme.theme.accent,
-    borderHeavy: formatRgba(theme.ink, 0.09 + theme.contrast * 0.06),
-    borderLight: formatRgba(theme.ink, 0.07 + theme.contrast * 0.02),
+    borderHeavy: formatRgba(theme.ink, borderHeavyAlpha),
+    borderLight: formatRgba(theme.ink, borderLightAlpha),
     buttonPrimaryBackground: theme.theme.ink,
-    buttonPrimaryBackgroundActive: formatRgba(theme.ink, 0.1 + theme.contrast * 0.12),
-    buttonPrimaryBackgroundHover: formatRgba(theme.ink, 0.05 + theme.contrast * 0.06),
-    buttonPrimaryBackgroundInactive: formatRgba(theme.ink, 0.18 + theme.contrast * 0.14),
-    buttonSecondaryBackground: formatRgba(theme.ink, 0.03),
-    buttonSecondaryBackgroundActive: formatRgba(theme.ink, 0.03 + theme.contrast * 0.02),
-    buttonSecondaryBackgroundHover: formatRgba(theme.ink, 0.03),
-    buttonSecondaryBackgroundInactive: formatRgba(theme.ink, 0.01 + theme.contrast * 0.02),
+    buttonPrimaryBackgroundActive: formatRgba(
+      theme.ink,
+      Math.min(0.3, 0.12 + theme.contrast * 0.08),
+    ),
+    buttonPrimaryBackgroundHover: formatRgba(
+      theme.ink,
+      Math.min(0.2, 0.07 + theme.contrast * 0.05),
+    ),
+    buttonPrimaryBackgroundInactive: formatRgba(
+      theme.ink,
+      Math.min(0.38, 0.18 + theme.contrast * 0.1),
+    ),
+    buttonSecondaryBackground: formatRgba(
+      theme.grayInk,
+      Math.min(0.14, 0.065 + theme.contrast * 0.02),
+    ),
+    buttonSecondaryBackgroundActive: formatRgba(
+      theme.grayInk,
+      Math.min(0.18, 0.09 + theme.contrast * 0.03),
+    ),
+    buttonSecondaryBackgroundHover: formatRgba(
+      theme.grayInk,
+      Math.min(0.16, 0.075 + theme.contrast * 0.025),
+    ),
+    buttonSecondaryBackgroundInactive: formatRgba(
+      theme.grayInk,
+      Math.min(0.08, 0.03 + theme.contrast * 0.015),
+    ),
     buttonTertiaryBackground: formatRgba(theme.ink, 0),
-    buttonTertiaryBackgroundActive: formatRgba(theme.ink, 0.16 + theme.contrast * 0.08),
-    buttonTertiaryBackgroundHover: formatRgba(theme.ink, 0.08 + theme.contrast * 0.04),
+    buttonTertiaryBackgroundActive: formatRgba(
+      theme.ink,
+      Math.min(0.28, 0.14 + theme.contrast * 0.06),
+    ),
+    buttonTertiaryBackgroundHover: formatRgba(
+      theme.ink,
+      Math.min(0.16, 0.07 + theme.contrast * 0.03),
+    ),
+    canvasSurface: elevation.canvasHex,
+    chromeSurface: elevation.chromeHex,
     controlBackground: formatRgba(controlBase, 0.96),
     controlBackgroundOpaque: formatOpaqueRgb(controlBase),
     elevatedPrimary: formatRgba(elevatedPrimaryBase, 0.96),
     elevatedPrimaryOpaque: formatOpaqueRgb(elevatedPrimaryBase),
-    elevatedSecondary: formatRgba(theme.ink, 0.04),
+    elevatedSecondary: formatRgba(theme.grayInk, Math.min(0.16, 0.065 + theme.contrast * 0.025)),
     elevatedSecondaryOpaque: formatOpaqueRgb(elevatedSecondaryBase),
+    elevatedSurface: elevation.elevatedHex,
     iconAccent: theme.theme.accent,
     iconPrimary: theme.theme.ink,
-    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
-    simpleScrim: formatRgba(BLACK, 0.08 + theme.contrast * 0.04),
+    iconSecondary: formatRgba(theme.grayInk, secondaryAlpha),
+    iconTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
+    insetSurface: elevation.insetHex,
+    paneSurface: elevation.paneHex,
+    simpleScrim: formatRgba(BLACK, Math.min(0.24, 0.08 + theme.contrast * 0.04)),
     textAccent: theme.theme.accent,
     textButtonPrimary: theme.theme.surface,
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
-    // Tool-call rows, "Worked for" and other chrome labels: never lighter than Codex's
-    // default contrast gives, so they stay legible while the surfaces keep the lighter
-    // low-contrast look.
-    textForegroundTertiary: formatRgba(
-      theme.grayInk,
-      0.45 + Math.max(theme.contrast, LIGHT_TERTIARY_CONTRAST_FLOOR) * 0.1,
-    ),
+    textForegroundSecondary: formatRgba(theme.grayInk, secondaryAlpha),
+    textForegroundTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
+    textPlaceholder: formatRgba(theme.grayInk, placeholderAlpha),
   };
 }
 
 function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
-  // Mirrors Codex Electron's dark chrome derivation from chrome-theme-C3NmvE0H.js.
-  const controlBase = mixRgb(theme.surface, theme.ink, 0.06 + theme.contrast * 0.05);
-  const focusBase = mixRgb(theme.accent, WHITE, 0.3 + theme.contrast * 0.15);
-  const elevatedPrimaryBase = mixRgb(theme.surface, theme.ink, 0.08 + theme.contrast * 0.08);
+  const { elevation } = theme;
+  const controlBase = elevation.elevatedRgb;
+  const focusBase = mixRgb(theme.accent, WHITE, Math.min(0.5, 0.3 + theme.contrast * 0.12));
+  const elevatedPrimaryBase = elevation.popoverRgb;
+
+  const borderLightAlpha = Math.min(0.24, 0.08 + theme.contrast * 0.03);
+  const borderAlpha = Math.min(0.32, 0.12 + theme.contrast * 0.04);
+  const borderHeavyAlpha = Math.min(0.45, 0.19 + theme.contrast * 0.06);
+
+  const secondaryAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.canvasRgb,
+    Math.min(0.92, 0.78 + theme.contrast * 0.08),
+    7.5,
+    0.92,
+  );
+  const tertiaryAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.canvasRgb,
+    Math.min(0.84, 0.62 + theme.contrast * 0.1),
+    6,
+    0.84,
+  );
+  const placeholderAlpha = resolveAccessibleInkAlpha(
+    theme.grayInk,
+    elevation.elevatedRgb,
+    Math.min(0.7, 0.48 + theme.contrast * 0.08),
+    4.2,
+    0.7,
+  );
 
   return {
-    accentBackground: mixHex("#000000", theme.theme.accent, 0.2 + theme.contrast * 0.08),
-    accentBackgroundActive: mixHex("#000000", theme.theme.accent, 0.22 + theme.contrast * 0.12),
-    accentBackgroundHover: mixHex("#000000", theme.theme.accent, 0.21 + theme.contrast * 0.1),
-    border: formatRgba(theme.ink, 0.1 + theme.contrast * 0.04),
+    accentBackground: mixHex(
+      "#000000",
+      theme.theme.accent,
+      Math.min(0.36, 0.2 + theme.contrast * 0.06),
+    ),
+    accentBackgroundActive: mixHex(
+      "#000000",
+      theme.theme.accent,
+      Math.min(0.42, 0.24 + theme.contrast * 0.08),
+    ),
+    accentBackgroundHover: mixHex(
+      "#000000",
+      theme.theme.accent,
+      Math.min(0.39, 0.22 + theme.contrast * 0.07),
+    ),
+    border: formatRgba(theme.ink, borderAlpha),
     // The border composited onto the surface: lines that cross or meet (the tool-call
     // branches) keep one even tone instead of darkening where they overlap.
-    borderOpaque: formatOpaqueRgb(
-      mixRgb(parseHexColor(theme.theme.surface), theme.ink, 0.1 + theme.contrast * 0.04),
-    ),
+    borderOpaque: formatOpaqueRgb(mixRgb(elevation.canvasRgb, theme.ink, borderAlpha)),
     // Opaque, as in the light derivation: at 0.63 alpha a 2px focus ring drew under 3:1
     // against the surface for darker accents (the Codex blue reads 2.56:1).
     borderFocus: formatOpaqueRgb(focusBase),
-    borderHeavy: formatRgba(theme.ink, 0.16 + theme.contrast * 0.06),
-    borderLight: formatRgba(theme.ink, 0.06 + theme.contrast * 0.02),
+    borderHeavy: formatRgba(theme.ink, borderHeavyAlpha),
+    borderLight: formatRgba(theme.ink, borderLightAlpha),
     // High-contrast primary button (white-on-dark) mirroring the light-mode
     // derivation (bg = ink, text = surface). Intentionally diverges from Codex
     // Electron's dark elevated primary so the primary action reads as filled.
     buttonPrimaryBackground: theme.theme.ink,
-    buttonPrimaryBackgroundActive: formatRgba(theme.ink, 0.07 + theme.contrast * 0.05),
-    buttonPrimaryBackgroundHover: formatRgba(theme.ink, 0.04 + theme.contrast * 0.03),
-    buttonPrimaryBackgroundInactive: formatRgba(theme.ink, 0.02 + theme.contrast * 0.02),
-    buttonSecondaryBackground: formatRgba(theme.ink, 0.04 + theme.contrast * 0.02),
-    buttonSecondaryBackgroundActive: formatRgba(theme.ink, 0.09 + theme.contrast * 0.05),
-    buttonSecondaryBackgroundHover: formatRgba(theme.ink, 0.06 + theme.contrast * 0.03),
-    buttonSecondaryBackgroundInactive: formatRgba(theme.ink, 0.02 + theme.contrast * 0.03),
-    buttonTertiaryBackground: formatRgba(theme.ink, 0.02 + theme.contrast * 0.015),
-    buttonTertiaryBackgroundActive: formatRgba(theme.ink, 0.07 + theme.contrast * 0.05),
-    buttonTertiaryBackgroundHover: formatRgba(theme.ink, 0.05 + theme.contrast * 0.03),
+    buttonPrimaryBackgroundActive: formatRgba(
+      theme.ink,
+      Math.min(0.24, 0.1 + theme.contrast * 0.05),
+    ),
+    buttonPrimaryBackgroundHover: formatRgba(
+      theme.ink,
+      Math.min(0.18, 0.07 + theme.contrast * 0.03),
+    ),
+    buttonPrimaryBackgroundInactive: formatRgba(
+      theme.ink,
+      Math.min(0.12, 0.04 + theme.contrast * 0.02),
+    ),
+    buttonSecondaryBackground: formatRgba(
+      theme.grayInk,
+      Math.min(0.16, 0.08 + theme.contrast * 0.03),
+    ),
+    buttonSecondaryBackgroundActive: formatRgba(
+      theme.grayInk,
+      Math.min(0.22, 0.12 + theme.contrast * 0.04),
+    ),
+    buttonSecondaryBackgroundHover: formatRgba(
+      theme.grayInk,
+      Math.min(0.19, 0.1 + theme.contrast * 0.035),
+    ),
+    buttonSecondaryBackgroundInactive: formatRgba(
+      theme.grayInk,
+      Math.min(0.1, 0.04 + theme.contrast * 0.02),
+    ),
+    buttonTertiaryBackground: formatRgba(
+      theme.grayInk,
+      Math.min(0.08, 0.03 + theme.contrast * 0.015),
+    ),
+    buttonTertiaryBackgroundActive: formatRgba(
+      theme.grayInk,
+      Math.min(0.18, 0.09 + theme.contrast * 0.04),
+    ),
+    buttonTertiaryBackgroundHover: formatRgba(
+      theme.grayInk,
+      Math.min(0.14, 0.07 + theme.contrast * 0.03),
+    ),
+    canvasSurface: elevation.canvasHex,
+    chromeSurface: elevation.chromeHex,
     controlBackground: formatRgba(controlBase, 0.96),
     controlBackgroundOpaque: formatOpaqueRgb(controlBase),
     elevatedPrimary: formatRgba(elevatedPrimaryBase, 0.96),
     elevatedPrimaryOpaque: formatOpaqueRgb(elevatedPrimaryBase),
-    elevatedSecondary: formatRgba(theme.ink, 0.02 + theme.contrast * 0.02),
-    elevatedSecondaryOpaque: mixHex(
-      theme.theme.surface,
-      theme.theme.ink,
-      0.04 + theme.contrast * 0.05,
-    ),
+    elevatedSecondary: formatRgba(theme.grayInk, Math.min(0.18, 0.075 + theme.contrast * 0.03)),
+    elevatedSecondaryOpaque: elevation.popoverHex,
+    elevatedSurface: elevation.elevatedHex,
     iconAccent: formatOpaqueRgb(focusBase),
-    iconPrimary: formatRgba(theme.ink, 0.82 + theme.contrast * 0.14),
-    iconSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
-    iconTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
-    simpleScrim: formatRgba(theme.ink, 0.08 + theme.contrast * 0.04),
+    iconPrimary: formatRgba(theme.ink, Math.min(1, 0.88 + theme.contrast * 0.08)),
+    iconSecondary: formatRgba(theme.grayInk, secondaryAlpha),
+    iconTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
+    insetSurface: elevation.insetHex,
+    paneSurface: elevation.paneHex,
+    simpleScrim: formatRgba(theme.ink, Math.min(0.24, 0.08 + theme.contrast * 0.04)),
     // Codex brightens dark accent affordances through the same focus mix used
     // for the border, rather than using the raw accent directly.
     textAccent: formatOpaqueRgb(focusBase),
@@ -1394,10 +1517,11 @@ function buildDarkDerivedTokens(theme: ReturnType<typeof buildComputedTheme>) {
     // Full ink, as in the light derivation and the stylesheet default: a mix towards the
     // surface left secondary button labels near 3:1 on dark themes.
     textButtonSecondary: theme.theme.ink,
-    textButtonTertiary: formatRgba(theme.grayInk, 0.45 + theme.contrast * 0.1),
+    textButtonTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
     textForeground: theme.theme.ink,
-    textForegroundSecondary: formatRgba(theme.grayInk, 0.65 + theme.contrast * 0.1),
-    textForegroundTertiary: formatRgba(theme.grayInk, 0.42 + theme.contrast * 0.13),
+    textForegroundSecondary: formatRgba(theme.grayInk, secondaryAlpha),
+    textForegroundTertiary: formatRgba(theme.grayInk, tertiaryAlpha),
+    textPlaceholder: formatRgba(theme.grayInk, placeholderAlpha),
   };
 }
 
@@ -1431,28 +1555,147 @@ function buildGrayInk(ink: RgbColor): RgbColor {
   return { blue: toByte(linear.b), green: toByte(linear.g), red: toByte(linear.r) };
 }
 
-function buildSurfaceUnder(
-  theme: ChromeTheme,
+interface SurfaceElevationLadder {
+  readonly chromeRgb: RgbColor;
+  readonly chromeHex: string;
+  readonly insetRgb: RgbColor;
+  readonly insetHex: string;
+  readonly paneRgb: RgbColor;
+  readonly paneHex: string;
+  readonly canvasRgb: RgbColor;
+  readonly canvasHex: string;
+  readonly elevatedRgb: RgbColor;
+  readonly elevatedHex: string;
+  readonly popoverRgb: RgbColor;
+  readonly popoverHex: string;
+}
+
+function rgbToOklab(color: RgbColor) {
+  return linearToOklab({
+    r: srgbToLinear(color.red / 255),
+    g: srgbToLinear(color.green / 255),
+    b: srgbToLinear(color.blue / 255),
+  });
+}
+
+function oklabToRgb(lab: { l: number; a: number; b: number }): RgbColor {
+  const lightness = Math.min(1, Math.max(0, lab.l));
+  let scale = 1;
+  let linear = oklabToLinear({ l: lightness, a: lab.a, b: lab.b });
+  while (
+    scale > 0 &&
+    (Math.max(linear.r, linear.g, linear.b) > 1 || Math.min(linear.r, linear.g, linear.b) < 0)
+  ) {
+    scale = Math.max(0, scale - 0.05);
+    linear = oklabToLinear({ l: lightness, a: lab.a * scale, b: lab.b * scale });
+  }
+  const toByte = (value: number) => Math.round(linearToSrgb(Math.min(1, Math.max(0, value))) * 255);
+  return { blue: toByte(linear.b), green: toByte(linear.g), red: toByte(linear.r) };
+}
+
+function shiftSurfaceInOklab(
   surface: RgbColor,
-  ink: RgbColor,
+  grayInk: RgbColor,
+  deltaL: number,
+  neutralTintStrength: number,
+): RgbColor {
+  const surfaceLab = rgbToOklab(surface);
+  const grayLab = rgbToOklab(grayInk);
+  const surfaceChroma = Math.hypot(surfaceLab.a, surfaceLab.b);
+  const neutralWeight = Math.max(0, 1 - surfaceChroma / 0.015);
+  const targetL = Math.min(1, Math.max(0, surfaceLab.l + deltaL));
+  const a = surfaceLab.a + (grayLab.a - surfaceLab.a) * neutralWeight * neutralTintStrength;
+  const b = surfaceLab.b + (grayLab.b - surfaceLab.b) * neutralWeight * neutralTintStrength;
+  return oklabToRgb({ l: targetL, a, b });
+}
+
+function buildSurfaceElevation(
+  surface: RgbColor,
+  grayInk: RgbColor,
+  contrast: number,
   variant: ThemeVariant,
-): string {
-  const baseline = CONTRAST_CURVE_BASELINE[variant];
-  const mixAmount =
-    SURFACE_UNDER_BASE_ALPHA[variant] +
-    (theme.contrast - baseline) * SURFACE_UNDER_CONTRAST_STEP[variant];
-  return variant === "light"
-    ? mixHex(formatHex(surface), formatHex(ink), mixAmount)
-    : mixHex(formatHex(surface), "#000000", mixAmount);
+): SurfaceElevationLadder {
+  const surfaceLab = rgbToOklab(surface);
+  if (variant === "dark") {
+    const paneL = surfaceLab.l < 0.1 ? 0.12 : Math.max(0.186, surfaceLab.l);
+    const paneRgb = shiftSurfaceInOklab(surface, grayInk, paneL - surfaceLab.l, 0.45);
+    const chromeRgb = shiftSurfaceInOklab(paneRgb, grayInk, -(0.034 + contrast * 0.012), 0.25);
+    const insetRgb = shiftSurfaceInOklab(paneRgb, grayInk, -(0.024 + contrast * 0.008), 0.25);
+    const canvasRgb = shiftSurfaceInOklab(paneRgb, grayInk, 0.032 + contrast * 0.008, 0.55);
+    const elevatedRgb = shiftSurfaceInOklab(canvasRgb, grayInk, 0.047 + contrast * 0.014, 0.7);
+    const popoverRgb = shiftSurfaceInOklab(elevatedRgb, grayInk, 0.041 + contrast * 0.014, 0.85);
+    return {
+      chromeRgb,
+      chromeHex: formatHex(chromeRgb),
+      insetRgb,
+      insetHex: formatHex(insetRgb),
+      paneRgb,
+      paneHex: formatHex(paneRgb),
+      canvasRgb,
+      canvasHex: formatHex(canvasRgb),
+      elevatedRgb,
+      elevatedHex: formatHex(elevatedRgb),
+      popoverRgb,
+      popoverHex: formatHex(popoverRgb),
+    };
+  }
+
+  const canvasRgb = surface;
+  const paneRgb = shiftSurfaceInOklab(canvasRgb, grayInk, -(0.03 + contrast * 0.008), 0.45);
+  const chromeRgb = shiftSurfaceInOklab(paneRgb, grayInk, -(0.028 + contrast * 0.008), 0.55);
+  const insetRgb = chromeRgb;
+  const elevatedRgb = shiftSurfaceInOklab(canvasRgb, WHITE, 0.02, 0);
+  const popoverRgb = shiftSurfaceInOklab(canvasRgb, WHITE, 0.03, 0);
+  return {
+    chromeRgb,
+    chromeHex: formatHex(chromeRgb),
+    insetRgb,
+    insetHex: formatHex(insetRgb),
+    paneRgb,
+    paneHex: formatHex(paneRgb),
+    canvasRgb,
+    canvasHex: formatHex(canvasRgb),
+    elevatedRgb,
+    elevatedHex: formatHex(elevatedRgb),
+    popoverRgb,
+    popoverHex: formatHex(popoverRgb),
+  };
+}
+
+function relativeLuminance(color: RgbColor): number {
+  return (
+    0.2126 * srgbToLinear(color.red / 255) +
+    0.7152 * srgbToLinear(color.green / 255) +
+    0.0722 * srgbToLinear(color.blue / 255)
+  );
+}
+
+function contrastRatioRgb(foreground: RgbColor, background: RgbColor): number {
+  const lum1 = relativeLuminance(foreground);
+  const lum2 = relativeLuminance(background);
+  return (Math.max(lum1, lum2) + 0.05) / (Math.min(lum1, lum2) + 0.05);
+}
+
+function resolveAccessibleInkAlpha(
+  ink: RgbColor,
+  background: RgbColor,
+  baseAlpha: number,
+  targetContrastRatio: number,
+  maxAlpha: number,
+): number {
+  let alpha = Math.min(maxAlpha, Math.max(0, baseAlpha));
+  while (alpha < maxAlpha) {
+    const composited = mixRgb(background, ink, alpha);
+    if (contrastRatioRgb(composited, background) >= targetContrastRatio) {
+      return alpha;
+    }
+    alpha = Math.min(maxAlpha, alpha + 0.02);
+  }
+  return alpha;
 }
 
 function buildPanelBackground(theme: ReturnType<typeof buildComputedTheme>): string {
-  const anchor = theme.variant === "light" ? WHITE : theme.ink;
-  return mixHex(
-    theme.theme.surface,
-    formatHex(anchor),
-    PANEL_BASE_ALPHA[theme.variant] + theme.contrast * PANEL_CONTRAST_STEP[theme.variant],
-  );
+  return theme.elevation.elevatedHex;
 }
 
 function buildComposerFocusBorder(
@@ -1463,20 +1706,24 @@ function buildComposerFocusBorder(
   const panel = parseHexColor(panelBackground);
   const anchor = variant === "dark" ? WHITE : parseHexColor(pack.theme.ink);
   const contrast = normalizeContrastStrength(pack.theme.contrast, variant);
-  const mixAmount = variant === "dark" ? 0.12 + contrast * 0.06 : 0.1 + contrast * 0.05;
+  const mixAmount =
+    variant === "dark"
+      ? Math.min(0.32, 0.14 + contrast * 0.06)
+      : Math.min(0.32, 0.14 + contrast * 0.05);
   return mixHex(formatHex(panel), formatHex(anchor), mixAmount);
 }
 
 function normalizeContrastStrength(value: number, variant: ThemeVariant): number {
+  const clamped = Math.min(100, Math.max(0, value));
   const baseline = CONTRAST_CURVE_BASELINE[variant];
-  const baselineRatio = baseline / 100;
-  const curvedValue = value / 100 + ((value - baseline) / 60) * CONTRAST_CURVE_BELOW_BASELINE;
+  const ratio = clamped / 100;
 
-  if (value <= baseline) {
-    return curvedValue;
+  if (clamped <= baseline) {
+    return ratio;
   }
 
-  return baselineRatio + (curvedValue - baselineRatio) * CONTRAST_CURVE_ABOVE_BASELINE;
+  const baselineRatio = baseline / 100;
+  return baselineRatio + (ratio - baselineRatio) * CONTRAST_CURVE_ABOVE_BASELINE;
 }
 
 // ─── Parsing helpers ──────────────────────────────────────────────────────

@@ -53,7 +53,7 @@ const CONTENT_TAB_FROZEN_SIZE_CLASS_NAME =
 // inset: the tab fills its scroll strip edge to edge, and the strip's overflow and fade mask
 // would crop an outer outline along the top, bottom, and first tab's left.
 const CONTENT_TAB_ACTIVE_CLASS_NAME =
-  "bg-[var(--app-rail-tab-active-surface,var(--color-background-surface))] hover:bg-[var(--app-rail-tab-active-surface,var(--color-background-surface))] shadow-[inset_0_0_0_0.5px_var(--app-rail-inset-border)]";
+  "bg-[var(--app-rail-tab-active-surface,var(--card))] hover:bg-[var(--app-rail-tab-active-surface,var(--card))] shadow-[inset_0_-1.5px_0_var(--info),inset_0_0_0_0.5px_var(--app-rail-inset-border)]";
 
 export interface SurfaceContentTab<Key extends string> {
   key: Key;

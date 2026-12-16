@@ -512,13 +512,13 @@ function HubWorkerPullRequestFooter({
     return (
       <div
         data-testid="hub-worker-pr-footer"
-        className="pointer-events-auto flex h-8 w-full min-w-0 items-center gap-2 rounded-xl bg-foreground/[0.03] px-2.5 text-ui-xs shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:bg-foreground/[0.04] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.07)]"
+        className="pointer-events-auto flex h-8 w-full min-w-0 items-center gap-2 rounded-xl bg-card px-2.5 text-ui-xs ring-1 ring-[var(--color-border)] shadow-[var(--app-elevated-shadow)]"
       >
         <PrStateCountChip
           pullRequests={nonEmptyPullRequests}
           onOpen={(_event, pr) => openPullRequest(pr.url)}
         />
-        <span className="shrink-0 text-muted-foreground/45" aria-hidden>
+        <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]" aria-hidden>
           ·
         </span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{primary.title}</span>
@@ -542,7 +542,7 @@ function HubWorkerPullRequestFooter({
       title={`#${primary.number} ${fullStateLabel} · ${primary.title}`}
       aria-label={`#${primary.number} ${primary.title}`}
       onClick={() => openPullRequest(primary.url)}
-      className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-foreground/[0.03] px-2.5 text-left text-ui-xs shadow-[0_0_0_1px_oklch(0_0_0/0.06)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-foreground/[0.06] hover:shadow-[0_0_0_1px_oklch(0_0_0/0.1)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring dark:bg-foreground/[0.04] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.07)] dark:hover:bg-foreground/[0.07] dark:hover:shadow-[0_0_0_1px_oklch(1_0_0/0.12)]"
+      className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-2.5 text-left text-ui-xs ring-1 ring-[var(--color-border)] shadow-[var(--app-elevated-shadow)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)] hover:ring-[var(--color-border-heavy)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
     >
       <span
         className={cn(
@@ -553,8 +553,8 @@ function HubWorkerPullRequestFooter({
         <PrIcon className="size-3.5 shrink-0" aria-hidden />
         <span>#{primary.number}</span>
       </span>
-      <span className="min-w-0 flex-1 truncate text-foreground/85">{primary.title}</span>
-      <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground/75">
+      <span className="min-w-0 flex-1 truncate text-foreground">{primary.title}</span>
+      <span className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-foreground-tertiary)]">
         <span>{formattedStateLabel}</span>
         <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
       </span>
@@ -635,16 +635,22 @@ function HubWorkerPaneHeader({
     "transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]",
   );
 
-  const statusDot = (
-    <span
-      className={cn(
-        "block size-1.5 shrink-0 rounded-full",
-        statusBadge.dotClass,
-        statusBadge.pulse && "motion-safe:animate-pulse",
-      )}
-      aria-hidden
-    />
-  );
+  const statusDot =
+    statusBadge.id === "resolved" ? (
+      <CheckIcon
+        className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+        aria-hidden
+      />
+    ) : (
+      <span
+        className={cn(
+          "block size-2 shrink-0 rounded-full",
+          statusBadge.dotClass,
+          statusBadge.pulse && "motion-safe:animate-pulse",
+        )}
+        aria-hidden
+      />
+    );
 
   return (
     <div className="flex shrink-0 flex-col">
@@ -766,7 +772,7 @@ function HubWorkerPaneHeader({
                   {workerTitle}
                 </span>
                 <ChevronsUpDownIcon
-                  className="size-3 shrink-0 text-muted-foreground/80"
+                  className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
                   aria-hidden
                 />
               </MenuTrigger>
@@ -798,7 +804,7 @@ function HubWorkerPaneHeader({
                           >
                             <span
                               className={cn(
-                                "block size-1.5 shrink-0 rounded-full",
+                                "block size-2 shrink-0 rounded-full",
                                 group.section.dotClass,
                                 group.section.pulse && "motion-safe:animate-pulse",
                               )}
@@ -902,19 +908,26 @@ function HubWorkerPaneHeader({
                 item.active
                   ? cn(
                       CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
-                      "font-medium text-foreground shadow-[0_0_0_1px_oklch(0_0_0/0.06)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.09)]",
+                      "font-medium text-foreground ring-1 ring-[var(--color-border)]",
                     )
-                  : "text-muted-foreground/85 hover:bg-foreground/[0.05] hover:text-foreground",
+                  : "text-muted-foreground hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground",
               )}
             >
-              <span
-                className={cn(
-                  "block size-1.5 shrink-0 rounded-full",
-                  item.statusBadge.dotClass,
-                  item.statusBadge.pulse && "motion-safe:animate-pulse",
-                )}
-                aria-hidden
-              />
+              {item.statusBadge.id === "resolved" ? (
+                <CheckIcon
+                  className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
+                  aria-hidden
+                />
+              ) : (
+                <span
+                  className={cn(
+                    "block size-2 shrink-0 rounded-full",
+                    item.statusBadge.dotClass,
+                    item.statusBadge.pulse && "motion-safe:animate-pulse",
+                  )}
+                  aria-hidden
+                />
+              )}
               {item.pinned ? (
                 <PinFilledIcon className="size-2.5 shrink-0 opacity-70" aria-hidden />
               ) : null}

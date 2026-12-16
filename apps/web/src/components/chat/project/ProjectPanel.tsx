@@ -111,22 +111,30 @@ const GROUP_PANEL_STATUS_DOT: Record<
   { readonly dotClassName: string; readonly labelKey: string; readonly pulse: boolean }
 > = {
   waiting: {
-    dotClassName: "bg-warning",
+    dotClassName: "bg-status-waiting",
     labelKey: "workspace:needsYou",
     pulse: false,
   },
   working: {
-    dotClassName: "bg-info",
+    dotClassName: "bg-status-working",
     labelKey: "workspace:status_working",
     pulse: true,
   },
   paused: {
-    dotClassName: "bg-muted-foreground",
+    dotClassName: "bg-[var(--color-text-foreground-tertiary)]",
     labelKey: "automation:detail_paused",
     pulse: false,
   },
-  stopped: { dotClassName: "bg-muted-foreground", labelKey: "chat:stopped", pulse: false },
-  idle: { dotClassName: "bg-muted-foreground", labelKey: "chat:idle", pulse: false },
+  stopped: {
+    dotClassName: "bg-[var(--color-text-foreground-tertiary)]",
+    labelKey: "chat:stopped",
+    pulse: false,
+  },
+  idle: {
+    dotClassName: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
+    labelKey: "chat:idle",
+    pulse: false,
+  },
 };
 
 export interface ProjectPanelProps {
@@ -594,7 +602,7 @@ export function ProjectPanel({
       ) : null}
       {agent.error ? (
         <div
-          className="mx-2 mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-ui-xs leading-snug text-destructive shadow-[0_0_0_1px_oklch(0.62_0.2_25/0.18)]"
+          className="mx-2 mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-ui-xs leading-snug text-destructive ring-1 ring-destructive/25"
           role="alert"
         >
           <span className="min-w-0 truncate">{agent.error}</span>
@@ -832,7 +840,7 @@ export function ProjectPanel({
                                 ) : null}
                                 <DisclosureChevron
                                   open={isOpen}
-                                  className="size-3 shrink-0 text-muted-foreground/75"
+                                  className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
                                 />
                               </>
                             }

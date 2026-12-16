@@ -7,6 +7,8 @@
 //          MUTED_LABEL_TEXT_COLOR, GLASS_RAISED_SURFACE_CLASS_NAME,
 //          FLOATING_OVERLAY_SURFACE_CLASS_NAME
 
+export const PANE_SURFACE_CLASS_NAME = "app-pane-surface";
+
 /**
  * Faint filled surface — the fill behind `soft` inputs (search fields) and the
  * grouped settings cards. Kept in one place so a filled box and a filled input
@@ -32,17 +34,6 @@ export const ELEVATED_HOVER_SURFACE_CLASS_NAME =
  */
 export const ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME = `${ELEVATED_HOVER_SURFACE_CLASS_NAME} hover:text-foreground`;
 
-/**
- * The app's muted label tone — chrome rather than content: transcript tool-call / file
- * rows, the "Worked for" and "Thinking" headers, composer picker labels, the composer
- * placeholder.
- *
- * Uses the tertiary ink (`--color-text-foreground-tertiary`, ~0.33 alpha at the default
- * contrast), the same level Codex uses for these labels. At that alpha the theme surface
- * dominates the mix, so the gray takes on each theme's tint instead of reading as the
- * same neutral gray everywhere. Do not stack an opacity modifier on top: the token is
- * already translucent.
- */
 export const MUTED_LABEL_TEXT_CLASS_NAME = "text-[var(--color-text-foreground-tertiary)]";
 
 /**
