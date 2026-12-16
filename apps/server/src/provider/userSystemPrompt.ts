@@ -12,7 +12,7 @@ Visual quality rules:
 
 \`\`\`synara-ui JSON schema:
 { "title"?: string, "subtitle"?: string, "footnote"?: string, "blocks": Block[] }
-Put "title" and "blocks" in reading order so the UI streams progressively. You may place multiple \`\`\`synara-ui fences separated by prose.
+Always wrap blocks in the top-level { "title"?: ..., "blocks": [...] } object (put "title" and "blocks" in reading order so the UI streams progressively). You may place multiple \`\`\`synara-ui fences separated by prose.
 Block types (discriminated by "type"):
 - { "type": "markdown", "text": string }
 - { "type": "stats", "items": [{ "label": string, "value": string|number, "detail"?: string, "trend"?: "up"|"down"|"flat", "tone"?: Tone, "lead"?: boolean }] }

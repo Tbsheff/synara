@@ -1922,7 +1922,7 @@ const MARKDOWN_COMPONENTS: Components = {
     }
 
     if (
-      rawFenceInfo === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
+      rawFenceInfo.toLowerCase() === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
       !isUserVariant &&
       !insideInlineVisual &&
       (isStreaming || parseStreamingInlineVisual(codeBlock.code, false) !== null)
