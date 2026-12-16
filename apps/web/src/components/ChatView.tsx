@@ -496,8 +496,6 @@ import {
   COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME,
   COMPOSER_INPUT_SHELL_CLASS_NAME,
   COMPOSER_INPUT_SURFACE_CLASS_NAME,
-  COMPOSER_SINGLE_ROW_EDITOR_CLASS_NAME,
-  COMPOSER_SINGLE_ROW_SURFACE_CLASS_NAME,
   COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
   COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME,
   ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
@@ -540,7 +538,6 @@ import { useChatWorkLog } from "./chat/useChatWorkLog";
 import { useChatWorkspaceSelection } from "./chat/useChatWorkspaceSelection";
 import { useComposerDiscovery } from "./chat/useComposerDiscovery";
 import { useComposerReferences } from "./chat/useComposerReferences";
-import { useComposerSingleRow } from "./chat/useComposerSingleRow";
 import { useComposerVoiceController } from "./chat/useComposerVoiceController";
 import { useStopBackgroundTask } from "./chat/useThreadBackgroundTasks";
 import { useThreadErrorToast } from "./chat/useThreadErrorToast";
@@ -3828,27 +3825,6 @@ export default function ChatView({
     prompt,
   });
 
-  const composerSingleRow = useComposerSingleRow({
-    formRef: composerFormRef,
-    prompt: activePendingProgress ? activePendingProgress.customAnswer : prompt,
-    prediction: composerPrediction.ghost,
-    eligible:
-      !isCenteredEmptyLanding &&
-      !isComposerApprovalState &&
-      !showPlanFollowUpPrompt &&
-      !(pendingAutomationConversation && pendingAutomationConversation.threadId === threadId) &&
-      !(serverThread?.snoozedUntil != null && serverThread.archivedAt == null) &&
-      !isPreparingComposerImages &&
-      composerAssistantSelections.length === 0 &&
-      composerBrowserAnnotations.length === 0 &&
-      composerFileComments.length === 0 &&
-      composerPastedTexts.length === 0 &&
-      composerPullRequestContexts.length === 0 &&
-      composerFiles.length === 0 &&
-      composerImages.length === 0 &&
-      canvasSelectionCard === null,
-  });
-
   useEffect(() => {
     const openPlanSidebar = planSidebarOpenOnNextThreadRef.current;
     planSidebarOpenOnNextThreadRef.current = false;
@@ -6444,7 +6420,9 @@ export default function ChatView({
 
   const composerSection = shouldRenderChatPaneContent ? (
     <div
-      className={cn(isCenteredEmptyLanding ? "w-full overflow-visible" : "contents")}
+      className={cn(
+        isCenteredEmptyLanding ? "pointer-events-auto w-full overflow-visible" : "contents",
+      )}
       data-chat-composer-slot=""
       data-empty-landing-composer-block={isCenteredEmptyLanding ? "true" : undefined}
     >
@@ -6717,7 +6695,6 @@ export default function ChatView({
             )}
             aria-disabled={isSidechatExpired}
             data-composer-tray={composerStatusInBar ? undefined : ""}
-            data-composer-layout={composerSingleRow ? "row" : undefined}
             {...threadMentionDropzoneProps}
           >
             {emptyLandingControls}
@@ -6726,7 +6703,6 @@ export default function ChatView({
               className={cn(
                 COMPOSER_INPUT_SURFACE_CLASS_NAME,
                 composerProviderState.composerSurfaceClassName,
-                composerSingleRow && COMPOSER_SINGLE_ROW_SURFACE_CLASS_NAME,
                 composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
               )}
             >
@@ -6767,10 +6743,7 @@ export default function ChatView({
               />
               <div
                 className={cn(
-                  composerSingleRow
-                    ? COMPOSER_SINGLE_ROW_EDITOR_CLASS_NAME
-                    : COMPOSER_EDITOR_PADDING_CLASS_NAME,
-                  composerSingleRow && (isVoiceRecording || isVoiceTranscribing) && "hidden",
+                  COMPOSER_EDITOR_PADDING_CLASS_NAME,
                   composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
                 )}
               >
@@ -6924,12 +6897,11 @@ export default function ChatView({
                     isComposerEditorDisabled ||
                     activePendingProgress?.activeQuestion?.allowCustomAnswer === false
                   }
-                  singleLine={composerSingleRow}
                 />
               </div>
               {activePendingApproval && !renderTranscript ? null : (
                 <ChatComposerFooter
-                  layout={composerSingleRow ? "row" : "block"}
+                  layout="block"
                   isComposerFooterCompact={isComposerFooterCompact}
                   leadingControls={
                     composerStatusBelow
@@ -7207,7 +7179,7 @@ export default function ChatView({
                     intensity={settings.emptyChatBackdropIntensity}
                   />
                 ) : null}
-                <div className="relative flex min-h-0 flex-1 items-center justify-center">
+                <div className="relative flex min-h-0 flex-1 items-center justify-center pb-36 sm:pb-40">
                   {surfaceMode !== "split" ? (
                     <div
                       data-empty-chat-backdrop-quiet=""
@@ -7274,9 +7246,14 @@ export default function ChatView({
                     </h2>
                   </div>
                 </div>
-                <div className="relative w-full shrink-0 pb-3 sm:pb-4">
+                <div
+                  className={cn(
+                    "pointer-events-none absolute inset-x-0 bottom-0 z-10 w-full pb-3 sm:pb-4",
+                    CHAT_COLUMN_GUTTER_CLASS_NAME,
+                  )}
+                >
                   {activeThread.error ? (
-                    <div className="flex shrink-0 justify-center px-3 pt-2">
+                    <div className="pointer-events-auto flex shrink-0 justify-center px-3 pt-2">
                       <ThreadErrorBanner
                         error={activeThread.error}
                         onDismiss={dismissActiveThreadError}
@@ -7287,7 +7264,7 @@ export default function ChatView({
                   ) : null}
                   {composerSection}
                   {relocateComposerLeadingControls ? (
-                    <div className={COMPOSER_COLUMN_FRAME_CLASS_NAME}>
+                    <div className={cn("pointer-events-auto", COMPOSER_COLUMN_FRAME_CLASS_NAME)}>
                       <div className="flex w-full items-center gap-1">
                         <div className="flex shrink-0 items-center gap-1 pl-1">
                           {renderComposerLeadingControls({ iconOnly: true })}
