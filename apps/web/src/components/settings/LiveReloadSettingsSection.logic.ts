@@ -195,10 +195,10 @@ export function serverTierPresentation(
 export function promptTierPresentation(
   state: DesktopLiveReloadState | null,
 ): StatusBadgePresentation & { readonly activeCount: number; readonly totalCount: number } {
-  const overrides = state?.tiers.prompts.activeOverrides ?? [];
+  const overrides = state?.tiers?.prompts?.activeOverrides ?? [];
   const activeCount = overrides.filter((item) => item.exists).length;
   const totalCount = overrides.length;
-  if (state?.tiers.prompts.status !== "active") {
+  if (state?.tiers?.prompts?.status !== "active") {
     return {
       label: "Off",
       dotClassName: "bg-muted-foreground/45",
