@@ -93,6 +93,7 @@ function hasCompletedServerSettingsMigration(): boolean {
 const COMPACT_RAIL_STORAGE_KEY = "synara:compact-rail:v1";
 const MINIMAL_RAIL_STORAGE_KEY = "synara:minimal-rail:v3";
 const NEST_AGENT_THREADS_STORAGE_KEY = "synara:nest-agent-threads:v1";
+const DISABLE_ANCHOR_SENT_MESSAGES_STORAGE_KEY = "synara:disable-anchor-sent-messages:v1";
 const LEGACY_RAIL_ORDERS = new Set(
   [
     "home,inbox,canvas,spaces,kanban,tasks,pullRequests,automations,studio",
@@ -102,72 +103,60 @@ const LEGACY_RAIL_ORDERS = new Set(
   ].map((order) => JSON.stringify(order.split(","))),
 );
 
+function migrateStoredAppSettingOnce(
+  storage: Storage,
+  markerKey: string,
+  transform: (stored: Record<string, unknown>) => Record<string, unknown> | null,
+) {
+  if (storage.getItem(markerKey) === "1") return;
+  const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
+  if (raw) {
+    const stored: unknown = JSON.parse(raw);
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      const next = transform(stored as Record<string, unknown>);
+      if (next) storage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    }
+  }
+  storage.setItem(markerKey, "1");
+}
+
 export function applyCompactRailDefaultsOnce(
   storage: Storage | undefined = globalThis.localStorage,
 ) {
   try {
     if (!storage) return;
-    if (storage.getItem(COMPACT_RAIL_STORAGE_KEY) !== "1") {
-      const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
-      if (raw) {
-        const stored = JSON.parse(raw);
-        if (
-          Array.isArray(stored?.hiddenRailItems) &&
-          stored.hiddenRailItems.length === 0 &&
-          LEGACY_RAIL_ORDERS.has(JSON.stringify(stored.railItemOrder))
-        ) {
-          storage.setItem(
-            APP_SETTINGS_STORAGE_KEY,
-            JSON.stringify({
-              ...stored,
-              railItemOrder: RAIL_ORDERABLE_ITEM_IDS,
-              hiddenRailItems: DEFAULT_HIDDEN_RAIL_ITEMS,
-            }),
-          );
-        }
-      }
-      storage.setItem(COMPACT_RAIL_STORAGE_KEY, "1");
-    }
-    if (storage.getItem(MINIMAL_RAIL_STORAGE_KEY) !== "1") {
-      const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
-      if (raw) {
-        const stored = JSON.parse(raw);
-        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-          const currentHidden: string[] = Array.isArray(stored.hiddenRailItems)
-            ? stored.hiddenRailItems.filter(
-                (item: unknown): item is string => typeof item === "string",
-              )
-            : [...DEFAULT_HIDDEN_RAIL_ITEMS];
-          const nextHidden = Array.from(
-            new Set(currentHidden.filter((item) => item !== "canvas").concat(["mates", "studio"])),
-          );
-          storage.setItem(
-            APP_SETTINGS_STORAGE_KEY,
-            JSON.stringify({
-              ...stored,
-              hiddenRailItems: nextHidden,
-            }),
-          );
-        }
-      }
-      storage.setItem(MINIMAL_RAIL_STORAGE_KEY, "1");
-    }
-    if (storage.getItem(NEST_AGENT_THREADS_STORAGE_KEY) !== "1") {
-      const raw = storage.getItem(APP_SETTINGS_STORAGE_KEY);
-      if (raw) {
-        const stored = JSON.parse(raw);
-        if (stored && typeof stored === "object" && stored.nestAgentCreatedThreads === false) {
-          storage.setItem(
-            APP_SETTINGS_STORAGE_KEY,
-            JSON.stringify({
-              ...stored,
-              nestAgentCreatedThreads: true,
-            }),
-          );
-        }
-      }
-      storage.setItem(NEST_AGENT_THREADS_STORAGE_KEY, "1");
-    }
+    migrateStoredAppSettingOnce(storage, COMPACT_RAIL_STORAGE_KEY, (stored) =>
+      Array.isArray(stored.hiddenRailItems) &&
+      stored.hiddenRailItems.length === 0 &&
+      LEGACY_RAIL_ORDERS.has(JSON.stringify(stored.railItemOrder))
+        ? {
+            ...stored,
+            railItemOrder: RAIL_ORDERABLE_ITEM_IDS,
+            hiddenRailItems: DEFAULT_HIDDEN_RAIL_ITEMS,
+          }
+        : null,
+    );
+    migrateStoredAppSettingOnce(storage, MINIMAL_RAIL_STORAGE_KEY, (stored) => {
+      const currentHidden: string[] = Array.isArray(stored.hiddenRailItems)
+        ? stored.hiddenRailItems.filter((item: unknown): item is string => typeof item === "string")
+        : [...DEFAULT_HIDDEN_RAIL_ITEMS];
+      return {
+        ...stored,
+        hiddenRailItems: Array.from(
+          new Set(currentHidden.filter((item) => item !== "canvas").concat(["mates", "studio"])),
+        ),
+      };
+    });
+    migrateStoredAppSettingOnce(storage, NEST_AGENT_THREADS_STORAGE_KEY, (stored) =>
+      stored.nestAgentCreatedThreads === false
+        ? { ...stored, nestAgentCreatedThreads: true }
+        : null,
+    );
+    migrateStoredAppSettingOnce(storage, DISABLE_ANCHOR_SENT_MESSAGES_STORAGE_KEY, (stored) =>
+      stored.anchorSentMessagesToTop === true
+        ? { ...stored, anchorSentMessagesToTop: false }
+        : null,
+    );
   } catch {
     return;
   }
@@ -468,7 +457,7 @@ export const AppSettingsSchema = Schema.Struct({
   openCodeServerPasswordConfigured: Schema.Boolean.pipe(withDefaults(() => false)),
   openCodeExperimentalWebSockets: Schema.Boolean.pipe(withDefaults(() => false)),
   defaultThreadEnvMode: EnvMode.pipe(withDefaults(() => "local" as const satisfies EnvMode)),
-  anchorSentMessagesToTop: Schema.Boolean.pipe(withDefaults(() => true)),
+  anchorSentMessagesToTop: Schema.Boolean.pipe(withDefaults(() => false)),
   showOpenThreadTabs: Schema.Boolean.pipe(withDefaults(() => true)),
   showAsciiBackground: Schema.Boolean.pipe(withDefaults(() => true)),
   emptyChatBackdropStyle: EmptyChatBackdropStyle.pipe(

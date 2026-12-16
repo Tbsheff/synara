@@ -6906,6 +6906,10 @@ describe("ChatView transcript geometry (full app)", () => {
   );
 
   it("reopens a thread you sent in at its anchored end without replaying the slide", async () => {
+    localStorage.setItem(
+      "synara:app-settings:v1",
+      JSON.stringify({ anchorSentMessagesToTop: true }),
+    );
     const restoreNativeApi = installDeterministicSendNativeApi();
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -7139,12 +7143,8 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it.each(["Enter", "send button", "plan follow-up"])(
-    "keeps sent messages at the bottom with anchoring disabled when using %s, and follows streaming text",
+    "keeps sent messages at the bottom by default when using %s, keeps prior messages visible, and follows streaming text",
     async (sendMethod) => {
-      localStorage.setItem(
-        "synara:app-settings:v1",
-        JSON.stringify({ anchorSentMessagesToTop: false }),
-      );
       const restoreNativeApi = installDeterministicSendNativeApi();
       let currentSnapshot =
         sendMethod === "plan follow-up"
@@ -7163,6 +7163,7 @@ describe("ChatView transcript geometry (full app)", () => {
           () => document.querySelector<HTMLElement>("[data-chat-scroll-container='true']"),
           "Unable to find message scroll container.",
         );
+        const scrollHeightBeforeSend = scrollContainer.scrollHeight;
         scrollContainer.scrollTop = 0;
         scrollContainer.dispatchEvent(new Event("scroll"));
         await waitForLayout();
@@ -7192,10 +7193,34 @@ describe("ChatView transcript geometry (full app)", () => {
           () => {
             const row = findSentRow();
             expect(row, "sent user message missing").toBeTruthy();
+            const containerRect = scrollContainer.getBoundingClientRect();
+            const rowRect = row!.getBoundingClientRect();
             expect(
-              row!.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top,
+              rowRect.top - containerRect.top,
               "sent user message moved to the viewport top",
             ).toBeGreaterThan(scrollContainer.clientHeight / 2);
+            const earlierVisibleRows = Array.from(
+              document.querySelectorAll<HTMLElement>("[data-message-id]"),
+            ).filter((candidate) => {
+              if (candidate === row) return false;
+              const rect = candidate.getBoundingClientRect();
+              return rect.bottom > containerRect.top && rect.top < rowRect.top;
+            });
+            expect(
+              earlierVisibleRows.length,
+              "previous conversation messages pushed off screen above sent message",
+            ).toBeGreaterThan(0);
+            const timelineRoot = document.querySelector<HTMLElement>(
+              "[data-messages-timeline-root='true']",
+            );
+            expect(
+              Number(timelineRoot?.getAttribute("data-anchored-end-space") ?? "0"),
+              "anchored end spacer should not be added on default send",
+            ).toBe(0);
+            expect(
+              scrollContainer.scrollHeight - scrollHeightBeforeSend,
+              "send should not inflate transcript height by a full viewport spacer",
+            ).toBeLessThan(scrollContainer.clientHeight / 2);
             expect(getScrollContainerDistanceFromBottom(scrollContainer)).toBeLessThanOrEqual(2);
           },
           { timeout: 8_000, interval: 16 },
@@ -7274,6 +7299,10 @@ describe("ChatView transcript geometry (full app)", () => {
   );
 
   it("anchors a freshly sent user message at the top of the transcript viewport", async () => {
+    localStorage.setItem(
+      "synara:app-settings:v1",
+      JSON.stringify({ anchorSentMessagesToTop: true }),
+    );
     const restoreNativeApi = installDeterministicSendNativeApi();
     const initialSnapshot = createSnapshotForTargetUser({
       targetMessageId: "msg-user-send-tail-anchor" as MessageId,
@@ -7640,6 +7669,10 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("moves a sent message to its anchor and handles a long streamed response", async () => {
+    localStorage.setItem(
+      "synara:app-settings:v1",
+      JSON.stringify({ anchorSentMessagesToTop: true }),
+    );
     const restoreNativeApi = installDeterministicSendNativeApi();
     const initialSnapshot = createSnapshotForTargetUser({
       targetMessageId: "msg-user-send-jitter" as MessageId,
