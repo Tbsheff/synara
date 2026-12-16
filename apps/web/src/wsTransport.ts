@@ -1489,7 +1489,15 @@ export class WsTransport {
         const rpcInput =
           method === ORCHESTRATION_WS_METHODS.dispatchCommand
             ? (params as { command: unknown }).command
-            : (params ?? {});
+            : method === ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot &&
+                params &&
+                typeof params === "object" &&
+                "tailMessageLimit" in params &&
+                !this.compatibility?.capabilities.includes(WS_THREAD_HISTORY_PAGINATION_CAPABILITY)
+              ? (({ tailMessageLimit: _dropped, ...rest }) => rest)(
+                  params as Record<string, unknown>,
+                )
+              : (params ?? {});
         const normalizedRpcInput = omitNullUserInputAnswers(rpcInput);
         if (
           method === ORCHESTRATION_WS_METHODS.dispatchCommand &&

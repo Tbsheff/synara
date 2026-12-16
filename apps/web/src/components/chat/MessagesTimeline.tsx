@@ -1209,17 +1209,21 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const ignoreTimelineImageLoad = useCallback(() => {}, []);
   const latestEditableUserMessageId = editableUserMessageId ?? null;
   const previousRowCountRef = useRef(rows.length);
+  const pendingInitialScrollToEndRef = useRef(false);
   useEffect(() => {
     const previousRowCount = previousRowCountRef.current;
     previousRowCountRef.current = rows.length;
     if (previousRowCount > 0 || rows.length === 0) {
       return;
     }
+    pendingInitialScrollToEndRef.current = true;
     onIsAtEndChange?.(true);
     const frameId = window.requestAnimationFrame(() => {
       scrollLegendListToEnd(resolvedListRef);
+      pendingInitialScrollToEndRef.current = false;
     });
     return () => {
+      pendingInitialScrollToEndRef.current = false;
       window.cancelAnimationFrame(frameId);
     };
   }, [onIsAtEndChange, resolvedListRef, rows.length]);
@@ -1324,7 +1328,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         clearTailExpansionScrollTimers();
       }
       onIsAtEndChange?.(state.isAtEnd);
-      if (hasOlderMessages && onLoadOlderMessages) {
+      if (state.isAtEnd) {
+        pendingInitialScrollToEndRef.current = false;
+      }
+      if (
+        hasOlderMessages &&
+        onLoadOlderMessages &&
+        !state.isAtEnd &&
+        !pendingInitialScrollToEndRef.current
+      ) {
         const scroller = readLegendListScrollContainer(resolvedListRef);
         if (
           scroller &&
@@ -1361,21 +1373,29 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!hasOlderMessages || !onLoadOlderMessages || rows.length === 0) {
       return;
     }
-    const frameId = window.requestAnimationFrame(() => {
-      const scroller = readLegendListScrollContainer(resolvedListRef);
-      if (
-        scroller &&
-        scroller.clientHeight > 0 &&
-        scroller.scrollHeight <= scroller.clientHeight + 80
-      ) {
-        onLoadOlderMessages();
-      }
+    let secondFrameId: number | null = null;
+    const firstFrameId = window.requestAnimationFrame(() => {
+      secondFrameId = window.requestAnimationFrame(() => {
+        secondFrameId = null;
+        const scroller = readLegendListScrollContainer(resolvedListRef);
+        if (
+          scroller &&
+          scroller.clientHeight > 0 &&
+          scroller.scrollHeight <= scroller.clientHeight + 80
+        ) {
+          onLoadOlderMessages();
+        }
+      });
     });
     return () => {
-      window.cancelAnimationFrame(frameId);
+      window.cancelAnimationFrame(firstFrameId);
+      if (secondFrameId !== null) {
+        window.cancelAnimationFrame(secondFrameId);
+      }
     };
   }, [hasOlderMessages, onLoadOlderMessages, resolvedListRef, rows.length]);
   const suppressTailExpansionScroll = useCallback(() => {
+    pendingInitialScrollToEndRef.current = false;
     tailExpansionScrollSuppressedRef.current = true;
     clearTailExpansionScrollTimers();
   }, [clearTailExpansionScrollTimers]);
@@ -1393,6 +1413,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     NonNullable<MessagesTimelineProps["onMessagesPointerDown"]>
   >(
     (event) => {
+      pendingInitialScrollToEndRef.current = false;
       clearTailExpansionScrollTimers();
       if (event.currentTarget instanceof HTMLElement) {
         const rect = event.currentTarget.getBoundingClientRect();
