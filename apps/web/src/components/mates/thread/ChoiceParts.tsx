@@ -25,6 +25,7 @@ export interface ChoiceRow {
   readonly id: string;
   readonly label: string;
   readonly detail?: string | undefined;
+  readonly note?: string | undefined;
   readonly danger?: boolean;
   readonly primary?: boolean;
   readonly picked?: boolean;
@@ -68,6 +69,7 @@ export function ChoiceRows({
               <span className="choice__label">{row.label}</span>
               {row.detail ? <span className="choice__sub">{row.detail}</span> : null}
             </span>
+            {row.note ? <span className="choice__row-note">{row.note}</span> : null}
           </button>
         );
       })}
