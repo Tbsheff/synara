@@ -350,6 +350,7 @@ function DiagramSurface({
   const canvas = (
     <div
       ref={canvasRef}
+      role="application"
       data-slot="mermaid-diagram-canvas"
       data-zoom={scale}
       className={cn(
