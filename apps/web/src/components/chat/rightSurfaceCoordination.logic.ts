@@ -1,6 +1,8 @@
 import type { ThreadId } from "@synara/contracts";
 
+import type { RightDockPane } from "~/rightDockStore.logic";
 import type { ChatAuxiliarySurface } from "./auxiliary/auxiliaryPanel.logic";
+import type { HubRightPaneTab } from "./project/hubWorkerPane.logic";
 
 export type SingleChatRightSurface =
   | "right-dock"
@@ -9,6 +11,116 @@ export type SingleChatRightSurface =
   | "environment"
   | "library"
   | null;
+
+export type UnifiedRightSidebarView =
+  | "dock-pane"
+  | "hub-worker"
+  | "hub-threads"
+  | "hub-context"
+  | "launcher"
+  | null;
+
+export const HUB_PINNED_THREADS_TAB_KEY = "hub:threads";
+export const HUB_PINNED_CONTEXT_TAB_KEY = "hub:context";
+
+export type HubPinnedTabKey = typeof HUB_PINNED_THREADS_TAB_KEY | typeof HUB_PINNED_CONTEXT_TAB_KEY;
+
+export interface UnifiedRightSidebarState {
+  readonly open: boolean;
+  readonly activeView: UnifiedRightSidebarView;
+  readonly activeHubTabKey: HubPinnedTabKey | null;
+  readonly showHubLayer: boolean;
+  readonly showHubWorker: boolean;
+  readonly showDockPane: boolean;
+}
+
+export function resolveUnifiedRightSidebarState(input: {
+  readonly hasHubCoordinator: boolean;
+  readonly activeRightSurface: SingleChatRightSurface;
+  readonly hubActiveTab: HubRightPaneTab;
+  readonly activeHubWorkerThreadId: ThreadId | null;
+  readonly activeDockPane: RightDockPane | null;
+}): UnifiedRightSidebarState {
+  if (!input.hasHubCoordinator) {
+    const open = input.activeRightSurface === "right-dock";
+    if (!open) {
+      return {
+        open: false,
+        activeView: null,
+        activeHubTabKey: null,
+        showHubLayer: false,
+        showHubWorker: false,
+        showDockPane: false,
+      };
+    }
+    const showDockPane = input.activeDockPane !== null;
+    return {
+      open: true,
+      activeView: showDockPane ? "dock-pane" : "launcher",
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane,
+    };
+  }
+
+  const open =
+    input.activeRightSurface === "right-dock" ||
+    input.activeRightSurface === "hub-worker" ||
+    input.activeRightSurface === "hub-panel";
+  if (!open) {
+    return {
+      open: false,
+      activeView: null,
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: false,
+    };
+  }
+
+  if (input.activeRightSurface === "right-dock" && input.activeDockPane !== null) {
+    return {
+      open: true,
+      activeView: "dock-pane",
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: true,
+    };
+  }
+
+  if (input.hubActiveTab === "context") {
+    return {
+      open: true,
+      activeView: "hub-context",
+      activeHubTabKey: HUB_PINNED_CONTEXT_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: false,
+      showDockPane: false,
+    };
+  }
+
+  if (input.activeHubWorkerThreadId !== null) {
+    return {
+      open: true,
+      activeView: "hub-worker",
+      activeHubTabKey: HUB_PINNED_THREADS_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: true,
+      showDockPane: false,
+    };
+  }
+
+  return {
+    open: true,
+    activeView: "hub-threads",
+    activeHubTabKey: HUB_PINNED_THREADS_TAB_KEY,
+    showHubLayer: true,
+    showHubWorker: false,
+    showDockPane: false,
+  };
+}
 
 export const RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX = 380;
 export const RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX = 860;

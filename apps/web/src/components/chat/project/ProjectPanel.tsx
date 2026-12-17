@@ -154,6 +154,7 @@ export interface ProjectPanelProps {
   zoomed?: boolean | undefined;
   canZoom?: boolean | undefined;
   onToggleZoom?: (() => void) | undefined;
+  hideHeader?: boolean | undefined;
   onClose: () => void;
   requestedTab?: HubRightPaneTabRequest | undefined;
   settingsDialogOpen?: boolean;
@@ -183,6 +184,7 @@ export function ProjectPanel({
   zoomed: zoomedProp,
   canZoom: canZoomProp,
   onToggleZoom,
+  hideHeader: hideHeaderProp,
   onClose,
   requestedTab,
   settingsDialogOpen,
@@ -192,6 +194,7 @@ export function ProjectPanel({
   const isCoordinatorThreadActive = isCoordinatorThreadActiveProp ?? false;
   const zoomed = zoomedProp ?? false;
   const canZoom = canZoomProp ?? false;
+  const hideHeader = hideHeaderProp ?? false;
   const { t } = useTranslation();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
   const tabIdPrefix = useId();
@@ -206,6 +209,9 @@ export function ProjectPanel({
   const [localTab, setLocalTab] = useState<HubRightPaneTab>(requestedTab?.tab ?? "activity");
   const tab = projectId !== null ? persistedHubView.activeTab : localTab;
   const [hasVisitedContextTab, setHasVisitedContextTab] = useState(() => tab === "context");
+  if (tab === "context" && !hasVisitedContextTab) {
+    setHasVisitedContextTab(true);
+  }
   const setTab = (nextTab: HubRightPaneTab) => {
     if (nextTab === "context") {
       setHasVisitedContextTab(true);
@@ -477,118 +483,151 @@ export function ProjectPanel({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header
-        className={cn(
-          CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-          "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
-          variant === "pane" && windowControlsGutterClassName,
-        )}
-      >
-        {configured ? (
-          <HubRightPaneTabBar
-            ariaLabel={projectName}
-            activeTab={tab}
-            threadCount={activeThreadCount}
-            waitingCount={waitingThreadCount}
-            threadsTabId={threadsTabId}
-            contextTabId={contextTabId}
-            threadsPanelId={threadsPanelId}
-            contextPanelId={contextPanelId}
-            threadsTestId="hub-panel-tab-threads"
-            contextTestId="hub-panel-tab-context"
-            newThreadTestId="hub-panel-new-thread"
-            onSelectThreads={() => setTab("activity")}
-            onSelectContext={() => setTab("context")}
-            onJumpToNextWaiting={
-              waitingThreadCount > 0
-                ? (onJumpToNextWaiting ??
-                  (() => {
-                    const firstWaiting = threadRows.find((row) => row.state === "waiting");
-                    if (firstWaiting) onOpenThread(firstWaiting.thread.id);
-                  }))
-                : undefined
-            }
-            onNewThread={handleNewHubThread}
-          />
-        ) : (
-          <div className="min-w-0 flex-1" title={projectName}>
-            <EnvironmentPanelTitle className="truncate">{projectName}</EnvironmentPanelTitle>
-          </div>
-        )}
-        <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
+      {hideHeader ? null : (
+        <header
+          className={cn(
+            CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
+            "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
+            variant === "pane" && windowControlsGutterClassName,
+          )}
+        >
           {configured ? (
-            <>
-              {!hubPaused && agent.overview?.goal?.status === "active" ? (
+            <HubRightPaneTabBar
+              ariaLabel={projectName}
+              activeTab={tab}
+              threadCount={activeThreadCount}
+              waitingCount={waitingThreadCount}
+              threadsTabId={threadsTabId}
+              contextTabId={contextTabId}
+              threadsPanelId={threadsPanelId}
+              contextPanelId={contextPanelId}
+              threadsTestId="hub-panel-tab-threads"
+              contextTestId="hub-panel-tab-context"
+              newThreadTestId="hub-panel-new-thread"
+              onSelectThreads={() => setTab("activity")}
+              onSelectContext={() => setTab("context")}
+              onJumpToNextWaiting={
+                waitingThreadCount > 0
+                  ? (onJumpToNextWaiting ??
+                    (() => {
+                      const firstWaiting = threadRows.find((row) => row.state === "waiting");
+                      if (firstWaiting) onOpenThread(firstWaiting.thread.id);
+                    }))
+                  : undefined
+              }
+              onNewThread={handleNewHubThread}
+            />
+          ) : (
+            <div className="min-w-0 flex-1" title={projectName}>
+              <EnvironmentPanelTitle className="truncate">{projectName}</EnvironmentPanelTitle>
+            </div>
+          )}
+          <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
+            {configured ? (
+              <>
+                {!hubPaused && agent.overview?.goal?.status === "active" ? (
+                  <IconButton
+                    type="button"
+                    size="icon-xs"
+                    variant="chrome"
+                    className={HUB_HEADER_ICON_BUTTON_CLASS}
+                    label={t("chat:pauseGoal")}
+                    tooltip={t("chat:pauseGoal")}
+                    onClick={() => void agent.pauseGoal()}
+                  >
+                    <PauseOutlineIcon className="size-3.5" aria-hidden />
+                  </IconButton>
+                ) : null}
+                {!hubPaused && agent.overview?.goal?.status === "paused" ? (
+                  <IconButton
+                    type="button"
+                    size="icon-xs"
+                    variant="chrome"
+                    className={HUB_HEADER_ICON_BUTTON_CLASS}
+                    label={t("chat:resumeGoal")}
+                    tooltip={t("chat:resumeGoal")}
+                    onClick={() => void agent.resumeGoal()}
+                  >
+                    <PlayOutlineIcon className="size-3.5" aria-hidden />
+                  </IconButton>
+                ) : null}
                 <IconButton
                   type="button"
                   size="icon-xs"
                   variant="chrome"
                   className={HUB_HEADER_ICON_BUTTON_CLASS}
-                  label={t("chat:pauseGoal")}
-                  tooltip={t("chat:pauseGoal")}
-                  onClick={() => void agent.pauseGoal()}
+                  label={t("workspace:toast_settings")}
+                  tooltip={t("workspace:toast_settings")}
+                  onClick={() => setAgentDialogOpen(true)}
                 >
-                  <PauseOutlineIcon className="size-3.5" aria-hidden />
+                  <SettingsIcon className="size-3.5" aria-hidden />
                 </IconButton>
-              ) : null}
-              {!hubPaused && agent.overview?.goal?.status === "paused" ? (
-                <IconButton
-                  type="button"
-                  size="icon-xs"
-                  variant="chrome"
-                  className={HUB_HEADER_ICON_BUTTON_CLASS}
-                  label={t("chat:resumeGoal")}
-                  tooltip={t("chat:resumeGoal")}
-                  onClick={() => void agent.resumeGoal()}
-                >
-                  <PlayOutlineIcon className="size-3.5" aria-hidden />
-                </IconButton>
-              ) : null}
-              <IconButton
-                type="button"
-                size="icon-xs"
-                variant="chrome"
-                className={HUB_HEADER_ICON_BUTTON_CLASS}
-                label={t("workspace:toast_settings")}
-                tooltip={t("workspace:toast_settings")}
-                onClick={() => setAgentDialogOpen(true)}
-              >
-                <SettingsIcon className="size-3.5" aria-hidden />
-              </IconButton>
-              {canZoom && onToggleZoom ? (
-                <IconButton
-                  type="button"
-                  size="icon-xs"
-                  variant="chrome"
-                  aria-pressed={zoomed}
-                  data-testid="hub-panel-zoom"
-                  className={HUB_HEADER_ICON_BUTTON_CLASS}
-                  label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
-                  tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
-                  onClick={onToggleZoom}
-                >
-                  {zoomed ? (
-                    <PanelCollapseIcon className="size-3.5" aria-hidden />
-                  ) : (
-                    <PanelExpandIcon className="size-3.5" aria-hidden />
-                  )}
-                </IconButton>
-              ) : null}
-            </>
-          ) : null}
-          <IconButton
-            type="button"
-            size="icon-xs"
-            variant="chrome"
-            className={HUB_HEADER_ICON_BUTTON_CLASS}
-            label={t("common:app_close")}
-            tooltip={t("common:app_close")}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" aria-hidden />
-          </IconButton>
+                {canZoom && onToggleZoom ? (
+                  <IconButton
+                    type="button"
+                    size="icon-xs"
+                    variant="chrome"
+                    aria-pressed={zoomed}
+                    data-testid="hub-panel-zoom"
+                    className={HUB_HEADER_ICON_BUTTON_CLASS}
+                    label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                    tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                    onClick={onToggleZoom}
+                  >
+                    {zoomed ? (
+                      <PanelCollapseIcon className="size-3.5" aria-hidden />
+                    ) : (
+                      <PanelExpandIcon className="size-3.5" aria-hidden />
+                    )}
+                  </IconButton>
+                ) : null}
+              </>
+            ) : null}
+            <IconButton
+              type="button"
+              size="icon-xs"
+              variant="chrome"
+              className={HUB_HEADER_ICON_BUTTON_CLASS}
+              label={t("common:app_close")}
+              tooltip={t("common:app_close")}
+              onClick={onClose}
+            >
+              <XIcon className="size-3.5" aria-hidden />
+            </IconButton>
+          </div>
+        </header>
+      )}
+      {hideHeader &&
+      configured &&
+      !hubPaused &&
+      (agent.overview?.goal?.status === "active" || agent.overview?.goal?.status === "paused") ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--app-surface-divider)] px-3.5 py-1.5 text-ui-xs text-muted-foreground">
+          <span className="min-w-0 truncate">
+            {agent.overview.goal.objective || t("workspace:hub")}
+          </span>
+          {agent.overview.goal.status === "active" ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="h-6 shrink-0 gap-1 px-2 text-ui-xs"
+              onClick={() => void agent.pauseGoal()}
+            >
+              <PauseOutlineIcon className="size-3" aria-hidden />
+              <span>{t("chat:pauseGoal")}</span>
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="h-6 shrink-0 gap-1 px-2 text-ui-xs"
+              onClick={() => void agent.resumeGoal()}
+            >
+              <PlayOutlineIcon className="size-3" aria-hidden />
+              <span>{t("chat:resumeGoal")}</span>
+            </Button>
+          )}
         </div>
-      </header>
+      ) : null}
       {hubPaused ? (
         <p
           role="status"
@@ -617,9 +656,10 @@ export function ProjectPanel({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {configured && projectId && (tab === "context" || hasVisitedContextTab) ? (
           <div
-            id={contextPanelId}
+            id={hideHeader ? undefined : contextPanelId}
             role={tab === "context" ? "tabpanel" : undefined}
-            aria-labelledby={contextTabId}
+            aria-labelledby={hideHeader ? undefined : contextTabId}
+            aria-label={hideHeader ? t("workspace:hubContext") : undefined}
             aria-hidden={tab !== "context" || undefined}
             inert={tab !== "context"}
             className={cn(
@@ -665,6 +705,14 @@ export function ProjectPanel({
                     </span>
                   }
                 />
+                {hideHeader ? (
+                  <EnvironmentRow
+                    icon={<SettingsIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
+                    label={t("workspace:toast_settings")}
+                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
+                    onClick={() => setAgentDialogOpen(true)}
+                  />
+                ) : null}
               </div>
               <div className="flex flex-col gap-5 border-t border-[var(--app-surface-divider)] pt-5">
                 {contextDocuments.map((document) => (
@@ -684,9 +732,10 @@ export function ProjectPanel({
         ) : null}
 
         <div
-          id={configured ? threadsPanelId : undefined}
+          id={configured && !hideHeader ? threadsPanelId : undefined}
           role={configured && tab !== "context" ? "tabpanel" : undefined}
-          aria-labelledby={configured ? threadsTabId : undefined}
+          aria-labelledby={configured && !hideHeader ? threadsTabId : undefined}
+          aria-label={configured && hideHeader ? t("chat:views_threads") : undefined}
           aria-hidden={(configured && tab === "context") || undefined}
           inert={configured && tab === "context"}
           className={cn(

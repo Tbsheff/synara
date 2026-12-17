@@ -2,12 +2,16 @@ import type { ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
+  HUB_PINNED_CONTEXT_TAB_KEY,
+  HUB_PINNED_THREADS_TAB_KEY,
   RIGHT_DOCK_MIN_CHAT_COLUMN_WIDTH_PX,
   resolveActiveSingleChatRightSurface,
   resolveEffectiveChatAuxiliarySurface,
   resolveResponsiveSidebarWidthPx,
   resolveRightDockWidthPx,
+  resolveUnifiedRightSidebarState,
 } from "./rightSurfaceCoordination.logic";
+import type { RightDockPane } from "~/rightDockStore.logic";
 
 const WORKER_THREAD_ID = "thread-worker-1" as ThreadId;
 
@@ -315,5 +319,196 @@ describe("resolveResponsiveSidebarWidthPx", () => {
         acceptsWidth: (candidate) => 800 - candidate >= 640,
       }),
     ).toBe(208);
+  });
+});
+
+const SAMPLE_PR_PANE: RightDockPane = {
+  id: "pr-42",
+  kind: "pullRequest",
+  threadId: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  filePath: null,
+  pullRequestProjectId: null,
+  pullRequestRepository: "Tbsheff/synara",
+  pullRequestNumber: 42,
+  pullRequestInitialTab: "summary",
+};
+
+describe("resolveUnifiedRightSidebarState", () => {
+  it("keeps standalone threads strictly on RightDock or launcher without Hub tabs", () => {
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: false,
+        activeRightSurface: null,
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: null,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: false,
+      activeView: null,
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: false,
+        activeRightSurface: "right-dock",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: null,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "launcher",
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: false,
+        activeRightSurface: "right-dock",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: null,
+        activeDockPane: SAMPLE_PR_PANE,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "dock-pane",
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: true,
+    });
+  });
+
+  it("unifies Hub Threads, Context, Worker, and tool panes into one open sidebar state", () => {
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "hub-panel",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: null,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "hub-threads",
+      activeHubTabKey: HUB_PINNED_THREADS_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: false,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "hub-worker",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "hub-worker",
+      activeHubTabKey: HUB_PINNED_THREADS_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: true,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "hub-worker",
+        hubActiveTab: "context",
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "hub-context",
+      activeHubTabKey: HUB_PINNED_CONTEXT_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: false,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "right-dock",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        activeDockPane: SAMPLE_PR_PANE,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "dock-pane",
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: true,
+    });
+  });
+
+  it("falls back to Hub tab when right-dock is open with no tool pane and collapses cleanly on scratchpad or closed", () => {
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "right-dock",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: true,
+      activeView: "hub-worker",
+      activeHubTabKey: HUB_PINNED_THREADS_TAB_KEY,
+      showHubLayer: true,
+      showHubWorker: true,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: "environment",
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: false,
+      activeView: null,
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: false,
+    });
+
+    expect(
+      resolveUnifiedRightSidebarState({
+        hasHubCoordinator: true,
+        activeRightSurface: null,
+        hubActiveTab: "activity",
+        activeHubWorkerThreadId: null,
+        activeDockPane: null,
+      }),
+    ).toEqual({
+      open: false,
+      activeView: null,
+      activeHubTabKey: null,
+      showHubLayer: false,
+      showHubWorker: false,
+      showDockPane: false,
+    });
   });
 });

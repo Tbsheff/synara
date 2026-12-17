@@ -7435,7 +7435,7 @@ const ChatView = memo(function ChatView({
           showDiffToggle={!isEditorRail}
           diffOpen={resolvedDiffOpen}
           diffDisabledReason={diffDisabledReason}
-          rightDockOpen={rightDockOpen}
+          rightDockOpen={rightDockOpen || externalProjectPanelOpen}
           {...(onToggleRightDock ? { onToggleRightDock } : {})}
           environment={isEditorRail ? null : environmentHeaderState}
           projectPanel={isEditorRail ? null : projectHeaderState}

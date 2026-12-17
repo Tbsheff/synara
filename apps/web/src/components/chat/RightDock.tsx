@@ -30,7 +30,7 @@ import type {
 import { resolveActivePane } from "~/rightDockStore.logic";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
-import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import {
   probeSidebarWidth,
   Sidebar,
@@ -47,6 +47,7 @@ import {
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { UnifiedRightDockTabBar } from "./UnifiedRightDockTabBar";
 import {
   getRightDockPaneMeta,
   type RightDockLauncherItem,
@@ -55,6 +56,7 @@ import {
 } from "./rightDockPaneMeta";
 import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
 import {
+  type HubPinnedTabKey,
   RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX,
   resolveRightDockWidthPx,
 } from "./rightSurfaceCoordination.logic";
@@ -76,8 +78,23 @@ function remotePaneUnavailable(kind: RightDockPaneKind): boolean {
   );
 }
 
+export interface RightDockHubConfig {
+  readonly ariaLabel: string;
+  readonly activePinnedTabKey: HubPinnedTabKey | null;
+  readonly threadCount: number;
+  readonly waitingCount: number;
+  readonly onSelectThreads: () => void;
+  readonly onSelectContext: () => void;
+  readonly onJumpToNextWaiting?: (() => void) | undefined;
+  readonly onCreateThread?: (() => void) | undefined;
+  readonly renderContent: (context: { readonly isVisible: boolean }) => ReactNode;
+}
+
 interface RightDockProps {
   state: RightDockThreadState;
+  hub?: RightDockHubConfig | undefined;
+  maximized?: boolean | undefined;
+  onMaximizedChange?: ((maximized: boolean) => void) | undefined;
   minWidth: number;
   defaultWidth: string;
   openWidthFraction?: number;
@@ -169,6 +186,7 @@ export function RightDock(props: RightDockProps) {
   const { t } = useTranslation();
 
   const activePane = resolveActivePane(props.state);
+  const hubConfig = props.hub;
   const onSelectPane = props.onSelectPane;
   const activePaneRuntimeMode = props.activePaneRuntimeMode ?? "live";
   const browserRuntimeMode = props.browserRuntimeMode ?? "live";
@@ -186,15 +204,20 @@ export function RightDock(props: RightDockProps) {
   const isMobile = useIsMobile();
   const [shellTooNarrowForSplit, setShellTooNarrowForSplit] = useState(false);
   const useOverlaySheet = isMobile || shellTooNarrowForSplit;
-  const maximized = !useOverlaySheet && props.state.open && expandedKey === expansionKey;
+  const isMaximizedControlled = props.maximized !== undefined;
+  const rawMaximized = isMaximizedControlled
+    ? props.maximized === true
+    : expandedKey === expansionKey;
+  const maximized = !useOverlaySheet && props.state.open && rawMaximized;
   const [expandedWidth, setExpandedWidth] = useState(0);
   const onCollapse = props.onCollapse;
+  const hasHubConfig = hubConfig !== undefined;
   useLayoutEffect(() => {
-    if (maximized && props.state.panes.length === 0) {
+    if (maximized && !hasHubConfig && props.state.panes.length === 0) {
       setExpandedKey(null);
       onCollapse();
     }
-  }, [maximized, props.state.panes.length, onCollapse]);
+  }, [maximized, hasHubConfig, props.state.panes.length, onCollapse]);
   useLayoutEffect(() => {
     if (!maximized) return;
     const wrapper = wrapperRef.current;
@@ -331,6 +354,71 @@ export function RightDock(props: RightDockProps) {
     ? SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS
     : SIDEBAR_OFFCANVAS_MOTION_CLASS;
 
+  const tabItems = props.state.panes.map((pane) => ({
+    key: pane.id,
+    title: resolveRightDockPaneLabel(pane, props.paneLabelOverrides, t),
+    icon: props.paneIconOverrides?.[pane.id] ?? resolveRightDockPaneIcon(pane),
+    onSelect: onSelectPane ? () => onSelectPane(pane.id) : undefined,
+    onClose: () => props.onClosePane(pane.id),
+  }));
+
+  const showAddMenu = props.addMenuKinds.length > 0 || Boolean(hubConfig?.onCreateThread);
+  const trailingAddControl =
+    !hubConfig && props.state.panes.length === 0 ? null : showAddMenu ? (
+      <Menu modal={false}>
+        <MenuTrigger
+          render={
+            <Button
+              variant="chrome"
+              size="icon-xs"
+              aria-label={t("chat:rightDock_addPanel")}
+              title={t("chat:rightDock_addPanel")}
+              className={DOCK_HEADER_ICON_BUTTON_CLASS}
+            />
+          }
+        >
+          <PlusSignIcon className="size-4" />
+        </MenuTrigger>
+        <ComposerPickerMenuPopup align="end" side="bottom" className="w-44 min-w-44">
+          {hubConfig?.onCreateThread ? (
+            <>
+              <MenuItem data-testid="hub-right-dock-new-thread" onClick={hubConfig.onCreateThread}>
+                <PlusSignIcon className="size-3.5 shrink-0" />
+                <span>{t("chat:sections_newThread")}</span>
+              </MenuItem>
+              {props.addMenuKinds.length > 0 ? <MenuSeparator /> : null}
+            </>
+          ) : null}
+          {props.addMenuKinds.map((kind) => {
+            const { Icon, label } = getRightDockPaneMeta(kind);
+            return (
+              <MenuItem
+                key={kind}
+                disabled={remotePaneUnavailable(kind)}
+                title={remotePaneUnavailable(kind) ? REMOTE_NATIVE_UNAVAILABLE : undefined}
+                onClick={() => props.onAddPane(kind)}
+              >
+                <Icon className="size-3.5 shrink-0" />
+                <span>{label}</span>
+              </MenuItem>
+            );
+          })}
+        </ComposerPickerMenuPopup>
+      </Menu>
+    ) : props.addAction ? (
+      <IconButton
+        variant="chrome"
+        size="icon-xs"
+        label={props.addAction.label}
+        tooltip={props.addAction.label}
+        tooltipSide="bottom"
+        className={DOCK_HEADER_ICON_BUTTON_CLASS}
+        onClick={props.addAction.onClick}
+      >
+        <PlusSignIcon className="size-3.5" />
+      </IconButton>
+    ) : null;
+
   return (
     <SidebarProvider
       ref={wrapperRef}
@@ -370,74 +458,37 @@ export function RightDock(props: RightDockProps) {
           <div
             className={cn(
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-              "gap-1 px-1.5 [-webkit-app-region:no-drag]",
+              hubConfig ? "gap-1.5 px-3" : "gap-1 px-1.5",
+              "[-webkit-app-region:no-drag]",
               desktopTopBarWindowControlsGutterClassName,
               maximized && desktopTopBarTrafficLightGutterClassName,
             )}
           >
             {maximized ? <DockedNavigationSpace /> : null}
-            <SurfaceContentTabs
-              ariaLabel={t("chat:openPanels")}
-              activeKey={props.state.activePaneId}
-              onMove={props.onMovePane}
-              tabs={props.state.panes.map((pane) => ({
-                key: pane.id,
-                title: resolveRightDockPaneLabel(pane, props.paneLabelOverrides, t),
-                icon: props.paneIconOverrides?.[pane.id] ?? resolveRightDockPaneIcon(pane),
-                onSelect: onSelectPane ? () => onSelectPane(pane.id) : undefined,
-                onClose: () => props.onClosePane(pane.id),
-              }))}
-              trailing={
-                props.state.panes.length === 0 ? null : props.addMenuKinds.length > 0 ? (
-                  <Menu modal={false}>
-                    <MenuTrigger
-                      render={
-                        <Button
-                          variant="chrome"
-                          size="icon-xs"
-                          aria-label={t("chat:rightDock_addPanel")}
-                          title={t("chat:rightDock_addPanel")}
-                          className={DOCK_HEADER_ICON_BUTTON_CLASS}
-                        />
-                      }
-                    >
-                      <PlusSignIcon className="size-4" />
-                    </MenuTrigger>
-                    <ComposerPickerMenuPopup align="end" side="bottom" className="w-44 min-w-44">
-                      {props.addMenuKinds.map((kind) => {
-                        const { Icon, label } = getRightDockPaneMeta(kind);
-                        return (
-                          <MenuItem
-                            key={kind}
-                            disabled={remotePaneUnavailable(kind)}
-                            title={
-                              remotePaneUnavailable(kind) ? REMOTE_NATIVE_UNAVAILABLE : undefined
-                            }
-                            onClick={() => props.onAddPane(kind)}
-                          >
-                            <Icon className="size-3.5 shrink-0" />
-                            <span>{label}</span>
-                          </MenuItem>
-                        );
-                      })}
-                    </ComposerPickerMenuPopup>
-                  </Menu>
-                ) : props.addAction ? (
-                  <IconButton
-                    variant="chrome"
-                    size="icon-xs"
-                    label={props.addAction.label}
-                    tooltip={props.addAction.label}
-                    tooltipSide="bottom"
-                    className={DOCK_HEADER_ICON_BUTTON_CLASS}
-                    onClick={props.addAction.onClick}
-                  >
-                    <PlusSignIcon className="size-3.5" />
-                  </IconButton>
-                ) : null
-              }
-            />
-            {!useOverlaySheet && (maximized || activePane !== null) ? (
+            {hubConfig ? (
+              <UnifiedRightDockTabBar
+                ariaLabel={hubConfig.ariaLabel}
+                activePinnedTabKey={activePane === null ? hubConfig.activePinnedTabKey : null}
+                activeToolTabKey={activePane?.id ?? null}
+                threadCount={hubConfig.threadCount}
+                waitingCount={hubConfig.waitingCount}
+                toolTabs={tabItems}
+                onSelectThreads={hubConfig.onSelectThreads}
+                onSelectContext={hubConfig.onSelectContext}
+                onJumpToNextWaiting={hubConfig.onJumpToNextWaiting}
+                onMoveToolTab={props.onMovePane}
+                trailing={trailingAddControl}
+              />
+            ) : (
+              <SurfaceContentTabs
+                ariaLabel={t("chat:openPanels")}
+                activeKey={props.state.activePaneId}
+                onMove={props.onMovePane}
+                tabs={tabItems}
+                trailing={trailingAddControl}
+              />
+            )}
+            {!useOverlaySheet && (maximized || activePane !== null || Boolean(hubConfig)) ? (
               <IconButton
                 variant="chrome"
                 size="icon-xs"
@@ -452,7 +503,11 @@ export function RightDock(props: RightDockProps) {
                       wrapperRef.current?.parentElement?.getBoundingClientRect().width ?? 0;
                     if (shellWidth > 0) setExpandedWidth(shellWidth);
                   }
-                  setExpandedKey(maximized ? null : expansionKey);
+                  if (props.onMaximizedChange) {
+                    props.onMaximizedChange(!maximized);
+                  } else {
+                    setExpandedKey(maximized ? null : expansionKey);
+                  }
                 }}
               >
                 {maximized ? (
@@ -475,7 +530,20 @@ export function RightDock(props: RightDockProps) {
             </IconButton>
           </div>
           <div className="relative min-h-0 flex-1">
-            {activePane === null && props.launcherItems ? (
+            {hubConfig ? (
+              <div
+                data-hub-right-pane-content=""
+                className={cn(
+                  RIGHT_DOCK_PANE_SLOT_CLASS_NAME,
+                  "flex-col overflow-hidden",
+                  activePane === null ? undefined : "invisible pointer-events-none",
+                )}
+                aria-hidden={props.state.open && activePane === null ? undefined : true}
+                inert={props.state.open && activePane === null ? undefined : true}
+              >
+                {hubConfig.renderContent({ isVisible: props.state.open && activePane === null })}
+              </div>
+            ) : activePane === null && props.launcherItems ? (
               <RightDockLauncher items={props.launcherItems} onOpen={props.onAddPane} />
             ) : null}
             {renderedPanes.map((pane) => {

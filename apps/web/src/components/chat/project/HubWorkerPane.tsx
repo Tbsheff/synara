@@ -100,6 +100,7 @@ export interface HubWorkerPaneProps {
   readonly isFocused: boolean;
   readonly isActive?: boolean | undefined;
   readonly embedded?: boolean | undefined;
+  readonly hideTopTabs?: boolean | undefined;
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
@@ -128,6 +129,7 @@ export function HubWorkerPane({
   isFocused,
   isActive: isActiveProp,
   embedded: embeddedProp,
+  hideTopTabs: hideTopTabsProp,
   onFocus,
   onSelectThread,
   onOpenFullThread,
@@ -144,6 +146,7 @@ export function HubWorkerPane({
   const canZoom = canZoomProp ?? false;
   const isActive = isActiveProp ?? true;
   const embedded = embeddedProp ?? false;
+  const hideTopTabs = hideTopTabsProp ?? false;
   const { t } = useTranslation();
   const navigate = useNavigate();
   const hubViewState = useHubViewStateStore(selectHubViewState(projectId));
@@ -432,6 +435,7 @@ export function HubWorkerPane({
         coordinatorThreadId={coordinatorThreadId}
         workerThreadId={workerThreadId}
         workerTitle={workerTitle}
+        hideTopTabs={hideTopTabs}
         threadsTabId={threadsTabId}
         contextTabId={contextTabId}
         threadsPanelId={threadsPanelId}
@@ -465,9 +469,10 @@ export function HubWorkerPane({
       />
 
       <div
-        id={threadsPanelId}
+        id={hideTopTabs ? undefined : threadsPanelId}
         role="tabpanel"
-        aria-labelledby={threadsTabId}
+        aria-labelledby={hideTopTabs ? undefined : threadsTabId}
+        aria-label={hideTopTabs ? workerTitle : undefined}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <DeferredChatView
@@ -618,6 +623,7 @@ function HubWorkerPaneHeader({
   coordinatorThreadId,
   workerThreadId,
   workerTitle,
+  hideTopTabs,
   threadsTabId,
   contextTabId,
   threadsPanelId,
@@ -649,6 +655,7 @@ function HubWorkerPaneHeader({
   readonly coordinatorThreadId: ThreadId;
   readonly workerThreadId: ThreadId;
   readonly workerTitle: string;
+  readonly hideTopTabs: boolean;
   readonly threadsTabId: string;
   readonly contextTabId: string;
   readonly threadsPanelId: string;
@@ -701,126 +708,134 @@ function HubWorkerPaneHeader({
       />
     );
 
+  const workerActionButtons = (
+    <>
+      {onResolve ? (
+        <IconButton
+          type="button"
+          size="icon-xs"
+          variant="chrome"
+          data-testid="hub-worker-resolve"
+          label="Mark as resolved"
+          tooltip="Mark as resolved"
+          className={HUB_HEADER_ICON_BUTTON_CLASS}
+          onClick={onResolve}
+        >
+          <CheckIcon className="size-3.5" aria-hidden />
+        </IconButton>
+      ) : onReopen ? (
+        <IconButton
+          type="button"
+          size="icon-xs"
+          variant="chrome"
+          data-testid="hub-worker-reopen"
+          label={t("git:reopen")}
+          tooltip={t("git:reopen")}
+          className={HUB_HEADER_ICON_BUTTON_CLASS}
+          onClick={onReopen}
+        >
+          <RotateCcwIcon className="size-3.5" aria-hidden />
+        </IconButton>
+      ) : null}
+      <IconButton
+        type="button"
+        size="icon-xs"
+        variant="chrome"
+        aria-pressed={pinned}
+        data-testid="hub-worker-pin"
+        label={pinned ? "Unpin worker" : "Pin worker"}
+        tooltip={pinned ? "Unpin worker" : "Pin worker"}
+        className={HUB_HEADER_ICON_BUTTON_CLASS}
+        onClick={onTogglePin}
+      >
+        {pinned ? (
+          <PinFilledIcon className="size-3.5 text-foreground" aria-hidden />
+        ) : (
+          <PinIcon className="size-3.5" aria-hidden />
+        )}
+      </IconButton>
+    </>
+  );
+
   return (
     <div className="flex shrink-0 flex-col">
-      <header
-        className={cn(
-          CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-          "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
-          windowControlsGutterClassName,
-        )}
-      >
-        <HubRightPaneTabBar
-          ariaLabel={projectName}
-          activeTab="activity"
-          threadCount={activeThreadCount}
-          waitingCount={waitingThreadCount}
-          threadsTabId={threadsTabId}
-          contextTabId={contextTabId}
-          threadsPanelId={threadsPanelId}
-          threadsTestId="hub-worker-tab-threads"
-          contextTestId="hub-worker-tab-context"
-          newThreadTestId="hub-worker-new-thread"
-          onSelectThreads={onBackToThreads}
-          onSelectContext={onOpenContext}
-          onJumpToNextWaiting={onJumpToNextWaiting}
-          onNewThread={
-            onCreateThread ??
-            (() => {
-              onClose();
-              requestComposerFocus(coordinatorThreadId);
-            })
-          }
-        />
+      {hideTopTabs ? null : (
+        <header
+          className={cn(
+            CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
+            "@container/hubheader gap-1.5 px-3 @[380px]/hubheader:gap-2 @[380px]/hubheader:px-3.5",
+            windowControlsGutterClassName,
+          )}
+        >
+          <HubRightPaneTabBar
+            ariaLabel={projectName}
+            activeTab="activity"
+            threadCount={activeThreadCount}
+            waitingCount={waitingThreadCount}
+            threadsTabId={threadsTabId}
+            contextTabId={contextTabId}
+            threadsPanelId={threadsPanelId}
+            threadsTestId="hub-worker-tab-threads"
+            contextTestId="hub-worker-tab-context"
+            newThreadTestId="hub-worker-new-thread"
+            onSelectThreads={onBackToThreads}
+            onSelectContext={onOpenContext}
+            onJumpToNextWaiting={onJumpToNextWaiting}
+            onNewThread={
+              onCreateThread ??
+              (() => {
+                onClose();
+                requestComposerFocus(coordinatorThreadId);
+              })
+            }
+          />
 
-        <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
-          {onResolve ? (
+          <div className="flex shrink-0 items-center gap-1 @[380px]/hubheader:gap-2">
+            {workerActionButtons}
+            {canZoom && onToggleZoom ? (
+              <IconButton
+                type="button"
+                size="icon-xs"
+                variant="chrome"
+                aria-pressed={zoomed}
+                data-testid="hub-worker-zoom"
+                label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
+                className={HUB_HEADER_ICON_BUTTON_CLASS}
+                onClick={onToggleZoom}
+              >
+                {zoomed ? (
+                  <PanelCollapseIcon className="size-3.5" aria-hidden />
+                ) : (
+                  <PanelExpandIcon className="size-3.5" aria-hidden />
+                )}
+              </IconButton>
+            ) : null}
             <IconButton
               type="button"
               size="icon-xs"
               variant="chrome"
-              data-testid="hub-worker-resolve"
-              label="Mark as resolved"
-              tooltip="Mark as resolved"
+              label={t("workspace:hubOpenFull")}
+              tooltip={t("workspace:hubOpenFull")}
               className={HUB_HEADER_ICON_BUTTON_CLASS}
-              onClick={onResolve}
+              onClick={() => onOpenFullThread(workerThreadId)}
             >
-              <CheckIcon className="size-3.5" aria-hidden />
+              <OpenFullSizeIcon className="size-3.5" aria-hidden />
             </IconButton>
-          ) : onReopen ? (
             <IconButton
               type="button"
               size="icon-xs"
               variant="chrome"
-              data-testid="hub-worker-reopen"
-              label={t("git:reopen")}
-              tooltip={t("git:reopen")}
+              label={t("workspace:hubCloseThreadPane")}
+              tooltip={t("common:app_close")}
               className={HUB_HEADER_ICON_BUTTON_CLASS}
-              onClick={onReopen}
+              onClick={onClose}
             >
-              <RotateCcwIcon className="size-3.5" aria-hidden />
+              <XIcon className="size-3.5" aria-hidden />
             </IconButton>
-          ) : null}
-          <IconButton
-            type="button"
-            size="icon-xs"
-            variant="chrome"
-            aria-pressed={pinned}
-            data-testid="hub-worker-pin"
-            label={pinned ? "Unpin worker" : "Pin worker"}
-            tooltip={pinned ? "Unpin worker" : "Pin worker"}
-            className={HUB_HEADER_ICON_BUTTON_CLASS}
-            onClick={onTogglePin}
-          >
-            {pinned ? (
-              <PinFilledIcon className="size-3.5 text-foreground" aria-hidden />
-            ) : (
-              <PinIcon className="size-3.5" aria-hidden />
-            )}
-          </IconButton>
-          {canZoom && onToggleZoom ? (
-            <IconButton
-              type="button"
-              size="icon-xs"
-              variant="chrome"
-              aria-pressed={zoomed}
-              data-testid="hub-worker-zoom"
-              label={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
-              tooltip={zoomed ? t("chat:restorePanel") : t("chat:maximizePanel")}
-              className={HUB_HEADER_ICON_BUTTON_CLASS}
-              onClick={onToggleZoom}
-            >
-              {zoomed ? (
-                <PanelCollapseIcon className="size-3.5" aria-hidden />
-              ) : (
-                <PanelExpandIcon className="size-3.5" aria-hidden />
-              )}
-            </IconButton>
-          ) : null}
-          <IconButton
-            type="button"
-            size="icon-xs"
-            variant="chrome"
-            label={t("workspace:hubOpenFull")}
-            tooltip={t("workspace:hubOpenFull")}
-            className={HUB_HEADER_ICON_BUTTON_CLASS}
-            onClick={() => onOpenFullThread(workerThreadId)}
-          >
-            <OpenFullSizeIcon className="size-3.5" aria-hidden />
-          </IconButton>
-          <IconButton
-            type="button"
-            size="icon-xs"
-            variant="chrome"
-            label={t("workspace:hubCloseThreadPane")}
-            tooltip={t("common:app_close")}
-            className={HUB_HEADER_ICON_BUTTON_CLASS}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" aria-hidden />
-          </IconButton>
-        </div>
-      </header>
+          </div>
+        </header>
+      )}
 
       <div
         className={cn(
@@ -944,6 +959,22 @@ function HubWorkerPaneHeader({
             {statusDot}
             <span>{statusBadge.label}</span>
           </span>
+          {hideTopTabs ? (
+            <div className="ms-1 flex shrink-0 items-center gap-0.5">
+              {workerActionButtons}
+              <IconButton
+                type="button"
+                size="icon-xs"
+                variant="chrome"
+                label={t("workspace:hubOpenFull")}
+                tooltip={t("workspace:hubOpenFull")}
+                className={HUB_HEADER_ICON_BUTTON_CLASS}
+                onClick={() => onOpenFullThread(workerThreadId)}
+              >
+                <OpenFullSizeIcon className="size-3.5" aria-hidden />
+              </IconButton>
+            </div>
+          ) : null}
         </div>
       </div>
       {stripWorkers.length > 1 || stripWorkers.some((item) => item.pinned) ? (
