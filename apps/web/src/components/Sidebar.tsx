@@ -1571,14 +1571,14 @@ export default function Sidebar() {
   const rawNavigate = useNavigate();
   const sidebarContext = useOptionalSidebar();
   const navigate = useCallback(
-    ((options: Parameters<typeof rawNavigate>[0]) => {
+    (options: Parameters<typeof rawNavigate>[0]) => {
       if (sidebarContext?.isMobile && sidebarContext.openMobile) {
         sidebarContext.setOpenMobile(false);
       }
       return rawNavigate(options);
-    }) as typeof rawNavigate,
+    },
     [rawNavigate, sidebarContext],
-  );
+  ) as typeof rawNavigate;
   const queryClient = useQueryClient();
   const pathname = useCommittedPathname();
   const isOnGroupsRoute = pathname.startsWith("/hubs") || pathname.startsWith("/groups");

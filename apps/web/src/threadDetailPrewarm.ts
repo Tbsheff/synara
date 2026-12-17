@@ -162,9 +162,12 @@ export function createThreadDetailPrewarmController(
 
 export function useThreadDetailPrewarm(): Omit<ThreadDetailPrewarmController, "dispose"> {
   const controllerRef = useRef<ThreadDetailPrewarmController | null>(null);
-  if (controllerRef.current === null) {
-    controllerRef.current = createThreadDetailPrewarmController();
-  }
+  const getController = () => {
+    if (controllerRef.current === null) {
+      controllerRef.current = createThreadDetailPrewarmController();
+    }
+    return controllerRef.current;
+  };
 
   useEffect(
     () => () => {
@@ -175,15 +178,15 @@ export function useThreadDetailPrewarm(): Omit<ThreadDetailPrewarmController, "d
   );
 
   const prewarmThreadDetail = (threadId: ThreadId) => {
-    controllerRef.current?.prewarmThreadDetail(threadId);
+    getController().prewarmThreadDetail(threadId);
   };
 
   const prewarmThreadDetailForActivation = (threadId: ThreadId) => {
-    controllerRef.current?.prewarmThreadDetailForActivation(threadId);
+    getController().prewarmThreadDetailForActivation(threadId);
   };
 
   const prewarmThreadDetails = (threadIds: readonly ThreadId[]) => {
-    controllerRef.current?.prewarmThreadDetails(threadIds);
+    getController().prewarmThreadDetails(threadIds);
   };
 
   return {

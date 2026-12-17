@@ -13,6 +13,7 @@ import { useTranslation } from "~/i18n";
 import { LoaderCircleIcon } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi } from "~/nativeApi";
 import {
   isPendingProjectImportThread,
@@ -63,16 +64,20 @@ export function ProjectImportProjectRow(props: {
   const browse = async () => {
     props.onPickerBusyChange(true);
     setPickerError(null);
-    try {
-      const path = await ensureNativeApi().dialogs.pickFolder();
-      if (path) props.onRelinkedRootChange(path);
-    } catch (error) {
-      setPickerError(
-        error instanceof Error ? error.message : t("onboarding:couldNotOpenTheFolderPicker"),
-      );
-    } finally {
-      props.onPickerBusyChange(false);
-    }
+    await settleAttempt(
+      async () => {
+        const path = await ensureNativeApi().dialogs.pickFolder();
+        if (path) props.onRelinkedRootChange(path);
+      },
+      (error) => {
+        setPickerError(
+          error instanceof Error ? error.message : t("onboarding:couldNotOpenTheFolderPicker"),
+        );
+      },
+      () => {
+        props.onPickerBusyChange(false);
+      },
+    );
   };
 
   const status = !project.directoryExists ? (

@@ -12,9 +12,10 @@ export function OnboardingAsciiBackdrop(props: { className?: string }) {
 
   useEffect(() => {
     let disposed = false;
+    const controller = new AbortController();
     const decoded: Record<Theme, Set<HTMLImageElement>> = { light: new Set(), dark: new Set() };
     const images = Array.from(root.current?.querySelectorAll<HTMLImageElement>("img") ?? []);
-    const cleanups = images.map((image) => {
+    for (const image of images) {
       const revealWhenDecoded = async () => {
         try {
           await image.decode();
@@ -28,14 +29,13 @@ export function OnboardingAsciiBackdrop(props: { className?: string }) {
           setReady((previous) => ({ ...previous, [theme]: true }));
         }
       };
-      image.addEventListener("load", revealWhenDecoded, { once: true });
+      image.addEventListener("load", revealWhenDecoded, { once: true, signal: controller.signal });
       // Cached images can finish before the listener attaches.
       if (image.complete && image.naturalWidth > 0) void revealWhenDecoded();
-      return () => image.removeEventListener("load", revealWhenDecoded);
-    });
+    }
     return () => {
       disposed = true;
-      for (const cleanup of cleanups) cleanup();
+      controller.abort();
     };
   }, []);
 

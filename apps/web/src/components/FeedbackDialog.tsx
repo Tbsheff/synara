@@ -13,6 +13,7 @@ import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 import { toastManager } from "./ui/toast";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 export interface FeedbackDialogProps {
   open: boolean;
@@ -38,29 +39,33 @@ export function FeedbackDialog({
     if (sending.current) return;
     sending.current = true;
     setIsSending(true);
-    try {
-      if (pending.current?.category !== category || pending.current.details !== details) {
-        pending.current = prepareFeedback(category, details);
-      }
-      await submitFeedback(pending.current);
-      pending.current = null;
-      onOpenChange(false);
-      toastManager.add({
-        type: "success",
-        title: t("common:feedbackSent"),
-        description: t("common:thanksForHelpingMakeSynaraBetter"),
-      });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("common:couldNotSendFeedback"),
-        description:
-          error instanceof Error ? error.message : t("common:anUnexpectedDeliveryErrorOccurred"),
-      });
-    } finally {
-      sending.current = false;
-      setIsSending(false);
-    }
+    await settleAttempt(
+      async () => {
+        if (pending.current?.category !== category || pending.current.details !== details) {
+          pending.current = prepareFeedback(category, details);
+        }
+        await submitFeedback(pending.current);
+        pending.current = null;
+        onOpenChange(false);
+        toastManager.add({
+          type: "success",
+          title: t("common:feedbackSent"),
+          description: t("common:thanksForHelpingMakeSynaraBetter"),
+        });
+      },
+      (error) => {
+        toastManager.add({
+          type: "error",
+          title: t("common:couldNotSendFeedback"),
+          description:
+            error instanceof Error ? error.message : t("common:anUnexpectedDeliveryErrorOccurred"),
+        });
+      },
+      () => {
+        sending.current = false;
+        setIsSending(false);
+      },
+    );
   };
 
   return (

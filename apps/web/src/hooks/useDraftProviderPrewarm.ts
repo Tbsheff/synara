@@ -89,27 +89,47 @@ export function createDraftProviderPrewarmer(deps: DraftProviderPrewarmerDeps) {
   };
 }
 
+function defaultReadPrewarmApi(): PrewarmApi | undefined {
+  return readNativeApi()?.provider;
+}
+
 export function useDraftProviderPrewarm(
   { threadId, enabled, projectId, modelSelection, runtimeMode, prompt }: DraftProviderPrewarmInput,
-  readApi: () => PrewarmApi | undefined = () => readNativeApi()?.provider,
+  readApi: () => PrewarmApi | undefined = defaultReadPrewarmApi,
 ): void {
   const readApiRef = useRef(readApi);
-  readApiRef.current = readApi;
   const prewarmerRef = useRef<ReturnType<typeof createDraftProviderPrewarmer> | null>(null);
-  prewarmerRef.current ??= createDraftProviderPrewarmer({
-    request: (requestThreadId, draft) =>
-      void readApiRef
-        .current()
-        ?.prewarmThread?.({ threadId: requestThreadId, draft })
-        .catch(() => undefined),
-    now: () => Date.now(),
-    setTimer: (run, delayMs) => window.setTimeout(run, delayMs),
-    clearTimer: (timer) => window.clearTimeout(timer as number),
-  });
-  const prewarmer = prewarmerRef.current;
 
   useEffect(() => {
-    prewarmer.update({ threadId, enabled, projectId, modelSelection, runtimeMode, prompt });
-  }, [prewarmer, threadId, enabled, projectId, modelSelection, runtimeMode, prompt]);
-  useEffect(() => () => prewarmer.dispose(), [prewarmer]);
+    readApiRef.current = readApi;
+  }, [readApi]);
+
+  useEffect(() => {
+    const prewarmer = createDraftProviderPrewarmer({
+      request: (requestThreadId, draft) =>
+        void readApiRef
+          .current()
+          ?.prewarmThread?.({ threadId: requestThreadId, draft })
+          .catch(() => undefined),
+      now: () => Date.now(),
+      setTimer: (run, delayMs) => window.setTimeout(run, delayMs),
+      clearTimer: (timer) => window.clearTimeout(timer as number),
+    });
+    prewarmerRef.current = prewarmer;
+    return () => {
+      prewarmer.dispose();
+      prewarmerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    prewarmerRef.current?.update({
+      threadId,
+      enabled,
+      projectId,
+      modelSelection,
+      runtimeMode,
+      prompt,
+    });
+  }, [threadId, enabled, projectId, modelSelection, runtimeMode, prompt]);
 }

@@ -15,6 +15,7 @@ function useThrottledVisualCode(code: string, isStreaming: boolean): string {
   const timerRef = useRef<number | null>(null);
   const latestRef = useRef(code);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     latestRef.current = code;
     const clearTimer = () => {

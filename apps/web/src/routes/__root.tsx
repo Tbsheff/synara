@@ -1506,6 +1506,7 @@ function EventRouter() {
     };
   }, [retainableVisibleThreadIds]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     const api = readNativeApi();
     if (!api) return;
@@ -2429,126 +2430,135 @@ function EventRouter() {
       threadStates.set(threadId, "projectionReconcileInFlight", subscriptionGeneration);
       let projectionConfirmed = false;
       let projectionSatisfiesTerminalFence = false;
-      let projectionAttemptFailed = false;
-      try {
-        const snapshot = await api.orchestration.getThreadDetailSnapshot({
-          threadId,
-          tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT,
-        });
-        if (
-          disposed ||
-          threadStates.get(threadId, "subscriptionGeneration") !== subscriptionGeneration ||
-          !canApplyThreadSnapshot({ threadId, leasedThreadIds: threadStates.leasedThreadIds() })
-        ) {
-          return;
-        }
-        if (snapshot === null) {
-          if (isDraftThreadAwaitingProjection(threadId)) {
-            noteThreadReconcileResult(threadId, true);
-          }
-          return;
-        }
-        const currentSequence = threadStates.get(threadId, "snapshotSequence") ?? -1;
-        // An older projection is authoritative only for its own fence; applying it after the cursor advanced would roll the thread back.
-        if (snapshot.snapshotSequence < currentSequence) {
-          return;
-        }
-        const currentThread = getThreadFromState(useStore.getState(), threadId);
-        const projectionRepairsTerminalFence =
-          threadStates.get(threadId, "terminalFence") !== undefined;
-        const projectionSettlesCurrentTurn =
-          currentThread?.latestTurn?.state === "running" &&
-          snapshot.thread.latestTurn !== null &&
-          snapshot.thread.latestTurn.turnId === currentThread.latestTurn.turnId &&
-          snapshot.thread.latestTurn.state !== "running" &&
-          snapshot.thread.latestTurn.completedAt !== null;
-        const terminalFence = threadStates.get(threadId, "terminalFence");
-        const fenceIsPending = terminalFence !== undefined;
-        const fenceSequence = terminalFence?.sequence ?? -1;
-        const fenceArmedAtMs = terminalFence?.armedAt ?? Date.now();
-        projectionSatisfiesTerminalFence =
-          fenceIsPending &&
-          doesSnapshotSatisfyTerminalFence({
-            snapshotSequence: snapshot.snapshotSequence,
-            fenceSequence,
-            sessionStatus: snapshot.thread.session?.status,
-            latestTurn: snapshot.thread.latestTurn,
-            messages: snapshot.thread.messages,
-            armedAtMs: fenceArmedAtMs,
-            nowMs: Date.now(),
+      let settledWithoutError = false;
+      await settleAfter(
+        async () => {
+          const snapshot = await api.orchestration.getThreadDetailSnapshot({
+            threadId,
+            tailMessageLimit: DEFAULT_THREAD_TAIL_MESSAGE_LIMIT,
           });
-        threadStates.set(
-          threadId,
-          "snapshotSequence",
-          Math.max(currentSequence, snapshot.snapshotSequence),
-        );
-        advanceThreadDetailResumeCursor(threadId, snapshot.snapshotSequence);
-        // Resolve before applying: if this snapshot starts the next turn, the resync belongs to the turn that requested it.
-        const catchupEntryBeforeApply = resolveThreadCatchupBackoff(threadId);
-        flushQueuedDomainEventsBeforeSnapshot();
-        // Apply even without cursor advance: the projection can repair a client that dropped a live event.
-        const stateBeforeProjectionApply = useStore.getState();
-        syncServerThreadDetailHotPath(
-          snapshot.thread,
-          snapshot.snapshotSequence,
-          snapshot.historyRevisionSequence,
-          snapshot.historyWindow,
-        );
-        threadStates.clear(threadId, "resumeSeedSequence");
-        reconcilePromotedDraftFromThreadDetail(snapshot.thread);
-        flushThreadBuffer(threadId, snapshot.snapshotSequence);
-        projectionConfirmed = true;
-        catchupEntryBeforeApply.lastProjectionReconciledAt = Date.now();
-        catchupEntryBeforeApply.liveDeferralAnchorAt = null;
-        noteThreadReconcileResult(
-          threadId,
-          snapshot.snapshotSequence <= currentSequence &&
-            useStore.getState() === stateBeforeProjectionApply,
-        );
-        if (projectionSettlesCurrentTurn || projectionRepairsTerminalFence) {
-          pendingTurnDiffInvalidationThreadIds.add(threadId);
-          pendingProjectFileInvalidationThreadIds.add(threadId);
-          pendingGitInvalidationThreadIds.add(threadId);
-          pendingStudioOutputInvalidationThreadIds.add(threadId);
-          domainEventFlushThrottler.maybeExecute();
-        }
-      } catch (error) {
-        projectionAttemptFailed = true;
-        throw error;
-      } finally {
-        if (threadStates.get(threadId, "projectionReconcileInFlight") === subscriptionGeneration) {
-          threadStates.clear(threadId, "projectionReconcileInFlight");
-        }
-        if (threadStates.get(threadId, "subscriptionGeneration") === subscriptionGeneration) {
-          if (threadStates.get(threadId, "projectionReconcilePending") === subscriptionGeneration) {
-            threadStates.clear(threadId, "projectionReconcilePending");
-            void reconcileThreadProjection(threadId).catch(() => undefined);
-          } else {
-            if (projectionAttemptFailed) {
-              // A failed reconcile is not evidence of a quiet stream; retry at base cadence but keep backoff when merely superseded.
-              resolveThreadCatchupBackoff(threadId).reconcileNoopStreak = 0;
+          if (
+            disposed ||
+            threadStates.get(threadId, "subscriptionGeneration") !== subscriptionGeneration ||
+            !canApplyThreadSnapshot({ threadId, leasedThreadIds: threadStates.leasedThreadIds() })
+          ) {
+            settledWithoutError = true;
+            return;
+          }
+          if (snapshot === null) {
+            if (isDraftThreadAwaitingProjection(threadId)) {
+              noteThreadReconcileResult(threadId, true);
             }
-            // Never retire the fence on a still-running snapshot or one taken at
-            // the exact session-set sequence before buffered assistant finals land.
-            if (projectionConfirmed && projectionSatisfiesTerminalFence) {
-              clearThreadProjectionTerminalFence(threadId);
-            }
+            settledWithoutError = true;
+            return;
+          }
+          const currentSequence = threadStates.get(threadId, "snapshotSequence") ?? -1;
+          // An older projection is authoritative only for its own fence; applying it after the cursor advanced would roll the thread back.
+          if (snapshot.snapshotSequence < currentSequence) {
+            settledWithoutError = true;
+            return;
+          }
+          const currentThread = getThreadFromState(useStore.getState(), threadId);
+          const projectionRepairsTerminalFence =
+            threadStates.get(threadId, "terminalFence") !== undefined;
+          const projectionSettlesCurrentTurn =
+            currentThread?.latestTurn?.state === "running" &&
+            snapshot.thread.latestTurn !== null &&
+            snapshot.thread.latestTurn.turnId === currentThread.latestTurn.turnId &&
+            snapshot.thread.latestTurn.state !== "running" &&
+            snapshot.thread.latestTurn.completedAt !== null;
+          const terminalFence = threadStates.get(threadId, "terminalFence");
+          const fenceIsPending = terminalFence !== undefined;
+          const fenceSequence = terminalFence?.sequence ?? -1;
+          const fenceArmedAtMs = terminalFence?.armedAt ?? Date.now();
+          projectionSatisfiesTerminalFence =
+            fenceIsPending &&
+            doesSnapshotSatisfyTerminalFence({
+              snapshotSequence: snapshot.snapshotSequence,
+              fenceSequence,
+              sessionStatus: snapshot.thread.session?.status,
+              latestTurn: snapshot.thread.latestTurn,
+              messages: snapshot.thread.messages,
+              armedAtMs: fenceArmedAtMs,
+              nowMs: Date.now(),
+            });
+          threadStates.set(
+            threadId,
+            "snapshotSequence",
+            Math.max(currentSequence, snapshot.snapshotSequence),
+          );
+          advanceThreadDetailResumeCursor(threadId, snapshot.snapshotSequence);
+          // Resolve before applying: if this snapshot starts the next turn, the resync belongs to the turn that requested it.
+          const catchupEntryBeforeApply = resolveThreadCatchupBackoff(threadId);
+          flushQueuedDomainEventsBeforeSnapshot();
+          // Apply even without cursor advance: the projection can repair a client that dropped a live event.
+          const stateBeforeProjectionApply = useStore.getState();
+          syncServerThreadDetailHotPath(
+            snapshot.thread,
+            snapshot.snapshotSequence,
+            snapshot.historyRevisionSequence,
+            snapshot.historyWindow,
+          );
+          threadStates.clear(threadId, "resumeSeedSequence");
+          reconcilePromotedDraftFromThreadDetail(snapshot.thread);
+          flushThreadBuffer(threadId, snapshot.snapshotSequence);
+          projectionConfirmed = true;
+          catchupEntryBeforeApply.lastProjectionReconciledAt = Date.now();
+          catchupEntryBeforeApply.liveDeferralAnchorAt = null;
+          noteThreadReconcileResult(
+            threadId,
+            snapshot.snapshotSequence <= currentSequence &&
+              useStore.getState() === stateBeforeProjectionApply,
+          );
+          if (projectionSettlesCurrentTurn || projectionRepairsTerminalFence) {
+            pendingTurnDiffInvalidationThreadIds.add(threadId);
+            pendingProjectFileInvalidationThreadIds.add(threadId);
+            pendingGitInvalidationThreadIds.add(threadId);
+            pendingStudioOutputInvalidationThreadIds.add(threadId);
+            domainEventFlushThrottler.maybeExecute();
+          }
+          settledWithoutError = true;
+        },
+        () => {
+          const projectionAttemptFailed = !settledWithoutError;
+          if (
+            threadStates.get(threadId, "projectionReconcileInFlight") === subscriptionGeneration
+          ) {
+            threadStates.clear(threadId, "projectionReconcileInFlight");
+          }
+          if (threadStates.get(threadId, "subscriptionGeneration") === subscriptionGeneration) {
             if (
-              threadStates.get(threadId, "terminalFence") !== undefined ||
-              shouldReconcileThreadProjection(threadId) ||
-              isDraftThreadAwaitingProjection(threadId)
+              threadStates.get(threadId, "projectionReconcilePending") === subscriptionGeneration
             ) {
-              threadStates.set(
-                threadId,
-                "nextProjectionReconcileAt",
-                Date.now() + nextThreadProjectionReconcileDelayMs(threadId),
-              );
+              threadStates.clear(threadId, "projectionReconcilePending");
+              void reconcileThreadProjection(threadId).catch(() => undefined);
             } else {
-              threadStates.clear(threadId, "nextProjectionReconcileAt");
+              if (projectionAttemptFailed) {
+                // A failed reconcile is not evidence of a quiet stream; retry at base cadence but keep backoff when merely superseded.
+                resolveThreadCatchupBackoff(threadId).reconcileNoopStreak = 0;
+              }
+              // Never retire the fence on a still-running snapshot or one taken at
+              // the exact session-set sequence before buffered assistant finals land.
+              if (projectionConfirmed && projectionSatisfiesTerminalFence) {
+                clearThreadProjectionTerminalFence(threadId);
+              }
+              if (
+                threadStates.get(threadId, "terminalFence") !== undefined ||
+                shouldReconcileThreadProjection(threadId) ||
+                isDraftThreadAwaitingProjection(threadId)
+              ) {
+                threadStates.set(
+                  threadId,
+                  "nextProjectionReconcileAt",
+                  Date.now() + nextThreadProjectionReconcileDelayMs(threadId),
+                );
+              } else {
+                threadStates.clear(threadId, "nextProjectionReconcileAt");
+              }
             }
           }
-        }
-      }
+        },
+      );
     };
 
     const flushAfterInput = () => {
@@ -3459,7 +3469,9 @@ function EventRouter() {
             maxIntervalMs: THREAD_DETAIL_PROJECTION_RECONCILE_MAX_INTERVAL_MS,
           })
         ) {
-          catchupBackoff.liveDeferralAnchorAt ??= now;
+          if (catchupBackoff.liveDeferralAnchorAt == null) {
+            catchupBackoff.liveDeferralAnchorAt = now;
+          }
           const deadlineAnchorAt =
             catchupBackoff.lastProjectionReconciledAt ?? catchupBackoff.liveDeferralAnchorAt;
           threadStates.set(

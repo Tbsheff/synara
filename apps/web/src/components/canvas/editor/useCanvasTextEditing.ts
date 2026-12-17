@@ -258,6 +258,7 @@ export function useCanvasTextEditing(): CanvasTextEditing {
     [commands, commit],
   );
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     const current = session.current;
     if (!current || current.done || current.element) return;

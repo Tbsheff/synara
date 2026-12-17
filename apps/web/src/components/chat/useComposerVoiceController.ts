@@ -23,6 +23,25 @@ import {
   sanitizeVoiceErrorMessage,
 } from "../ChatView.logic";
 
+async function transcribeVoiceClips<TClip>(
+  clips: AsyncIterable<TClip>,
+  isCurrent: () => boolean,
+  transcribeClip: (clip: TClip) => Promise<string>,
+): Promise<string[] | null> {
+  const transcript: string[] = [];
+  for await (const clip of clips) {
+    if (!isCurrent()) {
+      return null;
+    }
+    const text = await transcribeClip(clip);
+    if (!isCurrent()) {
+      return null;
+    }
+    transcript.push(text);
+  }
+  return isCurrent() ? transcript : null;
+}
+
 export interface ComposerVoiceFailureCopy {
   transcriptionFailedTitle: string;
   fallbackDescription: string;
@@ -296,25 +315,22 @@ export function useComposerVoiceController(
           });
           return false;
         }
-        const transcript: string[] = [];
-        for await (const clip of clips) {
-          if (!isCurrentVoiceRequest()) {
-            return false;
-          }
-          transcriptionStarted = true;
-          const result = await api.server.transcribeVoice({
-            provider: "codex",
-            providerInstanceId: requestVoiceProviderInstanceId,
-            cwd: activeProject.cwd,
-            ...(activeThreadId ? { threadId: activeThreadId } : {}),
-            ...clip,
-          });
-          if (!isCurrentVoiceRequest()) {
-            return false;
-          }
-          transcript.push(result.text);
-        }
-        if (!isCurrentVoiceRequest()) {
+        const transcript = await transcribeVoiceClips(
+          clips,
+          isCurrentVoiceRequest,
+          async (clip) => {
+            transcriptionStarted = true;
+            const result = await api.server.transcribeVoice({
+              provider: "codex",
+              providerInstanceId: requestVoiceProviderInstanceId,
+              cwd: activeProject.cwd,
+              ...(activeThreadId ? { threadId: activeThreadId } : {}),
+              ...clip,
+            });
+            return result.text;
+          },
+        );
+        if (!transcript) {
           return false;
         }
         onTranscriptReady(transcript.join(" "));

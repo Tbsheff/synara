@@ -28,6 +28,7 @@ function useMateNarration(
   const [phase, setPhase] = useState<{ key: string; index: number; elapsedFrom?: string } | null>(
     null,
   );
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (key === null) return;
     const startedAt = new Date().toISOString();

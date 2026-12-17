@@ -1,12 +1,12 @@
-import { useRef } from "react";
+import { useState } from "react";
 
-/** The cache ref is read and written during render on purpose; React Compiler cannot verify it and skips this hook, so it is isolated here. */
 export function useStableValue<T>(value: T, isEqual: (previous: T, next: T) => boolean): T {
-  const cacheRef = useRef(value);
-  if (cacheRef.current !== value && !isEqual(cacheRef.current, value)) {
-    cacheRef.current = value;
+  const [stable, setStable] = useState(value);
+  if (stable !== value && !isEqual(stable, value)) {
+    setStable(value);
+    return value;
   }
-  return cacheRef.current;
+  return stable;
 }
 
 export function setsEqual<T>(previous: ReadonlySet<T>, next: ReadonlySet<T>): boolean {

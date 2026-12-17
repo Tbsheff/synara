@@ -554,6 +554,12 @@ export function useSidebarThreadActions(input: {
   );
 
   useEffect(() => {
+    for (const [threadId, expiry] of settleOverrideExpiryTimeoutsRef.current) {
+      if (!optimisticSettledMutationByThreadId.has(threadId)) {
+        window.clearTimeout(expiry);
+        settleOverrideExpiryTimeoutsRef.current.delete(threadId);
+      }
+    }
     if (optimisticSettledMutationByThreadId.size === 0) return;
     let settle: number | undefined;
     const scheduleReconciliation = () => {
@@ -578,9 +584,6 @@ export function useSidebarThreadActions(input: {
             if (reconciliation.acknowledged) {
               if (next === null) next = new Map(current);
               next.delete(threadId);
-              const expiry = settleOverrideExpiryTimeoutsRef.current.get(threadId);
-              if (expiry !== undefined) window.clearTimeout(expiry);
-              settleOverrideExpiryTimeoutsRef.current.delete(threadId);
             } else if (reconciliation.mutation !== mutation) {
               if (next === null) next = new Map(current);
               next.set(threadId, reconciliation.mutation);

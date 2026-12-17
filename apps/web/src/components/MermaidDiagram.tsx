@@ -9,11 +9,17 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "~/i18n";
 import { LRUCache } from "../lib/lruCache";
 import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
+import { settleAfter } from "../lib/settle";
 
 // Mermaid keeps its configuration in module state, so initialization and rendering
 // run through one queue; two diagrams with different themes must not exchange them.
 let renderQueue: Promise<void> = Promise.resolve();
 let nextDiagramId = 0;
+
+function allocateMermaidDiagramId(): string {
+  nextDiagramId += 1;
+  return `synara-mermaid-${nextDiagramId}`;
+}
 
 type MermaidTheme = "light" | "dark";
 
@@ -85,7 +91,9 @@ export default function MermaidDiagram({
   const fallbackTitle = t("chat:mermaidDiagram");
   const hostRef = useRef<HTMLDivElement>(null);
   const fallbackTitleRef = useRef(fallbackTitle);
-  fallbackTitleRef.current = fallbackTitle;
+  useEffect(() => {
+    fallbackTitleRef.current = fallbackTitle;
+  }, [fallbackTitle]);
   const [image, setImage] = useState<DiagramImage | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -167,33 +175,36 @@ export default function MermaidDiagram({
         pointerEvents: "none",
       });
       document.body.append(container);
-      try {
-        const { svg } = await mermaid.render(`synara-mermaid-${++nextDiagramId}`, code, container);
-        if (cancelled) {
-          return;
-        }
-        const svgDocument = new DOMParser().parseFromString(svg, "image/svg+xml");
-        const root = svgDocument.documentElement;
-        const viewBoxParts = root.getAttribute("viewBox")?.trim().split(/\s+/);
-        const width = Number(viewBoxParts?.[2]);
-        const height = Number(viewBoxParts?.[3]);
-        if (root.localName !== "svg" || !Number.isFinite(width) || width <= 0) {
-          return;
-        }
-        const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-        const rendered: DiagramImage = {
-          code,
-          theme,
-          url: dataUrl,
-          widthEm: width / fontSize,
-          aspectRatio: Number.isFinite(height) && height > 0 ? width / height : undefined,
-          title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
-        };
-        mermaidImageCache.set(cacheKey, rendered, dataUrl.length * 2);
-        setImage(rendered);
-      } finally {
-        container.remove();
-      }
+      await settleAfter(
+        async () => {
+          const { svg } = await mermaid.render(allocateMermaidDiagramId(), code, container);
+          if (cancelled) {
+            return;
+          }
+          const svgDocument = new DOMParser().parseFromString(svg, "image/svg+xml");
+          const root = svgDocument.documentElement;
+          const viewBoxParts = root.getAttribute("viewBox")?.trim().split(/\s+/);
+          const width = Number(viewBoxParts?.[2]);
+          const height = Number(viewBoxParts?.[3]);
+          if (root.localName !== "svg" || !Number.isFinite(width) || width <= 0) {
+            return;
+          }
+          const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          const rendered: DiagramImage = {
+            code,
+            theme,
+            url: dataUrl,
+            widthEm: width / fontSize,
+            aspectRatio: Number.isFinite(height) && height > 0 ? width / height : undefined,
+            title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
+          };
+          mermaidImageCache.set(cacheKey, rendered, dataUrl.length * 2);
+          setImage(rendered);
+        },
+        () => {
+          container.remove();
+        },
+      );
     };
 
     // A parse or render failure keeps the copyable source and must not poison the queue.

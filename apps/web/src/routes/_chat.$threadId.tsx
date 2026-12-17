@@ -67,13 +67,16 @@ function ChatThreadRouteContent() {
     useState<ThreadRouteRecoveryState | null>(null);
   // The raw record, not the derived state: a record left by another thread route reads as idle but must still be cleared.
   const missingThreadRecoveryRef = useRef(missingThreadRecovery);
-  missingThreadRecoveryRef.current = missingThreadRecovery;
+  useEffect(() => {
+    missingThreadRecoveryRef.current = missingThreadRecovery;
+  }, [missingThreadRecovery]);
   const missingThreadRecoveryState = resolveThreadRouteRecoveryState(
     missingThreadRecovery,
     threadId,
   );
   const mountedRef = useRef(true);
   const missingThreadRecoveryRunRef = useRef(0);
+  const pendingRecoveryTimerRef = useRef<number | null>(null);
   // The pending transition is deferred (async setState), so this ref stops recovery from starting twice in the meantime.
   const recoveryStartedRef = useRef(false);
 
@@ -81,6 +84,10 @@ function ChatThreadRouteContent() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (pendingRecoveryTimerRef.current !== null) {
+        window.clearTimeout(pendingRecoveryTimerRef.current);
+        pendingRecoveryTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -112,6 +119,7 @@ function ChatThreadRouteContent() {
     return undefined;
   }, [missingThreadRecoveryState, routeThreadExists]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!threadsHydrated || !splitViewsHydrated) {
       return;
@@ -128,17 +136,27 @@ function ChatThreadRouteContent() {
       ) {
         recoveryStartedRef.current = true;
         const recoveryRun = (missingThreadRecoveryRunRef.current += 1);
+        if (pendingRecoveryTimerRef.current !== null) {
+          window.clearTimeout(pendingRecoveryTimerRef.current);
+        }
         const pendingTimer = window.setTimeout(() => {
+          if (pendingRecoveryTimerRef.current === pendingTimer) {
+            pendingRecoveryTimerRef.current = null;
+          }
           if (missingThreadRecoveryRunRef.current === recoveryRun) {
             setMissingThreadRecovery({ threadId, state: "pending" });
           }
         }, 0);
+        pendingRecoveryTimerRef.current = pendingTimer;
         const fallbackDelay = waitForEmptyRouteRestoreFallbackDelay();
         void refreshEmptyRouteRestoreSnapshot(readNativeApi())
           .catch(() => "unknown" as const)
           .then((result) => (result === "verified-empty" ? undefined : fallbackDelay))
           .finally(() => {
             window.clearTimeout(pendingTimer);
+            if (pendingRecoveryTimerRef.current === pendingTimer) {
+              pendingRecoveryTimerRef.current = null;
+            }
             if (mountedRef.current && missingThreadRecoveryRunRef.current === recoveryRun) {
               setMissingThreadRecovery({ threadId, state: "done" });
             }

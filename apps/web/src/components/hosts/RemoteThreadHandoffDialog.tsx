@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { appHistory } from "../../appNavigation";
+import { settleAttempt } from "../../lib/settle";
 import { useTranslation } from "../../i18n";
 import { accountStatusQueryOptions } from "../../lib/accountReactQuery";
 import { CheckIcon, DeviceComputerIcon } from "../../lib/icons";
@@ -343,107 +344,113 @@ function RemoteThreadHandoffDialog({
     setBusy(true);
     setError(null);
     let submitted: HandoffRecord | undefined;
-    try {
-      await assertHandoffComputers({ ...selection, requireSourceOnline: !record });
-      assertProject();
-      // Reserve the operation before releasing the browser-wide lock, so other windows can recover it while this one awaits the reply.
-      const reserve = (): HandoffRecord => {
-        const saved = readRecord(selection);
-        if (saved.error) throw new Error(t(saved.error));
-        if (saved.record?.request.operationId !== freshFrom && saved.record) return saved.record;
-        if (!selectedProvider || !selectedModel) {
-          throw new Error(t("chat:remoteHandoff_model"));
-        }
-        const request: RemoteThreadHandoffInput = {
-          operationId: randomUUID(),
-          source: { environmentId: selection.source.environmentId, threadId: selection.threadId },
-          destination: {
-            environmentId: destination.environmentId,
-            projectId: project.id,
-            model: {
-              provider: selectedProvider.provider,
-              instanceId: selectedProvider.instanceId,
-              model: selectedModel.slug,
-            },
-          },
-          mode: "workspace",
-          controllerScope: {
-            ...selection.account,
-            ...(selection.source.session
-              ? { sourceHostId: selection.source.session.host.hostId }
-              : {}),
-            ...(destination.session ? { destinationHostId: destination.session.host.hostId } : {}),
-          },
-        };
-        const pending = {
-          request,
-          destinationPath: project.cwd,
-          providerLabel: selectedProvider.label,
-          modelLabel: selectedModel.name,
-        };
-        saveHandoffRecord(selection.key, pending);
-        return pending;
-      };
-      const existing = navigator.locks
-        ? await navigator.locks.request(selection.key, reserve)
-        : reserve();
-      if (existing.result) {
-        const path = `/${encodeURIComponent(existing.result.threadId)}`;
-        const discovery = destinationDiscovery();
-        if (!discovery || !(await discovery.hasThread(project.id, existing.result.threadId))) {
-          throw new Error(t("chat:remoteHandoff_chatMissing"));
-        }
-        await assertHandoffComputers({ ...selection, requireSourceOnline: false });
+    await settleAttempt(
+      async () => {
+        await assertHandoffComputers({ ...selection, requireSourceOnline: !record });
         assertProject();
-        if (destination.session) {
-          openWorkspacePath(destination.session, path);
-        } else {
-          appHistory.push(path);
-        }
-        onClose();
-        return;
-      }
-      const { request } = existing;
-      submitted = existing;
-      setRecord(existing);
-      const result = await requestRemoteThreadHandoff(request);
-      if (
-        result.operationId !== request.operationId ||
-        result.environmentId !== request.destination.environmentId ||
-        result.projectId !== request.destination.projectId
-      ) {
-        throw new Error(t("chat:remoteHandoff_unconfirmed"));
-      }
-      const confirmed = { ...existing, result };
-      saveHandoffRecord(selection.key, confirmed);
-      await assertHandoffComputers({ ...selection, requireSourceOnline: false });
-      setRecord(confirmed);
-    } catch (failure) {
-      if (
-        submitted &&
-        failure &&
-        typeof failure === "object" &&
-        "code" in failure &&
-        failure.code === REMOTE_THREAD_HANDOFF_VALIDATION_ERROR_CODE
-      ) {
-        const rejected = { ...submitted, rejected: true } as const;
-        const markRejected = () => {
-          const saved = readRecord(selection).record;
-          if (saved?.request.operationId === rejected.request.operationId && !saved.result) {
-            saveHandoffRecord(selection.key, rejected);
-            setRecord(rejected);
+        // Reserve the operation before releasing the browser-wide lock, so other windows can recover it while this one awaits the reply.
+        const reserve = (): HandoffRecord => {
+          const saved = readRecord(selection);
+          if (saved.error) throw new Error(t(saved.error));
+          if (saved.record?.request.operationId !== freshFrom && saved.record) return saved.record;
+          if (!selectedProvider || !selectedModel) {
+            throw new Error(t("chat:remoteHandoff_model"));
           }
+          const request: RemoteThreadHandoffInput = {
+            operationId: randomUUID(),
+            source: { environmentId: selection.source.environmentId, threadId: selection.threadId },
+            destination: {
+              environmentId: destination.environmentId,
+              projectId: project.id,
+              model: {
+                provider: selectedProvider.provider,
+                instanceId: selectedProvider.instanceId,
+                model: selectedModel.slug,
+              },
+            },
+            mode: "workspace",
+            controllerScope: {
+              ...selection.account,
+              ...(selection.source.session
+                ? { sourceHostId: selection.source.session.host.hostId }
+                : {}),
+              ...(destination.session
+                ? { destinationHostId: destination.session.host.hostId }
+                : {}),
+            },
+          };
+          const pending = {
+            request,
+            destinationPath: project.cwd,
+            providerLabel: selectedProvider.label,
+            modelLabel: selectedModel.name,
+          };
+          saveHandoffRecord(selection.key, pending);
+          return pending;
         };
-        try {
-          if (navigator.locks) await navigator.locks.request(selection.key, markRejected);
-          else markRejected();
-        } catch {}
-      }
-      setError(failure instanceof Error ? failure.message : t("chat:remoteHandoff_unconfirmed"));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
+        const existing = navigator.locks
+          ? await navigator.locks.request(selection.key, reserve)
+          : reserve();
+        if (existing.result) {
+          const path = `/${encodeURIComponent(existing.result.threadId)}`;
+          const discovery = destinationDiscovery();
+          if (!discovery || !(await discovery.hasThread(project.id, existing.result.threadId))) {
+            throw new Error(t("chat:remoteHandoff_chatMissing"));
+          }
+          await assertHandoffComputers({ ...selection, requireSourceOnline: false });
+          assertProject();
+          if (destination.session) {
+            openWorkspacePath(destination.session, path);
+          } else {
+            appHistory.push(path);
+          }
+          onClose();
+          return;
+        }
+        const { request } = existing;
+        submitted = existing;
+        setRecord(existing);
+        const result = await requestRemoteThreadHandoff(request);
+        if (
+          result.operationId !== request.operationId ||
+          result.environmentId !== request.destination.environmentId ||
+          result.projectId !== request.destination.projectId
+        ) {
+          throw new Error(t("chat:remoteHandoff_unconfirmed"));
+        }
+        const confirmed = { ...existing, result };
+        saveHandoffRecord(selection.key, confirmed);
+        await assertHandoffComputers({ ...selection, requireSourceOnline: false });
+        setRecord(confirmed);
+      },
+      async (failure) => {
+        if (
+          submitted &&
+          failure &&
+          typeof failure === "object" &&
+          "code" in failure &&
+          failure.code === REMOTE_THREAD_HANDOFF_VALIDATION_ERROR_CODE
+        ) {
+          const rejected = { ...submitted, rejected: true } as const;
+          const markRejected = () => {
+            const saved = readRecord(selection).record;
+            if (saved?.request.operationId === rejected.request.operationId && !saved.result) {
+              saveHandoffRecord(selection.key, rejected);
+              setRecord(rejected);
+            }
+          };
+          try {
+            if (navigator.locks) await navigator.locks.request(selection.key, markRejected);
+            else markRejected();
+          } catch {}
+        }
+        setError(failure instanceof Error ? failure.message : t("chat:remoteHandoff_unconfirmed"));
+      },
+      () => {
+        lock.current = false;
+        setBusy(false);
+      },
+    );
   };
 
   const discoveryError = providers.error ?? models.error;

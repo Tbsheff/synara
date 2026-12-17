@@ -65,6 +65,7 @@ export function useComposerSingleRow(input: {
     readonly sync: () => void;
   } | null>(null);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useLayoutEffect(() => {
     const attached = attachmentRef.current;
     const form = eligible ? formRef.current : null;

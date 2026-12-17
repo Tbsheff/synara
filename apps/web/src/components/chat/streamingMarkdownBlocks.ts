@@ -1,6 +1,6 @@
 // Splits only where parsing both sides separately cannot change output; uncertain lines or link definitions stop splitting.
 
-import { cloneElement, isValidElement, useRef, type ReactNode } from "react";
+import { cloneElement, isValidElement, useState, type ReactNode } from "react";
 
 export interface StreamingMarkdownBlock {
   readonly text: string;
@@ -458,21 +458,29 @@ export function buildStreamingMarkdownChildren<Options extends object>(
   return { text, splitBlocks, options, parseBlock, split, blocks: parsedBlocks, children };
 }
 
-/** The cache ref is read and written during render on purpose; isolating it here keeps ChatMarkdown React Compiler eligible. */
+const streamingMarkdownCacheByToken = new WeakMap<object, unknown>();
+
+function reconcileStreamingMarkdownChildren<Options extends object>(
+  token: object,
+  text: string,
+  splitBlocks: boolean,
+  options: Options,
+  parseBlock: (block: StreamingMarkdownBlock, options: Options) => readonly ReactNode[],
+): readonly ReactNode[] {
+  const previous =
+    (streamingMarkdownCacheByToken.get(token) as StreamingMarkdownChildren<Options> | undefined) ??
+    null;
+  const next = buildStreamingMarkdownChildren(previous, text, splitBlocks, options, parseBlock);
+  streamingMarkdownCacheByToken.set(token, next);
+  return next.children;
+}
+
 export function useStreamingMarkdownChildren<Options extends object>(
   text: string,
   splitBlocks: boolean,
   options: Options,
   parseBlock: (block: StreamingMarkdownBlock, options: Options) => readonly ReactNode[],
 ): readonly ReactNode[] {
-  const cacheRef = useRef<StreamingMarkdownChildren<Options> | null>(null);
-  const next = buildStreamingMarkdownChildren(
-    cacheRef.current,
-    text,
-    splitBlocks,
-    options,
-    parseBlock,
-  );
-  cacheRef.current = next;
-  return next.children;
+  const [cacheToken] = useState<object>(() => ({}));
+  return reconcileStreamingMarkdownChildren(cacheToken, text, splitBlocks, options, parseBlock);
 }

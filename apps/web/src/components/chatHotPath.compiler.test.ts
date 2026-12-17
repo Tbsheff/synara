@@ -169,8 +169,8 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   },
   {
     relativePath: "chat/useTimelineRows.ts",
-    requiresCompileSuccess: false,
-    allowedBailoutReasons: ["Cannot access refs during render"],
+    requiredFunction: "useTimelineRows",
+    allowedBailoutReasons: [],
   },
   { relativePath: "chat/TimelineWorkEntryRow.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/InlineVisualFrame.tsx", allowedBailoutReasons: [] },

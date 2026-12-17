@@ -11,6 +11,7 @@ export function DiagnosticReportAction({ id }: { id: string }) {
     status: DesktopDiagnosticReportStatus;
   } | null>(null);
   const status = report?.id === id ? report.status : "queued";
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;

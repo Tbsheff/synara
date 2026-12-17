@@ -261,6 +261,12 @@ function RightDockPanePlaceholder(props: { kind: RightDockPaneKind }) {
   );
 }
 
+function prefetchHubCoordinatorPanes(): void {
+  void import("./project/HubWorkerPane");
+  void import("./project/ProjectPanel");
+  void import("./group/LibraryPanel");
+}
+
 export function SingleChatSurface(props: {
   threadId: ThreadId;
   search: DiffRouteSearch;
@@ -1149,9 +1155,7 @@ export function SingleChatSurface(props: {
   useEffect(() => {
     if (!hubCoordinatorContext) return;
     prefetchProjectAgent(hubCoordinatorContext.projectId);
-    void import("./project/HubWorkerPane");
-    void import("./project/ProjectPanel");
-    void import("./group/LibraryPanel");
+    prefetchHubCoordinatorPanes();
   }, [hubCoordinatorContext]);
 
   const { prewarmThreadDetailForActivation } = useThreadDetailPrewarm();

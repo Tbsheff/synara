@@ -8,6 +8,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 import { readNativeApi } from "~/nativeApi";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
 import { useStore } from "~/store";
@@ -150,14 +151,18 @@ export function MatesSettingsPanel() {
     const keys = Object.keys(patch) as SettingKey[];
     if (!api || keys.some((key) => pending.has(key))) return;
     setPending((current) => new Set([...current, ...keys]));
-    try {
-      const next = await api.mates.updateSettings(patch);
-      useMatesStore.getState().applyEvent({ type: "settings-updated", settings: next });
-    } catch (error) {
-      toastMatesError(t("matesEditor:settingsSaveFailed"), error);
-    } finally {
-      setPending((current) => new Set([...current].filter((key) => !keys.includes(key))));
-    }
+    await settleAttempt(
+      async () => {
+        const next = await api.mates.updateSettings(patch);
+        useMatesStore.getState().applyEvent({ type: "settings-updated", settings: next });
+      },
+      (error) => {
+        toastMatesError(t("matesEditor:settingsSaveFailed"), error);
+      },
+      () => {
+        setPending((current) => new Set([...current].filter((key) => !keys.includes(key))));
+      },
+    );
   };
 
   return (

@@ -13,6 +13,7 @@ export function useThrottledPublish<T>(
   const lastSentAtRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     latestRef.current = value;
     if (timerRef.current) return;

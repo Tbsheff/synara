@@ -68,7 +68,8 @@ export function useThreadPendingApprovals(threadId: ThreadId | null): {
   readonly approvals: PendingApproval[] | null;
 } {
   useEffect(() => (threadId ? retainThreadDetailSubscription(threadId) : undefined), [threadId]);
-  const thread = useStore(useMemo(() => createThreadSelector(threadId), [threadId])) ?? null;
+  const selectThread = useMemo(() => createThreadSelector(threadId), [threadId]);
+  const thread = useStore(selectThread) ?? null;
   const approvals = useMemo(
     () =>
       thread && canSessionAnswerPendingRequests(thread.session)

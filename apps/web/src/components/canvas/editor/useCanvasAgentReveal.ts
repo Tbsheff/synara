@@ -83,15 +83,17 @@ export function useCanvasAgentReveal({
   useEffect(() => {
     const element = root.current;
     if (!element) return;
+    const controller = new AbortController();
     const note = () => {
       lastInput.current = performance.now();
     };
     for (const type of ["pointerdown", "keydown", "wheel"] as const)
-      element.addEventListener(type, note, { capture: true, passive: true });
-    return () => {
-      for (const type of ["pointerdown", "keydown", "wheel"] as const)
-        element.removeEventListener(type, note, { capture: true });
-    };
+      element.addEventListener(type, note, {
+        capture: true,
+        passive: true,
+        signal: controller.signal,
+      });
+    return () => controller.abort();
   }, [root]);
 
   const key = canvasActivityKey(workId, pageId);

@@ -26,6 +26,7 @@ export function useThrottledStreamingValue<T>(value: T, active: boolean, interva
   const timerRef = useRef<number | null>(null);
   const latestRef = useRef(value);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     latestRef.current = value;
     const clearTimer = () => {

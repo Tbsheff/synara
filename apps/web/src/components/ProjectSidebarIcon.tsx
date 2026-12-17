@@ -37,14 +37,22 @@ function useProjectFavicon(cwd: string): string | null {
   useEffect(() => {
     if (faviconProbes.has(src)) return;
     faviconProbes.add(src);
+    let settled = false;
+    const controller = new AbortController();
     const image = new Image();
     const settle = (loaded: boolean) => {
+      if (settled) return;
+      settled = true;
       faviconProbes.delete(src);
       recordFaviconLoad(src, loaded);
     };
-    image.addEventListener("load", () => settle(true));
-    image.addEventListener("error", () => settle(false));
+    image.addEventListener("load", () => settle(true), { once: true, signal: controller.signal });
+    image.addEventListener("error", () => settle(false), { once: true, signal: controller.signal });
     image.src = src;
+    return () => {
+      controller.abort();
+      if (!settled) faviconProbes.delete(src);
+    };
   }, [src]);
 
   return loads ? src : null;

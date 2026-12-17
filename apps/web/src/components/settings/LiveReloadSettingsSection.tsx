@@ -22,6 +22,7 @@ import { StatusChip, StatusDot } from "~/components/ui/status-chip";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { SETTINGS_CARD_ROW_CLASS_NAME } from "~/settingsPanelStyles";
 import {
   formatByteSize,
@@ -449,22 +450,26 @@ function useLiveReloadSettingsController(liveReloadBridge: DesktopLiveReloadBrid
     async (input: DesktopLiveReloadUpdateInput) => {
       if (!liveReloadBridge?.updateConfig || isUpdating) return;
       setIsUpdating(true);
-      try {
-        const next = await liveReloadBridge.updateConfig(input);
-        if (next) {
-          setState(next);
-          setUrlDraft(next.configuredWebDevUrl ?? next.webDevUrl ?? "");
-        }
-        setUrlError(null);
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: "Live Reload update failed",
-          description: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        setIsUpdating(false);
-      }
+      await settleAttempt(
+        async () => {
+          const next = await liveReloadBridge.updateConfig(input);
+          if (next) {
+            setState(next);
+            setUrlDraft(next.configuredWebDevUrl ?? next.webDevUrl ?? "");
+          }
+          setUrlError(null);
+        },
+        (error) => {
+          toastManager.add({
+            type: "error",
+            title: "Live Reload update failed",
+            description: error instanceof Error ? error.message : String(error),
+          });
+        },
+        () => {
+          setIsUpdating(false);
+        },
+      );
     },
     [isUpdating, liveReloadBridge],
   );
@@ -487,64 +492,78 @@ function useLiveReloadSettingsController(liveReloadBridge: DesktopLiveReloadBrid
   const reloadBackendNow = useCallback(async () => {
     if (!liveReloadBridge?.reloadBackend || isReloadingBackend) return;
     setIsReloadingBackend(true);
-    try {
-      const reloaded = await liveReloadBridge.reloadBackend();
-      if (reloaded) {
+    await settleAttempt(
+      async () => {
+        const reloaded = await liveReloadBridge.reloadBackend();
+        if (reloaded) {
+          toastManager.add({
+            type: "success",
+            title: "Backend reloaded",
+            description: "The local backend server restarted in place.",
+          });
+        }
+      },
+      (error) => {
         toastManager.add({
-          type: "success",
-          title: "Backend reloaded",
-          description: "The local backend server restarted in place.",
+          type: "error",
+          title: "Backend reload failed",
+          description: error instanceof Error ? error.message : String(error),
         });
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Backend reload failed",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setIsReloadingBackend(false);
-    }
+      },
+      () => {
+        setIsReloadingBackend(false);
+      },
+    );
   }, [isReloadingBackend, liveReloadBridge]);
 
   const wakeWatchersNow = useCallback(async () => {
-    if (!liveReloadBridge?.wakeWatchers || isUpdating) return;
+    const wakeWatchers = liveReloadBridge?.wakeWatchers;
+    if (!wakeWatchers || isUpdating) return;
     setIsUpdating(true);
-    try {
-      const next = await liveReloadBridge.wakeWatchers();
-      if (next) setState(next);
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Failed to wake watchers",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setIsUpdating(false);
-    }
+    await settleAttempt(
+      async () => {
+        const next = await wakeWatchers();
+        if (next) setState(next);
+      },
+      (error) => {
+        toastManager.add({
+          type: "error",
+          title: "Failed to wake watchers",
+          description: error instanceof Error ? error.message : String(error),
+        });
+      },
+      () => {
+        setIsUpdating(false);
+      },
+    );
   }, [isUpdating, liveReloadBridge]);
 
   const clearPromptCacheNow = useCallback(async () => {
-    if (!liveReloadBridge?.clearPromptOverrideCache || isClearingPromptCache) return;
+    const clearPromptOverrideCache = liveReloadBridge?.clearPromptOverrideCache;
+    if (!clearPromptOverrideCache || isClearingPromptCache) return;
     setIsClearingPromptCache(true);
-    try {
-      const cleared = await liveReloadBridge.clearPromptOverrideCache();
-      toastManager.add({
-        type: cleared ? "success" : "info",
-        title: cleared ? "Prompt override cache cleared" : "Backend not running",
-        description: cleared
-          ? "Next turn will re-read .synara-dev/prompts/*.md from disk."
-          : "Start or reload the backend before clearing its in-memory cache.",
-      });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Failed to clear prompt override cache",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setIsClearingPromptCache(false);
-    }
+    await settleAttempt(
+      async () => {
+        const cleared = await clearPromptOverrideCache();
+        toastManager.add({
+          type: cleared ? "success" : "info",
+          title: cleared ? "Prompt override cache cleared" : "Backend not running",
+          description: cleared
+            ? "Next turn will re-read .synara-dev/prompts/*.md from disk."
+            : "Start or reload the backend before clearing its in-memory cache.",
+        });
+      },
+      (error) => {
+        toastManager.add({
+          type: "error",
+          title: "Failed to clear prompt override cache",
+          description: error instanceof Error ? error.message : String(error),
+        });
+      },
+      () => {
+        setIsClearingPromptCache(false);
+      },
+    );
   }, [isClearingPromptCache, liveReloadBridge]);
 
   const refreshState = useCallback(async () => {

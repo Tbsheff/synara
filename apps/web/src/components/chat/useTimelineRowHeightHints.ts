@@ -1,11 +1,12 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createResizeDragDeferral } from "~/lib/panelResize";
 
 import {
   DEFAULT_TIMELINE_ROW_WIDTH_PX,
-  createTimelineRowHeightEstimator,
+  estimateCachedTimelineRowHeight,
   rememberTimelineRowHeight,
+  type TimelineRowHeightEstimateCache,
 } from "./timelineRowHeight.logic";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { readLegendListScrollableNode } from "./transcriptScroll";
@@ -71,17 +72,20 @@ export function useTimelineRowHeightHints(
     };
   }, [listRef, measureRowWidth]);
 
-  const getEstimatedItemSize = useMemo(
-    () =>
-      createTimelineRowHeightEstimator(
-        () => ({
+  const [estimates] = useState<TimelineRowHeightEstimateCache>(() => new WeakMap());
+  const getEstimatedItemSize = useCallback(
+    (row: MessagesTimelineRow) =>
+      estimateCachedTimelineRowHeight(
+        estimates,
+        row,
+        {
           rowWidthPx: rowWidthPxRef.current,
           chatFontSizePx,
           fontKey: fontKeyRef.current,
-        }),
+        },
         { namespace, canRememberRow },
       ),
-    [chatFontSizePx, namespace, canRememberRow],
+    [estimates, chatFontSizePx, namespace, canRememberRow],
   );
 
   const onItemSizeChanged = useCallback(
