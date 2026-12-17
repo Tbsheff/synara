@@ -131,6 +131,20 @@ function isAutoSubmittableBoundedFastLoop(intent: ChatAutomationIntent | null): 
   );
 }
 
+export function hasPotentialChatAutomationInvocation(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (extractChatAutomationInvocation(trimmed) !== null) {
+    return true;
+  }
+  if (extractPlainChatAutomationCreationInvocation(trimmed) !== null) {
+    return true;
+  }
+  return parsePlainChatAutomationInvocation(trimmed) !== null;
+}
+
 export async function resolveComposerAutomationRequest(input: {
   readonly message: string;
   readonly cwd: string;

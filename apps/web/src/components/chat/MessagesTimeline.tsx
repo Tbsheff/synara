@@ -162,6 +162,14 @@ import {
   type WorkLine,
 } from "./MessagesTimeline.logic";
 import { useTimelineRows } from "./useTimelineRows";
+import {
+  createTimelineEnterAnimationController,
+  createTimelineVolatileStore,
+  primeTimelineVolatileStore,
+  useTimelineVolatileSelector,
+  type TimelineEnterAnimationController,
+  type TimelineVolatileStore,
+} from "./timelineVolatileStore";
 import { rewriteThreadIdsAsMarkdownLinks } from "./project/projectPanel.logic";
 import { LiveToolCallLine, ToolCallGroupSummaryRow } from "./ToolCallGroupSummaryRow";
 import { TurnHeaderLine } from "./TurnHeaderLine";
@@ -268,6 +276,34 @@ function readLegendListScrollContainer(
   listRef: RefObject<LegendListRef | null>,
 ): HTMLElement | null {
   return getScrollContainer(listRef);
+}
+
+function extractTimelineRowKey(row: MessagesTimelineRow): string {
+  return row.id;
+}
+
+interface TimelineRowRenderer {
+  set: (renderRow: (row: MessagesTimelineRow) => ReactElement) => void;
+  render: (info: { item: MessagesTimelineRow }) => ReactElement;
+}
+
+function createTimelineRowRenderer(
+  initial: (row: MessagesTimelineRow) => ReactElement,
+): TimelineRowRenderer {
+  let current = initial;
+  return {
+    set: (renderRow) => {
+      current = renderRow;
+    },
+    render: ({ item }) => current(item),
+  };
+}
+
+function primeTimelineRowRenderer(
+  renderer: TimelineRowRenderer,
+  renderRow: (row: MessagesTimelineRow) => ReactElement,
+): void {
+  renderer.set(renderRow);
 }
 
 export interface MessagesTimelineController {
@@ -532,14 +568,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   activeTurnStartedAt,
   worktreeSetup: worktreeSetupProp,
   worktreeSetupPendingAction: worktreeSetupPendingActionProp,
-  onResolveWorktreeSetup,
+  onResolveWorktreeSetup: onResolveWorktreeSetupProp,
   followLiveOutput: followLiveOutputProp,
   animateTailAnchorSlide,
   listRef,
   controllerRef,
   pinnedMessageIds,
   canPinMessage,
-  onTogglePinMessage,
+  onTogglePinMessage: onTogglePinMessageProp,
   onForkFromMessage: onForkFromMessageProp,
   goalAchievements: goalAchievementsProp,
   enteringUserMessageIds: enteringUserMessageIdsProp,
@@ -557,26 +593,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   conversationOnly: conversationOnlyProp,
   recoverableTurnId,
   turnRecoveryDisabled,
-  onContinueFailedTurn,
+  onContinueFailedTurn: onContinueFailedTurnProp,
   onChangeRecoveryModel: onChangeRecoveryModelProp,
   nowIso,
   expandedWorkGroups,
   onToggleWorkGroup,
-  onOpenAgentActivity,
-  onOpenTurnDiff,
-  onOpenThread,
-  onOpenAutomation,
+  onOpenAgentActivity: onOpenAgentActivityProp,
+  onOpenTurnDiff: onOpenTurnDiffProp,
+  onOpenThread: onOpenThreadProp,
+  onOpenAutomation: onOpenAutomationProp,
   computerControlEnabled,
-  onEnableComputerControl,
+  onEnableComputerControl: onEnableComputerControlProp,
   revertTurnCountByUserMessageId,
   onRevertUserMessage: onRevertUserMessageProp,
   onUndoTurnFiles: onUndoTurnFilesProp,
   onEditUserMessage: onEditUserMessageProp,
-  onRespondToAsyncUserInput,
+  onRespondToAsyncUserInput: onRespondToAsyncUserInputProp,
   editableUserMessageId,
   activeTurnId,
   isRevertingCheckpoint,
-  onImageExpand,
+  onImageExpand: onImageExpandProp,
   onIsAtEndChange,
   onNavigate,
   onTrailHighlightsChange,
@@ -591,7 +627,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onMessagesTouchStart,
   onMessagesWheel,
   onEmbeddedScrollIntent,
-  onSendVisualChoice,
+  onSendVisualChoice: onSendVisualChoiceProp,
   threadId,
   markdownCwd,
   resolvedTheme,
@@ -633,6 +669,17 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const onRevertUserMessage = useStableCallback(onRevertUserMessageProp);
   const onUndoTurnFiles = useOptionalEventCallback(onUndoTurnFilesProp);
   const onEditUserMessage = useOptionalEventCallback(onEditUserMessageProp);
+  const onTogglePinMessage = useOptionalEventCallback(onTogglePinMessageProp);
+  const onOpenTurnDiff = useStableCallback(onOpenTurnDiffProp);
+  const onOpenThread = useOptionalEventCallback(onOpenThreadProp);
+  const onOpenAutomation = useOptionalEventCallback(onOpenAutomationProp);
+  const onOpenAgentActivity = useOptionalEventCallback(onOpenAgentActivityProp);
+  const onEnableComputerControl = useOptionalEventCallback(onEnableComputerControlProp);
+  const onRespondToAsyncUserInput = useOptionalEventCallback(onRespondToAsyncUserInputProp);
+  const onContinueFailedTurn = useOptionalEventCallback(onContinueFailedTurnProp);
+  const onResolveWorktreeSetup = useOptionalEventCallback(onResolveWorktreeSetupProp);
+  const onImageExpand = useStableCallback(onImageExpandProp);
+  const onSendVisualChoice = useOptionalEventCallback(onSendVisualChoiceProp);
   const editorKeybindings = keybindings ?? EMPTY_EDITOR_KEYBINDINGS;
   const installedEditors = availableEditors ?? EMPTY_AVAILABLE_EDITORS;
   const userMessageBubbleBorderClass = userMessageBubbleBorderClassName(isTemporaryThread);
@@ -865,6 +912,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   }, [structuralRows, tailAnchorMessageId]);
   const [anchorVerticalInsetPx, setAnchorVerticalInsetPx] = useState(0);
+  const measuredAnchorInsetRef = useRef<{
+    node: HTMLElement;
+    contentInsetBottomPx: number | undefined;
+  } | null>(null);
   useLayoutEffect(() => {
     if (tailAnchorMessageId === null) {
       return;
@@ -874,6 +925,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!node || !view) {
       return;
     }
+    const previous = measuredAnchorInsetRef.current;
+    if (
+      previous !== null &&
+      previous.node === node &&
+      previous.contentInsetBottomPx === contentInsetBottomPx
+    ) {
+      return;
+    }
+    measuredAnchorInsetRef.current = { node, contentInsetBottomPx };
     // Measured by the node's own window: in the mini chat it is not this one.
     const style = view.getComputedStyle(node);
     // Only the *class-based* padding belongs here. The composer inset is applied through
@@ -989,10 +1049,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     resolvedHeightCacheScope,
     canRememberRowHeight,
   );
-  const enteringMessageRowIds = useMessageSendEnterAnimations(
-    structuralRows,
-    enteringUserMessageIds,
+  const [enterAnimations] = useState(() =>
+    createTimelineEnterAnimationController(
+      MESSAGE_SEND_ENTER_ANIMATION_MS + MESSAGE_SEND_ENTER_CLEANUP_BUFFER_MS,
+    ),
   );
+  syncTimelineEnterIds(enterAnimations, enteringUserMessageIds);
+  useLayoutEffect(() => {
+    markTimelineExistingRows(enterAnimations, structuralRows);
+  }, [enterAnimations, structuralRows]);
+  useEffect(() => () => enterAnimations.dispose(), [enterAnimations]);
   const rowsRef = useRef(rows);
   useEffect(() => {
     rowsRef.current = rows;
@@ -1206,8 +1272,46 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     }
   }, [clearTailExpansionScrollTimers, resolvedListRef]);
   useEffect(() => clearTailExpansionScrollTimers, [clearTailExpansionScrollTimers]);
-  const ignoreTimelineImageLoad = useCallback(() => {}, []);
   const latestEditableUserMessageId = editableUserMessageId ?? null;
+  const [volatileStore] = useState(() =>
+    createTimelineVolatileStore({
+      isWorking,
+      isRevertingCheckpoint,
+      activeTurnInProgress,
+      workingLabel,
+      workingIsThinking,
+      workingIsWaitingOnUser,
+      latestEditableUserMessageId,
+      tailContentRowId,
+      turnRecoveryDisabled: turnRecoveryDisabled ?? false,
+      nowIso,
+      liveToolCallClaim,
+    }),
+  );
+  primeTimelineVolatileStore(volatileStore, {
+    isWorking,
+    isRevertingCheckpoint,
+    activeTurnInProgress,
+    workingLabel,
+    workingIsThinking,
+    workingIsWaitingOnUser,
+    latestEditableUserMessageId,
+    tailContentRowId,
+    turnRecoveryDisabled: turnRecoveryDisabled ?? false,
+    nowIso,
+    liveToolCallClaim,
+  });
+  useEffect(() => {
+    volatileStore.notifyIfDirty();
+  });
+  const handleUserImageLoad = useCallback(
+    (rowId: string) => {
+      if (volatileStore.get().tailContentRowId === rowId) {
+        scrollTailExpansionToEnd();
+      }
+    },
+    [scrollTailExpansionToEnd, volatileStore],
+  );
   const previousRowCountRef = useRef(rows.length);
   const pendingInitialScrollToEndRef = useRef(false);
   useEffect(() => {
@@ -1790,78 +1894,29 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
 
   const renderRowContent = (row: MessagesTimelineRow) => (
-    <div
-      ref={observeTimelineRow}
-      className={cn(
-        CHAT_COLUMN_FRAME_CLASS_NAME,
-        "px-1 transition-colors duration-500 [contain:layout_style]",
-        row.kind === "working"
-          ? "pb-1"
-          : isWorkRowYieldedToLiveToolCall(row, liveToolCallClaim)
-            ? null
-            : row.kind === "message" &&
-                row.message.role === "assistant" &&
-                row.assistantTurnInProgress &&
-                row.id === tailContentRowId
-              ? "pb-3"
-              : row.kind === "work" || row.kind === "message-segment"
-                ? "pb-3.5"
-                : row.kind === "working-header" ||
-                    (row.kind === "message" && row.message.role === "assistant") ||
-                    row.kind === "inline-visual"
-                  ? "pb-2"
-                  : "pb-4",
-        row.kind === "message" && row.message.role === "assistant" ? "group/assistant" : null,
+    <TimelineRowShell
+      row={row}
+      volatileStore={volatileStore}
+      enterAnimations={enterAnimations}
+      observeTimelineRow={observeTimelineRow}
+      highlighted={
         (row.kind === "message" || row.kind === "message-segment") &&
-          row.message.id === highlightedMessageId
-          ? "rounded-xl bg-[var(--color-background-elevated-secondary)]"
-          : null,
-        enteringMessageRowIds.has(row.id) ? "chat-message-send-enter" : null,
-      )}
-      data-timeline-row-kind={row.kind}
-      data-message-id={
-        row.kind === "message" || row.kind === "message-segment" ? row.message.id : undefined
-      }
-      data-message-role={
-        row.kind === "message" || row.kind === "message-segment" ? row.message.role : undefined
+        row.message.id === highlightedMessageId
       }
     >
       {forkDividerBeforeRowId === row.id ? forkSourceDivider : null}
       {row.kind === "work" &&
         row.groupedEntries.map((entry) =>
-          entry.turnFailure?.usageLimit ? (
-            <div key={entry.id} data-turn-failure={entry.turnId ?? entry.id}>
-              <UsageLimitPauseDivider
-                provider={entry.turnFailure.provider}
-                createdAt={entry.createdAt}
-                cause={entry.turnFailure.cause}
-                timestampFormat={timestampFormat}
-                onContinue={
-                  entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
-                    ? () => {
-                        void onContinueFailedTurn(entry.turnId!);
-                      }
-                    : undefined
-                }
-                continueDisabled={turnRecoveryDisabled ?? false}
-              />
-            </div>
-          ) : entry.turnFailure ? (
-            <div key={entry.id} data-turn-failure={entry.turnId ?? entry.id}>
-              <ThreadErrorBanner
-                title={t("chat:taskInterrupted")}
-                error={entry.turnFailure.message}
-                {...(entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
-                  ? {
-                      onContinue: () => {
-                        void onContinueFailedTurn(entry.turnId!);
-                      },
-                      ...(onChangeRecoveryModel ? { onChangeModel: onChangeRecoveryModel } : {}),
-                    }
-                  : {})}
-                recoveryDisabled={turnRecoveryDisabled ?? false}
-              />
-            </div>
+          entry.turnFailure ? (
+            <TimelineTurnFailureBanner
+              key={entry.id}
+              entry={entry}
+              volatileStore={volatileStore}
+              timestampFormat={timestampFormat}
+              recoverableTurnId={recoverableTurnId ?? null}
+              onContinueFailedTurn={onContinueFailedTurn}
+              onChangeRecoveryModel={onChangeRecoveryModel}
+            />
           ) : null,
         )}
       {row.kind === "work" &&
@@ -1873,48 +1928,38 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             />
           ) : null,
         )}
-      {row.kind === "work" &&
-        !conversationOnly &&
-        (() => {
-          const groupId = row.id;
-          const groupedEntries = withoutLiveToolCallRun(
-            standaloneWorkGroupListEntries(row.groupedEntries),
-            groupId === liveToolCallGroupId ? liveToolCallChunkId : null,
-            liveToolCallEntryOnly,
-          );
-          if (groupedEntries.length === 0) {
-            return null;
+      {row.kind === "work" && !conversationOnly && (
+        <TimelineStandaloneWorkSection
+          row={row}
+          volatileStore={volatileStore}
+          isExpanded={expandedWorkGroupsState[row.id] ?? false}
+          renderWorkLines={(entries, expanded) =>
+            renderWorkLines(standaloneWorkLines(entries, expanded), {
+              summaryKeyPrefix: row.id,
+              renderEntry: (workEntry) => (
+                <TimelineWorkEntryRow
+                  key={`work-row:${workEntry.id}`}
+                  workEntry={workEntry}
+                  chatMetaFontSizePx={appTypographyScale.chatMetaPx}
+                  textFontSizePx={normalizedChatFontSizePx}
+                  density="compact"
+                  markdownCwd={markdownCwd}
+                  threadId={threadId}
+                  onImageExpand={onImageExpand}
+                  timestampFormat={timestampFormat}
+                  {...(onOpenAgentActivity ? { onOpenAgentActivity } : {})}
+                  {...(onOpenAutomation ? { onOpenAutomation } : {})}
+                  {...(computerControlEnabled !== undefined ? { computerControlEnabled } : {})}
+                  {...(onEnableComputerControl ? { onEnableComputerControl } : {})}
+                />
+              ),
+              groupId: row.id,
+              expanded,
+              overflowLabel: (hiddenCount) => t("chat:showMore", { value0: hiddenCount }),
+            })
           }
-          const renderEntryRow = (workEntry: WorkLogEntry) => (
-            <TimelineWorkEntryRow
-              key={`work-row:${workEntry.id}`}
-              workEntry={workEntry}
-              chatMetaFontSizePx={appTypographyScale.chatMetaPx}
-              textFontSizePx={normalizedChatFontSizePx}
-              density="compact"
-              markdownCwd={markdownCwd}
-              threadId={threadId}
-              onImageExpand={onImageExpand}
-              timestampFormat={timestampFormat}
-              {...(onOpenAgentActivity ? { onOpenAgentActivity } : {})}
-              {...(onOpenAutomation ? { onOpenAutomation } : {})}
-              {...(computerControlEnabled !== undefined ? { computerControlEnabled } : {})}
-              {...(onEnableComputerControl ? { onEnableComputerControl } : {})}
-            />
-          );
-          const isExpanded = expandedWorkGroupsState[groupId] ?? false;
-          return (
-            <div className={WORK_ROW_STACK_CLASS_NAME}>
-              {renderWorkLines(standaloneWorkLines(groupedEntries, isExpanded), {
-                summaryKeyPrefix: groupId,
-                renderEntry: renderEntryRow,
-                groupId,
-                expanded: isExpanded,
-                overflowLabel: (hiddenCount) => t("chat:showMore", { value0: hiddenCount }),
-              })}
-            </div>
-          );
-        })()}
+        />
+      )}
       {row.kind === "work" &&
         synaraThreadCreationsOf(row.groupedEntries).map(renderSynaraThreadCreation)}
 
@@ -2060,9 +2105,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const canRevertAgentWork = typeof row.revertTurnCount === "number";
           const isEditingThisMessage = editingUserMessageId === row.message.id;
           const isSubmittingThisEdit = submittingEditedUserMessageId === row.message.id;
-          const showEditUserMessage =
+          const canShowEditUserMessage =
             Boolean(onEditUserMessage) &&
-            row.message.id === latestEditableUserMessageId &&
             (displayedUserMessage.copyText.trim().length > 0 ||
               renderedBrowserAnnotations.length > 0);
           const hasLeadingMedia = hasLeadingUserMedia({
@@ -2074,7 +2118,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             pastedTextCount: renderedPastedTexts.length,
             pullRequestContextCount: renderedPullRequestContexts.length,
           });
-          const isTailContentRow = row.id === tailContentRowId;
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
           const matesHubBrief =
@@ -2194,19 +2237,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                           image={image}
                           userImages={userImages}
                           onImageExpand={onImageExpand}
-                          onTimelineImageLoad={
-                            isTailContentRow ? scrollTailExpansionToEnd : ignoreTimelineImageLoad
-                          }
+                          onTimelineImageLoad={() => handleUserImageLoad(row.id)}
                           resolvedTheme={resolvedTheme}
                         />
                       ))}
                     </div>
                   )}
                   {isEditingThisMessage ? (
-                    <UserMessageEditForm
+                    <TimelineUserEditFormSlot
                       key={row.message.id}
+                      volatileStore={volatileStore}
                       initialValue={displayedUserMessage.copyText}
-                      disabled={isSubmittingThisEdit || isRevertingCheckpoint}
+                      isSubmitting={isSubmittingThisEdit}
                       allowEmpty={renderedBrowserAnnotations.length > 0}
                       chatTypographyStyle={userMessageTypographyStyle}
                       borderClassName={userMessageBubbleBorderClass}
@@ -2274,33 +2316,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             className={MESSAGE_HOVER_REVEAL_CLASS_NAME}
                           />
                         )}
-                        {showEditUserMessage && (
-                          <MessageActionButton
-                            label={t("chat:timeline_editMessage")}
-                            tooltip={t("chat:timeline_editAndResend")}
-                            disabled={isRevertingCheckpoint}
-                            className={cn(
-                              MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-[var(--color-text-foreground-tertiary)]",
-                            )}
-                            onClick={() => startUserMessageEdit(row.message.id)}
-                          >
-                            <PencilIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
-                          </MessageActionButton>
+                        {canShowEditUserMessage && (
+                          <TimelineUserEditButton
+                            messageId={row.message.id}
+                            volatileStore={volatileStore}
+                            onStartEdit={startUserMessageEdit}
+                          />
                         )}
                         {canRevertAgentWork ? (
-                          <MessageActionButton
-                            label={t("chat:timeline_revertToThisMessage")}
-                            tooltip={t("chat:timeline_revertToThisMessage")}
-                            disabled={isRevertingCheckpoint || isWorking}
-                            className={cn(
-                              MESSAGE_HOVER_REVEAL_CLASS_NAME,
-                              "disabled:text-[var(--color-text-foreground-tertiary)]",
-                            )}
-                            onClick={() => onRevertUserMessage(row.message.id)}
-                          >
-                            <Undo2Icon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
-                          </MessageActionButton>
+                          <TimelineUserRevertButton
+                            messageId={row.message.id}
+                            volatileStore={volatileStore}
+                            onRevert={onRevertUserMessage}
+                          />
                         ) : null}
                       </div>
                     </div>
@@ -2332,21 +2360,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         row.message.role === "assistant" &&
         (() => {
           const messageText = resolveAssistantMessageDisplayText(row);
-          const withoutLiveCall = (entries: WorkLogEntry[], workGroupId: string | null) =>
-            withoutLiveToolCallRun(
-              entries,
-              workGroupId !== null && workGroupId === liveToolCallGroupId
-                ? liveToolCallChunkId
-                : null,
-              liveToolCallEntryOnly,
-            );
           const leadingWorkGroupId = row.leadingWorkGroupId ?? null;
           const inlineWorkGroupId = row.inlineWorkGroupId ?? null;
-          const leadingWorkEntries = withoutLiveCall(
-            row.leadingWorkEntries ?? [],
-            leadingWorkGroupId,
-          );
-          const inlineWorkEntries = withoutLiveCall(row.inlineWorkEntries ?? [], inlineWorkGroupId);
+          const rawLeadingWorkEntries = row.leadingWorkEntries ?? [];
+          const rawInlineWorkEntries = row.inlineWorkEntries ?? [];
           const responseContinues = row.assistantResponseContinues === true;
           const responseActionClassName = responseContinues
             ? MESSAGE_HOVER_REVEAL_CLASS_NAME
@@ -2367,8 +2384,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const turnSummary = row.assistantTurnDiffSummary;
           const fileDiffStatByPath = fileDiffStatByPathForTurnSummary(turnSummary);
           const inlineEditedFilesFromTurnSummary =
-            (hasGenericFileChangeEntry(leadingWorkEntries) ||
-              hasGenericFileChangeEntry(inlineWorkEntries)) &&
+            (hasGenericFileChangeEntry(rawLeadingWorkEntries) ||
+              hasGenericFileChangeEntry(rawInlineWorkEntries)) &&
             (turnSummary?.files.length ?? 0) > 0
               ? turnSummary!.files
               : [];
@@ -2425,60 +2442,57 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           ];
           const hasCollapsedWork =
             foldedTurnItems(row.collapsedTurnItems, liveSubagentRunEntryIds).length > 0;
-          const isTailContentRow = row.id === tailContentRowId;
-          const renderInlineWork = (
+          const renderInlineWorkSlot = (
             entries: WorkLogEntry[],
             workGroupId: string | null,
             placement: "leading" | "inline",
           ) => {
-            const renderInlineToolRow = (workEntry: WorkLogEntry, grouped: boolean) => (
-              <TimelineWorkEntryRow
-                key={`${placement}-tool-row:${row.message.id}:${workEntry.id}`}
-                workEntry={workEntry}
-                chatMetaFontSizePx={appTypographyScale.chatMetaPx}
-                textFontSizePx={normalizedChatFontSizePx}
-                density="compact"
-                markdownCwd={markdownCwd}
-                threadId={threadId}
-                onImageExpand={onImageExpand}
-                timestampFormat={timestampFormat}
-                {...(onOpenAgentActivity ? { onOpenAgentActivity } : {})}
-                {...(onOpenAutomation ? { onOpenAutomation } : {})}
-                {...(computerControlEnabled !== undefined ? { computerControlEnabled } : {})}
-                {...(onEnableComputerControl ? { onEnableComputerControl } : {})}
-                {...(grouped || workEntry.tone === "tool"
-                  ? {
-                      fileDiffStatByPath,
-                      onOpenTurnDiff,
-                      ...(turnSummary?.turnId ? { turnId: turnSummary.turnId } : {}),
-                    }
-                  : {})}
-              />
-            );
+            if (hasCollapsedWork || entries.length === 0) return null;
             const expanded =
               workGroupId !== null ? (expandedWorkGroupsState[workGroupId] ?? false) : false;
-            const lines = hasCollapsedWork
-              ? []
-              : inlineWorkLines(entries, {
-                  expanded,
-                  keep: activeTurnInProgress ? "last" : "first",
-                });
-            if (lines.length === 0) return null;
             return (
-              <div
-                className={cn(
-                  WORK_ROW_STACK_CLASS_NAME,
-                  placement === "leading" ? "mb-3.5" : "mt-3.5",
-                )}
-              >
-                {renderWorkLines(lines, {
-                  summaryKeyPrefix: `${placement}:${row.message.id}`,
-                  renderEntry: renderInlineToolRow,
-                  groupId: workGroupId,
-                  expanded,
-                  overflowLabel: (hiddenCount) => t("chat:moreToolCalls", { value0: hiddenCount }),
-                })}
-              </div>
+              <TimelineAssistantInlineWorkSection
+                entries={entries}
+                workGroupId={workGroupId}
+                placement={placement}
+                expanded={expanded}
+                volatileStore={volatileStore}
+                renderLines={(lines) =>
+                  renderWorkLines(lines, {
+                    summaryKeyPrefix: `${placement}:${row.message.id}`,
+                    renderEntry: (workEntry, grouped) => (
+                      <TimelineWorkEntryRow
+                        key={`${placement}-tool-row:${row.message.id}:${workEntry.id}`}
+                        workEntry={workEntry}
+                        chatMetaFontSizePx={appTypographyScale.chatMetaPx}
+                        textFontSizePx={normalizedChatFontSizePx}
+                        density="compact"
+                        markdownCwd={markdownCwd}
+                        threadId={threadId}
+                        onImageExpand={onImageExpand}
+                        timestampFormat={timestampFormat}
+                        {...(onOpenAgentActivity ? { onOpenAgentActivity } : {})}
+                        {...(onOpenAutomation ? { onOpenAutomation } : {})}
+                        {...(computerControlEnabled !== undefined
+                          ? { computerControlEnabled }
+                          : {})}
+                        {...(onEnableComputerControl ? { onEnableComputerControl } : {})}
+                        {...(grouped || workEntry.tone === "tool"
+                          ? {
+                              fileDiffStatByPath,
+                              onOpenTurnDiff,
+                              ...(turnSummary?.turnId ? { turnId: turnSummary.turnId } : {}),
+                            }
+                          : {})}
+                      />
+                    ),
+                    groupId: workGroupId,
+                    expanded,
+                    overflowLabel: (hiddenCount) =>
+                      t("chat:moreToolCalls", { value0: hiddenCount }),
+                  })
+                }
+              />
             );
           };
           return (
@@ -2487,7 +2501,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               <div className="group min-w-0 py-0.5">
                 {conversationOnly
                   ? null
-                  : renderInlineWork(leadingWorkEntries, leadingWorkGroupId, "leading")}
+                  : renderInlineWorkSlot(rawLeadingWorkEntries, leadingWorkGroupId, "leading")}
                 {row.message.asyncUserInput ? (
                   <AsyncUserInputCard
                     key={row.message.id}
@@ -2535,7 +2549,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 ) : null}
                 {conversationOnly
                   ? null
-                  : renderInlineWork(inlineWorkEntries, inlineWorkGroupId, "inline")}
+                  : renderInlineWorkSlot(rawInlineWorkEntries, inlineWorkGroupId, "inline")}
                 {!conversationOnly && inlineEditedFilesFromTurnSummary.length > 0 && (
                   <div className="mt-2.5 space-y-0.5">
                     {inlineEditedFilesFromTurnSummary.map((file) => (
@@ -2704,30 +2718,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                             style={{ fontSize: chatTypographyStyle.fontSize }}
                             onClick={() => onOpenTurnDiff(turnSummary.turnId)}
                           />
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center rounded-md p-1 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-muted-foreground"
-                            aria-expanded={fileChangesExpanded}
-                            aria-label={
-                              fileChangesExpanded
-                                ? t("chat:timeline_collapseChangedFilesList")
-                                : t("chat:timeline_expandChangedFilesList")
-                            }
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              if (!fileChangesExpanded && isTailContentRow) {
-                                scrollTailExpansionToEnd();
-                              }
-                              toggleFileChangesExpanded(turnSummary.turnId);
-                            }}
-                            data-scroll-anchor-ignore={isTailContentRow ? true : undefined}
-                          >
-                            <DisclosureChevron
-                              open={fileChangesExpanded}
-                              className="dark:text-[var(--color-text-foreground-tertiary)]"
-                            />
-                          </button>
+                          <TimelineFileChangesExpandButton
+                            rowId={row.id}
+                            turnId={turnSummary.turnId}
+                            expanded={fileChangesExpanded}
+                            volatileStore={volatileStore}
+                            onToggle={toggleFileChangesExpanded}
+                            onScrollTailExpansionToEnd={scrollTailExpansionToEnd}
+                          />
                         </div>
                       </div>
                       <DisclosureRegion open={fileChangesExpanded}>
@@ -2904,61 +2902,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         )}
 
       {row.kind === "working-header" && !conversationOnly && (
-        <TurnHeaderLine
-          kind="live"
-          startedAt={row.createdAt}
-          nowLabel={nowIso ? (formatClockElapsed(row.createdAt, nowIso) ?? "0s") : null}
+        <TimelineWorkingHeaderRow
+          createdAt={row.createdAt}
           resumedBy={row.resumedBy ?? null}
           fontSize={chatTypographyStyle.fontSize}
+          volatileStore={volatileStore}
         />
       )}
 
-      {row.kind === "working" &&
-        (() => {
-          const liveToolCallDisplay = liveToolCallClaim
-            ? (row.liveToolCall?.display ?? null)
-            : null;
-          const workingState = liveToolCallDisplay
-            ? liveToolCallDisplay.tone === "failed"
-              ? "tool-call-failed"
-              : "tool-call"
-            : workingIsWaitingOnUser
-              ? "waiting"
-              : workingIsThinking
-                ? "thinking"
-                : "label";
-          const shimmers = workingState !== "tool-call-failed" && workingState !== "waiting";
-          return (
-            <div
-              ref={syncAnimationsToTimelineOrigin}
-              className={cn(
-                "flex w-fit max-w-full items-center gap-1.5 py-0.5 leading-5 font-system-ui",
-                shimmers ? "shimmer-group" : null,
-                MUTED_LABEL_TEXT_CLASS_NAME,
-              )}
-              style={{ fontSize: `${appTypographyScale.chatPx}px` }}
-              data-working-indicator="true"
-              data-working-state={workingState}
-            >
-              {liveToolCallDisplay ? (
-                <LiveToolCallLine
-                  entry={liveToolCallDisplay.entry}
-                  failed={liveToolCallDisplay.tone === "failed"}
-                  threadId={threadId}
-                />
-              ) : (
-                <>
-                  {workingIcon ? (
-                    <span aria-hidden="true" className="flex shrink-0">
-                      {renderWorkEntryIcon(workingIcon, MESSAGE_ACTION_ICON_CLASS_NAME)}
-                    </span>
-                  ) : null}
-                  <span>{workingLabel}</span>
-                </>
-              )}
-            </div>
-          );
-        })()}
+      {row.kind === "working" && (
+        <TimelineWorkingRow
+          row={row}
+          volatileStore={volatileStore}
+          chatFontSizePx={appTypographyScale.chatPx}
+          threadId={threadId}
+        />
+      )}
 
       {row.kind === "worktree-setup" && (
         <DisclosureRegion open={row.open}>
@@ -2971,19 +2930,55 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           </div>
         </DisclosureRegion>
       )}
-    </div>
+    </TimelineRowShell>
   );
 
-  // LegendList re-renders a cached row only when its data or `extraData` changes, so every value a row reads must be carried here.
+  const [rowRenderer] = useState(() => createTimelineRowRenderer(renderRowContent));
+  primeTimelineRowRenderer(rowRenderer, renderRowContent);
+  const renderTimelineItem = rowRenderer.render;
+
   const timelineExtraData = useMemo(
     () => ({
-      renderRowContent,
+      t,
+      formatLocale,
+      resolvedTheme,
+      normalizedChatFontSizePx,
+      timestampFormat,
+      conversationOnly,
+      markdownCwd,
+      workspaceRoot,
+      threadId,
+      forkDividerBeforeRowId,
+      forkSourceDivider,
+      recoverableTurnId,
+      computerControlEnabled,
+      worktreeSetupPendingAction,
+      liveSubagentRunEntryIds,
+      goalAchievementByTurnId,
+      resolveInlineVisualEmbed,
+      inlineVisualActions,
+      isTemporaryThread,
+      editorKeybindings,
+      installedEditors,
+      matesSourceMate,
+      canPinMessage,
+      onContinueFailedTurn,
+      onChangeRecoveryModel,
+      onOpenAgentActivity,
+      onOpenAutomation,
+      onEnableComputerControl,
+      onOpenThread,
+      onUndoTurnFiles,
+      onEditUserMessage,
+      onTogglePinMessage,
+      onForkFromMessage,
+      onRespondToAsyncUserInput,
+      onResolveWorktreeSetup,
       hubWorkItemsByMessageId,
       crossTaskOrigin,
       subagentThread,
       subagentDeliveredMessageIds,
       editingUserMessageId,
-      enteringMessageRowIds,
       expandedCollapsedWork,
       expandedFileChangesByTurnId,
       expandedFileListByTurnId,
@@ -2992,22 +2987,52 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       findHighlight,
       firstUserMessageId,
       highlightedMessageId,
-      liveToolCallChunkId,
-      liveToolCallEntryOnly,
-      liveToolCallGroupId,
       pinnedMessageIds,
       settledTurnCollapseTransitions,
       submittingEditedUserMessageId,
       toolGroupSummaryOverrides,
     }),
     [
-      renderRowContent,
+      t,
+      formatLocale,
+      resolvedTheme,
+      normalizedChatFontSizePx,
+      timestampFormat,
+      conversationOnly,
+      markdownCwd,
+      workspaceRoot,
+      threadId,
+      forkDividerBeforeRowId,
+      forkSourceDivider,
+      recoverableTurnId,
+      computerControlEnabled,
+      worktreeSetupPendingAction,
+      liveSubagentRunEntryIds,
+      goalAchievementByTurnId,
+      resolveInlineVisualEmbed,
+      inlineVisualActions,
+      isTemporaryThread,
+      editorKeybindings,
+      installedEditors,
+      matesSourceMate,
+      canPinMessage,
+      onContinueFailedTurn,
+      onChangeRecoveryModel,
+      onOpenAgentActivity,
+      onOpenAutomation,
+      onEnableComputerControl,
+      onOpenThread,
+      onUndoTurnFiles,
+      onEditUserMessage,
+      onTogglePinMessage,
+      onForkFromMessage,
+      onRespondToAsyncUserInput,
+      onResolveWorktreeSetup,
       hubWorkItemsByMessageId,
       crossTaskOrigin,
       subagentThread,
       subagentDeliveredMessageIds,
       editingUserMessageId,
-      enteringMessageRowIds,
       expandedCollapsedWork,
       expandedFileChangesByTurnId,
       expandedFileListByTurnId,
@@ -3016,9 +3041,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       findHighlight,
       firstUserMessageId,
       highlightedMessageId,
-      liveToolCallChunkId,
-      liveToolCallEntryOnly,
-      liveToolCallGroupId,
       pinnedMessageIds,
       settledTurnCollapseTransitions,
       submittingEditedUserMessageId,
@@ -3097,8 +3119,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           <LegendList<MessagesTimelineRow>
             ref={resolvedListRef}
             data={rows}
-            keyExtractor={(row) => row.id}
-            renderItem={({ item }) => renderRowContent(item)}
+            keyExtractor={extractTimelineRowKey}
+            renderItem={renderTimelineItem}
             estimatedItemSize={90}
             drawDistance={TIMELINE_DRAW_DISTANCE_PX}
             getEstimatedItemSize={rowHeightHints.getEstimatedItemSize}
@@ -3254,85 +3276,452 @@ function sameTimelineStructure(
   return true;
 }
 
-function useMessageSendEnterAnimations(
-  rows: readonly MessagesTimelineRow[],
+function syncTimelineEnterIds(
+  controller: TimelineEnterAnimationController,
   enteringUserMessageIds: ReadonlySet<MessageId>,
-): ReadonlySet<string> {
-  const [enteringRowIds, setEnteringRowIds] = useState<ReadonlySet<string>>(() => new Set());
-  const previousRowIdsRef = useRef<ReadonlySet<string> | null>(null);
-  const cleanupTimeoutsRef = useRef<number[]>([]);
+): void {
+  controller.syncEnteringIds(enteringUserMessageIds);
+}
 
-  useLayoutEffect(() => {
-    applyMessageSendEnterAnimation({
-      rows,
-      enteringUserMessageIds,
-      previousRowIdsRef,
-      cleanupTimeoutsRef,
-      setEnteringRowIds,
-    });
-  }, [enteringUserMessageIds, rows]);
+function markTimelineExistingRows(
+  controller: TimelineEnterAnimationController,
+  rows: readonly MessagesTimelineRow[],
+): void {
+  controller.markExistingRows(
+    rows.map((row) => ({
+      id: row.id,
+      userMessageId: row.kind === "message" && row.message.role === "user" ? row.message.id : null,
+    })),
+  );
+}
 
-  useEffect(
-    () => () => {
-      for (const timeoutId of cleanupTimeoutsRef.current) {
-        window.clearTimeout(timeoutId);
-      }
-      cleanupTimeoutsRef.current = [];
+const TimelineRowShell = memo(function TimelineRowShell(props: {
+  row: MessagesTimelineRow;
+  volatileStore: TimelineVolatileStore;
+  enterAnimations: TimelineEnterAnimationController;
+  observeTimelineRow: (element: HTMLElement | null) => (() => void) | void;
+  highlighted: boolean;
+  children: ReactNode;
+}) {
+  const { row, volatileStore, enterAnimations, observeTimelineRow, highlighted, children } = props;
+  const checkWorkYielded = row.kind === "work";
+  const checkAssistantTail =
+    row.kind === "message" && row.message.role === "assistant" && row.assistantTurnInProgress;
+  const yieldedToLiveToolCall = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) =>
+      checkWorkYielded ? isWorkRowYieldedToLiveToolCall(row, snapshot.liveToolCallClaim) : false,
+    checkWorkYielded,
+  );
+  const isLiveTailAssistant = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => (checkAssistantTail ? snapshot.tailContentRowId === row.id : false),
+    checkAssistantTail,
+  );
+  const userMessageId =
+    row.kind === "message" && row.message.role === "user" ? row.message.id : null;
+  const attachRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      enterAnimations.attachRow(row.id, userMessageId, element);
+      return observeTimelineRow(element);
     },
-    [],
+    [enterAnimations, observeTimelineRow, row.id, userMessageId],
   );
 
-  return enteringRowIds;
-}
-
-// Module helper (not compiled) keeps this synchronous setState out of the hook without deferring to a rAF that would flash a frame.
-function applyMessageSendEnterAnimation(params: {
-  rows: readonly MessagesTimelineRow[];
-  enteringUserMessageIds: ReadonlySet<MessageId>;
-  previousRowIdsRef: RefObject<ReadonlySet<string> | null>;
-  cleanupTimeoutsRef: RefObject<number[]>;
-  setEnteringRowIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
-}): void {
-  const { rows, enteringUserMessageIds, previousRowIdsRef, cleanupTimeoutsRef, setEnteringRowIds } =
-    params;
-  const currentRowIds = new Set(rows.map((row) => row.id));
-  const previousRowIds = previousRowIdsRef.current;
-  previousRowIdsRef.current = currentRowIds;
-  if (enteringUserMessageIds.size === 0) return;
-
-  const freshUserRowIds = rows
-    .filter(
-      (row) =>
-        row.kind === "message" &&
-        row.message.role === "user" &&
-        enteringUserMessageIds.has(row.message.id) &&
-        (previousRowIds === null || !previousRowIds.has(row.id)),
-    )
-    .map((row) => row.id);
-  if (freshUserRowIds.length === 0) {
-    return;
-  }
-
-  setEnteringRowIds((current) => {
-    const next = new Set(current);
-    for (const rowId of freshUserRowIds) {
-      next.add(rowId);
-    }
-    return next;
-  });
-
-  const cleanupTimeout = window.setTimeout(() => {
-    cleanupTimeoutsRef.current = cleanupTimeoutsRef.current.filter((id) => id !== cleanupTimeout);
-    setEnteringRowIds((current) => {
-      const next = new Set(current);
-      for (const rowId of freshUserRowIds) {
-        next.delete(rowId);
+  return (
+    <div
+      ref={attachRef}
+      className={cn(
+        CHAT_COLUMN_FRAME_CLASS_NAME,
+        "px-1 transition-colors duration-500 [contain:layout_style]",
+        row.kind === "working"
+          ? "pb-1"
+          : yieldedToLiveToolCall
+            ? null
+            : isLiveTailAssistant
+              ? "pb-3"
+              : row.kind === "work" || row.kind === "message-segment"
+                ? "pb-3.5"
+                : row.kind === "working-header" ||
+                    (row.kind === "message" && row.message.role === "assistant") ||
+                    row.kind === "inline-visual"
+                  ? "pb-2"
+                  : "pb-4",
+        row.kind === "message" && row.message.role === "assistant" ? "group/assistant" : null,
+        highlighted ? "rounded-xl bg-[var(--color-background-elevated-secondary)]" : null,
+      )}
+      data-timeline-row-kind={row.kind}
+      data-message-id={
+        row.kind === "message" || row.kind === "message-segment" ? row.message.id : undefined
       }
-      return next.size === current.size ? current : next;
-    });
-  }, MESSAGE_SEND_ENTER_ANIMATION_MS + MESSAGE_SEND_ENTER_CLEANUP_BUFFER_MS);
-  cleanupTimeoutsRef.current.push(cleanupTimeout);
-}
+      data-message-role={
+        row.kind === "message" || row.kind === "message-segment" ? row.message.role : undefined
+      }
+    >
+      {children}
+    </div>
+  );
+});
+
+const TimelineTurnFailureBanner = memo(function TimelineTurnFailureBanner(props: {
+  entry: WorkLogEntry;
+  volatileStore: TimelineVolatileStore;
+  timestampFormat: TimestampFormat;
+  recoverableTurnId: TurnId | null;
+  onContinueFailedTurn: ((turnId: TurnId) => Promise<boolean>) | undefined;
+  onChangeRecoveryModel: (() => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  const {
+    entry,
+    volatileStore,
+    timestampFormat,
+    recoverableTurnId,
+    onContinueFailedTurn,
+    onChangeRecoveryModel,
+  } = props;
+  const turnRecoveryDisabled = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.turnRecoveryDisabled,
+  );
+  const failure = entry.turnFailure;
+  if (!failure) return null;
+  if (failure.usageLimit) {
+    return (
+      <div data-turn-failure={entry.turnId ?? entry.id}>
+        <UsageLimitPauseDivider
+          provider={failure.provider}
+          createdAt={entry.createdAt}
+          cause={failure.cause}
+          timestampFormat={timestampFormat}
+          onContinue={
+            entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
+              ? () => {
+                  void onContinueFailedTurn(entry.turnId!);
+                }
+              : undefined
+          }
+          continueDisabled={turnRecoveryDisabled}
+        />
+      </div>
+    );
+  }
+  return (
+    <div data-turn-failure={entry.turnId ?? entry.id}>
+      <ThreadErrorBanner
+        title={t("chat:taskInterrupted")}
+        error={failure.message}
+        {...(entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
+          ? {
+              onContinue: () => {
+                void onContinueFailedTurn(entry.turnId!);
+              },
+              ...(onChangeRecoveryModel ? { onChangeModel: onChangeRecoveryModel } : {}),
+            }
+          : {})}
+        recoveryDisabled={turnRecoveryDisabled}
+      />
+    </div>
+  );
+});
+
+const TimelineStandaloneWorkSection = memo(function TimelineStandaloneWorkSection(props: {
+  row: Extract<MessagesTimelineRow, { kind: "work" }>;
+  volatileStore: TimelineVolatileStore;
+  isExpanded: boolean;
+  renderWorkLines: (entries: WorkLogEntry[], expanded: boolean) => ReactNode;
+}) {
+  const { row, volatileStore, isExpanded, renderWorkLines } = props;
+  const liveChunkId = useTimelineVolatileSelector(volatileStore, (snapshot) =>
+    snapshot.liveToolCallClaim?.groupId === row.id ? snapshot.liveToolCallClaim.chunkId : null,
+  );
+  const liveEntryOnly = useTimelineVolatileSelector(volatileStore, (snapshot) =>
+    snapshot.liveToolCallClaim?.groupId === row.id
+      ? snapshot.liveToolCallClaim.entryOnly
+      : undefined,
+  );
+  const groupedEntries = withoutLiveToolCallRun(
+    standaloneWorkGroupListEntries(row.groupedEntries),
+    liveChunkId,
+    liveEntryOnly,
+  );
+  if (groupedEntries.length === 0) {
+    return null;
+  }
+  return (
+    <div className={WORK_ROW_STACK_CLASS_NAME}>{renderWorkLines(groupedEntries, isExpanded)}</div>
+  );
+});
+
+const TimelineAssistantInlineWorkSection = memo(function TimelineAssistantInlineWorkSection(props: {
+  entries: WorkLogEntry[];
+  workGroupId: string | null;
+  placement: "leading" | "inline";
+  expanded: boolean;
+  volatileStore: TimelineVolatileStore;
+  renderLines: (lines: ReadonlyArray<WorkLine>) => ReactNode;
+}) {
+  const { entries, workGroupId, placement, expanded, volatileStore, renderLines } = props;
+  const liveChunkId = useTimelineVolatileSelector(volatileStore, (snapshot) =>
+    workGroupId !== null && snapshot.liveToolCallClaim?.groupId === workGroupId
+      ? snapshot.liveToolCallClaim.chunkId
+      : null,
+  );
+  const liveEntryOnly = useTimelineVolatileSelector(volatileStore, (snapshot) =>
+    workGroupId !== null && snapshot.liveToolCallClaim?.groupId === workGroupId
+      ? snapshot.liveToolCallClaim.entryOnly
+      : undefined,
+  );
+  const activeTurnInProgress = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.activeTurnInProgress,
+  );
+  const filteredEntries = withoutLiveToolCallRun(entries, liveChunkId, liveEntryOnly);
+  const lines = inlineWorkLines(filteredEntries, {
+    expanded,
+    keep: activeTurnInProgress ? "last" : "first",
+  });
+  if (lines.length === 0) {
+    return null;
+  }
+  return (
+    <div className={cn(WORK_ROW_STACK_CLASS_NAME, placement === "leading" ? "mb-3.5" : "mt-3.5")}>
+      {renderLines(lines)}
+    </div>
+  );
+});
+
+const TimelineUserEditFormSlot = memo(function TimelineUserEditFormSlot(props: {
+  volatileStore: TimelineVolatileStore;
+  initialValue: string;
+  isSubmitting: boolean;
+  allowEmpty: boolean;
+  chatTypographyStyle: CSSProperties;
+  borderClassName: string;
+  onCancel: () => void;
+  onSubmit: (value: string) => void;
+}) {
+  const isRevertingCheckpoint = useTimelineVolatileSelector(
+    props.volatileStore,
+    (snapshot) => snapshot.isRevertingCheckpoint,
+  );
+  return (
+    <UserMessageEditForm
+      initialValue={props.initialValue}
+      disabled={props.isSubmitting || isRevertingCheckpoint}
+      allowEmpty={props.allowEmpty}
+      chatTypographyStyle={props.chatTypographyStyle}
+      borderClassName={props.borderClassName}
+      onCancel={props.onCancel}
+      onSubmit={props.onSubmit}
+    />
+  );
+});
+
+const TimelineUserEditButton = memo(function TimelineUserEditButton(props: {
+  messageId: MessageId;
+  volatileStore: TimelineVolatileStore;
+  onStartEdit: (messageId: MessageId) => void;
+}) {
+  const { t } = useTranslation();
+  const { messageId, volatileStore, onStartEdit } = props;
+  const isEditable = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.latestEditableUserMessageId === messageId,
+  );
+  const isRevertingCheckpoint = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.isRevertingCheckpoint,
+  );
+  if (!isEditable) {
+    return null;
+  }
+  return (
+    <MessageActionButton
+      label={t("chat:timeline_editMessage")}
+      tooltip={t("chat:timeline_editAndResend")}
+      disabled={isRevertingCheckpoint}
+      className={cn(
+        MESSAGE_HOVER_REVEAL_CLASS_NAME,
+        "disabled:text-[var(--color-text-foreground-tertiary)]",
+      )}
+      onClick={() => {
+        const current = volatileStore.get();
+        if (current.isRevertingCheckpoint || current.latestEditableUserMessageId !== messageId) {
+          return;
+        }
+        onStartEdit(messageId);
+      }}
+    >
+      <PencilIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+    </MessageActionButton>
+  );
+});
+
+const TimelineUserRevertButton = memo(function TimelineUserRevertButton(props: {
+  messageId: MessageId;
+  volatileStore: TimelineVolatileStore;
+  onRevert: (messageId: MessageId) => void;
+}) {
+  const { t } = useTranslation();
+  const { messageId, volatileStore, onRevert } = props;
+  const disabled = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.isRevertingCheckpoint || snapshot.isWorking,
+  );
+  return (
+    <MessageActionButton
+      label={t("chat:timeline_revertToThisMessage")}
+      tooltip={t("chat:timeline_revertToThisMessage")}
+      disabled={disabled}
+      className={cn(
+        MESSAGE_HOVER_REVEAL_CLASS_NAME,
+        "disabled:text-[var(--color-text-foreground-tertiary)]",
+      )}
+      onClick={() => {
+        const current = volatileStore.get();
+        if (current.isWorking || current.isRevertingCheckpoint) {
+          return;
+        }
+        onRevert(messageId);
+      }}
+    >
+      <Undo2Icon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
+    </MessageActionButton>
+  );
+});
+
+const TimelineFileChangesExpandButton = memo(function TimelineFileChangesExpandButton(props: {
+  rowId: string;
+  turnId: TurnId;
+  expanded: boolean;
+  volatileStore: TimelineVolatileStore;
+  onToggle: (turnId: TurnId) => void;
+  onScrollTailExpansionToEnd: () => void;
+}) {
+  const { t } = useTranslation();
+  const { rowId, turnId, expanded, volatileStore, onToggle, onScrollTailExpansionToEnd } = props;
+  const isTailContentRow = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.tailContentRowId === rowId,
+  );
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center justify-center rounded-md p-1 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-muted-foreground"
+      aria-expanded={expanded}
+      aria-label={
+        expanded
+          ? t("chat:timeline_collapseChangedFilesList")
+          : t("chat:timeline_expandChangedFilesList")
+      }
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!expanded && volatileStore.get().tailContentRowId === rowId) {
+          onScrollTailExpansionToEnd();
+        }
+        onToggle(turnId);
+      }}
+      data-scroll-anchor-ignore={isTailContentRow ? true : undefined}
+    >
+      <DisclosureChevron
+        open={expanded}
+        className="dark:text-[var(--color-text-foreground-tertiary)]"
+      />
+    </button>
+  );
+});
+
+const TimelineWorkingHeaderRow = memo(function TimelineWorkingHeaderRow(props: {
+  createdAt: string;
+  resumedBy: Extract<MessagesTimelineRow, { kind: "working-header" }>["resumedBy"];
+  fontSize: CSSProperties["fontSize"];
+  volatileStore: TimelineVolatileStore;
+}) {
+  const nowIso = useTimelineVolatileSelector(props.volatileStore, (snapshot) => snapshot.nowIso);
+  return (
+    <TurnHeaderLine
+      kind="live"
+      startedAt={props.createdAt}
+      nowLabel={nowIso ? (formatClockElapsed(props.createdAt, nowIso) ?? "0s") : null}
+      resumedBy={props.resumedBy ?? null}
+      fontSize={props.fontSize}
+    />
+  );
+});
+
+const TimelineWorkingRow = memo(function TimelineWorkingRow(props: {
+  row: Extract<MessagesTimelineRow, { kind: "working" }>;
+  volatileStore: TimelineVolatileStore;
+  chatFontSizePx: number;
+  threadId: string | null | undefined;
+}) {
+  const { row, volatileStore, chatFontSizePx, threadId } = props;
+  const workingLabel = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.workingLabel,
+  );
+  const workingIsThinking = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.workingIsThinking,
+  );
+  const workingIsWaitingOnUser = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.workingIsWaitingOnUser,
+  );
+  const hasLiveToolCallClaim = useTimelineVolatileSelector(
+    volatileStore,
+    (snapshot) => snapshot.liveToolCallClaim !== null,
+  );
+  const workingIcon =
+    workingIsThinking || workingIsWaitingOnUser
+      ? null
+      : workingLabel === "Checking message delivery…"
+        ? MessageDeliveryCheckIcon
+        : ActivityLoadingIcon;
+  const liveToolCallDisplay = hasLiveToolCallClaim ? (row.liveToolCall?.display ?? null) : null;
+  const workingState = liveToolCallDisplay
+    ? liveToolCallDisplay.tone === "failed"
+      ? "tool-call-failed"
+      : "tool-call"
+    : workingIsWaitingOnUser
+      ? "waiting"
+      : workingIsThinking
+        ? "thinking"
+        : "label";
+  const shimmers = workingState !== "tool-call-failed" && workingState !== "waiting";
+  return (
+    <div
+      ref={syncAnimationsToTimelineOrigin}
+      className={cn(
+        "flex w-fit max-w-full items-center gap-1.5 py-0.5 leading-5 font-system-ui",
+        shimmers ? "shimmer-group" : null,
+        MUTED_LABEL_TEXT_CLASS_NAME,
+      )}
+      style={{ fontSize: `${chatFontSizePx}px` }}
+      data-working-indicator="true"
+      data-working-state={workingState}
+    >
+      {liveToolCallDisplay ? (
+        <LiveToolCallLine
+          entry={liveToolCallDisplay.entry}
+          failed={liveToolCallDisplay.tone === "failed"}
+          threadId={threadId}
+        />
+      ) : (
+        <>
+          {workingIcon ? (
+            <span aria-hidden="true" className="flex shrink-0">
+              {renderWorkEntryIcon(workingIcon, MESSAGE_ACTION_ICON_CLASS_NAME)}
+            </span>
+          ) : null}
+          <span>{workingLabel}</span>
+        </>
+      )}
+    </div>
+  );
+});
 
 interface WorktreeSetupPresentation {
   snapshot: WorktreeSetupSnapshot;

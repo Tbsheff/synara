@@ -1,5 +1,6 @@
 import { type MessageId } from "@synara/contracts";
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -64,7 +65,7 @@ const AUDIO_SILENCE_LEVEL = 0.002;
 const TOOLTIP_ESTIMATED_H_PX = 56;
 const TOOLTIP_OFFSET_X_PX = 8;
 
-export function MessageTrail({
+export const MessageTrail = memo(function MessageTrail({
   items,
   activeStore,
   onSelect,
@@ -734,4 +735,4 @@ export function MessageTrail({
       </div>
     </nav>
   );
-}
+});

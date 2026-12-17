@@ -39,6 +39,7 @@ import {
 import {
   createContext,
   forwardRef,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -536,7 +537,7 @@ interface ComposerPromptEditorProps {
   singleLine?: boolean;
   historyResetKey?: string | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
-  onCollapsePastedText?: (text: string) => void;
+  onCollapsePastedText?: ((text: string) => void) | undefined;
   onChange: (
     nextValue: string,
     nextCursor: number,
@@ -556,13 +557,18 @@ function ComposerCommandKeyPlugin(props: {
   onCommandKeyDown?: (key: ComposerCommandKey, event: KeyboardEvent) => boolean;
 }) {
   const [editor] = useLexicalComposerContext();
+  const onCommandKeyDownRef = useRef(props.onCommandKeyDown);
+  useLayoutEffect(() => {
+    onCommandKeyDownRef.current = props.onCommandKeyDown;
+  }, [props.onCommandKeyDown]);
 
   useEffect(() => {
     const handleCommand = (key: ComposerCommandKey, event: KeyboardEvent | null): boolean => {
-      if (!props.onCommandKeyDown || !event) {
+      const handler = onCommandKeyDownRef.current;
+      if (!handler || !event) {
         return false;
       }
-      const handled = props.onCommandKeyDown(key, event);
+      const handled = handler(key, event);
       if (handled) {
         event.preventDefault();
         event.stopPropagation();
@@ -611,7 +617,7 @@ function ComposerCommandKeyPlugin(props: {
       unregisterTab();
       unregisterSlash();
     };
-  }, [editor, props]);
+  }, [editor]);
 
   return null;
 }
@@ -1036,6 +1042,8 @@ function ComposerPromptEditorInner({
       return;
     }
 
+    const discreteClear =
+      value === "" && previousSnapshot.value !== "" && !contextsChanged && !mentionsChanged;
     isApplyingControlledUpdateRef.current = true;
     editor.update(
       () => {
@@ -1049,6 +1057,7 @@ function ComposerPromptEditorInner({
         }
       },
       {
+        ...(discreteClear ? { discrete: true } : {}),
         ...(isFocused ? {} : { tag: SKIP_DOM_SELECTION_TAG }),
         ...(historyResetChanged
           ? {
@@ -1059,9 +1068,13 @@ function ComposerPromptEditorInner({
           : {}),
       },
     );
-    queueMicrotask(() => {
+    if (discreteClear) {
       isApplyingControlledUpdateRef.current = false;
-    });
+    } else {
+      queueMicrotask(() => {
+        isApplyingControlledUpdateRef.current = false;
+      });
+    }
   }, [
     cursor,
     editor,
@@ -1078,6 +1091,14 @@ function ComposerPromptEditorInner({
       const rootElement = editor.getRootElement();
       if (!rootElement) return;
       const boundedCursor = clampCollapsedComposerCursor(snapshotRef.current.value, nextCursor);
+      if (
+        document.activeElement === rootElement &&
+        snapshotRef.current.value === "" &&
+        boundedCursor === 0 &&
+        snapshotRef.current.cursor === 0
+      ) {
+        return;
+      }
       rootElement.focus();
       editor.update(() => {
         $setSelectionAtComposerOffset(boundedCursor);
@@ -1305,71 +1326,70 @@ function ComposerPromptEditorInner({
   );
 }
 
-export const ComposerPromptEditor = forwardRef<
-  ComposerPromptEditorHandle,
-  ComposerPromptEditorProps
->(function ComposerPromptEditor(
-  {
-    value,
-    cursor,
-    terminalContexts,
-    mentionReferences,
-    disabled,
-    placeholder,
-    prediction,
-    ariaLabel,
-    className,
-    singleLine,
-    historyResetKey,
-    onRemoveTerminalContext,
-    onCollapsePastedText,
-    onChange,
-    onCommandKeyDown,
-    onPaste,
-  },
-  ref,
-) {
-  const initialValueRef = useRef(value);
-  const initialTerminalContextsRef = useRef(terminalContexts);
-  const normalizedMentionReferences = mentionReferences ?? [];
-  const initialMentionReferencesRef = useRef(normalizedMentionReferences);
-  const initialConfig: InitialConfigType = {
-    namespace: "synara-composer-editor",
-    editable: true,
-    nodes: [...COMPOSER_NODE_CLASSES],
-    editorState: () => {
-      $setComposerEditorPrompt(
-        initialValueRef.current,
-        initialTerminalContextsRef.current,
-        initialMentionReferencesRef.current,
-      );
+export const ComposerPromptEditor = memo(
+  forwardRef<ComposerPromptEditorHandle, ComposerPromptEditorProps>(function ComposerPromptEditor(
+    {
+      value,
+      cursor,
+      terminalContexts,
+      mentionReferences,
+      disabled,
+      placeholder,
+      prediction,
+      ariaLabel,
+      className,
+      singleLine,
+      historyResetKey,
+      onRemoveTerminalContext,
+      onCollapsePastedText,
+      onChange,
+      onCommandKeyDown,
+      onPaste,
     },
-    onError: (error) => {
-      throw error;
-    },
-  };
+    ref,
+  ) {
+    const initialValueRef = useRef(value);
+    const initialTerminalContextsRef = useRef(terminalContexts);
+    const normalizedMentionReferences = mentionReferences ?? EMPTY_MENTION_REFERENCES;
+    const initialMentionReferencesRef = useRef(normalizedMentionReferences);
+    const initialConfig: InitialConfigType = {
+      namespace: "synara-composer-editor",
+      editable: true,
+      nodes: [...COMPOSER_NODE_CLASSES],
+      editorState: () => {
+        $setComposerEditorPrompt(
+          initialValueRef.current,
+          initialTerminalContextsRef.current,
+          initialMentionReferencesRef.current,
+        );
+      },
+      onError: (error) => {
+        throw error;
+      },
+    };
 
-  return (
-    <LexicalComposer key={COMPOSER_EDITOR_HMR_KEY} initialConfig={initialConfig}>
-      <ComposerPromptEditorInner
-        value={value}
-        cursor={cursor}
-        terminalContexts={terminalContexts}
-        mentionReferences={normalizedMentionReferences}
-        disabled={disabled}
-        placeholder={placeholder}
-        prediction={prediction}
-        ariaLabel={ariaLabel}
-        onRemoveTerminalContext={onRemoveTerminalContext}
-        onChange={onChange}
-        onPaste={onPaste}
-        editorRef={ref}
-        {...(onCollapsePastedText ? { onCollapsePastedText } : {})}
-        {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
-        {...(className ? { className } : {})}
-        {...(singleLine ? { singleLine } : {})}
-        {...(historyResetKey !== undefined ? { historyResetKey } : {})}
-      />
-    </LexicalComposer>
-  );
-});
+    return (
+      <LexicalComposer key={COMPOSER_EDITOR_HMR_KEY} initialConfig={initialConfig}>
+        <ComposerPromptEditorInner
+          value={value}
+          cursor={cursor}
+          terminalContexts={terminalContexts}
+          mentionReferences={normalizedMentionReferences}
+          disabled={disabled}
+          placeholder={placeholder}
+          prediction={prediction}
+          ariaLabel={ariaLabel}
+          onRemoveTerminalContext={onRemoveTerminalContext}
+          onChange={onChange}
+          onPaste={onPaste}
+          editorRef={ref}
+          {...(onCollapsePastedText ? { onCollapsePastedText } : {})}
+          {...(onCommandKeyDown ? { onCommandKeyDown } : {})}
+          {...(className ? { className } : {})}
+          {...(singleLine ? { singleLine } : {})}
+          {...(historyResetKey !== undefined ? { historyResetKey } : {})}
+        />
+      </LexicalComposer>
+    );
+  }),
+);

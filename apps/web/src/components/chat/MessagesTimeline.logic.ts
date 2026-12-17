@@ -2971,6 +2971,87 @@ function workLogBackgroundTasksEqual(
   );
 }
 
+function messageAttachmentsEqual(
+  left: ChatMessage["attachments"],
+  right: ChatMessage["attachments"],
+): boolean {
+  if (left === right) return true;
+  if ((left?.length ?? 0) === 0 && (right?.length ?? 0) === 0) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b) continue;
+    if (a.type !== b.type || a.id !== b.id) return false;
+    if (a.type === "image" && b.type === "image") {
+      if (
+        a.name !== b.name ||
+        a.mimeType !== b.mimeType ||
+        a.sizeBytes !== b.sizeBytes ||
+        a.previewUrl !== b.previewUrl ||
+        a.thumbnailUrl !== b.thumbnailUrl
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (a.type === "file" && b.type === "file") {
+      if (a.name !== b.name || a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes) {
+        return false;
+      }
+      continue;
+    }
+    if (a.type === "assistant-selection" && b.type === "assistant-selection") {
+      if (a.assistantMessageId !== b.assistantMessageId || a.text !== b.text) {
+        return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function userMessagesSemanticallyEqual(a: ChatMessage, b: ChatMessage): boolean {
+  if (a === b) return true;
+  if (a.role !== "user" || b.role !== "user") return false;
+  if (
+    a.id !== b.id ||
+    a.text !== b.text ||
+    a.createdAt !== b.createdAt ||
+    a.streaming !== b.streaming ||
+    (a.dispatchMode ?? null) !== (b.dispatchMode ?? null) ||
+    (a.dispatchOrigin ?? null) !== (b.dispatchOrigin ?? null) ||
+    (a.source ?? "native") !== (b.source ?? "native")
+  ) {
+    return false;
+  }
+  if (!messageAttachmentsEqual(a.attachments, b.attachments)) return false;
+  const aSkills = a.skills;
+  const bSkills = b.skills;
+  if (aSkills !== bSkills && ((aSkills?.length ?? 0) > 0 || (bSkills?.length ?? 0) > 0)) {
+    if (!aSkills || !bSkills || aSkills.length !== bSkills.length) return false;
+    for (let i = 0; i < aSkills.length; i += 1) {
+      if (aSkills[i]!.name !== bSkills[i]!.name || aSkills[i]!.path !== bSkills[i]!.path) {
+        return false;
+      }
+    }
+  }
+  const aMentions = a.mentions;
+  const bMentions = b.mentions;
+  if (aMentions !== bMentions && ((aMentions?.length ?? 0) > 0 || (bMentions?.length ?? 0) > 0)) {
+    if (!aMentions || !bMentions || aMentions.length !== bMentions.length) return false;
+    for (let i = 0; i < aMentions.length; i += 1) {
+      const left = aMentions[i]!;
+      const right = bMentions[i]!;
+      if (left.name !== right.name || left.path !== right.path) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind || a.id !== b.id) return false;
@@ -3039,7 +3120,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "message": {
       const bm = b as typeof a;
       return (
-        a.message === bm.message &&
+        (a.message === bm.message || userMessagesSemanticallyEqual(a.message, bm.message)) &&
         workLogEntryArraysEqual(a.leadingWorkEntries, bm.leadingWorkEntries) &&
         a.leadingWorkGroupId === bm.leadingWorkGroupId &&
         workLogEntryArraysEqual(a.inlineWorkEntries, bm.inlineWorkEntries) &&

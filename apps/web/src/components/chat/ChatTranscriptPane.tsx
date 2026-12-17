@@ -316,10 +316,16 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
       !olderMessageIds.has(messageId) && (canPinMessage?.(messageId) ?? true),
     [olderMessageIds, canPinMessage],
   );
-  const trailItems = deriveMessageTrailItems(visibleTimelineEntries);
-  const handleTrailSelect = (messageId: MessageId) => {
-    timelineControllerRef?.current?.scrollToMessage(messageId);
-  };
+  const trailItems = useMemo(
+    () => deriveMessageTrailItems(visibleTimelineEntries),
+    [visibleTimelineEntries],
+  );
+  const handleTrailSelect = useCallback(
+    (messageId: MessageId) => {
+      timelineControllerRef?.current?.scrollToMessage(messageId);
+    },
+    [timelineControllerRef],
+  );
 
   const agentDetailOpen = Boolean(agentActivityDetail && onCloseAgentActivityDetail);
 

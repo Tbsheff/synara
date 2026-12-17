@@ -1,6 +1,6 @@
 import type { ThreadId } from "@synara/contracts";
 import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 import { useTranslation } from "~/i18n";
 import { useNowMs } from "~/hooks/useNowMs";
@@ -62,7 +62,7 @@ function DelegatedThreadsPopoverRows({
   );
 }
 
-export function ComposerDelegatedThreadsCapsule({
+export const ComposerDelegatedThreadsCapsule = memo(function ComposerDelegatedThreadsCapsule({
   creatorThreadId,
   onOpenThread,
 }: {
@@ -111,4 +111,4 @@ export function ComposerDelegatedThreadsCapsule({
       )}
     </ComposerCapsulePopover>
   );
-}
+});

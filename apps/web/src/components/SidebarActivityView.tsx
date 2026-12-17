@@ -38,7 +38,7 @@ import {
   SIDEBAR_EMPTY_STATE_CLASS_NAME,
 } from "../sidebarRowStyles";
 import { resolveThreadPullRequestFallback } from "../hooks/useThreadPullRequests";
-import { useThreadIdsWithPendingDraft } from "../composerDraftStore";
+import { useThreadHasPendingDraft, useThreadIdsWithPendingDraft } from "../composerDraftStore";
 import { useNowMs } from "../hooks/useNowMs";
 import type { Project, SidebarThreadSummary } from "../types";
 import type { WorkspaceThreadEntry } from "../lib/hosts/workspaceSidebar";
@@ -148,6 +148,10 @@ interface ExternalActivityRow {
   entry?: WorkspaceThreadEntry;
 }
 
+function ActivityThreadDraftGlyph({ threadId }: { threadId: ThreadId }) {
+  return useThreadHasPendingDraft(threadId) ? <SidebarDraftGlyph /> : null;
+}
+
 export function ActivityThreadRow({
   thread,
   project,
@@ -181,7 +185,7 @@ export function ActivityThreadRow({
   isOpen?: boolean;
   isSettled: boolean;
   isPinned: boolean;
-  hasPendingDraft: boolean;
+  hasPendingDraft?: boolean;
   pr: OrchestrationThreadPullRequest | null;
   status: ThreadStatusPill | null;
   threadJumpLabel: string | null;
@@ -400,7 +404,13 @@ export function ActivityThreadRow({
               aria-label={t("workspace:detail_scheduled")}
             />
           ) : null}
-          {hasPendingDraft ? <SidebarDraftGlyph /> : null}
+          {hasPendingDraft !== undefined ? (
+            hasPendingDraft ? (
+              <SidebarDraftGlyph />
+            ) : null
+          ) : !external ? (
+            <ActivityThreadDraftGlyph threadId={thread.id} />
+          ) : null}
           {threadJumpLabel ? (
             <ShortcutKbd
               shortcutLabel={threadJumpLabel}
@@ -670,7 +680,7 @@ function ActivityChildThreadRow({
   thread: SidebarThreadSummary;
   isActive: boolean;
   isOpen: boolean;
-  hasPendingDraft: boolean;
+  hasPendingDraft?: boolean;
   threadJumpLabel: string | null;
   status: ThreadStatusPill | null;
   onOpen: () => void;
@@ -741,7 +751,13 @@ function ActivityChildThreadRow({
           >
             {thread.title}
           </span>
-          {hasPendingDraft ? <SidebarDraftGlyph /> : null}
+          {hasPendingDraft !== undefined ? (
+            hasPendingDraft ? (
+              <SidebarDraftGlyph />
+            ) : null
+          ) : (
+            <ActivityThreadDraftGlyph threadId={thread.id} />
+          )}
           {threadJumpLabel ? (
             <ShortcutKbd shortcutLabel={threadJumpLabel} title={threadJumpLabel} />
           ) : null}
@@ -1062,7 +1078,7 @@ export function SidebarActivityView({
         : resolveThreadStatus(thread),
     [externalRows, resolveThreadStatus],
   );
-  const draftThreadIdSet = useThreadIdsWithPendingDraft();
+  const draftThreadIdSet = useThreadIdsWithPendingDraft(activeThreadId);
   const isRealProject = useCallback(
     (projectId: ProjectId) => projectById.get(projectId)?.kind === "project",
     [projectById],
@@ -1460,7 +1476,6 @@ export function SidebarActivityView({
             {...(visualActiveThreadId === child.id ? { rowRef: activeRowRef } : {})}
             isActive={visualActiveThreadId === child.id}
             isOpen={activeThreadId === child.id}
-            hasPendingDraft={draftThreadIdSet.has(child.id)}
             threadJumpLabel={threadJumpLabelByThreadId.get(child.id) ?? null}
             status={resolveThreadStatus(child)}
             onOpen={() => onOpenThread(child.id)}
@@ -1493,7 +1508,7 @@ export function SidebarActivityView({
         isOpen={activeThreadId === thread.id}
         isSettled={isSettled}
         isPinned={pinnedThreadIdSet.has(thread.id)}
-        hasPendingDraft={!external && draftThreadIdSet.has(thread.id)}
+        {...(external ? { hasPendingDraft: false } : {})}
         threadJumpLabel={threadJumpLabelByThreadId.get(thread.id) ?? null}
         pr={
           external

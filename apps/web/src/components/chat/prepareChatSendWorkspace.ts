@@ -95,38 +95,55 @@ async function fetchCheckoutBranches(
   };
 }
 
-export async function prepareChatSendWorkspace({
-  activeThread,
-  isServerThread,
-  hasNativeUserMessages,
-  composerImagesForSend,
-  trimmedPromptForSend,
-  composerFilesForSend,
-  composerAssistantSelectionsForSend,
-  composerBrowserAnnotationsForSend,
-  sendableComposerTerminalContexts,
-  composerFileCommentsForSend,
-  sendableComposerPastedTexts,
-  selectedModelSelectionForSend,
-  selectedModelForSend,
-  activeProject,
-  chatWorkspaceRoot,
-  isHomeChatContainer,
-  isGroupContainer,
-  resolvedThreadWorktreePath,
-  runtimeModeForSend,
-  envModeForSend,
-  resolvedThreadWorkingDirectory,
-  currentActiveGitBranch,
-  isContainerLandingProject,
-  api,
-  syncServerShellSnapshot,
-  clearProjectDraftThreadId,
-  setDraftThreadContext,
-  gitBranchSourceCwd,
-  setStoreThreadError,
-  queryClient,
-}: Input) {
+interface InitialWorkspaceState {
+  threadIdForSend: ThreadId;
+  isFirstMessage: boolean;
+  firstSendCreatedAt: Date;
+  title: string;
+  activeSpaceIdForSend: ReturnType<typeof readActiveSpaceId>;
+  firstSendTarget: ReturnType<typeof resolveFirstSendTarget>;
+  targetProjectIdForSend: Project["id"];
+  targetProjectKindForSend: Project["kind"];
+  targetProjectCwdForSend: string;
+  targetProjectScriptsForSend: Project["scripts"];
+  targetProjectDefaultModelSelectionForSend: ModelSelection | null;
+  nextRuntimeModeForSend: RuntimeMode;
+  nextThreadEnvMode: DraftThreadEnvMode;
+  nextThreadBranch: string | null;
+  nextThreadWorktreePath: string | null;
+  nextThreadWorkingDirectory: string | null;
+  nextAssociatedWorktreePath: string | null;
+  nextAssociatedWorktreeBranch: string | null;
+  nextAssociatedWorktreeRef: string | null;
+  shouldResumeSettledLocalThread: boolean;
+  currentActiveGitBranchForSend: string | null;
+}
+
+function resolveInitialChatSendWorkspace(input: Input): InitialWorkspaceState {
+  const {
+    activeThread,
+    isServerThread,
+    hasNativeUserMessages,
+    composerImagesForSend,
+    trimmedPromptForSend,
+    composerFilesForSend,
+    composerAssistantSelectionsForSend,
+    composerBrowserAnnotationsForSend,
+    sendableComposerTerminalContexts,
+    composerFileCommentsForSend,
+    sendableComposerPastedTexts,
+    selectedModelSelectionForSend,
+    selectedModelForSend,
+    activeProject,
+    chatWorkspaceRoot,
+    isHomeChatContainer,
+    isGroupContainer,
+    resolvedThreadWorktreePath,
+    runtimeModeForSend,
+    envModeForSend,
+    resolvedThreadWorkingDirectory,
+    currentActiveGitBranch,
+  } = input;
   const threadIdForSend = activeThread.id;
   const isFirstMessage = !isServerThread || !hasNativeUserMessages;
   const firstSendCreatedAt = new Date();
@@ -180,7 +197,7 @@ export async function prepareChatSendWorkspace({
     title,
     titleSeed,
   });
-  let {
+  const {
     targetProjectId: targetProjectIdForSend,
     targetProjectKind: targetProjectKindForSend,
     targetProjectCwd: targetProjectCwdForSend,
@@ -195,20 +212,20 @@ export async function prepareChatSendWorkspace({
         targetProjectDefaultModelSelection: activeProject.defaultModelSelection ?? null,
       }
     : firstSendTarget.target;
-  let nextRuntimeModeForSend = runtimeModeForSend;
-  let nextThreadEnvMode = envModeForSend;
-  let nextThreadBranch = isGroupContainer ? null : activeThread.branch;
-  let nextThreadWorktreePath = isGroupContainer ? null : activeThread.worktreePath;
-  let nextThreadWorkingDirectory = isGroupContainer
+  const nextRuntimeModeForSend = runtimeModeForSend;
+  const nextThreadEnvMode = envModeForSend;
+  const nextThreadBranch = isGroupContainer ? null : activeThread.branch;
+  const nextThreadWorktreePath = isGroupContainer ? null : activeThread.worktreePath;
+  const nextThreadWorkingDirectory = isGroupContainer
     ? resolvedThreadWorkingDirectory
     : (activeThread.workingDirectory ?? null);
-  let nextAssociatedWorktreePath = isGroupContainer
+  const nextAssociatedWorktreePath = isGroupContainer
     ? null
     : (activeThread.associatedWorktreePath ?? null);
-  let nextAssociatedWorktreeBranch = isGroupContainer
+  const nextAssociatedWorktreeBranch = isGroupContainer
     ? null
     : (activeThread.associatedWorktreeBranch ?? null);
-  let nextAssociatedWorktreeRef = isGroupContainer
+  const nextAssociatedWorktreeRef = isGroupContainer
     ? null
     : (activeThread.associatedWorktreeRef ?? null);
   const shouldResumeSettledLocalThread =
@@ -216,7 +233,126 @@ export async function prepareChatSendWorkspace({
     activeThread.settledAt != null &&
     nextThreadEnvMode === "local" &&
     nextThreadWorktreePath === null;
-  let currentActiveGitBranchForSend = currentActiveGitBranch;
+  return {
+    threadIdForSend,
+    isFirstMessage,
+    firstSendCreatedAt,
+    title,
+    activeSpaceIdForSend,
+    firstSendTarget,
+    targetProjectIdForSend,
+    targetProjectKindForSend,
+    targetProjectCwdForSend,
+    targetProjectScriptsForSend,
+    targetProjectDefaultModelSelectionForSend,
+    nextRuntimeModeForSend,
+    nextThreadEnvMode,
+    nextThreadBranch,
+    nextThreadWorktreePath,
+    nextThreadWorkingDirectory,
+    nextAssociatedWorktreePath,
+    nextAssociatedWorktreeBranch,
+    nextAssociatedWorktreeRef,
+    shouldResumeSettledLocalThread,
+    currentActiveGitBranchForSend: currentActiveGitBranch,
+  };
+}
+
+export function tryPrepareChatSendWorkspaceSync(input: Input) {
+  const initial = resolveInitialChatSendWorkspace(input);
+  const needsContainerProjectHandoff =
+    initial.isFirstMessage &&
+    input.isContainerLandingProject &&
+    initial.firstSendTarget.kind !== "current";
+  if (needsContainerProjectHandoff && initial.firstSendTarget.kind === "create-project") {
+    return null;
+  }
+  const nextThreadEnvMode = needsContainerProjectHandoff ? "local" : initial.nextThreadEnvMode;
+  const nextThreadWorktreePath = needsContainerProjectHandoff
+    ? null
+    : initial.nextThreadWorktreePath;
+  const shouldCreateWorktree =
+    initial.isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
+  if (shouldCreateWorktree || initial.shouldResumeSettledLocalThread) {
+    return null;
+  }
+  if (needsContainerProjectHandoff) {
+    input.clearProjectDraftThreadId(initial.targetProjectIdForSend);
+    input.setDraftThreadContext(initial.threadIdForSend, {
+      projectId: initial.targetProjectIdForSend,
+      envMode: "local",
+      worktreePath: null,
+      workingDirectory: null,
+      branch: null,
+    });
+  }
+  return {
+    threadIdForSend: initial.threadIdForSend,
+    title: initial.title,
+    targetProjectIdForSend: initial.targetProjectIdForSend,
+    targetProjectKindForSend: initial.targetProjectKindForSend,
+    targetProjectCwdForSend: initial.targetProjectCwdForSend,
+    targetProjectDefaultModelSelectionForSend: initial.targetProjectDefaultModelSelectionForSend,
+    nextRuntimeModeForSend: initial.nextRuntimeModeForSend,
+    nextThreadEnvMode,
+    nextThreadBranch: needsContainerProjectHandoff ? null : initial.nextThreadBranch,
+    nextThreadWorktreePath,
+    nextThreadWorkingDirectory: needsContainerProjectHandoff
+      ? null
+      : initial.nextThreadWorkingDirectory,
+    nextAssociatedWorktreePath: needsContainerProjectHandoff
+      ? null
+      : initial.nextAssociatedWorktreePath,
+    nextAssociatedWorktreeBranch: needsContainerProjectHandoff
+      ? null
+      : initial.nextAssociatedWorktreeBranch,
+    nextAssociatedWorktreeRef: needsContainerProjectHandoff
+      ? null
+      : initial.nextAssociatedWorktreeRef,
+    shouldResumeSettledLocalThread: false,
+    currentActiveGitBranchForSend: initial.currentActiveGitBranchForSend,
+    baseBranchForWorktree: null,
+    setupScriptForWorktree: null,
+    worktreeSetupScriptName: null,
+    worktreeCopiesLocalChanges: false,
+  };
+}
+
+export async function prepareChatSendWorkspace(input: Input) {
+  const {
+    isContainerLandingProject,
+    api,
+    syncServerShellSnapshot,
+    clearProjectDraftThreadId,
+    setDraftThreadContext,
+    gitBranchSourceCwd,
+    setStoreThreadError,
+    queryClient,
+  } = input;
+  const initial = resolveInitialChatSendWorkspace(input);
+  let {
+    threadIdForSend,
+    isFirstMessage,
+    firstSendCreatedAt,
+    title,
+    activeSpaceIdForSend,
+    firstSendTarget,
+    targetProjectIdForSend,
+    targetProjectKindForSend,
+    targetProjectCwdForSend,
+    targetProjectScriptsForSend,
+    targetProjectDefaultModelSelectionForSend,
+    nextRuntimeModeForSend,
+    nextThreadEnvMode,
+    nextThreadBranch,
+    nextThreadWorktreePath,
+    nextThreadWorkingDirectory,
+    nextAssociatedWorktreePath,
+    nextAssociatedWorktreeBranch,
+    nextAssociatedWorktreeRef,
+    shouldResumeSettledLocalThread,
+    currentActiveGitBranchForSend,
+  } = initial;
   let worktreeSourceBranch: string | null = null;
 
   if (isFirstMessage && isContainerLandingProject && firstSendTarget.kind !== "current") {

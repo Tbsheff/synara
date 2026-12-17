@@ -52,6 +52,9 @@ export function useComposerReferences({
     ) => {
       const existing = selectedComposerSkillsRef.current;
       const resolved = typeof next === "function" ? next(existing) : next;
+      if (providerSkillReferencesEqual(existing, resolved)) {
+        return;
+      }
       selectedComposerSkillsRef.current = resolved;
       setSelectedComposerSkills(resolved);
       setComposerDraftSkills(threadId, resolved);
@@ -66,6 +69,9 @@ export function useComposerReferences({
     ) => {
       const existing = selectedComposerMentionsRef.current;
       const resolved = typeof next === "function" ? next(existing) : next;
+      if (providerMentionReferencesEqual(existing, resolved)) {
+        return;
+      }
       selectedComposerMentionsRef.current = resolved;
       setSelectedComposerMentions(resolved);
       setComposerDraftMentions(threadId, resolved);

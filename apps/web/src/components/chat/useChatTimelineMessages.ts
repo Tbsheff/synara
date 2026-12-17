@@ -1,5 +1,16 @@
 import { MessageId, ThreadId } from "@synara/contracts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
+import { useStore } from "../../store";
+import { getThreadFromState } from "../../threadDerivation";
 import type { Thread } from "../../types";
 import { type ChatMessage } from "../../types";
 import {
@@ -10,6 +21,12 @@ import {
 } from "../ChatView.logic";
 import type { PendingAutomationConversation } from "./useChatAutomationSetup";
 type OptimisticUserMessage = ChatMessage & { queuedTurnId?: string };
+type ScopedOptimisticUserMessage = {
+  readonly threadId: ThreadId;
+  readonly message: OptimisticUserMessage;
+};
+const EMPTY_OPTIMISTIC_USER_MESSAGES: OptimisticUserMessage[] = [];
+const OPTIMISTIC_PRUNE_IDLE_DELAY_MS = 450;
 const ATTACHMENT_PREVIEW_HANDOFF_TTL_MS = 5000;
 function revokeBlobPreviewUrlsAfterPaint(previewUrls: readonly string[]): void {
   if (previewUrls.length === 0 || typeof window === "undefined") {
@@ -29,27 +46,70 @@ interface ChatTimelineMessagesInput {
   pendingAutomationConversation: PendingAutomationConversation | null;
 }
 
+function hasServerMessageId(
+  messages: readonly ChatMessage[] | undefined,
+  messageId: string,
+): boolean {
+  if (!messages || messages.length === 0) {
+    return false;
+  }
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.id === messageId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function useChatTimelineMessages({
   threadId,
   activeThread,
   pendingAutomationConversation,
 }: ChatTimelineMessagesInput) {
-  const [optimisticUserMessages, setOptimisticUserMessages] = useState<OptimisticUserMessage[]>([]);
+  const [scopedOptimisticMessages, setScopedOptimisticMessages] = useState<
+    ScopedOptimisticUserMessage[]
+  >([]);
+  const optimisticUserMessages = useMemo(() => {
+    if (scopedOptimisticMessages.length === 0) {
+      return EMPTY_OPTIMISTIC_USER_MESSAGES;
+    }
+    const matching: OptimisticUserMessage[] = [];
+    for (const entry of scopedOptimisticMessages) {
+      if (entry.threadId === threadId) {
+        matching.push(entry.message);
+      }
+    }
+    return matching.length === 0 ? EMPTY_OPTIMISTIC_USER_MESSAGES : matching;
+  }, [scopedOptimisticMessages, threadId]);
+  const setOptimisticUserMessages = useCallback(
+    (next: SetStateAction<OptimisticUserMessage[]>) => {
+      setScopedOptimisticMessages((existing) => {
+        const liveServerMessages = getThreadFromState(useStore.getState(), threadId)?.messages;
+        const currentForThread: OptimisticUserMessage[] = [];
+        for (const entry of existing) {
+          if (entry.threadId === threadId) {
+            if (hasServerMessageId(liveServerMessages, entry.message.id)) {
+              revokeUserMessagePreviewUrls(entry.message);
+            } else {
+              currentForThread.push(entry.message);
+            }
+          } else {
+            revokeUserMessagePreviewUrls(entry.message);
+          }
+        }
+        const resolved = typeof next === "function" ? next(currentForThread) : next;
+        if (resolved.length === 0 && existing.length === 0) {
+          return existing;
+        }
+        return resolved.map((message) => ({ threadId, message }));
+      });
+    },
+    [threadId],
+  );
   const optimisticUserMessagesRef = useRef(optimisticUserMessages);
-  // Mirror during commit so events and async continuations never see the new UI with the previous render's preview URLs.
   useLayoutEffect(() => {
     optimisticUserMessagesRef.current = optimisticUserMessages;
   }, [optimisticUserMessages]);
-
-  useLayoutEffect(() => {
-    setOptimisticUserMessages((existing) => {
-      if (existing.length === 0) return existing;
-      for (const message of existing) {
-        revokeUserMessagePreviewUrls(message);
-      }
-      return [];
-    });
-  }, [threadId]);
 
   const [attachmentPreviewHandoffByMessageId, setAttachmentPreviewHandoffByMessageId] = useState<
     Record<string, string[]>
@@ -120,6 +180,19 @@ export function useChatTimelineMessages({
     }, ATTACHMENT_PREVIEW_HANDOFF_TTL_MS);
   }, []);
   const serverMessages = activeThread?.messages;
+  const pendingOptimisticUserMessages = useMemo(() => {
+    if (optimisticUserMessages.length === 0) {
+      return EMPTY_OPTIMISTIC_USER_MESSAGES;
+    }
+    const pending = optimisticUserMessages.filter(
+      (message) => !hasServerMessageId(serverMessages, message.id),
+    );
+    return pending.length === optimisticUserMessages.length
+      ? optimisticUserMessages
+      : pending.length === 0
+        ? EMPTY_OPTIMISTIC_USER_MESSAGES
+        : pending;
+  }, [optimisticUserMessages, serverMessages]);
   const timelineMessages = useMemo(() => {
     const messages = filterSidechatTranscriptMessages(
       serverMessages ?? [],
@@ -154,7 +227,6 @@ export function useChatTimelineMessages({
                 return attachment;
               }
               changed = true;
-              // The local copy is already decoded; the host thumbnail may still be uploading.
               const { thumbnailUrl: _hostThumbnail, ...rest } = attachment;
               return {
                 ...rest,
@@ -165,26 +237,20 @@ export function useChatTimelineMessages({
             return changed ? { ...message, attachments } : message;
           });
 
-    // Gated on the originating thread: the reset effect runs after the first render, so a same-pane switch would leak the previous setup.
     const setupBubbles =
       pendingAutomationConversation && pendingAutomationConversation.threadId === threadId
         ? pendingAutomationConversation.bubbles
         : [];
-    let pendingMessages = optimisticUserMessages;
-    if (optimisticUserMessages.length > 0) {
-      const serverIds = new Set(serverMessagesWithPreviewHandoff.map((message) => message.id));
-      pendingMessages = optimisticUserMessages.filter((message) => !serverIds.has(message.id));
-    }
     const withPending =
-      pendingMessages.length === 0
+      pendingOptimisticUserMessages.length === 0
         ? serverMessagesWithPreviewHandoff
-        : [...serverMessagesWithPreviewHandoff, ...pendingMessages];
+        : [...serverMessagesWithPreviewHandoff, ...pendingOptimisticUserMessages];
     return setupBubbles.length === 0 ? withPending : [...withPending, ...setupBubbles];
   }, [
     activeThread?.sidechatSourceThreadId,
     serverMessages,
     attachmentPreviewHandoffByMessageId,
-    optimisticUserMessages,
+    pendingOptimisticUserMessages,
     pendingAutomationConversation,
     threadId,
   ]);
@@ -197,31 +263,47 @@ export function useChatTimelineMessages({
     if (optimisticUserMessages.length === 0) {
       return;
     }
-    const serverIds = new Set(activeThread.messages.map((message) => message.id));
-    const removedMessages = optimisticUserMessages.filter((message) => serverIds.has(message.id));
+    const removedMessages = optimisticUserMessages.filter((message) =>
+      hasServerMessageId(activeThread.messages, message.id),
+    );
     if (removedMessages.length === 0) {
       return;
     }
-    const timer = window.setTimeout(() => {
-      setOptimisticUserMessages((existing) =>
-        existing.filter((message) => !serverIds.has(message.id)),
-      );
-    }, 0);
+    let hasBlobPreview = false;
     for (const removedMessage of removedMessages) {
       const previewUrls = collectUserMessageBlobPreviewUrls(removedMessage);
       if (previewUrls.length > 0) {
+        hasBlobPreview = true;
         handoffAttachmentPreviews(removedMessage.id, previewUrls);
         continue;
       }
       revokeUserMessagePreviewUrls(removedMessage);
     }
+    if (!hasBlobPreview) {
+      return;
+    }
+    const removedIds = new Set(removedMessages.map((message) => message.id));
+    const timer = window.setTimeout(() => {
+      startTransition(() => {
+        setOptimisticUserMessages((existing) => {
+          const remaining = existing.filter((message) => !removedIds.has(message.id));
+          return remaining.length === existing.length ? existing : remaining;
+        });
+      });
+    }, OPTIMISTIC_PRUNE_IDLE_DELAY_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeThread?.id, activeThread?.messages, handoffAttachmentPreviews, optimisticUserMessages]);
+  }, [
+    activeThread?.id,
+    activeThread?.messages,
+    handoffAttachmentPreviews,
+    optimisticUserMessages,
+    setOptimisticUserMessages,
+  ]);
   return {
     timelineMessages,
-    optimisticUserMessages,
+    optimisticUserMessages: pendingOptimisticUserMessages,
     setOptimisticUserMessages,
   };
 }

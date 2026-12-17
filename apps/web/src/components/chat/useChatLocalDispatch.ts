@@ -1,7 +1,16 @@
 import { ThreadId } from "@synara/contracts";
-import { useCallback, useEffect, useMemo, useSyncExternalStore, type SetStateAction } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type SetStateAction,
+} from "react";
 import { updateThreadDispatch, useThreadDispatchStore } from "../../lib/chatDispatchStore";
 import { markPendingTurnDispatch } from "../../pendingTurnDispatch";
+import { useStore } from "../../store";
+import { getThreadFromState } from "../../threadDerivation";
 import { getWsSettlingThreadIds, subscribeWsTurnSettlements } from "../../wsTransportEvents";
 import { derivePhase } from "../../session-logic";
 import { type ChatMessage, type Thread, type WorktreeSetupResolutionAction } from "../../types";
@@ -189,13 +198,6 @@ export function useChatLocalDispatch({
     [worktreeSetupResolutionRef, setWorktreeSetupPendingAction],
   );
 
-  // Once the turn RPC resolved, force-clear the dispatch marker after a bound so a stream that never echoes cannot lock the composer.
-  useEffect(() => {
-    updateThreadDispatch(threadId, (current) => ({
-      ...current,
-      serverAcknowledged: serverAcknowledgedLocalDispatch,
-    }));
-  }, [threadId, serverAcknowledgedLocalDispatch]);
   const armLocalDispatchAckFallback = useCallback(
     (threadIdForSend: ThreadId) => {
       markPendingTurnDispatch(threadIdForSend);
@@ -203,7 +205,25 @@ export function useChatLocalDispatch({
         useThreadDispatchStore.getState().threads[threadId]?.localDispatch?.startedAt;
       if (!armedStartedAt) return;
       window.setTimeout(() => {
-        if (useThreadDispatchStore.getState().threads[threadId]?.serverAcknowledged) return;
+        const currentDispatch = useThreadDispatchStore.getState().threads[threadId]?.localDispatch;
+        if (!currentDispatch || currentDispatch.startedAt !== armedStartedAt) return;
+        const liveThread = getThreadFromState(useStore.getState(), threadId);
+        if (
+          liveThread &&
+          hasServerAcknowledgedLocalDispatch({
+            localDispatch: currentDispatch,
+            phase: derivePhase(liveThread.session),
+            latestTurn: liveThread.latestTurn,
+            session: liveThread.session,
+            messages: liveThread.messages,
+            hasPendingApproval: false,
+            hasPendingUserInput: false,
+            claudeCacheReview: liveThread.claudeCacheReview,
+            threadError: liveThread.error,
+          })
+        ) {
+          return;
+        }
         setLocalDispatch((current) =>
           current &&
           current.startedAt === armedStartedAt &&
@@ -259,7 +279,18 @@ export function useChatLocalDispatch({
       }, WORKTREE_SETUP_ERROR_HOLD_MS);
       return () => window.clearTimeout(holdTimeout);
     }
-    resetLocalDispatch();
+    const staleStartedAt = localDispatch?.startedAt;
+    if (!staleStartedAt) {
+      return;
+    }
+    const deferResetTimer = window.setTimeout(() => {
+      startTransition(() => {
+        setLocalDispatch((current) =>
+          current && current.startedAt === staleStartedAt ? null : current,
+        );
+      });
+    }, 450);
+    return () => window.clearTimeout(deferResetTimer);
   }, [
     setLocalDispatch,
     localDispatch?.startedAt,

@@ -54,6 +54,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   Suspense,
   lazy,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -221,6 +222,7 @@ import {
 } from "../lib/subagentPresentation";
 import {
   insertInlineTerminalContextPlaceholder,
+  type TerminalContextDraft,
   type TerminalContextSelection,
 } from "../lib/terminalContext";
 import { registerTerminalContextComposerTarget } from "../lib/terminalContextComposerRegistry";
@@ -570,6 +572,7 @@ const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_THREAD_SOURCES = [] as const;
 const selectNoThreadSources = () => EMPTY_THREAD_SOURCES;
 const EMPTY_PINNED_MESSAGES: readonly PinnedMessage[] = [];
+const EMPTY_MESSAGE_ID_SET: ReadonlySet<MessageId> = new Set();
 const EMPTY_GOAL_ACHIEVEMENTS: readonly ThreadGoalAchievement[] = [];
 const EMPTY_PINNED_TEXT: ReadonlyMap<MessageId, string> = new Map();
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -579,6 +582,7 @@ const COMPOSER_EXTRAS_PANEL_ID = "composer-extras-panel";
 const EMPTY_AVAILABLE_EDITORS: EditorId[] = [];
 
 const EMPTY_TERMINAL_RUNTIME_ENV: Record<string, string> = {};
+const EMPTY_TERMINAL_CONTEXTS: ReadonlyArray<TerminalContextDraft> = [];
 const MAX_DISMISSED_PROVIDER_HEALTH_BANNERS = 50;
 
 const EMPTY_DISMISSED_PROVIDER_HEALTH_BANNERS: ReadonlyArray<string> = [];
@@ -711,7 +715,7 @@ function countTaskIdsOutside(
   return taskIds.filter((taskId) => !excludedIds.has(taskId)).length;
 }
 
-export default function ChatView({
+const ChatView = memo(function ChatView({
   threadId,
   hideHeader: hideHeaderProp,
   paneScopeId: paneScopeIdProp,
@@ -1951,6 +1955,7 @@ export default function ChatView({
   );
   const activeTurnLayoutLive = isWorking || !latestTurnSettled;
   const [keepSettledActiveTurnLayout, setKeepSettledActiveTurnLayout] = useState(false);
+  const keepSettledActiveTurnLayoutRef = useRef(false);
   const previousActiveTurnLayoutLiveRef = useRef(activeTurnLayoutLive);
   const previousActiveTurnLayoutKeyRef = useRef<string | null>(null);
   const activeTurnLayoutKey =
@@ -1976,7 +1981,10 @@ export default function ChatView({
     if (previousActiveTurnLayoutKeyRef.current !== activeTurnLayoutKey) {
       previousActiveTurnLayoutKeyRef.current = activeTurnLayoutKey;
       previousActiveTurnLayoutLiveRef.current = activeTurnLayoutLive;
-      setKeepSettledActiveTurnLayout(false);
+      if (keepSettledActiveTurnLayoutRef.current) {
+        keepSettledActiveTurnLayoutRef.current = false;
+        setKeepSettledActiveTurnLayout(false);
+      }
       return;
     }
 
@@ -1988,7 +1996,10 @@ export default function ChatView({
     previousActiveTurnLayoutLiveRef.current = activeTurnLayoutLive;
 
     if (activeTurnLayoutLive) {
-      setKeepSettledActiveTurnLayout(false);
+      if (keepSettledActiveTurnLayoutRef.current) {
+        keepSettledActiveTurnLayoutRef.current = false;
+        setKeepSettledActiveTurnLayout(false);
+      }
       return;
     }
 
@@ -1996,14 +2007,17 @@ export default function ChatView({
       return;
     }
 
+    keepSettledActiveTurnLayoutRef.current = true;
     setKeepSettledActiveTurnLayout(true);
     const timeoutId = window.setTimeout(() => {
+      keepSettledActiveTurnLayoutRef.current = false;
       setKeepSettledActiveTurnLayout(false);
     }, ACTIVE_TURN_LAYOUT_SETTLE_DELAY_MS);
     return () => {
       window.clearTimeout(timeoutId);
     };
   }, [
+    keepSettledActiveTurnLayoutRef,
     setKeepSettledActiveTurnLayout,
     previousActiveTurnLayoutLiveRef,
     previousActiveTurnLayoutKeyRef,
@@ -2032,11 +2046,7 @@ export default function ChatView({
     if (optimisticUserMessages.length === 0) {
       return derivePromptHistoryFromMessages(activeMessages);
     }
-    const activeMessageIds = new Set(activeMessages.map((message) => message.id));
-    const pendingOptimisticMessages = optimisticUserMessages.filter(
-      (message) => !activeMessageIds.has(message.id),
-    );
-    return derivePromptHistoryFromMessages([...activeMessages, ...pendingOptimisticMessages]);
+    return derivePromptHistoryFromMessages([...activeMessages, ...optimisticUserMessages]);
   }, [activeThread?.messages, optimisticUserMessages]);
   const activeGroupSummary = isCoordinatorConversation ? summaryFor(activeThread?.projectId) : null;
   const hubWorkItems = useHubWorkItems(
@@ -2217,7 +2227,10 @@ export default function ChatView({
     ],
   );
   const enteringUserMessageIds = useMemo<ReadonlySet<MessageId>>(
-    () => new Set(optimisticUserMessages.map((message) => message.id)),
+    () =>
+      optimisticUserMessages.length === 0
+        ? EMPTY_MESSAGE_ID_SET
+        : new Set(optimisticUserMessages.map((message) => message.id)),
     [optimisticUserMessages],
   );
   // Kept after the turn settles: collapsing the tail spacer would visibly yank the settled transcript.
@@ -3086,6 +3099,7 @@ export default function ChatView({
     isPreparingImages: isPreparingComposerImages,
     pendingImageCount: pendingComposerImageCount,
     waitForPending: waitForPendingComposerImages,
+    resolvePendingIfIdle: resolvePendingComposerImagesIfIdle,
   } = useComposerImageIntake({
     threadId,
     existingAttachmentCount: composerImageAttachmentCount,
@@ -4908,6 +4922,7 @@ export default function ChatView({
     settings,
     isVoiceTranscribing,
     waitForPendingComposerImages,
+    resolvePendingComposerImagesIfIdle,
     armTranscriptAutoFollow,
     tailAnchorScrollInFlightRef,
     providerStatuses,
@@ -5165,7 +5180,7 @@ export default function ChatView({
   useLayoutEffect(() => {
     composerFooterDemotionWidthsRef.current = [];
     composerFooterTierRef.current = 0;
-    setComposerFooterTier(0);
+    setComposerFooterTier((current) => (current === 0 ? current : 0));
     composerFooterLayoutSyncRef.current?.();
   }, [
     setComposerFooterTier,
@@ -5235,7 +5250,12 @@ export default function ChatView({
       runtimeModelsByProviderInstance={runtimeModelsByProviderInstance}
       runtimeAgents={dynamicAgents}
       modelOptions={selectedProviderModelOptions}
-      prompt={prompt}
+      prompt={
+        isComposerModelEffortPickerOpen ||
+        (selectedProvider === "claudeAgent" && /\bultrathink\b/i.test(prompt))
+          ? prompt
+          : ""
+      }
       onPromptChange={setPromptFromTraits}
       onProviderModelChange={handleProviderModelChange}
       onSelectionCommitted={scheduleComposerFocus}
@@ -5931,7 +5951,11 @@ export default function ChatView({
           ),
         }
       : undefined;
-  const attentionCount = useStore(createGroupAttentionCountSelector(projectPanelGroup));
+  const selectGroupAttentionCount = useMemo(
+    () => createGroupAttentionCountSelector(projectPanelGroup),
+    [projectPanelGroup],
+  );
+  const attentionCount = useStore(selectGroupAttentionCount);
   const groupPanelDefaultModelSelection = useMemo<ModelSelection>(
     () =>
       resolveDraftFallbackModelSelection({
@@ -5950,6 +5974,79 @@ export default function ChatView({
   const handleHandoffToLocal = useStableCallback(onHandoffToLocal);
   const handleConfirmWorktreeHandoff = useStableCallback(confirmWorktreeHandoff);
   const handleResetInteractionMode = useStableCallback(resetInteractionMode);
+  const handleUndoTurnFiles = useStableCallback(onUndoTurnFiles);
+  const handleEditUserMessage = useStableCallback(onEditUserMessage);
+  const handleResumeTurn = useStableCallback(onResumeTurn);
+  const handleOpenHubThread = useStableCallback(openHubThread);
+  const handleRevertUserMessage = useStableCallback(onRevertUserMessage);
+  const handleForkFromMessageStable = useStableCallback(handleForkFromMessage);
+  const handleResolveWorktreeSetupStable = useStableCallback(onResolveWorktreeSetup);
+  const handleTogglePinMessageStable = useStableCallback(handleTogglePinMessageGuarded);
+  const handleCanPinMessageStable = useStableCallback(canPinMessage);
+  const handleOpenRecoveryModelPickerStable = useStableCallback(handleOpenRecoveryModelPicker);
+  const handleEnableComputerControlStable = useStableCallback(
+    handleEnableComputerControlFromDenial,
+  );
+  const handleOpenAutomationStable = useStableCallback(onOpenAutomation);
+  const handleSendVisualChoiceStable = useStableCallback(onSendVisualChoice);
+  const handleToggleComposerExtrasPanel = useStableCallback(() => {
+    setIsComposerExtrasPanelOpen((open) => !open);
+    scheduleComposerFocus();
+  });
+  const handleResumePausedGroup = useStableCallback(async () => {
+    const api = readNativeApi();
+    if (!api?.projectAgent || !activeThread) return;
+    const overview = await api.projectAgent
+      .resumeGroup({
+        requestId: crypto.randomUUID(),
+        projectId: activeThread.projectId,
+      })
+      .catch(() => null);
+    if (overview) {
+      useProjectAgentSummariesStore.getState().applyOverview(overview);
+    }
+  });
+  const handleOpenCoordinatorSettings = useStableCallback(
+    (section: Parameters<typeof setCoordinatorSettingsSection>[0]) => {
+      setCoordinatorSettingsSection(section);
+      setCoordinatorSettingsOpen(true);
+    },
+  );
+  const handleAddSelectionToSide = useStableCallback(
+    async (selection: Parameters<typeof addSelectionToSide>[0]["selection"]) => {
+      if (!activeProject || !activeThread) return;
+      await addSelectionToSide({
+        selection,
+        project: activeProject,
+        sourceThread: activeThread,
+        selectedModelSelection,
+        runtimeMode,
+      });
+    },
+  );
+  const handleStartSelectionChat = useStableCallback(
+    async (
+      selection: Parameters<typeof startSelectionChat>[0]["selection"],
+      selectionPrompt: Parameters<typeof startSelectionChat>[0]["prompt"],
+      selectionEnvMode: Parameters<typeof startSelectionChat>[0]["envMode"],
+      intent: "compose" | "send",
+    ) => {
+      if (!activeProject) return;
+      await startSelectionChat({
+        selection,
+        prompt: selectionPrompt,
+        envMode: selectionEnvMode,
+        intent,
+        projectId: activeProject.id,
+        projectCwd: activeProject.cwd,
+        modelSelection: selectedModelSelection,
+        selectedPromptEffort,
+        providerOptionsForDispatch,
+        runtimeMode,
+        createThread: handleNewThread,
+      });
+    },
+  );
   const closeAgentActivityDetail = useStableCallback(() => setOpenAgentActivityId(null));
   const onShowRunningAgents = useStableCallback(() => {
     if (!activeThreadId) return;
@@ -6070,10 +6167,7 @@ export default function ChatView({
     <ComposerExtrasTrigger
       open={isComposerExtrasPanelOpen}
       panelId={COMPOSER_EXTRAS_PANEL_ID}
-      onToggle={() => {
-        setIsComposerExtrasPanelOpen((open) => !open);
-        scheduleComposerFocus();
-      }}
+      onToggle={handleToggleComposerExtrasPanel}
     />
   );
   const composerContextMeter =
@@ -6494,6 +6588,511 @@ export default function ChatView({
       </div>
     ) : null;
 
+  const activeThreadIdValue = activeThread.id;
+  const activeThreadProjectId = activeThread.projectId;
+  const activeThreadGoalStartedAt = activeThread.goalStartedAt;
+  const activeThreadGoalPausedAt = activeThread.goalPausedAt;
+  const activeThreadUsageLimitRecovery = activeThread.usageLimitRecovery;
+  const activeThreadClaudeCacheReview = activeThread.claudeCacheReview;
+  const openPullRequestForAutoFix =
+    gitStatusQuery.data?.pr?.state === "open" ? gitStatusQuery.data.pr : null;
+  const hasUsageLimitInputs =
+    usageLimitInputs.rateLimitStatus !== null || usageLimitInputs.recovery !== null;
+
+  const composerCapsuleRowNode = shouldRenderChatPaneContent ? (
+    <ComposerCapsuleRow>
+      {composerHeaderSlot ?? null}
+      <ComposerTransportNotice />
+      {hasUsageLimitInputs ? (
+        <ComposerUsageLimitCapsules
+          {...usageLimitInputs}
+          showWarning={!environmentEnabled && visibleActiveRateLimitStatus !== null}
+          cardOpen={usageLimitCardOpen}
+          onOpenCard={() => setCollapsedUsageLimitCardKey(null)}
+          onDismissWarning={dismissActiveRateLimitBanner}
+          onCancelRecovery={onInterruptFromStopControl}
+        />
+      ) : null}
+      {showComposerLiveChangesHeader ? (
+        <ComposerLiveChangesHeader
+          fileCount={activeTurnLiveDiffState.fileCount}
+          additions={activeTurnLiveDiffState.additions}
+          deletions={activeTurnLiveDiffState.deletions}
+          onReview={activeTurnLiveDiffState.turnId ? onReviewComposerLiveChanges : undefined}
+        />
+      ) : null}
+      {activeTaskList && showComposerActiveTaskListCard ? (
+        <ComposerActiveTaskListCard
+          activeTaskList={activeTaskList}
+          backgroundTaskCount={composerBackgroundTaskCount}
+          onOpenSidebar={() => setPlanSidebarOpen(true)}
+        />
+      ) : null}
+      {workflowRunState ? (
+        <WorkflowRunCapsule
+          workflowRun={workflowRunState}
+          onOpenThread={handleOpenHubThread}
+          onStop={onStopWorkflowRun}
+          onPause={onPauseWorkflowRun}
+          onResume={onResumeWorkflowRun}
+          onDismiss={onDismissWorkflowRun}
+        />
+      ) : null}
+      {activeThreadGoalText.length > 0 ? (
+        <ComposerGoalHeader
+          goal={activeThreadGoalText}
+          goalStartedAt={activeThreadGoalStartedAt}
+          goalPausedAt={activeThreadGoalPausedAt}
+          canPause={isServerThread}
+          onEdit={editThreadGoalInComposer}
+          onSetPaused={async (paused) => {
+            await setThreadGoalPaused(paused);
+          }}
+          onClear={clearThreadGoal}
+        />
+      ) : null}
+      {runningAgents.count > 0 ? (
+        <ComposerRunningAgentsCapsule count={runningAgents.count} onShow={onShowRunningAgents} />
+      ) : null}
+      {isServerThread && !(projectPanelEnabled && isCoordinatorConversation) ? (
+        <ComposerDelegatedThreadsCapsule
+          creatorThreadId={activeThreadIdValue}
+          onOpenThread={handleOpenHubThread}
+        />
+      ) : null}
+      {showComposerComputerControlEffortHint ? (
+        <ComposerComputerControlEffortHint
+          onApply={applyComputerControlEffortHint}
+          onDismiss={dismissComputerControlEffortHint}
+        />
+      ) : null}
+      {showClaudeModelSwitchNote ? (
+        <ComposerTipRow
+          icon={
+            <RefreshCwIcon aria-hidden="true" className={COMPOSER_STACKED_PANEL_ICON_CLASS_NAME} />
+          }
+          message={
+            selectedProvider !== "claudeAgent"
+              ? "Chat context uses the new provider’s allowance."
+              : switchesClaudeAccount
+                ? "Chat context uses the new account’s allowance."
+                : "Next reply may use more Claude allowance."
+          }
+          onDismiss={() => setDismissedClaudeSwitchKey(claudeSwitchKey)}
+          testId="composer-claude-model-switch-note"
+        />
+      ) : null}
+      {openPullRequestForAutoFix ? (
+        <ComposerPullRequestAutoFixHint
+          threadId={threadId}
+          isServerThread={isServerThread}
+          pullRequest={openPullRequestForAutoFix}
+          isWorking={isWorking}
+        />
+      ) : null}
+      {!activePendingApproval &&
+      pendingUserInputs.length > 0 &&
+      activePendingUserInputKey !== null &&
+      !pendingQuestionOpen ? (
+        <ComposerCapsule
+          icon={<CircleQuestionIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+          onClick={() => setCollapsedPendingUserInputKey(null)}
+          ariaLabel={t("chat:composerPendingUserInputPanel_showQuestion")}
+          title={activePendingQuestion?.question}
+          contentDir="auto"
+          testId="composer-pending-question-capsule"
+        >
+          {activePendingQuestion?.question ??
+            t("chat:composerPendingUserInputPanel_questionPending")}
+        </ComposerCapsule>
+      ) : null}
+    </ComposerCapsuleRow>
+  ) : null;
+
+  const composerTopPanelsNode = shouldRenderChatPaneContent ? (
+    <>
+      {isSidechatExpired ? <ExpiredSidechatNotice onStartNew={startReplacementSidechat} /> : null}
+      {visibleQueuedComposerTurns.length > 0 ? (
+        <ComposerQueuedHeader
+          queuedTurns={visibleQueuedComposerTurns}
+          onSteer={onSteerQueuedComposerTurn}
+          onRemove={removeQueuedComposerTurn}
+          onEdit={onEditQueuedComposerTurn}
+          pause={queuePause}
+          onResume={onResumeQueuedComposerTurns}
+          resumeDisabled={activeThreadUsageLimitRecovery != null}
+          onEditPaused={onEditPausedQueuedComposerTurn}
+          cwd={threadWorkspaceCwd ?? undefined}
+        />
+      ) : null}
+      {settledThreadBranchMismatch ? (
+        <div className="pb-2">
+          <ComposerBranchMismatchBanner {...settledThreadBranchMismatch} />
+        </div>
+      ) : null}
+      {composerReply ? (
+        <div className="pb-2">
+          <ComposerReplyNote reply={composerReply} />
+        </div>
+      ) : null}
+      {isCoordinatorConversation ? (
+        renderHubApprovals ? (
+          renderHubApprovals({
+            threadIds: hubApprovalThreadIds,
+            hubProjectId: activeThreadProjectId,
+            coordinatorThreadId: activeThreadIdValue,
+            openWorkerThreadId: openHubWorkerThreadId ?? null,
+            onOpenThread: handleOpenHubThread,
+          })
+        ) : (
+          <HubPendingApprovals
+            visibleThreads={visibleHubThreads}
+            threadIds={hubApprovalThreadIds}
+            hubProjectId={activeThreadProjectId}
+            coordinatorThreadId={activeThreadIdValue}
+            openWorkerThreadId={openHubWorkerThreadId ?? null}
+            onOpenThread={handleOpenHubThread}
+          />
+        )
+      ) : null}
+      {renderTranscript ? null : activePendingApproval ? (
+        <div className="pb-2">
+          {renderPendingApproval ? (
+            renderPendingApproval({
+              approval: activePendingApproval,
+              pendingCount: pendingApprovals.length,
+              isResponding: respondingRequestKeys.includes(
+                pendingRequestInstanceKey(
+                  activePendingApproval.requestId,
+                  activePendingApproval.lifecycleGeneration,
+                ),
+              ),
+              onRespond: onRespondToApproval,
+            })
+          ) : (
+            <ComposerPendingApprovalPanel
+              approval={activePendingApproval}
+              pendingCount={pendingApprovals.length}
+              isResponding={respondingRequestKeys.includes(
+                pendingRequestInstanceKey(
+                  activePendingApproval.requestId,
+                  activePendingApproval.lifecycleGeneration,
+                ),
+              )}
+              onRespond={onRespondToApproval}
+              ruleAction={approvalRuleAction}
+            />
+          )}
+        </div>
+      ) : pendingUserInputs.length > 0 && pendingQuestionOpen ? (
+        <div className="pb-2">
+          <ComposerPendingUserInputPanel
+            pendingUserInputs={pendingUserInputs}
+            submissionVersion={userInputSubmissionVersion}
+            isResponding={activePendingIsResponding}
+            answers={activePendingDraftAnswers}
+            questionIndex={activePendingQuestionIndex}
+            onToggleOption={onToggleActivePendingUserInputOption}
+            onAdvance={onAdvanceActivePendingUserInput}
+            onPrevious={onPreviousActivePendingUserInputQuestion}
+            onCancel={onCancelActivePendingUserInput}
+            onHide={() => setCollapsedPendingUserInputKey(activePendingUserInputKey)}
+          />
+        </div>
+      ) : null}
+      {usageLimitCardOpen ? (
+        <div className="pb-2">
+          <ComposerUsageLimitCard
+            {...usageLimitInputs}
+            provider={threadProvider}
+            instanceId={quotaInstanceId}
+            onCollapse={() => setCollapsedUsageLimitCardKey(activeUsageLimitCardKey)}
+            onCancelRecovery={onInterruptFromStopControl}
+            onChangeModel={() => handleModelPickerOpenChange(true)}
+          />
+        </div>
+      ) : null}
+      {activeThreadClaudeCacheReview &&
+      isClaudeCacheReviewPanelVisible(activeThreadClaudeCacheReview) ? (
+        <div className="pb-2">
+          <ComposerClaudeCacheReviewPanel
+            key={`${threadId}:${activeThreadClaudeCacheReview.reviewId}`}
+            review={activeThreadClaudeCacheReview}
+            compactDisabledReason={claudeCompactDisabledReason}
+            isCompactionRequest={cacheReviewIsCompactionRequest}
+            onRespond={onRespondToClaudeCacheReview}
+          />
+        </div>
+      ) : null}
+      {visibleBlockedProviderHandoff ? (
+        <ComposerBlockedHandoffNotice
+          key={visibleBlockedProviderHandoff.activityId}
+          blocked={visibleBlockedProviderHandoff}
+          onStopTasksAndSwitch={onStopTasksAndSwitchProvider}
+          onDismiss={() => setDismissedBlockedHandoffId(visibleBlockedProviderHandoff.activityId)}
+        />
+      ) : null}
+      {expiredQuestionDrafts[0] && pendingUserInputs.length === 0 && !activePendingApproval ? (
+        <ComposerExpiredUserInputNotice
+          threadId={threadId}
+          requestKey={expiredQuestionDrafts[0][0]}
+          draft={expiredQuestionDrafts[0][1]}
+          onRestore={(nextPrompt) => {
+            promptRef.current = nextPrompt;
+            setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+            scheduleComposerFocus();
+          }}
+        />
+      ) : null}
+    </>
+  ) : null;
+
+  const composerInputBannersNode = shouldRenderChatPaneContent ? (
+    <ComposerInputBanners
+      roundedTopReset={false}
+      planFollowUp={
+        !activePendingApproval &&
+        pendingUserInputs.length === 0 &&
+        showPlanFollowUpPrompt &&
+        activeProposedPlan
+          ? {
+              id: activeProposedPlan.id,
+              title: proposedPlanTitle(activeProposedPlan.planMarkdown) ?? null,
+            }
+          : null
+      }
+      automationSetup={
+        !activePendingApproval &&
+        pendingUserInputs.length === 0 &&
+        pendingAutomationConversation &&
+        pendingAutomationConversation.threadId === threadId
+          ? { onCancel: cancelAutomationConversation }
+          : null
+      }
+      snooze={
+        serverThread?.snoozedUntil != null && serverThread.archivedAt == null
+          ? {
+              snoozedUntil: serverThread.snoozedUntil,
+              onReturnNow: () => void dispatchThreadSnoozedUntil(serverThread.id, null),
+              onReschedule: (duration) =>
+                void dispatchThreadSnoozedUntil(
+                  serverThread.id,
+                  resolveSnoozeDeadline(duration, Date.now()).toISOString(),
+                ),
+            }
+          : null
+      }
+    />
+  ) : null;
+
+  const composerOverlayMenuNode =
+    shouldRenderChatPaneContent && composerOverlayOpen && !isComposerApprovalState ? (
+      <div className={COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME}>
+        {composerExtrasPanelOpen ? (
+          <ComposerExtrasPanel
+            panelId={COMPOSER_EXTRAS_PANEL_ID}
+            interactionMode={interactionMode}
+            supportsFastMode={composerTraitSelection.caps.supportsFastMode}
+            fastModeEnabled={composerTraitSelection.fastModeEnabled}
+            threadId={threadId}
+            onAddAttachments={addComposerAttachments}
+            onToggleFastMode={toggleFastMode}
+            onInteractionModeChange={handleInteractionModeChange}
+            onInsertGoal={insertGoalSlashCommandInComposer}
+            onClose={() => {
+              setIsComposerExtrasPanelOpen(false);
+              scheduleComposerFocus();
+            }}
+          />
+        ) : isLocalFolderBrowserOpen ? (
+          <ComposerLocalDirectoryMenu
+            mentionQuery={mentionTriggerQuery}
+            rootLabel={localFolderBrowseRootPath ?? "Local folders unavailable"}
+            homeDir={serverConfigQuery.data?.homeDir ?? null}
+            onSelectEntry={(absolutePath) => handleSelectLocalDirectoryMention(absolutePath)}
+            onNavigateFolder={handleNavigateLocalFolder}
+            handleRef={localDirectoryMenuRef}
+          />
+        ) : (
+          <ComposerCommandMenu
+            items={composerMenuItems}
+            resolvedTheme={resolvedTheme}
+            isLoading={isComposerMenuLoading}
+            triggerKind={
+              composerCommandPicker !== null ? "slash-command" : effectiveComposerTriggerKind
+            }
+            activeItemId={activeComposerMenuItem?.id ?? null}
+            onHighlightedItemChange={onComposerMenuItemHighlighted}
+            onSelect={onSelectComposerItem}
+          />
+        )}
+      </div>
+    ) : null;
+
+  const composerReferenceAttachmentsNode =
+    shouldRenderChatPaneContent &&
+    !isComposerApprovalState &&
+    pendingUserInputs.length === 0 &&
+    (canvasSelectionCard !== null ||
+      composerAssistantSelections.length > 0 ||
+      composerBrowserAnnotations.length > 0 ||
+      composerFileComments.length > 0 ||
+      composerPastedTexts.length > 0 ||
+      composerPullRequestContexts.length > 0 ||
+      composerFiles.length > 0 ||
+      composerImages.length > 0 ||
+      durablyPersistedComposerImageIds.length > 0) ? (
+      <ComposerReferenceAttachments
+        leadingAttachment={
+          canvasSelectionCard ? <CanvasSelectionCard card={canvasSelectionCard} /> : null
+        }
+        assistantSelections={composerAssistantSelections}
+        browserAnnotations={composerBrowserAnnotations}
+        fileComments={composerFileComments}
+        pastedTexts={composerPastedTexts}
+        pullRequestContexts={composerPullRequestContexts}
+        files={composerFiles}
+        images={composerImages}
+        persistedImages={durablyPersistedComposerImageIds}
+        nonPersistedImageIdSet={nonPersistedComposerImageIdSet}
+        onExpandImage={setExpandedImage}
+        onRemoveAssistantSelections={clearComposerAssistantSelectionsFromDraft}
+        onRemoveBrowserAnnotation={removeComposerBrowserAnnotationFromDraft}
+        onRemoveFileComments={clearComposerFileCommentsFromDraft}
+        onRemovePastedText={removeComposerPastedTextFromDraft}
+        onShowPastedTextInField={showComposerPastedTextInField}
+        onRemovePullRequestContext={removeComposerPullRequestContextFromDraft}
+        onRemoveFile={removeComposerFile}
+        onRemoveImage={removeComposerImage}
+      />
+    ) : null;
+
+  const composerPromptEditorPlaceholder = isNativeSubagentMessagingUnavailable
+    ? t("chat:subagentReadOnly")
+    : shouldShowResolveApprovalPlaceholder({
+          isComposerApprovalState,
+          isMateChat,
+        })
+      ? t("chat:placeholder_resolveApproval")
+      : activePendingProgress
+        ? activePendingProgress.activeQuestion?.allowCustomAnswer === false
+          ? ""
+          : activePendingProgress.activeQuestion?.options.length === 0
+            ? t("chat:placeholder_typeAnswer")
+            : t("chat:orTypeYourOwnAnswer")
+        : showPlanFollowUpPrompt && activeProposedPlan
+          ? t("chat:placeholder_refinePlan")
+          : composerPlaceholder !== undefined
+            ? composerPlaceholder
+            : activeThread?.parentThreadId
+              ? t("chat:messageThisSubagent")
+              : (hasLiveTurn || steerInFlight) && !isMateChat
+                ? t("chat:placeholder_followUp")
+                : standaloneSidechatContext
+                  ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
+                  : t("chat:doAnythingInSynara");
+
+  const composerPromptEditorNode = shouldRenderChatPaneContent ? (
+    <ComposerPromptEditor
+      historyResetKey={threadId}
+      ref={composerEditorRef}
+      value={
+        isComposerApprovalState
+          ? ""
+          : activePendingProgress
+            ? activePendingProgress.customAnswer
+            : prompt
+      }
+      cursor={composerCursor}
+      terminalContexts={
+        !isComposerApprovalState && pendingUserInputs.length === 0
+          ? composerTerminalContexts
+          : EMPTY_TERMINAL_CONTEXTS
+      }
+      mentionReferences={selectedComposerMentions}
+      onRemoveTerminalContext={removeComposerTerminalContextFromDraft}
+      onChange={handlePromptChange}
+      onCommandKeyDown={handleComposerCommandKey}
+      onPaste={handleComposerPaste}
+      onCollapsePastedText={canCollapsePastedTextToDraft ? handleCollapsePastedText : undefined}
+      placeholder={composerPromptEditorPlaceholder}
+      prediction={composerPrediction.ghost}
+      disabled={
+        isComposerEditorDisabled ||
+        activePendingProgress?.activeQuestion?.allowCustomAnswer === false
+      }
+    />
+  ) : null;
+
+  const composerFooterNode =
+    shouldRenderChatPaneContent && !(activePendingApproval && !renderTranscript) ? (
+      <ChatComposerFooter
+        layout="block"
+        isComposerFooterCompact={isComposerFooterCompact}
+        leadingControls={
+          composerStatusBelow
+            ? composerExtrasTrigger
+            : relocateComposerLeadingControls
+              ? null
+              : renderComposerLeadingControls({ iconOnly: false })
+        }
+        composerPickerControls={composerStatusBelow ? null : composerPickerControls}
+        contextMeter={composerStatusBelow ? null : composerContextMeter}
+        interactionMode={interactionMode}
+        resetInteractionMode={handleResetInteractionMode}
+        sidebarAction={
+          activeTaskList || sidebarProposedPlan || planSidebarOpen
+            ? {
+                title: planSidebarToggleTitle,
+                label: planSidebarToggleLabel,
+                onClick: togglePlanSidebar,
+              }
+            : null
+        }
+        voice={{
+          enabled: showVoiceNotesControl,
+          recording: isVoiceRecording,
+          starting: isVoiceStarting,
+          waitingForAudio: isVoiceWaitingForAudio,
+          transcribing: isVoiceTranscribing,
+          durationLabel: voiceRecordingDurationLabel,
+          waveformLevels: voiceWaveformLevels,
+          onCancel: cancelComposerVoiceRecording,
+          onSubmit: submitComposerVoiceRecording,
+          onToggle: toggleComposerVoiceRecording,
+        }}
+        pendingInput={
+          activePendingProgress
+            ? {
+                progress: activePendingProgress,
+                responding: activePendingIsResponding,
+                answersComplete: Boolean(activePendingResolvedAnswers),
+              }
+            : null
+        }
+        submission={{
+          phase,
+          steerInFlight,
+          recoveryStopAvailable: isProviderDeliveryBlockDetail(activeThread?.error),
+          usageLimitStopAvailable: activeThread?.usageLimitRecovery != null && phase !== "running",
+          busy: isSendBusy,
+          connecting: isConnecting,
+          expired: isSidechatExpired || isNativeSubagentMessagingUnavailable,
+          hasPendingCacheReview: activeThread?.claudeCacheReview != null,
+          preparingImages: isPreparingComposerImages,
+          preparingWorktree: isPreparingWorktree,
+          hasContent: composerSendState.hasSendableContent,
+          hasPendingUserInputs: pendingUserInputs.length > 0,
+          showPlanFollowUp: showPlanFollowUpPrompt,
+          hasPrompt: prompt.trim().length > 0,
+          onInterrupt: onInterruptFromStopControl,
+          onImplementInNewThread: onImplementPlanInNewThread,
+          ...(isMateChat ? { sendsWhileRunning: true } : {}),
+          ...(showComposerResume && !isMateChat ? { onResume: onResumeFromComposer } : {}),
+        }}
+      />
+    ) : null;
+
   const composerSection = shouldRenderChatPaneContent ? (
     <div
       className={cn(
@@ -6512,254 +7111,8 @@ export default function ChatView({
       >
         <ComposerColumnFrame>
           <div>
-            <ComposerCapsuleRow>
-              {composerHeaderSlot ?? null}
-              <ComposerTransportNotice />
-              <ComposerUsageLimitCapsules
-                {...usageLimitInputs}
-                showWarning={!environmentEnabled && visibleActiveRateLimitStatus !== null}
-                cardOpen={usageLimitCardOpen}
-                onOpenCard={() => setCollapsedUsageLimitCardKey(null)}
-                onDismissWarning={dismissActiveRateLimitBanner}
-                onCancelRecovery={onInterruptFromStopControl}
-              />
-              {showComposerLiveChangesHeader ? (
-                <ComposerLiveChangesHeader
-                  fileCount={activeTurnLiveDiffState.fileCount}
-                  additions={activeTurnLiveDiffState.additions}
-                  deletions={activeTurnLiveDiffState.deletions}
-                  onReview={
-                    activeTurnLiveDiffState.turnId ? onReviewComposerLiveChanges : undefined
-                  }
-                />
-              ) : null}
-              {activeTaskList && showComposerActiveTaskListCard ? (
-                <ComposerActiveTaskListCard
-                  activeTaskList={activeTaskList}
-                  backgroundTaskCount={composerBackgroundTaskCount}
-                  onOpenSidebar={() => setPlanSidebarOpen(true)}
-                />
-              ) : null}
-              {workflowRunState ? (
-                <WorkflowRunCapsule
-                  workflowRun={workflowRunState}
-                  onOpenThread={openHubThread}
-                  onStop={onStopWorkflowRun}
-                  onPause={onPauseWorkflowRun}
-                  onResume={onResumeWorkflowRun}
-                  onDismiss={onDismissWorkflowRun}
-                />
-              ) : null}
-              {activeThreadGoalText.length > 0 && activeThread ? (
-                <ComposerGoalHeader
-                  goal={activeThreadGoalText}
-                  goalStartedAt={activeThread.goalStartedAt}
-                  goalPausedAt={activeThread.goalPausedAt}
-                  canPause={isServerThread}
-                  onEdit={editThreadGoalInComposer}
-                  onSetPaused={async (paused) => {
-                    await setThreadGoalPaused(paused);
-                  }}
-                  onClear={clearThreadGoal}
-                />
-              ) : null}
-              {runningAgents.count > 0 ? (
-                <ComposerRunningAgentsCapsule
-                  count={runningAgents.count}
-                  onShow={onShowRunningAgents}
-                />
-              ) : null}
-              {isServerThread && !(projectPanelEnabled && isCoordinatorConversation) ? (
-                <ComposerDelegatedThreadsCapsule
-                  creatorThreadId={activeThread.id}
-                  onOpenThread={openHubThread}
-                />
-              ) : null}
-              {showComposerComputerControlEffortHint ? (
-                <ComposerComputerControlEffortHint
-                  onApply={applyComputerControlEffortHint}
-                  onDismiss={dismissComputerControlEffortHint}
-                />
-              ) : null}
-              {showClaudeModelSwitchNote ? (
-                <ComposerTipRow
-                  icon={
-                    <RefreshCwIcon
-                      aria-hidden="true"
-                      className={COMPOSER_STACKED_PANEL_ICON_CLASS_NAME}
-                    />
-                  }
-                  message={
-                    selectedProvider !== "claudeAgent"
-                      ? "Chat context uses the new provider’s allowance."
-                      : switchesClaudeAccount
-                        ? "Chat context uses the new account’s allowance."
-                        : "Next reply may use more Claude allowance."
-                  }
-                  onDismiss={() => setDismissedClaudeSwitchKey(claudeSwitchKey)}
-                  testId="composer-claude-model-switch-note"
-                />
-              ) : null}
-              <ComposerPullRequestAutoFixHint
-                threadId={threadId}
-                isServerThread={isServerThread}
-                pullRequest={gitStatusQuery.data?.pr ?? null}
-                isWorking={isWorking}
-              />
-              {!activePendingApproval &&
-              pendingUserInputs.length > 0 &&
-              activePendingUserInputKey !== null &&
-              !pendingQuestionOpen ? (
-                <ComposerCapsule
-                  icon={<CircleQuestionIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-                  onClick={() => setCollapsedPendingUserInputKey(null)}
-                  ariaLabel={t("chat:composerPendingUserInputPanel_showQuestion")}
-                  title={activePendingQuestion?.question}
-                  contentDir="auto"
-                  testId="composer-pending-question-capsule"
-                >
-                  {activePendingQuestion?.question ??
-                    t("chat:composerPendingUserInputPanel_questionPending")}
-                </ComposerCapsule>
-              ) : null}
-            </ComposerCapsuleRow>
-            {isSidechatExpired ? (
-              <ExpiredSidechatNotice onStartNew={startReplacementSidechat} />
-            ) : null}
-            <ComposerQueuedHeader
-              queuedTurns={visibleQueuedComposerTurns}
-              onSteer={onSteerQueuedComposerTurn}
-              onRemove={removeQueuedComposerTurn}
-              onEdit={onEditQueuedComposerTurn}
-              pause={queuePause}
-              onResume={onResumeQueuedComposerTurns}
-              resumeDisabled={activeThread?.usageLimitRecovery != null}
-              onEditPaused={onEditPausedQueuedComposerTurn}
-              cwd={threadWorkspaceCwd ?? undefined}
-            />
-            {settledThreadBranchMismatch ? (
-              <div className="pb-2">
-                <ComposerBranchMismatchBanner {...settledThreadBranchMismatch} />
-              </div>
-            ) : null}
-            {composerReply ? (
-              <div className="pb-2">
-                <ComposerReplyNote reply={composerReply} />
-              </div>
-            ) : null}
-            {isCoordinatorConversation && activeThread ? (
-              renderHubApprovals ? (
-                renderHubApprovals({
-                  threadIds: hubApprovalThreadIds,
-                  hubProjectId: activeThread.projectId,
-                  coordinatorThreadId: activeThread.id,
-                  openWorkerThreadId: openHubWorkerThreadId ?? null,
-                  onOpenThread: openHubThread,
-                })
-              ) : (
-                <HubPendingApprovals
-                  visibleThreads={visibleHubThreads}
-                  threadIds={hubApprovalThreadIds}
-                  hubProjectId={activeThread.projectId}
-                  coordinatorThreadId={activeThread.id}
-                  openWorkerThreadId={openHubWorkerThreadId ?? null}
-                  onOpenThread={openHubThread}
-                />
-              )
-            ) : null}
-            {renderTranscript ? null : activePendingApproval ? (
-              <div className="pb-2">
-                {renderPendingApproval ? (
-                  renderPendingApproval({
-                    approval: activePendingApproval,
-                    pendingCount: pendingApprovals.length,
-                    isResponding: respondingRequestKeys.includes(
-                      pendingRequestInstanceKey(
-                        activePendingApproval.requestId,
-                        activePendingApproval.lifecycleGeneration,
-                      ),
-                    ),
-                    onRespond: onRespondToApproval,
-                  })
-                ) : (
-                  <ComposerPendingApprovalPanel
-                    approval={activePendingApproval}
-                    pendingCount={pendingApprovals.length}
-                    isResponding={respondingRequestKeys.includes(
-                      pendingRequestInstanceKey(
-                        activePendingApproval.requestId,
-                        activePendingApproval.lifecycleGeneration,
-                      ),
-                    )}
-                    onRespond={onRespondToApproval}
-                    ruleAction={approvalRuleAction}
-                  />
-                )}
-              </div>
-            ) : pendingUserInputs.length > 0 && pendingQuestionOpen ? (
-              <div className="pb-2">
-                <ComposerPendingUserInputPanel
-                  pendingUserInputs={pendingUserInputs}
-                  submissionVersion={userInputSubmissionVersion}
-                  isResponding={activePendingIsResponding}
-                  answers={activePendingDraftAnswers}
-                  questionIndex={activePendingQuestionIndex}
-                  onToggleOption={onToggleActivePendingUserInputOption}
-                  onAdvance={onAdvanceActivePendingUserInput}
-                  onPrevious={onPreviousActivePendingUserInputQuestion}
-                  onCancel={onCancelActivePendingUserInput}
-                  onHide={() => setCollapsedPendingUserInputKey(activePendingUserInputKey)}
-                />
-              </div>
-            ) : null}
-            {usageLimitCardOpen ? (
-              <div className="pb-2">
-                <ComposerUsageLimitCard
-                  {...usageLimitInputs}
-                  provider={threadProvider}
-                  instanceId={quotaInstanceId}
-                  onCollapse={() => setCollapsedUsageLimitCardKey(activeUsageLimitCardKey)}
-                  onCancelRecovery={onInterruptFromStopControl}
-                  onChangeModel={() => handleModelPickerOpenChange(true)}
-                />
-              </div>
-            ) : null}
-            {activeThread?.claudeCacheReview &&
-            isClaudeCacheReviewPanelVisible(activeThread.claudeCacheReview) ? (
-              <div className="pb-2">
-                <ComposerClaudeCacheReviewPanel
-                  key={`${threadId}:${activeThread.claudeCacheReview.reviewId}`}
-                  review={activeThread.claudeCacheReview}
-                  compactDisabledReason={claudeCompactDisabledReason}
-                  isCompactionRequest={cacheReviewIsCompactionRequest}
-                  onRespond={onRespondToClaudeCacheReview}
-                />
-              </div>
-            ) : null}
-            {visibleBlockedProviderHandoff ? (
-              <ComposerBlockedHandoffNotice
-                key={visibleBlockedProviderHandoff.activityId}
-                blocked={visibleBlockedProviderHandoff}
-                onStopTasksAndSwitch={onStopTasksAndSwitchProvider}
-                onDismiss={() =>
-                  setDismissedBlockedHandoffId(visibleBlockedProviderHandoff.activityId)
-                }
-              />
-            ) : null}
-            {expiredQuestionDrafts[0] &&
-            pendingUserInputs.length === 0 &&
-            !activePendingApproval ? (
-              <ComposerExpiredUserInputNotice
-                threadId={threadId}
-                requestKey={expiredQuestionDrafts[0][0]}
-                draft={expiredQuestionDrafts[0][1]}
-                onRestore={(nextPrompt) => {
-                  promptRef.current = nextPrompt;
-                  setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
-                  scheduleComposerFocus();
-                }}
-              />
-            ) : null}
+            {composerCapsuleRowNode}
+            {composerTopPanelsNode}
           </div>
           <div
             className={cn(
@@ -6782,93 +7135,14 @@ export default function ChatView({
                 composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
               )}
             >
-              <ComposerInputBanners
-                roundedTopReset={false}
-                planFollowUp={
-                  !activePendingApproval &&
-                  pendingUserInputs.length === 0 &&
-                  showPlanFollowUpPrompt &&
-                  activeProposedPlan
-                    ? {
-                        id: activeProposedPlan.id,
-                        title: proposedPlanTitle(activeProposedPlan.planMarkdown) ?? null,
-                      }
-                    : null
-                }
-                automationSetup={
-                  !activePendingApproval &&
-                  pendingUserInputs.length === 0 &&
-                  pendingAutomationConversation &&
-                  pendingAutomationConversation.threadId === threadId
-                    ? { onCancel: cancelAutomationConversation }
-                    : null
-                }
-                snooze={
-                  serverThread?.snoozedUntil != null && serverThread.archivedAt == null
-                    ? {
-                        snoozedUntil: serverThread.snoozedUntil,
-                        onReturnNow: () => void dispatchThreadSnoozedUntil(serverThread.id, null),
-                        onReschedule: (duration) =>
-                          void dispatchThreadSnoozedUntil(
-                            serverThread.id,
-                            resolveSnoozeDeadline(duration, Date.now()).toISOString(),
-                          ),
-                      }
-                    : null
-                }
-              />
+              {composerInputBannersNode}
               <div
                 className={cn(
                   COMPOSER_EDITOR_PADDING_CLASS_NAME,
                   composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
                 )}
               >
-                {composerOverlayOpen && !isComposerApprovalState ? (
-                  <div className={COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME}>
-                    {composerExtrasPanelOpen ? (
-                      <ComposerExtrasPanel
-                        panelId={COMPOSER_EXTRAS_PANEL_ID}
-                        interactionMode={interactionMode}
-                        supportsFastMode={composerTraitSelection.caps.supportsFastMode}
-                        fastModeEnabled={composerTraitSelection.fastModeEnabled}
-                        threadId={threadId}
-                        onAddAttachments={addComposerAttachments}
-                        onToggleFastMode={toggleFastMode}
-                        onInteractionModeChange={handleInteractionModeChange}
-                        onInsertGoal={insertGoalSlashCommandInComposer}
-                        onClose={() => {
-                          setIsComposerExtrasPanelOpen(false);
-                          scheduleComposerFocus();
-                        }}
-                      />
-                    ) : isLocalFolderBrowserOpen ? (
-                      <ComposerLocalDirectoryMenu
-                        mentionQuery={mentionTriggerQuery}
-                        rootLabel={localFolderBrowseRootPath ?? "Local folders unavailable"}
-                        homeDir={serverConfigQuery.data?.homeDir ?? null}
-                        onSelectEntry={(absolutePath) =>
-                          handleSelectLocalDirectoryMention(absolutePath)
-                        }
-                        onNavigateFolder={handleNavigateLocalFolder}
-                        handleRef={localDirectoryMenuRef}
-                      />
-                    ) : (
-                      <ComposerCommandMenu
-                        items={composerMenuItems}
-                        resolvedTheme={resolvedTheme}
-                        isLoading={isComposerMenuLoading}
-                        triggerKind={
-                          composerCommandPicker !== null
-                            ? "slash-command"
-                            : effectiveComposerTriggerKind
-                        }
-                        activeItemId={activeComposerMenuItem?.id ?? null}
-                        onHighlightedItemChange={onComposerMenuItemHighlighted}
-                        onSelect={onSelectComposerItem}
-                      />
-                    )}
-                  </div>
-                ) : null}
+                {composerOverlayMenuNode}
                 {!isComposerApprovalState &&
                   pendingUserInputs.length === 0 &&
                   isPreparingComposerImages && (
@@ -6881,170 +7155,10 @@ export default function ChatView({
                       {pendingComposerImageCount === 1 ? t("common:image") : t("chat:images")}…
                     </div>
                   )}
-                {!isComposerApprovalState &&
-                  pendingUserInputs.length === 0 &&
-                  (canvasSelectionCard !== null ||
-                    composerAssistantSelections.length > 0 ||
-                    composerBrowserAnnotations.length > 0 ||
-                    composerFileComments.length > 0 ||
-                    composerPastedTexts.length > 0 ||
-                    composerPullRequestContexts.length > 0 ||
-                    composerFiles.length > 0 ||
-                    composerImages.length > 0 ||
-                    durablyPersistedComposerImageIds.length > 0) && (
-                    <ComposerReferenceAttachments
-                      leadingAttachment={
-                        canvasSelectionCard ? (
-                          <CanvasSelectionCard card={canvasSelectionCard} />
-                        ) : null
-                      }
-                      assistantSelections={composerAssistantSelections}
-                      browserAnnotations={composerBrowserAnnotations}
-                      fileComments={composerFileComments}
-                      pastedTexts={composerPastedTexts}
-                      pullRequestContexts={composerPullRequestContexts}
-                      files={composerFiles}
-                      images={composerImages}
-                      persistedImages={durablyPersistedComposerImageIds}
-                      nonPersistedImageIdSet={nonPersistedComposerImageIdSet}
-                      onExpandImage={setExpandedImage}
-                      onRemoveAssistantSelections={clearComposerAssistantSelectionsFromDraft}
-                      onRemoveBrowserAnnotation={removeComposerBrowserAnnotationFromDraft}
-                      onRemoveFileComments={clearComposerFileCommentsFromDraft}
-                      onRemovePastedText={removeComposerPastedTextFromDraft}
-                      onShowPastedTextInField={showComposerPastedTextInField}
-                      onRemovePullRequestContext={removeComposerPullRequestContextFromDraft}
-                      onRemoveFile={removeComposerFile}
-                      onRemoveImage={removeComposerImage}
-                    />
-                  )}
-                <ComposerPromptEditor
-                  historyResetKey={threadId}
-                  ref={composerEditorRef}
-                  value={
-                    isComposerApprovalState
-                      ? ""
-                      : activePendingProgress
-                        ? activePendingProgress.customAnswer
-                        : prompt
-                  }
-                  cursor={composerCursor}
-                  terminalContexts={
-                    !isComposerApprovalState && pendingUserInputs.length === 0
-                      ? composerTerminalContexts
-                      : []
-                  }
-                  mentionReferences={selectedComposerMentions}
-                  onRemoveTerminalContext={removeComposerTerminalContextFromDraft}
-                  onChange={handlePromptChange}
-                  onCommandKeyDown={handleComposerCommandKey}
-                  onPaste={handleComposerPaste}
-                  {...(canCollapsePastedTextToDraft
-                    ? { onCollapsePastedText: handleCollapsePastedText }
-                    : {})}
-                  placeholder={
-                    isNativeSubagentMessagingUnavailable
-                      ? t("chat:subagentReadOnly")
-                      : shouldShowResolveApprovalPlaceholder({
-                            isComposerApprovalState,
-                            isMateChat,
-                          })
-                        ? t("chat:placeholder_resolveApproval")
-                        : activePendingProgress
-                          ? activePendingProgress.activeQuestion?.allowCustomAnswer === false
-                            ? ""
-                            : activePendingProgress.activeQuestion?.options.length === 0
-                              ? t("chat:placeholder_typeAnswer")
-                              : t("chat:orTypeYourOwnAnswer")
-                          : showPlanFollowUpPrompt && activeProposedPlan
-                            ? t("chat:placeholder_refinePlan")
-                            : composerPlaceholder !== undefined
-                              ? composerPlaceholder
-                              : activeThread?.parentThreadId
-                                ? t("chat:messageThisSubagent")
-                                : (hasLiveTurn || steerInFlight) && !isMateChat
-                                  ? t("chat:placeholder_followUp")
-                                  : standaloneSidechatContext
-                                    ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
-                                    : t("chat:doAnythingInSynara")
-                  }
-                  prediction={composerPrediction.ghost}
-                  disabled={
-                    isComposerEditorDisabled ||
-                    activePendingProgress?.activeQuestion?.allowCustomAnswer === false
-                  }
-                />
+                {composerReferenceAttachmentsNode}
+                {composerPromptEditorNode}
               </div>
-              {activePendingApproval && !renderTranscript ? null : (
-                <ChatComposerFooter
-                  layout="block"
-                  isComposerFooterCompact={isComposerFooterCompact}
-                  leadingControls={
-                    composerStatusBelow
-                      ? composerExtrasTrigger
-                      : relocateComposerLeadingControls
-                        ? null
-                        : renderComposerLeadingControls({ iconOnly: false })
-                  }
-                  composerPickerControls={composerStatusBelow ? null : composerPickerControls}
-                  contextMeter={composerStatusBelow ? null : composerContextMeter}
-                  interactionMode={interactionMode}
-                  resetInteractionMode={handleResetInteractionMode}
-                  sidebarAction={
-                    activeTaskList || sidebarProposedPlan || planSidebarOpen
-                      ? {
-                          title: planSidebarToggleTitle,
-                          label: planSidebarToggleLabel,
-                          onClick: togglePlanSidebar,
-                        }
-                      : null
-                  }
-                  voice={{
-                    enabled: showVoiceNotesControl,
-                    recording: isVoiceRecording,
-                    starting: isVoiceStarting,
-                    waitingForAudio: isVoiceWaitingForAudio,
-                    transcribing: isVoiceTranscribing,
-                    durationLabel: voiceRecordingDurationLabel,
-                    waveformLevels: voiceWaveformLevels,
-                    onCancel: cancelComposerVoiceRecording,
-                    onSubmit: submitComposerVoiceRecording,
-                    onToggle: toggleComposerVoiceRecording,
-                  }}
-                  pendingInput={
-                    activePendingProgress
-                      ? {
-                          progress: activePendingProgress,
-                          responding: activePendingIsResponding,
-                          answersComplete: Boolean(activePendingResolvedAnswers),
-                        }
-                      : null
-                  }
-                  submission={{
-                    phase,
-                    steerInFlight,
-                    recoveryStopAvailable: isProviderDeliveryBlockDetail(activeThread?.error),
-                    usageLimitStopAvailable:
-                      activeThread?.usageLimitRecovery != null && phase !== "running",
-                    busy: isSendBusy,
-                    connecting: isConnecting,
-                    expired: isSidechatExpired || isNativeSubagentMessagingUnavailable,
-                    hasPendingCacheReview: activeThread?.claudeCacheReview != null,
-                    preparingImages: isPreparingComposerImages,
-                    preparingWorktree: isPreparingWorktree,
-                    hasContent: composerSendState.hasSendableContent,
-                    hasPendingUserInputs: pendingUserInputs.length > 0,
-                    showPlanFollowUp: showPlanFollowUpPrompt,
-                    hasPrompt: prompt.trim().length > 0,
-                    onInterrupt: onInterruptFromStopControl,
-                    onImplementInNewThread: onImplementPlanInNewThread,
-                    ...(isMateChat ? { sendsWhileRunning: true } : {}),
-                    ...(showComposerResume && !isMateChat
-                      ? { onResume: onResumeFromComposer }
-                      : {}),
-                  }}
-                />
-              )}
+              {composerFooterNode}
             </div>
             {composerStatusRow}
           </div>
@@ -7052,6 +7166,180 @@ export default function ChatView({
       </form>
     </div>
   ) : null;
+
+  const transcriptWorkingLabel = resolveWorkingLabel({
+    isSettlingTurnDispatch,
+    isSendBusy,
+    turnTakenOver,
+    isConnecting,
+    providerName: providerDisplayName,
+    awaitingApproval: activePendingApproval !== null,
+    awaitingUserInput: pendingUserInputs.length > 0,
+  });
+  const transcriptTailAnchorMessageId =
+    settings.anchorSentMessagesToTop &&
+    tailAnchor !== null &&
+    tailAnchor.threadId === activeThread.id
+      ? tailAnchor.messageId
+      : null;
+
+  const chatTranscriptPaneNode =
+    shouldRenderChatPaneContent && !isCenteredEmptyLanding && !renderTranscript ? (
+      <ChatTranscriptPane
+        activeThreadId={activeThread.id}
+        activeTurnId={activeTurnIdForTranscript}
+        agentActivityDetail={openAgentActivityDetail}
+        hasMessages={timelineEntries.length > 0}
+        hasOlderMessages={hasOlderMessages}
+        onLoadOlderMessages={onLoadOlderMessages}
+        isWorking={isWorking}
+        workingLabel={transcriptWorkingLabel}
+        worktreeSetup={activeWorktreeSetup}
+        worktreeSetupPendingAction={worktreeSetupPendingAction}
+        onResolveWorktreeSetup={handleResolveWorktreeSetupStable}
+        activeTurnInProgress={activeTurnInProgress}
+        liveSubagentRunEntryIds={subagentCardScan.liveCardEntryIds}
+        subagentRun={subagentRunContext}
+        runningSubagentRun={runningAgents.count > 0 ? null : runningSubagentRun}
+        subagentThread={subagentThread}
+        collapseFinishedTurns={settings.collapseFinishedTurns}
+        activeTurnStartedAt={activeWorkStartedAt}
+        listRef={legendListRef}
+        timelineControllerRef={timelineControllerRef}
+        findHighlightStore={threadFindHighlightStore}
+        pinnedMessageIds={pinnedMessageIds}
+        canPinMessage={handleCanPinMessageStable}
+        onTogglePinMessage={handleTogglePinMessageStable}
+        onForkFromMessage={handleForkFromMessageStable}
+        goalAchievements={goalAchievements}
+        enteringUserMessageIds={enteringUserMessageIds}
+        tailAnchorMessageId={transcriptTailAnchorMessageId}
+        tailAnchorScrollInFlightRef={tailAnchorScrollInFlightRef}
+        crossTaskOrigin={resolvedCrossTaskOrigin}
+        forkSource={forkSource}
+        isTemporaryThread={isThreadTemporary}
+        isLocalDraft={isLocalDraftThread}
+        isProjectImport={activeThread.isProjectImport === true}
+        timelineEntries={timelineEntries}
+        messageChangeSignal={timelineMessages}
+        turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
+        turnTimingByTurnId={turnTimingByTurnId}
+        conversationOnly={isCoordinatorConversation}
+        hubWorkItemsByMessageId={hubWorkItemsByMessageId}
+        threadError={activeThread?.error ?? null}
+        recoverableTurnId={recoverableTurnId}
+        turnRecoveryDisabled={turnRecoveryDisabled}
+        onContinueFailedTurn={handleResumeTurn}
+        onChangeRecoveryModel={handleOpenRecoveryModelPickerStable}
+        unblockingThread={unblockingActiveThread}
+        onDismissThreadError={dismissActiveThreadError}
+        onUnblockThread={unblockThread}
+        onOpenTurnDiff={onOpenTurnDiff}
+        onOpenThread={handleOpenHubThread}
+        onOpenAutomation={handleOpenAutomationStable}
+        computerControlEnabled={enableComputerControl}
+        onEnableComputerControl={handleEnableComputerControlStable}
+        revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
+        onRevertUserMessage={handleRevertUserMessage}
+        onUndoTurnFiles={handleUndoTurnFiles}
+        onEditUserMessage={handleEditUserMessage}
+        onRespondToAsyncUserInput={onRespondToAsyncUserInput}
+        editableUserMessageId={editableUserMessageId}
+        isRevertingCheckpoint={isRevertingCheckpoint}
+        onExpandTimelineImage={onExpandTimelineImage}
+        followLiveOutput={!isUserScrollDetached}
+        animateTailAnchorSlide={!hasStreamingAssistantText}
+        onIsAtEndChange={onIsAtEndChange}
+        onNavigate={onTranscriptNavigate}
+        markdownCwd={threadWorkspaceCwd ?? undefined}
+        resolvedTheme={resolvedTheme}
+        chatFontSizePx={settings.chatFontSizePx}
+        timestampFormat={timestampFormat}
+        messageTrailAudioSource={settings.messageTrailAudioSource}
+        messageTrailMicrophoneId={settings.messageTrailMicrophoneId}
+        workspaceRoot={threadArtifactWorkspaceRoot ?? undefined}
+        keybindings={keybindings}
+        availableEditors={availableEditors}
+        emptyStateContent={transcriptEmptyStateContent}
+        emptyStateProjectName={activeProjectDisplayName}
+        terminalWorkspaceTerminalTabActive={terminalWorkspaceTerminalTabActive}
+        onMessagesScroll={onMessagesScroll}
+        onMessagesClickCapture={onMessagesClickCapture}
+        onMessagesMouseUp={onMessagesMouseUp}
+        onMessagesWheel={onMessagesWheel}
+        onEmbeddedScrollIntent={onEmbeddedScrollIntent}
+        onSendVisualChoice={handleSendVisualChoiceStable}
+        onMessagesPointerDown={onMessagesPointerDown}
+        onMessagesPointerUp={onMessagesPointerUp}
+        onMessagesPointerCancel={onMessagesPointerCancel}
+        onMessagesTouchStart={onMessagesTouchStart}
+        onMessagesTouchMove={onMessagesTouchMove}
+        onMessagesTouchEnd={onMessagesTouchEnd}
+        onOpenAgentActivity={setOpenAgentActivityId}
+        onCloseAgentActivityDetail={closeAgentActivityDetail}
+        scrollButtonVisible={showScrollToBottom}
+        onScrollToBottom={onScrollToBottom}
+        contentInsetRightPx={contentInsetRightPx}
+        contentInsetBottomPx={composerTranscriptInsetPx}
+        contentInsetBottomClearancePx={composerOverlayBottomClearancePx}
+      />
+    ) : null;
+
+  const groupPausedBannerNode =
+    isCoordinatorConversation && activeGroupSummary?.pausedAt ? (
+      <div
+        className={cn(CHAT_COLUMN_GUTTER_CLASS_NAME, showCoordinatorSuggestions ? "pb-2" : "pb-28")}
+      >
+        <GroupPausedBanner projectId={activeThread.projectId} onResume={handleResumePausedGroup} />
+      </div>
+    ) : null;
+
+  const coordinatorSuggestionsNode = showCoordinatorSuggestions ? (
+    <CoordinatorSuggestions
+      chips={coordinatorSuggestionChips}
+      composerHeightPx={composerOverlayHeightPx}
+      onOpenSettings={handleOpenCoordinatorSettings}
+    />
+  ) : null;
+
+  const terminalWorkspaceNode = terminalWorkspaceOpen ? (
+    <div
+      inert={!terminalWorkspaceTerminalTabActive}
+      className={cn(
+        "absolute inset-0 min-h-0 min-w-0 transition-opacity duration-150 ease-out motion-safe:transition-[opacity,translate] motion-reduce:transition-none",
+        terminalWorkspaceTerminalTabActive
+          ? "translate-y-0 opacity-100"
+          : "pointer-events-none motion-safe:translate-y-1 opacity-0",
+      )}
+    >
+      <Suspense fallback={null}>
+        <ThreadTerminalDrawer
+          key={`${activeThread.id}-workspace`}
+          {...terminalDrawerProps}
+          isVisible={terminalWorkspaceTerminalTabActive}
+        />
+      </Suspense>
+    </div>
+  ) : null;
+
+  const composerOverlayNode =
+    shouldRenderChatPaneContent && !isCenteredEmptyLanding ? (
+      <div className="relative z-10 w-full shrink-0">
+        <div
+          ref={composerOverlayRef}
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-full w-full overflow-visible",
+            ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
+            CHAT_COLUMN_GUTTER_CLASS_NAME,
+          )}
+          style={contentInsetRightPx ? { paddingRight: contentInsetRightPx } : undefined}
+        >
+          <div className="pointer-events-auto">{composerSection}</div>
+        </div>
+        <div data-chat-composer-bottom-gap="" className={composerStatusInBar ? "pt-3" : "pb-1.5"} />
+        {composerStatusTarget ? createPortal(mateComposerStatusRow, composerStatusTarget) : null}
+      </div>
+    ) : null;
 
   const chatView = (
     <div
@@ -7355,208 +7643,43 @@ export default function ChatView({
             {shouldRenderChatPaneContent && !isCenteredEmptyLanding ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-                  {renderTranscript ? (
-                    renderTranscript({
-                      hasPendingTurn:
-                        (hasPendingThreadWork || submittingMateThread === threadId) &&
-                        !isRevertingCheckpoint,
-                      contentInsetBottomPx: composerTranscriptInsetPx,
-                      threadDetailHydration,
-                      onRetryThreadDetailSync: handleRetryThreadDetailSync,
-                      threadError: activeThread?.error ?? null,
-                      onDismissThreadError: dismissActiveThreadError,
-                      onUnblockThread: unblockThread,
-                      unblockingThread: unblockingActiveThread,
-                      recoverableTurnId,
-                      turnRecoveryDisabled,
-                      onContinueFailedTurn: onResumeTurn,
-                      onChangeRecoveryModel: handleOpenRecoveryModelPicker,
-                      onExpandImage: onExpandTimelineImage,
-                      pendingApprovals,
-                      respondingRequestKeys,
-                      onRespondToApproval,
-                      pendingUserInput: {
-                        input: activePendingUserInput,
-                        progress: activePendingProgress,
-                        question: activePendingQuestion,
-                        isResponding: activePendingIsResponding,
-                        onToggleOption: onToggleActivePendingUserInputOption,
-                        onAdvance: onAdvanceActivePendingUserInput,
-                        onPrevious: onPreviousActivePendingUserInputQuestion,
-                        onCancel: onCancelActivePendingUserInput,
-                      },
-                    })
-                  ) : (
-                    <ChatTranscriptPane
-                      activeThreadId={activeThread.id}
-                      activeTurnId={activeTurnIdForTranscript}
-                      agentActivityDetail={openAgentActivityDetail}
-                      hasMessages={timelineEntries.length > 0}
-                      hasOlderMessages={hasOlderMessages}
-                      onLoadOlderMessages={onLoadOlderMessages}
-                      isWorking={isWorking}
-                      workingLabel={resolveWorkingLabel({
-                        isSettlingTurnDispatch,
-                        isSendBusy,
-                        turnTakenOver,
-                        isConnecting,
-                        providerName: providerDisplayName,
-                        awaitingApproval: activePendingApproval !== null,
-                        awaitingUserInput: pendingUserInputs.length > 0,
-                      })}
-                      worktreeSetup={activeWorktreeSetup}
-                      worktreeSetupPendingAction={worktreeSetupPendingAction}
-                      onResolveWorktreeSetup={onResolveWorktreeSetup}
-                      activeTurnInProgress={activeTurnInProgress}
-                      liveSubagentRunEntryIds={subagentCardScan.liveCardEntryIds}
-                      subagentRun={subagentRunContext}
-                      runningSubagentRun={runningAgents.count > 0 ? null : runningSubagentRun}
-                      subagentThread={subagentThread}
-                      collapseFinishedTurns={settings.collapseFinishedTurns}
-                      activeTurnStartedAt={activeWorkStartedAt}
-                      listRef={legendListRef}
-                      timelineControllerRef={timelineControllerRef}
-                      findHighlightStore={threadFindHighlightStore}
-                      pinnedMessageIds={pinnedMessageIds}
-                      canPinMessage={canPinMessage}
-                      onTogglePinMessage={handleTogglePinMessageGuarded}
-                      onForkFromMessage={handleForkFromMessage}
-                      goalAchievements={goalAchievements}
-                      enteringUserMessageIds={enteringUserMessageIds}
-                      tailAnchorMessageId={
-                        settings.anchorSentMessagesToTop &&
-                        tailAnchor !== null &&
-                        tailAnchor.threadId === activeThread.id
-                          ? tailAnchor.messageId
-                          : null
-                      }
-                      tailAnchorScrollInFlightRef={tailAnchorScrollInFlightRef}
-                      crossTaskOrigin={resolvedCrossTaskOrigin}
-                      forkSource={forkSource}
-                      isTemporaryThread={isThreadTemporary}
-                      isLocalDraft={isLocalDraftThread}
-                      isProjectImport={activeThread.isProjectImport === true}
-                      timelineEntries={timelineEntries}
-                      messageChangeSignal={timelineMessages}
-                      turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
-                      turnTimingByTurnId={turnTimingByTurnId}
-                      conversationOnly={isCoordinatorConversation}
-                      hubWorkItemsByMessageId={hubWorkItemsByMessageId}
-                      threadError={activeThread?.error ?? null}
-                      recoverableTurnId={recoverableTurnId}
-                      turnRecoveryDisabled={turnRecoveryDisabled}
-                      onContinueFailedTurn={onResumeTurn}
-                      onChangeRecoveryModel={handleOpenRecoveryModelPicker}
-                      unblockingThread={unblockingActiveThread}
-                      onDismissThreadError={dismissActiveThreadError}
-                      onUnblockThread={unblockThread}
-                      onOpenTurnDiff={onOpenTurnDiff}
-                      onOpenThread={openHubThread}
-                      onOpenAutomation={onOpenAutomation}
-                      computerControlEnabled={enableComputerControl}
-                      onEnableComputerControl={handleEnableComputerControlFromDenial}
-                      revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
-                      onRevertUserMessage={onRevertUserMessage}
-                      onUndoTurnFiles={onUndoTurnFiles}
-                      onEditUserMessage={onEditUserMessage}
-                      onRespondToAsyncUserInput={onRespondToAsyncUserInput}
-                      editableUserMessageId={editableUserMessageId}
-                      isRevertingCheckpoint={isRevertingCheckpoint}
-                      onExpandTimelineImage={onExpandTimelineImage}
-                      followLiveOutput={!isUserScrollDetached}
-                      animateTailAnchorSlide={!hasStreamingAssistantText}
-                      onIsAtEndChange={onIsAtEndChange}
-                      onNavigate={onTranscriptNavigate}
-                      markdownCwd={threadWorkspaceCwd ?? undefined}
-                      resolvedTheme={resolvedTheme}
-                      chatFontSizePx={settings.chatFontSizePx}
-                      timestampFormat={timestampFormat}
-                      messageTrailAudioSource={settings.messageTrailAudioSource}
-                      messageTrailMicrophoneId={settings.messageTrailMicrophoneId}
-                      workspaceRoot={threadArtifactWorkspaceRoot ?? undefined}
-                      keybindings={keybindings}
-                      availableEditors={availableEditors}
-                      emptyStateContent={transcriptEmptyStateContent}
-                      emptyStateProjectName={activeProjectDisplayName}
-                      terminalWorkspaceTerminalTabActive={terminalWorkspaceTerminalTabActive}
-                      onMessagesScroll={onMessagesScroll}
-                      onMessagesClickCapture={onMessagesClickCapture}
-                      onMessagesMouseUp={onMessagesMouseUp}
-                      onMessagesWheel={onMessagesWheel}
-                      onEmbeddedScrollIntent={onEmbeddedScrollIntent}
-                      onSendVisualChoice={onSendVisualChoice}
-                      onMessagesPointerDown={onMessagesPointerDown}
-                      onMessagesPointerUp={onMessagesPointerUp}
-                      onMessagesPointerCancel={onMessagesPointerCancel}
-                      onMessagesTouchStart={onMessagesTouchStart}
-                      onMessagesTouchMove={onMessagesTouchMove}
-                      onMessagesTouchEnd={onMessagesTouchEnd}
-                      onOpenAgentActivity={setOpenAgentActivityId}
-                      onCloseAgentActivityDetail={closeAgentActivityDetail}
-                      scrollButtonVisible={showScrollToBottom}
-                      onScrollToBottom={onScrollToBottom}
-                      contentInsetRightPx={contentInsetRightPx}
-                      contentInsetBottomPx={composerTranscriptInsetPx}
-                      contentInsetBottomClearancePx={composerOverlayBottomClearancePx}
-                    />
-                  )}
-                  {isCoordinatorConversation && activeGroupSummary?.pausedAt ? (
-                    <div
-                      className={cn(
-                        CHAT_COLUMN_GUTTER_CLASS_NAME,
-                        showCoordinatorSuggestions ? "pb-2" : "pb-28",
-                      )}
-                    >
-                      <GroupPausedBanner
-                        projectId={activeThread!.projectId}
-                        onResume={async () => {
-                          const api = readNativeApi();
-                          if (!api?.projectAgent || !activeThread) return;
-                          const overview = await api.projectAgent
-                            .resumeGroup({
-                              requestId: crypto.randomUUID(),
-                              projectId: activeThread.projectId,
-                            })
-                            .catch(() => null);
-                          if (overview) {
-                            useProjectAgentSummariesStore.getState().applyOverview(overview);
-                          }
-                        }}
-                      />
-                    </div>
-                  ) : null}
-                  {showCoordinatorSuggestions ? (
-                    <CoordinatorSuggestions
-                      chips={coordinatorSuggestionChips}
-                      composerHeightPx={composerOverlayHeightPx}
-                      onOpenSettings={(section) => {
-                        setCoordinatorSettingsSection(section);
-                        setCoordinatorSettingsOpen(true);
-                      }}
-                    />
-                  ) : null}
+                  {renderTranscript
+                    ? renderTranscript({
+                        hasPendingTurn:
+                          (hasPendingThreadWork || submittingMateThread === threadId) &&
+                          !isRevertingCheckpoint,
+                        contentInsetBottomPx: composerTranscriptInsetPx,
+                        threadDetailHydration,
+                        onRetryThreadDetailSync: handleRetryThreadDetailSync,
+                        threadError: activeThread?.error ?? null,
+                        onDismissThreadError: dismissActiveThreadError,
+                        onUnblockThread: unblockThread,
+                        unblockingThread: unblockingActiveThread,
+                        recoverableTurnId,
+                        turnRecoveryDisabled,
+                        onContinueFailedTurn: handleResumeTurn,
+                        onChangeRecoveryModel: handleOpenRecoveryModelPickerStable,
+                        onExpandImage: onExpandTimelineImage,
+                        pendingApprovals,
+                        respondingRequestKeys,
+                        onRespondToApproval,
+                        pendingUserInput: {
+                          input: activePendingUserInput,
+                          progress: activePendingProgress,
+                          question: activePendingQuestion,
+                          isResponding: activePendingIsResponding,
+                          onToggleOption: onToggleActivePendingUserInputOption,
+                          onAdvance: onAdvanceActivePendingUserInput,
+                          onPrevious: onPreviousActivePendingUserInputQuestion,
+                          onCancel: onCancelActivePendingUserInput,
+                        },
+                      })
+                    : chatTranscriptPaneNode}
+                  {groupPausedBannerNode}
+                  {coordinatorSuggestionsNode}
                 </div>
 
-                <div className="relative z-10 w-full shrink-0">
-                  <div
-                    ref={composerOverlayRef}
-                    className={cn(
-                      "pointer-events-none absolute inset-x-0 bottom-full w-full overflow-visible",
-                      ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
-                      CHAT_COLUMN_GUTTER_CLASS_NAME,
-                    )}
-                    style={contentInsetRightPx ? { paddingRight: contentInsetRightPx } : undefined}
-                  >
-                    <div className="pointer-events-auto">{composerSection}</div>
-                  </div>
-                  <div
-                    data-chat-composer-bottom-gap=""
-                    className={composerStatusInBar ? "pt-3" : "pb-1.5"}
-                  />
-                  {composerStatusTarget
-                    ? createPortal(mateComposerStatusRow, composerStatusTarget)
-                    : null}
-                </div>
+                {composerOverlayNode}
               </div>
             ) : null}
 
@@ -7576,25 +7699,7 @@ export default function ChatView({
             ) : null}
           </div>
 
-          {terminalWorkspaceOpen ? (
-            <div
-              inert={!terminalWorkspaceTerminalTabActive}
-              className={cn(
-                "absolute inset-0 min-h-0 min-w-0 transition-opacity duration-150 ease-out motion-safe:transition-[opacity,translate] motion-reduce:transition-none",
-                terminalWorkspaceTerminalTabActive
-                  ? "translate-y-0 opacity-100"
-                  : "pointer-events-none motion-safe:translate-y-1 opacity-0",
-              )}
-            >
-              <Suspense fallback={null}>
-                <ThreadTerminalDrawer
-                  key={`${activeThread.id}-workspace`}
-                  {...terminalDrawerProps}
-                  isVisible={terminalWorkspaceTerminalTabActive}
-                />
-              </Suspense>
-            </div>
-          ) : null}
+          {terminalWorkspaceNode}
 
           {environmentEnabled ? (
             <EnvironmentPanel
@@ -7757,33 +7862,11 @@ export default function ChatView({
           action={pendingTranscriptSelectionAction}
           defaultEnvMode={selectionChatEnvMode ?? settings.defaultThreadEnvMode}
           canUseWorktree={isGitRepo && !isContainerLandingProject}
-          canAddToSide={isServerThread && !isSidechatThread(activeThread)}
+          canAddToSide={isServerThread && !activeThreadIsSidechat}
           onDismiss={dismissTranscriptSelectionAction}
           onAddToChat={commitTranscriptAssistantSelection}
-          onAddToSide={(selection) =>
-            addSelectionToSide({
-              selection,
-              project: activeProject,
-              sourceThread: activeThread,
-              selectedModelSelection,
-              runtimeMode,
-            })
-          }
-          onNewChat={(selection, prompt, envMode, intent) =>
-            startSelectionChat({
-              selection,
-              prompt,
-              envMode,
-              intent,
-              projectId: activeProject.id,
-              projectCwd: activeProject.cwd,
-              modelSelection: selectedModelSelection,
-              selectedPromptEffort,
-              providerOptionsForDispatch,
-              runtimeMode,
-              createThread: handleNewThread,
-            })
-          }
+          onAddToSide={handleAddSelectionToSide}
+          onNewChat={handleStartSelectionChat}
         />
       ) : null}
       <ExpandedImageOverlay
@@ -7802,4 +7885,6 @@ export default function ChatView({
       </BackgroundTaskStopContext.Provider>
     </ChatLinkActionsContext.Provider>
   );
-}
+});
+
+export default ChatView;

@@ -1,6 +1,14 @@
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import type { ThreadId, TurnId } from "@synara/contracts";
-import { type ComponentProps, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  memo,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useState,
+} from "react";
 
 import ChatView from "../ChatView";
 import {
@@ -125,7 +133,7 @@ export function ChatMountLoader() {
   );
 }
 
-export function DeferredChatView(props: {
+export const DeferredChatView = memo(function DeferredChatView(props: {
   threadId: ThreadId;
   hideHeader?: boolean;
   paneScopeId: string;
@@ -240,4 +248,4 @@ export function DeferredChatView(props: {
       {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
     />
   );
-}
+});

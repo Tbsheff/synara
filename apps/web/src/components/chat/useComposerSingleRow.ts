@@ -41,7 +41,8 @@ export function useComposerSingleRow(input: {
 }): boolean {
   const { formRef, eligible, prompt, prediction = null } = input;
   const [fits, setFits] = useState(true);
-  const singleRow = eligible && fits;
+  const isEmptyInput = prompt.length === 0 && !prediction;
+  const singleRow = eligible && (isEmptyInput || fits);
   const rowChromeWidthRef = useRef<number | null>(null);
   const promptRef = useRef(prompt);
   const predictionRef = useRef(prediction);
@@ -88,6 +89,10 @@ export function useComposerSingleRow(input: {
       const currentPrediction = predictionRef.current;
       if (currentPrompt.includes("\n")) {
         setFits(false);
+        return;
+      }
+      if (currentPrompt.length === 0 && !currentPrediction && rowChromeWidthRef.current !== null) {
+        rowRejectedInputRef.current = null;
         return;
       }
       // Fractional widths: a rounded clientWidth leaves a sub-pixel band where the row wraps while the block measures the line as fitting.

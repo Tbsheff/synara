@@ -27,6 +27,7 @@ import {
   type WorkspaceThreadEntry,
 } from "../lib/hosts/workspaceSidebar";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { executionKey } from "../lib/hosts/executionContext";
 import * as Schema from "effect/Schema";
 import { CATALOG_OPEN_EVENT } from "~/lib/projectCatalog/navigation";
@@ -80,10 +81,7 @@ import {
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import {
-  getActiveComposerSendThreadIds,
-  subscribeComposerSends,
-} from "~/lib/composerSendOwnership";
+import { useWorktreeComposerSendThreadIds } from "~/hooks/useWorktreeComposerSendThreadIds";
 import { autoAnimate } from "@formkit/auto-animate";
 import {
   useCallback,
@@ -91,7 +89,9 @@ import {
   useEffectEvent,
   useLayoutEffect,
   lazy,
+  memo,
   startTransition,
+  useDeferredValue,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -187,7 +187,6 @@ import { reconcileDeletedThreadsFromClient } from "../lib/deletedThreadClientRec
 import { deleteProjectFromClient } from "../lib/projectDelete";
 import { persistAppStateNow, useStore } from "../store";
 import { deepEqualJson } from "../storeNormalization";
-import { useThreadIdsWithPendingDraft } from "../composerDraftStore";
 import { getThreadFromState } from "../threadDerivation";
 import {
   resolveShortcutCommand,
@@ -203,6 +202,7 @@ import {
   createAllThreadsSelector,
   createProjectLastActivityAtSelector,
   createSidebarDisplayThreadsSelector,
+  createSidebarThreadSummariesSelector,
   isSidebarThreadVisible,
 } from "../storeSelectors";
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
@@ -1499,7 +1499,52 @@ function renderChildThreadStems(
   return stems;
 }
 
-export default function Sidebar() {
+type SidebarProjectLastActivityAt = ReturnType<
+  ReturnType<typeof createProjectLastActivityAtSelector>
+>;
+
+interface SidebarDeferredStoreProps {
+  readonly sidebarThreadSummaryById: Record<string, SidebarThreadSummary>;
+  readonly sidebarThreads: readonly SidebarThreadSummary[];
+  readonly sidebarTreeThreads: readonly SidebarThreadSummary[];
+  readonly projectLastActivityAt: SidebarProjectLastActivityAt;
+}
+
+const selectSidebarThreadSummaries = createSidebarThreadSummariesSelector();
+
+const Sidebar = memo(function Sidebar() {
+  const { settings: appSettings } = useAppSettings();
+  const hideAutomationRunThreads = !appSettings.showAutomationRunThreads;
+  const selectSidebarTreeThreads = useMemo(
+    () => createSidebarDisplayThreadsSelector({ hideAutomationRunThreads }),
+    [hideAutomationRunThreads],
+  );
+  const selectProjectLastActivityAt = useMemo(() => createProjectLastActivityAtSelector(), []);
+  const liveSidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
+  const liveSidebarThreads = useStore(selectSidebarThreadSummaries);
+  const liveSidebarTreeThreads = useStore(selectSidebarTreeThreads);
+  const liveProjectLastActivityAt = useStore(selectProjectLastActivityAt);
+  const sidebarThreadSummaryById = useDeferredValue(liveSidebarThreadSummaryById);
+  const sidebarThreads = useDeferredValue(liveSidebarThreads);
+  const sidebarTreeThreads = useDeferredValue(liveSidebarTreeThreads);
+  const projectLastActivityAt = useDeferredValue(liveProjectLastActivityAt);
+
+  return (
+    <SidebarInner
+      sidebarThreadSummaryById={sidebarThreadSummaryById}
+      sidebarThreads={sidebarThreads}
+      sidebarTreeThreads={sidebarTreeThreads}
+      projectLastActivityAt={projectLastActivityAt}
+    />
+  );
+});
+
+const SidebarInner = memo(function SidebarInner({
+  sidebarThreadSummaryById,
+  sidebarThreads: deferredSidebarThreads,
+  sidebarTreeThreads,
+  projectLastActivityAt,
+}: SidebarDeferredStoreProps) {
   const { t, formatLocale } = useTranslation();
 
   const githubProvisioningAvailable = useSyncExternalStore(
@@ -1527,7 +1572,6 @@ export default function Sidebar() {
   const openRailSpacesProject = useRailShellStore((store) => store.openSpacesProject);
   const closeRailSpacesProject = useRailShellStore((store) => store.closeSpacesProject);
   const reconcileRailShell = useRailShellStore((store) => store.reconcile);
-  const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
   const syncServerShellSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const markThreadVisited = useStore((store) => store.markThreadVisited);
   const markThreadUnread = useStore((store) => store.markThreadUnread);
@@ -1547,11 +1591,7 @@ export default function Sidebar() {
   const openTerminalThreadPage = useTerminalStateStore((state) => state.openTerminalThreadPage);
   const clearProjectDraftThreads = useComposerDraftStore((store) => store.clearProjectDraftThreads);
   const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
-  const activeComposerSendThreadIds = useSyncExternalStore(
-    subscribeComposerSends,
-    getActiveComposerSendThreadIds,
-    getActiveComposerSendThreadIds,
-  );
+  const activeComposerSendThreadIds = useWorktreeComposerSendThreadIds();
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
   const persistedPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
@@ -1880,6 +1920,29 @@ export default function Sidebar() {
   const [dismissedThreadStatusKeyByThreadId, setDismissedThreadStatusKeyByThreadId] = useState<
     Record<string, string>
   >(() => readSidebarUiState().dismissedThreadStatusKeyByThreadId);
+  const activeDismissedThreadStatusKeyByThreadId = useMemo(() => {
+    const keys = Object.keys(dismissedThreadStatusKeyByThreadId);
+    if (keys.length === 0) {
+      return dismissedThreadStatusKeyByThreadId;
+    }
+    let hasStale = false;
+    for (const key of keys) {
+      if (!Object.hasOwn(sidebarThreadSummaryById, key)) {
+        hasStale = true;
+        break;
+      }
+    }
+    if (!hasStale) {
+      return dismissedThreadStatusKeyByThreadId;
+    }
+    const next: Record<string, string> = {};
+    for (const key of keys) {
+      if (Object.hasOwn(sidebarThreadSummaryById, key)) {
+        next[key] = dismissedThreadStatusKeyByThreadId[key]!;
+      }
+    }
+    return next;
+  }, [dismissedThreadStatusKeyByThreadId, sidebarThreadSummaryById]);
   const [lastThreadRoute, setLastThreadRoute] = useState(
     () => readSidebarUiState().lastThreadRoute,
   );
@@ -1972,13 +2035,6 @@ export default function Sidebar() {
       return next;
     });
   }, []);
-  const selectSidebarTreeThreads = useMemo(
-    () => createSidebarDisplayThreadsSelector({ hideAutomationRunThreads }),
-    [hideAutomationRunThreads],
-  );
-  const sidebarTreeThreads = useStore(selectSidebarTreeThreads);
-  const selectProjectLastActivityAt = useMemo(() => createProjectLastActivityAtSelector(), []);
-  const projectLastActivityAt = useStore(selectProjectLastActivityAt);
   const { summaryFor, summariesByProjectId, coordinatorThreadIds, membersLoaded } =
     useProjectAgentSummaries();
   const {
@@ -1988,7 +2044,10 @@ export default function Sidebar() {
     groupThreads: groupSidebarThreads,
     visibleNonGroupThreads: visibleNonGroupSidebarThreads,
     activityNonGroupThreads: activityNonGroupSidebarThreads,
-  } = useActivityThreads({ hideAutomationRunThreads });
+  } = useActivityThreads({
+    hideAutomationRunThreads,
+    sidebarThreads: deferredSidebarThreads,
+  });
   const agentChildrenByThreadId = useMemo(
     () => (nestChildThreads ? groupAgentCreatedChildren(sidebarThreads) : null),
     [nestChildThreads, sidebarThreads],
@@ -2065,7 +2124,7 @@ export default function Sidebar() {
     const count = countNeedsYouActions(
       visibleNonGroupSidebarThreads,
       activeSidebarThreadId,
-      dismissedThreadStatusKeyByThreadId,
+      activeDismissedThreadStatusKeyByThreadId,
     );
     const labels = [
       ...(count > 0
@@ -2085,7 +2144,7 @@ export default function Sidebar() {
       : null;
   }, [
     activeSidebarThreadId,
-    dismissedThreadStatusKeyByThreadId,
+    activeDismissedThreadStatusKeyByThreadId,
     inboxAvailable,
     unreadChatRecaps,
     visibleNonGroupSidebarThreads,
@@ -2149,7 +2208,7 @@ export default function Sidebar() {
   );
   const resolveThreadStatusForSidebar = useCallback(
     (thread: SidebarThreadSummary) => {
-      const dismissedStatusKey = dismissedThreadStatusKeyByThreadId[thread.id];
+      const dismissedStatusKey = activeDismissedThreadStatusKeyByThreadId[thread.id];
       return resolveThreadStatusPill({
         thread: dismissedStatusKey === undefined ? thread : { ...thread, dismissedStatusKey },
         hasPendingApprovals: thread.hasPendingApprovals,
@@ -2161,7 +2220,7 @@ export default function Sidebar() {
           thread.session === null,
       });
     },
-    [activeComposerSendThreadIds, dismissedThreadStatusKeyByThreadId],
+    [activeComposerSendThreadIds, activeDismissedThreadStatusKeyByThreadId],
   );
   const resolveActivityPriorityTierForSidebar = useCallback(
     (thread: SidebarThreadSummary) =>
@@ -2327,7 +2386,6 @@ export default function Sidebar() {
       studioWorkspaceRoot,
     ],
   );
-  const draftThreadIdSet = useThreadIdsWithPendingDraft();
   const [projectRunDiscoveryReady, setProjectRunDiscoveryReady] = useState(false);
   useEffect(() => {
     if (!threadsHydrated || projectRunDiscoveryReady) return;
@@ -4353,7 +4411,7 @@ export default function Sidebar() {
         chatSectionExpanded,
         chatThreadListExtraPages,
         projectThreadListExtraPagesByCwd: Object.fromEntries(threadListExtraPagesByProjectCwd),
-        dismissedThreadStatusKeyByThreadId,
+        dismissedThreadStatusKeyByThreadId: activeDismissedThreadStatusKeyByThreadId,
         lastThreadRoute: nextLastThreadRoute,
         activityViewEnabled,
         activityScope,
@@ -4366,7 +4424,7 @@ export default function Sidebar() {
       activityViewEnabled,
       chatSectionExpanded,
       chatThreadListExtraPages,
-      dismissedThreadStatusKeyByThreadId,
+      activeDismissedThreadStatusKeyByThreadId,
       threadListExtraPagesByProjectCwd,
     ],
   );
@@ -5751,6 +5809,9 @@ export default function Sidebar() {
   const railSpacesPagedProjectId = railSpacesProject?.id ?? null;
 
   useEffect(() => {
+    if (threadListExtraPagesByProjectCwd.size === 0) {
+      return;
+    }
     const settle = window.setTimeout(() => {
       setThreadListExtraPagesByProjectCwd((current) =>
         pruneProjectThreadListPagingForCollapsedProjects({
@@ -5764,7 +5825,7 @@ export default function Sidebar() {
       );
     }, 0);
     return () => window.clearTimeout(settle);
-  }, [railSpacesPagedProjectId, standardProjects]);
+  }, [railSpacesPagedProjectId, standardProjects, threadListExtraPagesByProjectCwd.size]);
 
   useEffect(() => {
     if (!shouldPrunePinnedThreads({ threadsHydrated })) {
@@ -5781,26 +5842,11 @@ export default function Sidebar() {
   ]);
 
   useEffect(() => {
-    const settle = window.setTimeout(() => {
-      setDismissedThreadStatusKeyByThreadId((current) => {
-        const nextEntries = Object.entries(current).filter(([threadId]) =>
-          Object.hasOwn(sidebarThreadSummaryById, threadId),
-        );
-        if (nextEntries.length === Object.keys(current).length) {
-          return current;
-        }
-        return Object.fromEntries(nextEntries);
-      });
-    }, 0);
-    return () => window.clearTimeout(settle);
-  }, [sidebarThreadSummaryById]);
-
-  useEffect(() => {
     persistSidebarUiState({
       chatSectionExpanded,
       chatThreadListExtraPages,
       projectThreadListExtraPagesByCwd: Object.fromEntries(threadListExtraPagesByProjectCwd),
-      dismissedThreadStatusKeyByThreadId,
+      dismissedThreadStatusKeyByThreadId: activeDismissedThreadStatusKeyByThreadId,
       lastThreadRoute,
       activityViewEnabled,
       activityScope,
@@ -5812,7 +5858,7 @@ export default function Sidebar() {
     activityViewEnabled,
     chatSectionExpanded,
     chatThreadListExtraPages,
-    dismissedThreadStatusKeyByThreadId,
+    activeDismissedThreadStatusKeyByThreadId,
     threadListExtraPagesByProjectCwd,
     lastThreadRoute,
   ]);
@@ -6252,7 +6298,6 @@ export default function Sidebar() {
         isSettled={false}
         isPinned={pinnedThreadIdSet.has(thread.id)}
         threadJumpLabel={visibleThreadJumpLabelByThreadId.get(thread.id) ?? null}
-        hasPendingDraft={draftThreadIdSet.has(thread.id)}
         pr={
           prByThreadId.has(thread.id)
             ? (prByThreadId.get(thread.id) ?? null)
@@ -8449,6 +8494,451 @@ export default function Sidebar() {
     !isOnGroups &&
     activityViewEnabled;
 
+  const settingsSidebarNode = isOnSettings ? (
+    <SidebarGroup className="p-0">
+      <SidebarMenu className="px-1.5 pt-1.5">
+        <SidebarPrimaryAction
+          icon={BackArrowIcon}
+          iconClassName="rtl:-scale-x-100"
+          label={backToThreadsLabel}
+          active={false}
+          badge={null}
+          onClick={returnHomeFromSubPanel}
+        />
+      </SidebarMenu>
+      <SidebarPanelTitle title={t("workspace:toast_settings")} />
+      <SettingsSidebarNav
+        activeSection={activeSettingsSection}
+        accountsNeedingSignIn={settingsAccountSummary?.needingSignIn}
+        searchContext={{ accounts: settingsAccountSummary?.searchAccounts }}
+        onSelectSection={(section, options) => {
+          void navigate({
+            to: "/settings",
+            search: (previous) => ({
+              ...(workspaceSurfaceHref === null
+                ? previous
+                : { computer: settingsSectionSearch.environment }),
+              ...settingsPageSearch(section, options?.target),
+            }),
+          });
+        }}
+      />
+    </SidebarGroup>
+  ) : null;
+
+  const automationsSidebarNode =
+    !isOnSettings && showRailAutomationsPanel ? (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SidebarMenu className="px-1.5 pt-1.5">
+          <SidebarPrimaryAction
+            icon={BackArrowIcon}
+            iconClassName="rtl:-scale-x-100"
+            label={backToThreadsLabel}
+            active={false}
+            badge={null}
+            onClick={returnHomeFromSubPanel}
+          />
+        </SidebarMenu>
+        <Suspense fallback={null}>
+          <LazyRailAutomationsPanel
+            createOpen={automationCreateOpen}
+            onCreateOpenChange={setAutomationCreateOpen}
+          />
+        </Suspense>
+      </div>
+    ) : null;
+
+  const matesSidebarNode =
+    !isOnSettings && !showRailAutomationsPanel && showRailMatesPanel ? (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SidebarMenu className="px-1.5 pt-1.5">
+          <SidebarPrimaryAction
+            icon={BackArrowIcon}
+            iconClassName="rtl:-scale-x-100"
+            label={backToThreadsLabel}
+            active={false}
+            badge={null}
+            onClick={returnHomeFromSubPanel}
+          />
+        </SidebarMenu>
+        <MatesSidebar />
+      </div>
+    ) : null;
+
+  const showPrimarySidebarSurface =
+    !isOnSettings && !showRailAutomationsPanel && !showRailMatesPanel;
+
+  const sidebarPrimaryNavNode =
+    showPrimarySidebarSurface && !isOnGroups ? (
+      <SidebarGroup
+        className="shrink-0 px-1.5 pt-1.5 pb-1"
+        onContextMenu={isMobile ? handleNavContextMenu : undefined}
+      >
+        <div className="flex items-center gap-1">
+          <SidebarMenu className="min-w-0 flex-1 gap-0.5">
+            {(["newThread"] as const).map((id) => {
+              const item = sidebarNavDescriptors[id];
+              return (
+                <SidebarPrimaryAction
+                  key={id}
+                  tourAnchor={id}
+                  icon={item.icon}
+                  {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
+                  label={item.label}
+                  active={item.active}
+                  badge={item.badge}
+                  onClick={item.onClick}
+                  {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                  {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                />
+              );
+            })}
+          </SidebarMenu>
+          <SidebarIconButton
+            icon={SearchIcon}
+            label={t("workspace:primaryActions_search")}
+            glyph="chrome"
+            size="lg"
+            className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
+            tooltip={t("workspace:search", { value0: searchShortcutLabel })}
+            tooltipSide="bottom"
+            onClick={() => setSearchPaletteOpen(true)}
+          />
+          <SidebarActivityBellButton
+            active={activityViewEnabled}
+            showUnreadDot={hasUnreadActivity}
+            shortcutLabel={activityShortcutLabel}
+            className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
+            onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
+          />
+        </div>
+        {isMobile ? null : (
+          <SidebarMenu className="mt-0.5 gap-0.5">
+            {([...(inboxAvailable ? (["inbox"] as const) : []), "canvas"] as const).map((id) => {
+              const item = sidebarNavDescriptors[id];
+              return (
+                <SidebarPrimaryAction
+                  key={id}
+                  tourAnchor={id}
+                  icon={item.icon}
+                  {...(item.iconClassName ? { iconClassName: item.iconClassName } : {})}
+                  label={item.label}
+                  active={item.active}
+                  badge={item.badge}
+                  onClick={item.onClick}
+                  {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
+                  {...(item.onFocus ? { onFocus: item.onFocus } : {})}
+                />
+              );
+            })}
+          </SidebarMenu>
+        )}
+      </SidebarGroup>
+    ) : null;
+
+  const sidebarGroupsNode =
+    showPrimarySidebarSurface && isOnGroups ? (
+      <>
+        <SidebarMenu className="px-1.5 pt-1.5">
+          <SidebarPrimaryAction
+            icon={BackArrowIcon}
+            iconClassName="rtl:-scale-x-100"
+            label={backToThreadsLabel}
+            active={false}
+            badge={null}
+            onClick={returnHomeFromSubPanel}
+          />
+        </SidebarMenu>
+        <SidebarGroupsSurface
+          defaultModelSelection={resolveDraftFallbackModelSelection({
+            projectDefault: null,
+            newChatDefault,
+          })}
+          onCreated={openNewCoordinator}
+          groupProjects={groupProjects}
+          remoteProjects={remoteGroupProjects.map((entry) => (
+            <SidebarMenuItem key={entry.key}>{renderWorkspaceProject(entry, null)}</SidebarMenuItem>
+          ))}
+          projectSidebarDataById={groupProjectSidebarDataById}
+          threadsHydrated={threadsHydrated}
+          visualActiveThreadId={visualActiveSidebarThreadId}
+          threadSortMenuProps={threadSortMenuProps}
+          renderThreadRow={renderThreadRow}
+          renderListSectionHeader={renderListSectionHeader}
+          renderPinnedThreadsSection={renderPinnedThreadsSection}
+          onOpenThread={activateThreadFromSidebarIntent}
+          onOpenGroupSettings={(projectId, mode, options) => {
+            setProjectAgentDialogState({ projectId, mode, ...options });
+          }}
+          onProjectContextMenu={handleProjectContextMenu}
+        />
+      </>
+    ) : null;
+
+  const sidebarActivityNode =
+    showPrimarySidebarSurface && !isOnGroups && activityViewEnabled ? (
+      <>
+        <SidebarGroup className="max-h-[38vh] shrink-0 overflow-y-auto px-1.5 pt-0.5 pb-1.5">
+          {orchestratorsSection}
+        </SidebarGroup>
+        <div className="mx-2 shrink-0 border-t border-border/50" />
+        <ScrollArea hideScrollbars scrollFade className="h-auto min-h-0 flex-1">
+          <SidebarGroup className="px-1.5 py-1.5">
+            <SidebarActivityView
+              threads={activityThreads}
+              projectById={activityProjectById}
+              externalRows={externalActivityRows}
+              activeThreadId={activityActiveThreadId}
+              pinnedThreadIdSet={activityPinnedThreadIdSet}
+              visualActiveThreadId={activityVisualActiveThreadId}
+              settledOverrideByThreadId={activitySettledOverrideByThreadId}
+              childThreadNesting={activityChildThreadNesting}
+              threadsHydrated={threadsHydrated}
+              scopeSelection={activityScope}
+              onScopeSelectionChange={setActivityScope}
+              groupMode={activityGroupMode}
+              onChangeGroupMode={setActivityGroupMode}
+              resolveThreadStatus={resolveThreadStatusForSidebar}
+              onOpenThread={activateThreadFromSidebarIntent}
+              onOpenThreadPullRequest={openThreadPullRequest}
+              onSetThreadSettled={setThreadSettledWithToast}
+              onReturnSnoozedThread={(threadId) => setThreadSnoozedUntil(threadId, null)}
+              onToggleThreadPinned={toggleThreadPinned}
+              onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
+              onMarkThreadRead={markThreadVisited}
+              onRenameThread={openRenameThreadDialog}
+              onThreadRenamePointerUp={handleThreadRenamePointerUp}
+              onThreadContextMenu={(threadId, position) => {
+                void handleThreadContextMenu(threadId, position);
+              }}
+              onProjectContextMenu={handleProjectContextMenu}
+              prByThreadId={prByThreadId}
+              threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
+              onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
+              renderThreadHoverCard={(thread, anchorId) =>
+                renderThreadHoverCardPopup(thread, anchorId, activityActiveThreadId === thread.id)
+              }
+              onCreateChat={handlePrimaryNewThread}
+              onAddProject={handleStartAddProject}
+            />
+          </SidebarGroup>
+        </ScrollArea>
+      </>
+    ) : null;
+
+  const handleSpaceCreate = useStableCallback(() => openSpaceCreator());
+  const handleSpaceEdit = useStableCallback((space: { readonly id: SpaceId }) =>
+    openSpaceEditor(space.id),
+  );
+  const handleSpaceDelete = useStableCallback((space: { readonly id: SpaceId }) => {
+    void handleDeleteSpace(space.id);
+  });
+  const handleSpaceRename = useStableCallback(
+    (space: Parameters<typeof handleRenameSpace>[0], name: string) => {
+      void handleRenameSpace(space, name);
+    },
+  );
+  const handleSpaceDropProject = useStableCallback(
+    (projectId: ProjectId, spaceId: SpaceId | null) => {
+      void handleMoveProjectToSpace(projectId, spaceId);
+    },
+  );
+  const handleOpenSettingsFromFooter = useStableCallback(() => {
+    selectRailRouteItem("settings");
+    void navigate({ to: "/settings" });
+  });
+
+  const spaceSwitcherNode = (
+    <SpaceSwitcher
+      spaces={spaces}
+      activeSpaceId={activeSpaceId}
+      activityBySpaceId={spaceActivityById}
+      voidSpace={voidSpace}
+      onSelect={handleSelectSpace}
+      onCreate={handleSpaceCreate}
+      onEdit={handleSpaceEdit}
+      onDelete={handleSpaceDelete}
+      onReorder={handleReorderSpaces}
+      onRenameSpace={handleSpaceRename}
+      onEditVoid={openVoidEditor}
+      onRenameVoid={handleRenameVoid}
+      onResetVoid={resetVoidSpace}
+      onDropProject={handleSpaceDropProject}
+      jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
+    />
+  );
+
+  const sidebarProjectsTreeNode =
+    showPrimarySidebarSurface && !isOnGroups && !activityViewEnabled && !showRailSpacesPanel ? (
+      <SidebarGroup className="px-1.5 py-1.5">
+        {spaceSwitcherNode}
+        {renderPinnedThreadsSection()}
+        {orchestratorsSection}
+        {renderListSectionHeader(
+          t("workspace:sections_projects"),
+          <>
+            {workspaceProjects.length > 0 ? (
+              <SidebarIconButton
+                icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
+                label={
+                  allProjectsExpanded
+                    ? focusedProjectId
+                      ? t("workspace:collapseAllProjectsExceptTheActiveProject")
+                      : t("workspace:collapse_collapseAllProjects")
+                    : t("workspace:collapse_expandAllProjects")
+                }
+                className="disabled:cursor-default disabled:opacity-45"
+                onClick={handleToggleProjects}
+                tooltip={
+                  allProjectsExpanded
+                    ? focusedProjectId
+                      ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
+                      : t("workspace:collapse_collapseAllProjects")
+                    : t("workspace:collapse_expandAllProjects")
+                }
+                tooltipSide="bottom"
+              />
+            ) : null}
+            <SidebarMarkAllReadButton
+              disabled={unreadSidebarThreads.length === 0}
+              onMarkAllRead={() => markActivityThreadsRead(unreadSidebarThreads, markThreadVisited)}
+            />
+            <ProjectSortMenu
+              projectSortOrder={appSettings.sidebarProjectSortOrder}
+              onProjectSortOrderChange={(sortOrder) => {
+                updateSettings({ sidebarProjectSortOrder: sortOrder });
+              }}
+              {...threadSortMenuProps}
+            />
+            <SidebarIconButton
+              icon={AddPlusIcon}
+              label={t("workspace:sections_addProject")}
+              onClick={handleStartAddProject}
+              tooltip={t("workspace:sections_addProject")}
+              tooltipSide="right"
+            />
+          </>,
+          { revealOnHover: true },
+        )}
+
+        {isManualProjectSorting ? (
+          <DndContext
+            sensors={projectDnDSensors}
+            collisionDetection={projectCollisionDetection}
+            modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+            onDragStart={handleProjectDragStart}
+            onDragEnd={handleProjectDragEnd}
+            onDragCancel={handleProjectDragCancel}
+          >
+            <SidebarMenu data-testid="workspace-project-list" className="gap-3">
+              <SortableContext
+                items={workspaceProjects.map((entry) => entry.key)}
+                strategy={verticalListSortingStrategy}
+              >
+                {workspaceProjects.map((entry) => (
+                  <SortableProjectItem key={entry.key} projectId={entry.key}>
+                    {(dragHandleProps) => renderWorkspaceProject(entry, dragHandleProps)}
+                  </SortableProjectItem>
+                ))}
+              </SortableContext>
+            </SidebarMenu>
+          </DndContext>
+        ) : (
+          <SidebarMenu
+            data-testid="workspace-project-list"
+            ref={attachProjectListAutoAnimateRef}
+            className="gap-3"
+          >
+            {workspaceProjects.map((entry) => (
+              <SidebarMenuItem key={entry.key} className="rounded-md">
+                {renderWorkspaceProject(entry, null)}
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        )}
+
+        {projectEmptyState === "loading" && (
+          <div
+            className="space-y-2 px-2 pt-4"
+            aria-live="polite"
+            aria-label={t("workspace:emptyStates_loadingProjectsAriaLabel")}
+          >
+            <div className="text-center text-ui text-muted-foreground">
+              {t("workspace:emptyStates_loadingProjects")}
+            </div>
+            <div className="mx-auto grid w-full max-w-42 gap-1.5 opacity-70">
+              <div className="h-2 rounded-full bg-muted/55 motion-safe:animate-pulse" />
+              <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 motion-safe:animate-pulse" />
+              <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 motion-safe:animate-pulse" />
+            </div>
+          </div>
+        )}
+
+        {projectEmptyState === "empty" && (
+          <SpaceEmptyState
+            space={activeSpace}
+            hasProjectsElsewhere={allStandardProjectsBase.length > 0}
+            onMoveProjects={() => {
+              if (activeSpace) openSpaceProjectPicker(activeSpace.id);
+            }}
+          />
+        )}
+      </SidebarGroup>
+    ) : null;
+
+  const sidebarFooterNode =
+    !isMobile || (DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings) ? (
+      <SidebarFooter className="gap-1.5 border-t border-sidebar-border p-2 font-system-ui">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <div className="flex flex-col gap-1">
+              {DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings ? (
+                <Suspense fallback={null}>
+                  <DebugFeatureFlagsMenu />
+                </Suspense>
+              ) : null}
+              {isMobile ? null : (
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 items-center gap-1">
+                    <AccountFooterControl />
+                    {showDesktopUpdateButton && desktopUpdateState ? (
+                      <DesktopUpdateRailButton
+                        state={desktopUpdateState}
+                        installing={installingDesktopUpdate}
+                        onClick={handleDesktopUpdateButtonClick}
+                      />
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {railMoreMenu}
+                    <SidebarHelpMenu {...sidebarHelpMenuProps} onCustomizeSidebar={null} />
+                    <SidebarIconButton
+                      icon={
+                        isOnSettings
+                          ? railItemGlyphs("settings").active
+                          : railItemGlyphs("settings").idle
+                      }
+                      iconClassName="size-4"
+                      size="lg"
+                      label={t("workspace:toast_settings")}
+                      tooltip={t("workspace:toast_settings")}
+                      tooltipSide="top"
+                      aria-current={isOnSettings ? "page" : undefined}
+                      className={appRailButtonClassName(isOnSettings, {
+                        railIndicator: false,
+                        compact: true,
+                      })}
+                      onClick={handleOpenSettingsFromFooter}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    ) : null;
+
   return (
     <>
       {railCustomizeAnchor ? (
@@ -8527,384 +9017,28 @@ export default function Sidebar() {
               </SidebarGroup>
             ) : null}
             {isOnSettings ? (
-              <SidebarGroup className="p-0">
-                <SidebarMenu className="px-1.5 pt-1.5">
-                  <SidebarPrimaryAction
-                    icon={BackArrowIcon}
-                    iconClassName="rtl:-scale-x-100"
-                    label={backToThreadsLabel}
-                    active={false}
-                    badge={null}
-                    onClick={returnHomeFromSubPanel}
-                  />
-                </SidebarMenu>
-                <SidebarPanelTitle title={t("workspace:toast_settings")} />
-                <SettingsSidebarNav
-                  activeSection={activeSettingsSection}
-                  accountsNeedingSignIn={settingsAccountSummary?.needingSignIn}
-                  searchContext={{ accounts: settingsAccountSummary?.searchAccounts }}
-                  onSelectSection={(section, options) => {
-                    void navigate({
-                      to: "/settings",
-                      search: (previous) => ({
-                        ...(workspaceSurfaceHref === null
-                          ? previous
-                          : { computer: settingsSectionSearch.environment }),
-                        ...settingsPageSearch(section, options?.target),
-                      }),
-                    });
-                  }}
-                />
-              </SidebarGroup>
+              settingsSidebarNode
             ) : showRailAutomationsPanel ? (
-              <div className="flex min-h-0 flex-1 flex-col">
-                <SidebarMenu className="px-1.5 pt-1.5">
-                  <SidebarPrimaryAction
-                    icon={BackArrowIcon}
-                    iconClassName="rtl:-scale-x-100"
-                    label={backToThreadsLabel}
-                    active={false}
-                    badge={null}
-                    onClick={returnHomeFromSubPanel}
-                  />
-                </SidebarMenu>
-                <Suspense fallback={null}>
-                  <LazyRailAutomationsPanel
-                    createOpen={automationCreateOpen}
-                    onCreateOpenChange={setAutomationCreateOpen}
-                  />
-                </Suspense>
-              </div>
+              automationsSidebarNode
             ) : showRailMatesPanel ? (
-              <div className="flex min-h-0 flex-1 flex-col">
-                <SidebarMenu className="px-1.5 pt-1.5">
-                  <SidebarPrimaryAction
-                    icon={BackArrowIcon}
-                    iconClassName="rtl:-scale-x-100"
-                    label={backToThreadsLabel}
-                    active={false}
-                    badge={null}
-                    onClick={returnHomeFromSubPanel}
-                  />
-                </SidebarMenu>
-                <MatesSidebar />
-              </div>
+              matesSidebarNode
             ) : (
-              <>
-                <div
-                  key={sidebarSurfaceKey}
-                  className={cn(
-                    "sidebar-surface-enter",
-                    pinActivityChrome && "flex min-h-0 flex-1 flex-col",
-                  )}
-                >
-                  {!isOnGroups ? (
-                    <SidebarGroup
-                      className="shrink-0 px-1.5 pt-1.5 pb-1"
-                      onContextMenu={isMobile ? handleNavContextMenu : undefined}
-                    >
-                      <div className="flex items-center gap-1">
-                        <SidebarMenu className="min-w-0 flex-1 gap-0.5">
-                          {(["newThread"] as const).map((id) => {
-                            const item = sidebarNavDescriptors[id];
-                            return (
-                              <SidebarPrimaryAction
-                                key={id}
-                                tourAnchor={id}
-                                icon={item.icon}
-                                {...(item.iconClassName
-                                  ? { iconClassName: item.iconClassName }
-                                  : {})}
-                                label={item.label}
-                                active={item.active}
-                                badge={item.badge}
-                                onClick={item.onClick}
-                                {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-                                {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-                              />
-                            );
-                          })}
-                        </SidebarMenu>
-                        <SidebarIconButton
-                          icon={SearchIcon}
-                          label={t("workspace:primaryActions_search")}
-                          glyph="chrome"
-                          size="lg"
-                          className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
-                          tooltip={t("workspace:search", { value0: searchShortcutLabel })}
-                          tooltipSide="bottom"
-                          onClick={() => setSearchPaletteOpen(true)}
-                        />
-                        <SidebarActivityBellButton
-                          active={activityViewEnabled}
-                          showUnreadDot={hasUnreadActivity}
-                          shortcutLabel={activityShortcutLabel}
-                          className="size-[var(--app-density-row-height,1.75rem)] rounded-md"
-                          onClick={() => setActivityViewEnabledSmoothly(!activityViewEnabled)}
-                        />
-                      </div>
-                      {isMobile ? null : (
-                        <SidebarMenu className="mt-0.5 gap-0.5">
-                          {(
-                            [...(inboxAvailable ? (["inbox"] as const) : []), "canvas"] as const
-                          ).map((id) => {
-                            const item = sidebarNavDescriptors[id];
-                            return (
-                              <SidebarPrimaryAction
-                                key={id}
-                                tourAnchor={id}
-                                icon={item.icon}
-                                {...(item.iconClassName
-                                  ? { iconClassName: item.iconClassName }
-                                  : {})}
-                                label={item.label}
-                                active={item.active}
-                                badge={item.badge}
-                                onClick={item.onClick}
-                                {...(item.onMouseEnter ? { onMouseEnter: item.onMouseEnter } : {})}
-                                {...(item.onFocus ? { onFocus: item.onFocus } : {})}
-                              />
-                            );
-                          })}
-                        </SidebarMenu>
-                      )}
-                    </SidebarGroup>
-                  ) : null}
-
-                  {isOnGroups ? (
-                    <>
-                      <SidebarMenu className="px-1.5 pt-1.5">
-                        <SidebarPrimaryAction
-                          icon={BackArrowIcon}
-                          iconClassName="rtl:-scale-x-100"
-                          label={backToThreadsLabel}
-                          active={false}
-                          badge={null}
-                          onClick={returnHomeFromSubPanel}
-                        />
-                      </SidebarMenu>
-                      <SidebarGroupsSurface
-                        defaultModelSelection={resolveDraftFallbackModelSelection({
-                          projectDefault: null,
-                          newChatDefault,
-                        })}
-                        onCreated={openNewCoordinator}
-                        groupProjects={groupProjects}
-                        remoteProjects={remoteGroupProjects.map((entry) => (
-                          <SidebarMenuItem key={entry.key}>
-                            {renderWorkspaceProject(entry, null)}
-                          </SidebarMenuItem>
-                        ))}
-                        projectSidebarDataById={groupProjectSidebarDataById}
-                        threadsHydrated={threadsHydrated}
-                        visualActiveThreadId={visualActiveSidebarThreadId}
-                        threadSortMenuProps={threadSortMenuProps}
-                        renderThreadRow={renderThreadRow}
-                        renderListSectionHeader={renderListSectionHeader}
-                        renderPinnedThreadsSection={renderPinnedThreadsSection}
-                        onOpenThread={activateThreadFromSidebarIntent}
-                        onOpenGroupSettings={(projectId, mode, options) => {
-                          setProjectAgentDialogState({ projectId, mode, ...options });
-                        }}
-                        onProjectContextMenu={handleProjectContextMenu}
-                      />
-                    </>
-                  ) : activityViewEnabled ? (
-                    <>
-                      <SidebarGroup className="max-h-[38vh] shrink-0 overflow-y-auto px-1.5 pt-0.5 pb-1.5">
-                        {orchestratorsSection}
-                      </SidebarGroup>
-                      <div className="mx-2 shrink-0 border-t border-border/50" />
-                      <ScrollArea hideScrollbars scrollFade className="h-auto min-h-0 flex-1">
-                        <SidebarGroup className="px-1.5 py-1.5">
-                          <SidebarActivityView
-                            threads={activityThreads}
-                            projectById={activityProjectById}
-                            externalRows={externalActivityRows}
-                            activeThreadId={activityActiveThreadId}
-                            pinnedThreadIdSet={activityPinnedThreadIdSet}
-                            visualActiveThreadId={activityVisualActiveThreadId}
-                            settledOverrideByThreadId={activitySettledOverrideByThreadId}
-                            childThreadNesting={activityChildThreadNesting}
-                            threadsHydrated={threadsHydrated}
-                            scopeSelection={activityScope}
-                            onScopeSelectionChange={setActivityScope}
-                            groupMode={activityGroupMode}
-                            onChangeGroupMode={setActivityGroupMode}
-                            resolveThreadStatus={resolveThreadStatusForSidebar}
-                            onOpenThread={activateThreadFromSidebarIntent}
-                            onOpenThreadPullRequest={openThreadPullRequest}
-                            onSetThreadSettled={setThreadSettledWithToast}
-                            onReturnSnoozedThread={(threadId) =>
-                              setThreadSnoozedUntil(threadId, null)
-                            }
-                            onToggleThreadPinned={toggleThreadPinned}
-                            onArchiveThread={(threadId) => void archiveThreadWithUndo(threadId)}
-                            onMarkThreadRead={markThreadVisited}
-                            onRenameThread={openRenameThreadDialog}
-                            onThreadRenamePointerUp={handleThreadRenamePointerUp}
-                            onThreadContextMenu={(threadId, position) => {
-                              void handleThreadContextMenu(threadId, position);
-                            }}
-                            onProjectContextMenu={handleProjectContextMenu}
-                            prByThreadId={prByThreadId}
-                            threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
-                            onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
-                            renderThreadHoverCard={(thread, anchorId) =>
-                              renderThreadHoverCardPopup(
-                                thread,
-                                anchorId,
-                                activityActiveThreadId === thread.id,
-                              )
-                            }
-                            onCreateChat={handlePrimaryNewThread}
-                            onAddProject={handleStartAddProject}
-                          />
-                        </SidebarGroup>
-                      </ScrollArea>
-                    </>
-                  ) : showRailSpacesPanel ? (
-                    renderRailSpacesPanel()
-                  ) : (
-                    <SidebarGroup className="px-1.5 py-1.5">
-                      <SpaceSwitcher
-                        spaces={spaces}
-                        activeSpaceId={activeSpaceId}
-                        activityBySpaceId={spaceActivityById}
-                        voidSpace={voidSpace}
-                        onSelect={handleSelectSpace}
-                        onCreate={() => openSpaceCreator()}
-                        onEdit={(space) => openSpaceEditor(space.id)}
-                        onDelete={(space) => void handleDeleteSpace(space.id)}
-                        onReorder={handleReorderSpaces}
-                        onRenameSpace={(space, name) => void handleRenameSpace(space, name)}
-                        onEditVoid={openVoidEditor}
-                        onRenameVoid={handleRenameVoid}
-                        onResetVoid={resetVoidSpace}
-                        onDropProject={(projectId, spaceId) =>
-                          void handleMoveProjectToSpace(projectId, spaceId)
-                        }
-                        jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
-                      />
-                      {renderPinnedThreadsSection()}
-                      {orchestratorsSection}
-                      {renderListSectionHeader(
-                        t("workspace:sections_projects"),
-                        <>
-                          {workspaceProjects.length > 0 ? (
-                            <SidebarIconButton
-                              icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
-                              label={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              className="disabled:cursor-default disabled:opacity-45"
-                              onClick={handleToggleProjects}
-                              tooltip={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              tooltipSide="bottom"
-                            />
-                          ) : null}
-                          <SidebarMarkAllReadButton
-                            disabled={unreadSidebarThreads.length === 0}
-                            onMarkAllRead={() =>
-                              markActivityThreadsRead(unreadSidebarThreads, markThreadVisited)
-                            }
-                          />
-                          <ProjectSortMenu
-                            projectSortOrder={appSettings.sidebarProjectSortOrder}
-                            onProjectSortOrderChange={(sortOrder) => {
-                              updateSettings({ sidebarProjectSortOrder: sortOrder });
-                            }}
-                            {...threadSortMenuProps}
-                          />
-                          <SidebarIconButton
-                            icon={AddPlusIcon}
-                            label={t("workspace:sections_addProject")}
-                            onClick={handleStartAddProject}
-                            tooltip={t("workspace:sections_addProject")}
-                            tooltipSide="right"
-                          />
-                        </>,
-                        { revealOnHover: true },
-                      )}
-
-                      {isManualProjectSorting ? (
-                        <DndContext
-                          sensors={projectDnDSensors}
-                          collisionDetection={projectCollisionDetection}
-                          modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-                          onDragStart={handleProjectDragStart}
-                          onDragEnd={handleProjectDragEnd}
-                          onDragCancel={handleProjectDragCancel}
-                        >
-                          <SidebarMenu data-testid="workspace-project-list" className="gap-3">
-                            <SortableContext
-                              items={workspaceProjects.map((entry) => entry.key)}
-                              strategy={verticalListSortingStrategy}
-                            >
-                              {workspaceProjects.map((entry) => (
-                                <SortableProjectItem key={entry.key} projectId={entry.key}>
-                                  {(dragHandleProps) =>
-                                    renderWorkspaceProject(entry, dragHandleProps)
-                                  }
-                                </SortableProjectItem>
-                              ))}
-                            </SortableContext>
-                          </SidebarMenu>
-                        </DndContext>
-                      ) : (
-                        <SidebarMenu
-                          data-testid="workspace-project-list"
-                          ref={attachProjectListAutoAnimateRef}
-                          className="gap-3"
-                        >
-                          {workspaceProjects.map((entry) => (
-                            <SidebarMenuItem key={entry.key} className="rounded-md">
-                              {renderWorkspaceProject(entry, null)}
-                            </SidebarMenuItem>
-                          ))}
-                        </SidebarMenu>
-                      )}
-
-                      {projectEmptyState === "loading" && (
-                        <div
-                          className="space-y-2 px-2 pt-4"
-                          aria-live="polite"
-                          aria-label={t("workspace:emptyStates_loadingProjectsAriaLabel")}
-                        >
-                          <div className="text-center text-ui text-muted-foreground">
-                            {t("workspace:emptyStates_loadingProjects")}
-                          </div>
-                          <div className="mx-auto grid w-full max-w-42 gap-1.5 opacity-70">
-                            <div className="h-2 rounded-full bg-muted/55 motion-safe:animate-pulse" />
-                            <div className="mx-auto h-2 w-4/5 rounded-full bg-muted/40 motion-safe:animate-pulse" />
-                            <div className="mx-auto h-2 w-3/5 rounded-full bg-muted/30 motion-safe:animate-pulse" />
-                          </div>
-                        </div>
-                      )}
-
-                      {projectEmptyState === "empty" && (
-                        <SpaceEmptyState
-                          space={activeSpace}
-                          hasProjectsElsewhere={allStandardProjectsBase.length > 0}
-                          onMoveProjects={() => {
-                            if (activeSpace) openSpaceProjectPicker(activeSpace.id);
-                          }}
-                        />
-                      )}
-                    </SidebarGroup>
-                  )}
-                </div>
-              </>
+              <div
+                key={sidebarSurfaceKey}
+                className={cn(
+                  "sidebar-surface-enter",
+                  pinActivityChrome && "flex min-h-0 flex-1 flex-col",
+                )}
+              >
+                {sidebarPrimaryNavNode}
+                {isOnGroups
+                  ? sidebarGroupsNode
+                  : activityViewEnabled
+                    ? sidebarActivityNode
+                    : showRailSpacesPanel
+                      ? renderRailSpacesPanel()
+                      : sidebarProjectsTreeNode}
+              </div>
             )}
             {showProjectTree && snoozedSidebarThreads.length > 0 ? (
               <SidebarGroup className="px-1.5 pt-1 pb-2">
@@ -9041,60 +9175,7 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          {!isMobile || (DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings) ? (
-            <SidebarFooter className="gap-1.5 border-t border-sidebar-border p-2 font-system-ui">
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <div className="flex flex-col gap-1">
-                    {DebugFeatureFlagsMenu && showDebugFeatureFlagsMenu && !isOnSettings ? (
-                      <Suspense fallback={null}>
-                        <DebugFeatureFlagsMenu />
-                      </Suspense>
-                    ) : null}
-                    {isMobile ? null : (
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex min-w-0 items-center gap-1">
-                          <AccountFooterControl />
-                          {showDesktopUpdateButton && desktopUpdateState ? (
-                            <DesktopUpdateRailButton
-                              state={desktopUpdateState}
-                              installing={installingDesktopUpdate}
-                              onClick={handleDesktopUpdateButtonClick}
-                            />
-                          ) : null}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {railMoreMenu}
-                          <SidebarHelpMenu {...sidebarHelpMenuProps} onCustomizeSidebar={null} />
-                          <SidebarIconButton
-                            icon={
-                              isOnSettings
-                                ? railItemGlyphs("settings").active
-                                : railItemGlyphs("settings").idle
-                            }
-                            iconClassName="size-4"
-                            size="lg"
-                            label={t("workspace:toast_settings")}
-                            tooltip={t("workspace:toast_settings")}
-                            tooltipSide="top"
-                            aria-current={isOnSettings ? "page" : undefined}
-                            className={appRailButtonClassName(isOnSettings, {
-                              railIndicator: false,
-                              compact: true,
-                            })}
-                            onClick={() => {
-                              selectRailRouteItem("settings");
-                              void navigate({ to: "/settings" });
-                            }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </SidebarMenuItem>
-              </SidebarMenu>
-            </SidebarFooter>
-          ) : null}
+          {sidebarFooterNode}
         </nav>
       </div>
 
@@ -9653,7 +9734,9 @@ export default function Sidebar() {
       ) : null}
     </>
   );
-}
+});
+
+export default Sidebar;
 
 // Keyed by the thread's message array, which the store keeps reference-stable while that thread's messages are unchanged.
 const searchPaletteMessagesByThreadMessages = new WeakMap<

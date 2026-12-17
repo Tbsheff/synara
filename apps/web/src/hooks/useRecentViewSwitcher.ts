@@ -34,6 +34,7 @@ import { isSidechatThread } from "@synara/shared/sidechatThread";
 type NewThreadContext = ReturnType<typeof useHandleNewThread>;
 
 const EMPTY_RECENT_VIEW_ENTRIES: RecentViewDisplayEntry[] = [];
+const EMPTY_DRAFT_THREADS_BY_ID: Readonly<Record<string, never>> = {};
 const EMPTY_SIDEBAR_SUMMARIES: Readonly<Record<string, never>> = {};
 const EMPTY_TERMINAL_STATES: Readonly<Record<string, never>> = {};
 
@@ -65,8 +66,10 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
   const { prewarmThreadDetail, prewarmThreadDetailForActivation, prewarmThreadDetails } =
     useThreadDetailPrewarm();
   const persistedPinnedThreadIds = usePinnedThreadsStore((state) => state.pinnedThreadIds);
-  const draftThreadsByThreadId = useComposerDraftStore((state) => state.draftThreadsByThreadId);
   const switcherOpen = recentSwitcherState !== null;
+  const draftThreadsByThreadId = useComposerDraftStore((state) =>
+    switcherOpen ? state.draftThreadsByThreadId : EMPTY_DRAFT_THREADS_BY_ID,
+  );
   const sidebarThreadSummaryById = useStore((state) =>
     switcherOpen ? state.sidebarThreadSummaryById : EMPTY_SIDEBAR_SUMMARIES,
   );

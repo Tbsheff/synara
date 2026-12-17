@@ -115,6 +115,9 @@ export interface ChatTurnSubmissionInput {
   settings: AppSettings;
   isVoiceTranscribing: ReturnType<typeof useComposerVoiceController>["isVoiceTranscribing"];
   waitForPendingComposerImages: ReturnType<typeof useComposerImageIntake>["waitForPending"];
+  resolvePendingComposerImagesIfIdle?: ReturnType<
+    typeof useComposerImageIntake
+  >["resolvePendingIfIdle"];
   turnDispatchSettings: TurnDispatchSettings;
   computerControlChangeSequence: RefObject<number>;
   armTranscriptAutoFollow: ReturnType<typeof useChatTranscriptScroll>["armTranscriptAutoFollow"];

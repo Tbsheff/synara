@@ -429,7 +429,7 @@ const renderProviderIcon = (provider: ProviderKind | null, className: string) =>
   );
 };
 
-export function ChatHeader({
+export const ChatHeader = React.memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadEntryPoint,
@@ -893,4 +893,4 @@ export function ChatHeader({
       </div>
     </div>
   );
-}
+});

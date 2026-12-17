@@ -151,6 +151,27 @@ describe("createThreadShellSettingsSelector", () => {
     expect(streamed).toBe(before);
   });
 
+  it("keeps its result when message-activity or visit metadata updates on send", () => {
+    const selectSettings = createThreadShellSettingsSelector(threadIdA);
+    const before = selectSettings(makeState({ threadShellById: { [threadIdA]: shellA } }));
+    const afterSend = selectSettings(
+      makeState({
+        threadShellById: {
+          [threadIdA]: {
+            ...shellA,
+            updatedAt: "2026-01-01T00:00:05.000Z",
+            latestUserMessageAt: "2026-01-01T00:00:05.000Z",
+            latestHumanMessageAt: "2026-01-01T00:00:05.000Z",
+            latestReplyPreview: "Newest reply preview",
+            lastVisitedAt: "2026-01-01T00:00:05.000Z",
+          },
+        },
+      }),
+    );
+
+    expect(afterSend).toBe(before);
+  });
+
   it("returns the new shell when a setting changes, appears, or is dropped", () => {
     const selectSettings = createThreadShellSettingsSelector(threadIdA);
     selectSettings(makeState({ threadShellById: { [threadIdA]: shellA } }));

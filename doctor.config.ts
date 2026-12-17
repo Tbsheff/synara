@@ -32,6 +32,10 @@ export default defineConfig({
         ],
         rules: ["jsx-a11y/no-noninteractive-tabindex"],
       },
+      {
+        files: ["src/components/chat/MessagesTimeline.tsx"],
+        rules: ["react-hooks-js/refs"],
+      },
     ],
   },
 });

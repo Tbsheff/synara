@@ -183,7 +183,7 @@ function EnvironmentRecapSection({
   );
 }
 
-export function EnvironmentPanel(props: EnvironmentPanelProps) {
+export const EnvironmentPanel = memo(function EnvironmentPanel(props: EnvironmentPanelProps) {
   const { open, variant, railBottom } = props;
   return (
     <SidePanelOverlay
@@ -200,7 +200,7 @@ export function EnvironmentPanel(props: EnvironmentPanelProps) {
       </div>
     </SidePanelOverlay>
   );
-}
+});
 
 const FrozenEnvironmentPanelBody = memo(EnvironmentPanelBody, (_previous, next) => !next.open);
 

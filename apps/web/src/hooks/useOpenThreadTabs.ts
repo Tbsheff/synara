@@ -1,14 +1,11 @@
 import type { ProjectId, ThreadId } from "@synara/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { stripDiffSearchParams } from "../diffRouteSearch";
-import {
-  getActiveComposerSendThreadIds,
-  subscribeComposerSends,
-} from "../lib/composerSendOwnership";
+import { useWorktreeComposerSendThreadIds } from "./useWorktreeComposerSendThreadIds";
 import {
   buildOpenThreadTabs,
   canKeepOpenThreadTab,
@@ -29,11 +26,7 @@ export function useOpenThreadTabs(input: {
   const threadIds = useOpenThreadTabsStore((state) => state.threadIds);
   const pruneThreadTabs = useOpenThreadTabsStore((state) => state.pruneThreadTabs);
   const threadsHydrated = useStore((state) => state.threadsHydrated);
-  const activeComposerSendThreadIds = useSyncExternalStore(
-    subscribeComposerSends,
-    getActiveComposerSendThreadIds,
-    getActiveComposerSendThreadIds,
-  );
+  const activeComposerSendThreadIds = useWorktreeComposerSendThreadIds();
   const summaries = useStore(
     useShallow((state) => threadIds.map((threadId) => state.sidebarThreadSummaryById[threadId])),
   );

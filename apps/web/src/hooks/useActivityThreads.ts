@@ -104,17 +104,25 @@ function deriveActivityThreads(inputs: ActivityThreadInputs): ActivityThreads {
   return result;
 }
 
+const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
+const selectEmptySidebarThreads = () => EMPTY_SIDEBAR_THREADS;
+
 export function useActivityThreads({
   hideAutomationRunThreads,
+  sidebarThreads: sidebarThreadsOverride,
 }: {
   readonly hideAutomationRunThreads: boolean;
+  readonly sidebarThreads?: readonly SidebarThreadSummary[];
 }): ActivityThreads {
   const projects = useStore((store) => store.projects);
   const homeDir = useWorkspacePathsStore((store) => store.homeDir);
   const chatWorkspaceRoot = useWorkspacePathsStore((store) => store.chatWorkspaceRoot);
   const studioWorkspaceRoot = useWorkspacePathsStore((store) => store.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((store) => store.groupsWorkspaceRoot);
-  const sidebarThreads = useStore(selectSidebarThreads);
+  const subscribedSidebarThreads = useStore(
+    sidebarThreadsOverride ? selectEmptySidebarThreads : selectSidebarThreads,
+  );
+  const sidebarThreads = sidebarThreadsOverride ?? subscribedSidebarThreads;
   const coordinatorThreadIds = useCoordinatorThreadIds();
   const summariesByProjectId = useProjectAgentSummariesStore((state) => state.summariesByProjectId);
   const mateProjectIds = useMateProjectIds();
