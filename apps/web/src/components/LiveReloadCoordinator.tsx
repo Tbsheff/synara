@@ -28,7 +28,10 @@ import { cn } from "~/lib/utils";
 import { settleAttempt } from "~/lib/settle";
 import {
   describePendingReloadPill,
+  describePendingWebUpdatePill,
   describeReloadConfirmationCopy,
+  type PendingReloadPillSummary,
+  type PendingWebUpdatePillSummary,
 } from "./LiveReloadCoordinator.logic";
 
 const uiFont = "font-[family-name:var(--font-ui-family)]";
@@ -36,11 +39,102 @@ const BODY_CLASS =
   "relative rounded-t-[calc(var(--radius-2xl)-1px)] border-b border-[color:var(--color-border-light)] bg-[var(--color-background-surface-under)] px-4 pt-3 pb-3.5";
 const FOOTER_CLASS = "relative flex items-center gap-2 px-3 py-2";
 
+function LiveReloadWebUpdatePill(props: {
+  readonly pill: PendingWebUpdatePillSummary;
+  readonly reloading: boolean;
+  readonly onReload: () => void;
+  readonly onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="live-reload-web-update-pill"
+      className={cn(
+        uiFont,
+        "flex max-w-[360px] items-center gap-2 rounded-full border border-border bg-popover/95 py-1.5 pr-1.5 pl-3 shadow-md backdrop-blur-md",
+      )}
+    >
+      <StatusDot pulse className="bg-emerald-500" />
+      <span className="truncate text-ui-sm font-medium text-foreground">{props.pill.headline}</span>
+      {props.pill.detail ? (
+        <span className="shrink-0 font-mono text-ui-xs tabular-nums text-muted-foreground">
+          {props.pill.detail}
+        </span>
+      ) : null}
+      <span aria-hidden="true" className="text-ui-xs text-muted-foreground">
+        ·
+      </span>
+      <Button
+        size="xs"
+        variant="default"
+        className="rounded-full"
+        disabled={props.reloading}
+        onClick={props.onReload}
+      >
+        {props.reloading ? "Reloading…" : "Reload"}
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        className="rounded-full"
+        aria-label="Dismiss UI update notice"
+        onClick={props.onDismiss}
+      >
+        Hide
+      </Button>
+    </div>
+  );
+}
+
+function LiveReloadServerPendingPill(props: {
+  readonly pill: PendingReloadPillSummary;
+  readonly reloading: boolean;
+  readonly onReload: () => void;
+  readonly onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="live-reload-pending-pill"
+      className={cn(
+        uiFont,
+        "flex max-w-[360px] items-center gap-2.5 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-md backdrop-blur-md",
+      )}
+    >
+      <StatusDot
+        pulse={!props.pill.busy}
+        className={props.pill.busy ? "bg-amber-500" : "bg-emerald-500"}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-ui-sm font-medium text-foreground">{props.pill.headline}</div>
+        <div className="truncate text-ui-xs tabular-nums text-muted-foreground">
+          {props.pill.detail}
+        </div>
+      </div>
+      <Button size="xs" variant="outline" disabled={props.reloading} onClick={props.onReload}>
+        {props.reloading ? "Reloading…" : "Reload Now"}
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-label="Dismiss pending reload notice"
+        onClick={props.onDismiss}
+      >
+        Hide
+      </Button>
+    </div>
+  );
+}
+
 export function LiveReloadCoordinator() {
   const liveReloadBridge = window.desktopBridge?.liveReload;
   const [state, setState] = useState<DesktopLiveReloadState | null>(null);
   const [dismissedSnapshotKey, setDismissedSnapshotKey] = useState<string | null>(null);
+  const [dismissedWebBuildId, setDismissedWebBuildId] = useState<string | null>(null);
   const [reloadingNow, setReloadingNow] = useState(false);
+  const [reloadingWeb, setReloadingWeb] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState<DesktopLiveReloadConfirmationRequest | null>(
     null,
   );
@@ -78,6 +172,25 @@ export function LiveReloadCoordinator() {
     [confirmRequest, liveReloadBridge],
   );
 
+  const handleReloadWebUi = useCallback(async () => {
+    if (reloadingWeb) return;
+    setReloadingWeb(true);
+    await settleAttempt(
+      async () => {
+        const reloaded = await liveReloadBridge?.reloadWebUi?.();
+        if (!reloaded) {
+          window.location.reload();
+        }
+      },
+      () => {
+        window.location.reload();
+      },
+      () => {
+        setReloadingWeb(false);
+      },
+    );
+  }, [liveReloadBridge, reloadingWeb]);
+
   const handleReloadNowFromPill = useCallback(async () => {
     if (!liveReloadBridge?.reloadBackend || reloadingNow) return;
     setReloadingNow(true);
@@ -109,6 +222,7 @@ export function LiveReloadCoordinator() {
     return null;
   }
 
+  const webPill = describePendingWebUpdatePill(state, dismissedWebBuildId);
   const pill = describePendingReloadPill(state, dismissedSnapshotKey);
   const confirmCopy = confirmRequest ? describeReloadConfirmationCopy(confirmRequest) : null;
   const confirmActiveThreads = Array.isArray(confirmRequest?.activeThreads)
@@ -117,39 +231,24 @@ export function LiveReloadCoordinator() {
 
   return (
     <>
-      {pill.visible ? (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="live-reload-pending-pill"
-          className={cn(
-            uiFont,
-            "fixed right-4 bottom-4 z-[220] flex max-w-[360px] items-center gap-2.5 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-md backdrop-blur-md",
-          )}
-        >
-          <StatusDot pulse={!pill.busy} className={pill.busy ? "bg-amber-500" : "bg-emerald-500"} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-ui-sm font-medium text-foreground">{pill.headline}</div>
-            <div className="truncate text-ui-xs tabular-nums text-muted-foreground">
-              {pill.detail}
-            </div>
-          </div>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={reloadingNow}
-            onClick={() => void handleReloadNowFromPill()}
-          >
-            {reloadingNow ? "Reloading…" : "Reload Now"}
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label="Dismiss pending reload notice"
-            onClick={() => setDismissedSnapshotKey(pill.snapshotKey)}
-          >
-            Hide
-          </Button>
+      {webPill.visible || pill.visible ? (
+        <div className="fixed right-4 bottom-4 z-[220] flex flex-col items-end gap-2">
+          {webPill.visible ? (
+            <LiveReloadWebUpdatePill
+              pill={webPill}
+              reloading={reloadingWeb}
+              onReload={() => void handleReloadWebUi()}
+              onDismiss={() => setDismissedWebBuildId(webPill.buildId)}
+            />
+          ) : null}
+          {pill.visible ? (
+            <LiveReloadServerPendingPill
+              pill={pill}
+              reloading={reloadingNow}
+              onReload={() => void handleReloadNowFromPill()}
+              onDismiss={() => setDismissedSnapshotKey(pill.snapshotKey)}
+            />
+          ) : null}
         </div>
       ) : null}
 

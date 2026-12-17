@@ -4,6 +4,11 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  commitLiveWebBuild,
+  resolveLiveWebManifestPath,
+  resolveLiveWebRoot,
+} from "@synara/shared/liveHotSwap";
 import { migrationRuntimeSourceDigest } from "@synara/shared/migrationRecovery";
 
 import {
@@ -129,6 +134,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     expect(result.connectedUrl).toBe("http://localhost:5733");
@@ -175,6 +181,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     expect(result.connectedUrl).toBe("http://localhost:5912");
@@ -218,6 +225,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     // Fast startup budget elapses -> returns immediately with pendingViteUpgrade=true
@@ -263,6 +271,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     await vi.advanceTimersByTimeAsync(40);
@@ -306,6 +315,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     expect(serverChild).not.toBeNull();
@@ -359,6 +369,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
     await vi.advanceTimersByTimeAsync(20);
     const applied = await applyPromise;
@@ -424,6 +435,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot,
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     // Latch migration mismatch fallback.
@@ -464,6 +476,7 @@ describe("createLiveReloadSupervisor", () => {
         repoRoot,
         webDevUrl: "http://localhost:5733",
         serverEntry: undefined,
+        webMode: "vite-hmr",
       },
       platform: "win32",
       probeUrl: vi.fn(async () => true),
@@ -505,6 +518,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
       watchMode: "web-only",
       hibernationMinutes: 2,
     });
@@ -518,6 +532,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot: "/tmp/synara",
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
       watchMode: "web-and-server",
       hibernationMinutes: 2,
     });
@@ -575,6 +590,7 @@ describe("createLiveReloadSupervisor", () => {
       repoRoot,
       webDevUrl: "http://localhost:5733",
       serverEntry: undefined,
+      webMode: "vite-hmr",
     });
 
     const gen1Entry = supervisor.resolveStagedServerEntry(Path.join(distDir, "index.mjs"));
@@ -643,5 +659,102 @@ describe("createLiveReloadSupervisor", () => {
         name.startsWith(LIVE_RELOAD_SERVER_STAGE_PREFIX),
     );
     expect(leftover).toEqual([]);
+  });
+
+  it("defaults to static-hot-swap with zero spawned watchers, detects manifest.json buildId changes, and clears pendingReload after reload", async () => {
+    const repoRoot = makeTempDir("synara-static-hotswap-sup-");
+    FS.mkdirSync(Path.join(repoRoot, "apps/web"), { recursive: true });
+    FS.mkdirSync(Path.join(repoRoot, "apps/server"), { recursive: true });
+    FS.writeFileSync(Path.join(repoRoot, "package.json"), "{}");
+    FS.writeFileSync(Path.join(repoRoot, "apps/web/package.json"), "{}");
+    FS.writeFileSync(Path.join(repoRoot, "apps/server/package.json"), "{}");
+
+    const watchersByDir = new Map<
+      string,
+      Array<(eventType?: string, filename?: string | null) => void>
+    >();
+    const spawnChild = vi.fn(() => new FakeChild(9100));
+    const onStaticWebBuildChanged = vi.fn();
+
+    const supervisor = createLiveReloadSupervisor({
+      initialConfig: null,
+      platform: "win32",
+      spawnChild,
+      onStaticWebBuildChanged,
+      watchDir: (dirPath, listener) => {
+        const key = Path.resolve(dirPath);
+        const list = watchersByDir.get(key) ?? [];
+        list.push(listener);
+        watchersByDir.set(key, list);
+        return { close: vi.fn() };
+      },
+    });
+
+    const initial = await supervisor.applyConfig({
+      enabled: true,
+      autoStart: true,
+      repoRoot,
+      webDevUrl: "http://localhost:5733",
+      serverEntry: undefined,
+    });
+
+    expect(spawnChild).not.toHaveBeenCalled();
+    expect(initial.connectedUrl).toBeNull();
+    expect(initial.state.webMode).toBe("static-hot-swap");
+    expect(initial.state.tiers.web.status).toBe("fallback");
+    expect(initial.state.tiers.web.pendingReload).toBe(false);
+
+    supervisor.recordServedStaticWebBuild(null);
+    supervisor.markStaticWebBuildLoaded();
+
+    const stage1 = Path.join(resolveLiveWebRoot(repoRoot), ".stage-1");
+    FS.mkdirSync(stage1, { recursive: true });
+    FS.writeFileSync(Path.join(stage1, "index.html"), "<main>v1</main>");
+    await commitLiveWebBuild({
+      repoRoot,
+      stagedDir: stage1,
+      buildId: "20261217T060000Z-aaa1111-0001",
+      gitSha: "aaa1111",
+    });
+
+    for (const listener of watchersByDir.get(Path.resolve(repoRoot)) ?? []) {
+      listener("rename", ".synara-live");
+    }
+
+    expect(onStaticWebBuildChanged).toHaveBeenCalledTimes(1);
+    expect(supervisor.getState().tiers.web.status).toBe("active");
+    expect(supervisor.getState().tiers.web.staticBuildId).toBe("20261217T060000Z-aaa1111-0001");
+    expect(supervisor.getState().tiers.web.pendingReload).toBe(true);
+
+    supervisor.recordServedStaticWebBuild("20261217T060000Z-aaa1111-0001");
+    supervisor.markStaticWebBuildLoaded();
+    expect(supervisor.getState().tiers.web.pendingReload).toBe(false);
+
+    const stage2 = Path.join(resolveLiveWebRoot(repoRoot), ".stage-2");
+    FS.mkdirSync(stage2, { recursive: true });
+    FS.writeFileSync(Path.join(stage2, "index.html"), "<main>v2</main>");
+    await commitLiveWebBuild({
+      repoRoot,
+      stagedDir: stage2,
+      buildId: "20261217T070000Z-bbb2222-0002",
+      gitSha: "bbb2222",
+    });
+
+    for (const listener of watchersByDir.get(Path.resolve(resolveLiveWebRoot(repoRoot))) ?? []) {
+      listener("rename", "manifest.json");
+    }
+
+    expect(onStaticWebBuildChanged).toHaveBeenCalledTimes(2);
+    expect(supervisor.getState().tiers.web.staticBuildId).toBe("20261217T070000Z-bbb2222-0002");
+    expect(supervisor.getState().tiers.web.pendingReload).toBe(true);
+
+    FS.writeFileSync(resolveLiveWebManifestPath(repoRoot), "corrupt", "utf8");
+    for (const listener of watchersByDir.get(Path.resolve(resolveLiveWebRoot(repoRoot))) ?? []) {
+      listener("change", "manifest.json");
+    }
+    expect(supervisor.getState().tiers.web.status).toBe("fallback");
+    expect(supervisor.getState().tiers.web.pendingReload).toBe(false);
+
+    supervisor.dispose();
   });
 });

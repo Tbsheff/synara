@@ -110,7 +110,8 @@ import {
   DESKTOP_SHUTDOWN_ROUTE_PATH,
   type ServerShutdownController,
 } from "./serverShutdown";
-import { clearDevPromptOverrideCache } from "./devPromptOverrides";
+import { clearDevPromptOverrideCache, SYNARA_DEV_REPO_ROOT_ENV } from "./devPromptOverrides";
+import { resolveLiveWebRetainedAsset, resolveValidLiveWebDir } from "@synara/shared/liveHotSwap";
 import { resolveFavicon, tryParseHost } from "./siteFaviconCache";
 import {
   ifNoneMatchSatisfies,
@@ -1793,6 +1794,38 @@ function cachedImmutableStaticResponse(
   });
 }
 
+const serveRetainedLiveAsset = Effect.fn(function* (input: {
+  readonly devRepoRoot: string;
+  readonly relativePath: string;
+  readonly ifNoneMatch: string | undefined;
+}) {
+  if (!input.relativePath.startsWith("assets/")) return null;
+  const retainedPath = yield* Effect.promise(() =>
+    resolveLiveWebRetainedAsset(input.devRepoRoot, input.relativePath),
+  );
+  if (!retainedPath) return null;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const retainedInfo = yield* fileSystem
+    .stat(retainedPath)
+    .pipe(Effect.catch(() => Effect.succeed(null)));
+  if (!retainedInfo || retainedInfo.type !== "File") return null;
+  const retainedData = yield* fileSystem
+    .readFile(retainedPath)
+    .pipe(Effect.catch(() => Effect.succeed(null)));
+  if (!retainedData) return null;
+  const contentType = Mime.getType(retainedPath) ?? "application/octet-stream";
+  const etag = staticEtag(Number(retainedInfo.size), retainedInfo.mtime?.getTime() ?? 0);
+  const headers = {
+    "Cache-Control": staticCacheControl(input.relativePath),
+    Vary: "Accept-Encoding",
+    ETag: etag,
+  };
+  if (ifNoneMatchSatisfies(input.ifNoneMatch, etag)) {
+    return HttpServerResponse.empty({ status: 304, headers });
+  }
+  return HttpServerResponse.uint8Array(retainedData, { status: 200, contentType, headers });
+});
+
 export const staticAndDevEffectRouteLayer = HttpRouter.add(
   "GET",
   "*",
@@ -1806,7 +1839,13 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       return HttpServerResponse.redirect(config.devUrl.toString(), { status: 302 });
     }
 
-    if (!config.staticDir) {
+    const devRepoRoot = process.env[SYNARA_DEV_REPO_ROOT_ENV]?.trim() || null;
+    const liveWeb = devRepoRoot
+      ? yield* Effect.promise(() => resolveValidLiveWebDir(devRepoRoot))
+      : null;
+    const activeStaticDir = liveWeb?.dir ?? config.staticDir;
+
+    if (!activeStaticDir) {
       return HttpServerResponse.text("No static directory configured and no dev URL set.", {
         status: 503,
       });
@@ -1814,7 +1853,7 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
 
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const staticRoot = path.resolve(config.staticDir);
+    const staticRoot = path.resolve(activeStaticDir);
     const requestPath = url.pathname === "/" ? "/index.html" : url.pathname;
     const rawRelativePath = requestPath.replace(/^[/\\]+/, "");
     const relativePath = path.normalize(rawRelativePath).replace(/^[/\\]+/, "");
@@ -1926,6 +1965,14 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       .stat(filePath)
       .pipe(Effect.catch(() => Effect.succeed(null)));
     if (!fileInfo || fileInfo.type !== "File") {
+      if (liveWeb && devRepoRoot) {
+        const retainedResponse = yield* serveRetainedLiveAsset({
+          devRepoRoot,
+          relativePath,
+          ifNoneMatch: request.headers["if-none-match"],
+        });
+        if (retainedResponse) return retainedResponse;
+      }
       const fallback = yield* serveStaticFile(path.resolve(staticRoot, "index.html"));
       return fallback ?? HttpServerResponse.text("Not Found", { status: 404 });
     }

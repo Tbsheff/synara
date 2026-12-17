@@ -1217,6 +1217,8 @@ export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export type DesktopLiveReloadMode = "off" | "starting" | "active" | "fallback";
 
+export type DesktopLiveReloadWebMode = "static-hot-swap" | "vite-hmr";
+
 export type DesktopLiveReloadWatchMode = "web-and-server" | "web-only";
 
 export type DesktopLiveReloadWebTierStatus =
@@ -1268,6 +1270,12 @@ export interface DesktopLiveReloadTiers {
     readonly managed: boolean;
     readonly portAutoPicked: boolean;
     readonly lastError: string | null;
+    readonly mode?: DesktopLiveReloadWebMode;
+    readonly staticBuildId?: string | null;
+    readonly staticBuiltAt?: string | null;
+    readonly staticGitSha?: string | null;
+    readonly loadedBuildId?: string | null;
+    readonly pendingReload?: boolean;
   };
   readonly prompts: {
     readonly status: DesktopLiveReloadPromptTierStatus;
@@ -1313,6 +1321,7 @@ export interface DesktopLiveReloadState {
   readonly webDevUrl: string;
   readonly configuredWebDevUrl: string;
   readonly serverEntry: string | null;
+  readonly webMode?: DesktopLiveReloadWebMode;
   readonly watchMode: DesktopLiveReloadWatchMode;
   readonly hibernationMinutes: number;
   readonly hibernated: boolean;
@@ -1330,6 +1339,7 @@ export interface DesktopLiveReloadUpdateInput {
   readonly autoStart?: boolean;
   readonly repoRoot?: string | null;
   readonly webDevUrl?: string | null;
+  readonly webMode?: DesktopLiveReloadWebMode;
   readonly watchMode?: DesktopLiveReloadWatchMode;
   readonly hibernationMinutes?: number;
 }
@@ -1405,6 +1415,7 @@ export interface DesktopBridge {
     getState: () => Promise<DesktopLiveReloadState>;
     updateConfig: (input: DesktopLiveReloadUpdateInput) => Promise<DesktopLiveReloadState>;
     reloadBackend: (options?: { readonly force?: boolean }) => Promise<boolean>;
+    reloadWebUi?: () => Promise<boolean>;
     clearLogs?: () => Promise<DesktopLiveReloadState>;
     wakeWatchers?: () => Promise<DesktopLiveReloadState>;
     clearPromptOverrideCache?: () => Promise<boolean>;

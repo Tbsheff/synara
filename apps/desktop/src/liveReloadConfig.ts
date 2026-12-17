@@ -19,6 +19,7 @@ import * as Path from "node:path";
 import type {
   DesktopLiveReloadPromptOverride,
   DesktopLiveReloadWatchMode,
+  DesktopLiveReloadWebMode,
 } from "@synara/contracts";
 
 import {
@@ -28,6 +29,7 @@ import {
 
 export const LIVE_RELOAD_CONFIG_FILENAME = "live-reload.json";
 export const DEFAULT_LIVE_RELOAD_WEB_URL = "http://localhost:5733";
+export const DEFAULT_LIVE_RELOAD_WEB_MODE: DesktopLiveReloadWebMode = "static-hot-swap";
 export const DEFAULT_LIVE_RELOAD_WATCH_MODE: DesktopLiveReloadWatchMode = "web-and-server";
 export const DEFAULT_LIVE_RELOAD_HIBERNATION_MINUTES = 0;
 export const DEV_PROMPTS_RELATIVE_DIR = ".synara-dev/prompts";
@@ -56,6 +58,7 @@ export interface LiveReloadConfig {
   readonly repoRoot: string | undefined;
   readonly webDevUrl: string | undefined;
   readonly serverEntry: string | undefined;
+  readonly webMode?: DesktopLiveReloadWebMode;
   readonly watchMode?: DesktopLiveReloadWatchMode;
   readonly hibernationMinutes?: number;
 }
@@ -288,6 +291,23 @@ function parseRepoRootField(
   return { ok: true, value: resolved.path };
 }
 
+function parseWebModeField(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly value: DesktopLiveReloadWebMode | undefined }
+  | { readonly ok: false; readonly reason: string } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (raw === "static-hot-swap" || raw === "vite-hmr") {
+    return { ok: true, value: raw };
+  }
+  return {
+    ok: false,
+    reason: `"webMode" in ${LIVE_RELOAD_CONFIG_FILENAME} must be "static-hot-swap" or "vite-hmr"`,
+  };
+}
+
 function parseWatchModeField(
   raw: unknown,
 ):
@@ -322,6 +342,39 @@ function parseHibernationMinutesField(
   return { ok: true, value: Math.round(raw) };
 }
 
+function parseOptionalBooleanField(
+  raw: unknown,
+  fieldName: string,
+):
+  | { readonly ok: true; readonly value: boolean | undefined }
+  | { readonly ok: false; readonly reason: string } {
+  if (raw === undefined || typeof raw === "boolean") {
+    return { ok: true, value: raw };
+  }
+  return {
+    ok: false,
+    reason: `"${fieldName}" in ${LIVE_RELOAD_CONFIG_FILENAME} must be a boolean`,
+  };
+}
+
+function parseWebDevUrlField(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly value: string | undefined }
+  | { readonly ok: false; readonly reason: string } {
+  if (raw === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const normalized = normalizeLoopbackDevOrigin(raw);
+  if (!normalized) {
+    return {
+      ok: false,
+      reason: `"webDevUrl" must be a loopback HTTP origin (http://localhost:*, http://127.0.0.1:*, or http://[::1]:*)`,
+    };
+  }
+  return { ok: true, value: normalized };
+}
+
 function parseLiveReloadRecord(parsed: unknown): LiveReloadConfigReadResult {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
@@ -331,49 +384,25 @@ function parseLiveReloadRecord(parsed: unknown): LiveReloadConfigReadResult {
   }
 
   const record = parsed as Record<string, unknown>;
-  if (record.enabled !== undefined && typeof record.enabled !== "boolean") {
-    return {
-      status: "rejected",
-      reason: `"enabled" in ${LIVE_RELOAD_CONFIG_FILENAME} must be a boolean`,
-    };
-  }
-  if (record.autoStart !== undefined && typeof record.autoStart !== "boolean") {
-    return {
-      status: "rejected",
-      reason: `"autoStart" in ${LIVE_RELOAD_CONFIG_FILENAME} must be a boolean`,
-    };
-  }
-
-  const webDevUrl =
-    record.webDevUrl === undefined ? undefined : normalizeLoopbackDevOrigin(record.webDevUrl);
-  if (record.webDevUrl !== undefined && !webDevUrl) {
-    return {
-      status: "rejected",
-      reason: `"webDevUrl" must be a loopback HTTP origin (http://localhost:*, http://127.0.0.1:*, or http://[::1]:*)`,
-    };
-  }
-
+  const enabledField = parseOptionalBooleanField(record.enabled, "enabled");
+  if (!enabledField.ok) return { status: "rejected", reason: enabledField.reason };
+  const autoStartField = parseOptionalBooleanField(record.autoStart, "autoStart");
+  if (!autoStartField.ok) return { status: "rejected", reason: autoStartField.reason };
+  const webDevUrl = parseWebDevUrlField(record.webDevUrl);
+  if (!webDevUrl.ok) return { status: "rejected", reason: webDevUrl.reason };
   const repoRoot = parseRepoRootField(record);
-  if (!repoRoot.ok) {
-    return { status: "rejected", reason: repoRoot.reason };
-  }
-
+  if (!repoRoot.ok) return { status: "rejected", reason: repoRoot.reason };
+  const webMode = parseWebModeField(record.webMode);
+  if (!webMode.ok) return { status: "rejected", reason: webMode.reason };
   const watchMode = parseWatchModeField(record.watchMode);
-  if (!watchMode.ok) {
-    return { status: "rejected", reason: watchMode.reason };
-  }
-
+  if (!watchMode.ok) return { status: "rejected", reason: watchMode.reason };
   const hibernationMinutes = parseHibernationMinutesField(record.hibernationMinutes);
-  if (!hibernationMinutes.ok) {
-    return { status: "rejected", reason: hibernationMinutes.reason };
-  }
+  if (!hibernationMinutes.ok) return { status: "rejected", reason: hibernationMinutes.reason };
 
-  const enabled = record.enabled ?? false;
-  const autoStart = record.autoStart ?? (enabled && repoRoot.value !== undefined);
+  const enabled = enabledField.value ?? false;
+  const autoStart = autoStartField.value ?? (enabled && repoRoot.value !== undefined);
   const serverEntry = resolveServerEntryField(record.serverEntry, repoRoot.value, autoStart);
-  if (!serverEntry.ok) {
-    return { status: "rejected", reason: serverEntry.reason };
-  }
+  if (!serverEntry.ok) return { status: "rejected", reason: serverEntry.reason };
 
   return {
     status: "loaded",
@@ -381,8 +410,9 @@ function parseLiveReloadRecord(parsed: unknown): LiveReloadConfigReadResult {
       enabled,
       autoStart,
       repoRoot: repoRoot.value,
-      webDevUrl,
+      webDevUrl: webDevUrl.value,
       serverEntry: serverEntry.value,
+      ...(webMode.value !== undefined ? { webMode: webMode.value } : {}),
       ...(watchMode.value !== undefined ? { watchMode: watchMode.value } : {}),
       ...(hibernationMinutes.value !== undefined
         ? { hibernationMinutes: hibernationMinutes.value }
@@ -429,6 +459,7 @@ export function writeLiveReloadConfig(
     ...(config.repoRoot ? { repoRoot: config.repoRoot } : {}),
     ...(config.webDevUrl ? { webDevUrl: config.webDevUrl } : {}),
     ...(config.serverEntry ? { serverEntry: config.serverEntry } : {}),
+    ...(config.webMode !== undefined ? { webMode: config.webMode } : {}),
     ...(config.watchMode !== undefined ? { watchMode: config.watchMode } : {}),
     ...(config.hibernationMinutes !== undefined
       ? { hibernationMinutes: config.hibernationMinutes }
@@ -448,6 +479,7 @@ export function writeLiveReloadConfig(
     ...(validated.config.repoRoot ? { repoRoot: validated.config.repoRoot } : {}),
     webDevUrl: validated.config.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
     ...(validated.config.serverEntry ? { serverEntry: validated.config.serverEntry } : {}),
+    ...(validated.config.webMode !== undefined ? { webMode: validated.config.webMode } : {}),
     ...(validated.config.watchMode !== undefined ? { watchMode: validated.config.watchMode } : {}),
     ...(validated.config.hibernationMinutes !== undefined
       ? { hibernationMinutes: validated.config.hibernationMinutes }
@@ -561,9 +593,13 @@ export function resolveTrustedDevOriginForBackend(input: {
   if (input.isDevelopment || !input.liveReloadConfig?.enabled) {
     return null;
   }
-  return (
-    input.activeLiveReloadUrl ?? input.liveReloadConfig.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL
-  );
+  if (input.activeLiveReloadUrl) {
+    return input.activeLiveReloadUrl;
+  }
+  if ((input.liveReloadConfig.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE) === "static-hot-swap") {
+    return null;
+  }
+  return input.liveReloadConfig.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
 }
 
 /**

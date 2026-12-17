@@ -1,8 +1,19 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
 import * as Path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  commitLiveWebBuild,
+  resolveLiveWebManifestPath,
+  resolveLiveWebRoot,
+} from "@synara/shared/liveHotSwap";
 
-import { createDesktopStaticProtocolResolver } from "./desktopStaticProtocol";
+import {
+  createDesktopStaticProtocolResolver,
+  createHotSwapDesktopStaticProtocolResolver,
+  staticProtocolCacheControl,
+} from "./desktopStaticProtocol";
 
 const staticRoot = Path.resolve("/virtual/synara-static");
 const rootIndex = Path.join(staticRoot, "index.html");
@@ -94,5 +105,102 @@ describe("createDesktopStaticProtocolResolver", () => {
         (candidate) => candidate === staticRoot || candidate.startsWith(`${staticRoot}${Path.sep}`),
       ),
     ).toBe(true);
+  });
+});
+
+describe("createHotSwapDesktopStaticProtocolResolver", () => {
+  const tempDirs: string[] = [];
+
+  const makeTempDir = (prefix: string): string => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        FS.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("serves .synara-live/web/current with no-cache on index.html, immutable on assets/*, retained lazy chunks, and falls back to packaged assets when missing or corrupt", async () => {
+    const repoRoot = makeTempDir("synara-proto-repo-");
+    const fallbackRoot = makeTempDir("synara-proto-asar-");
+    FS.mkdirSync(Path.join(fallbackRoot, "assets"), { recursive: true });
+    FS.writeFileSync(Path.join(fallbackRoot, "index.html"), "<main>asar-ui</main>");
+    FS.writeFileSync(Path.join(fallbackRoot, "assets", "asar.js"), "export const asar = true;");
+
+    const onIndexServed = vi.fn();
+    const resolveRequest = createHotSwapDesktopStaticProtocolResolver({
+      fallbackRoot,
+      getLiveRepoRoot: () => repoRoot,
+      onIndexServed,
+    });
+
+    expect(resolveRequest("synara://app/index.html")).toEqual({
+      path: Path.join(fallbackRoot, "index.html"),
+      headers: { "Cache-Control": "no-cache" },
+    });
+    expect(onIndexServed).toHaveBeenLastCalledWith(null);
+
+    const stage1 = Path.join(resolveLiveWebRoot(repoRoot), ".stage-b1");
+    FS.mkdirSync(Path.join(stage1, "assets"), { recursive: true });
+    FS.writeFileSync(Path.join(stage1, "index.html"), "<main>live-b1</main>");
+    FS.writeFileSync(Path.join(stage1, "assets", "lazy-b1.js"), "export const b1 = 1;");
+    await commitLiveWebBuild({
+      repoRoot,
+      stagedDir: stage1,
+      buildId: "20261217T060000Z-b1-0001",
+      gitSha: "b1",
+    });
+
+    const stage2 = Path.join(resolveLiveWebRoot(repoRoot), ".stage-b2");
+    FS.mkdirSync(Path.join(stage2, "assets"), { recursive: true });
+    FS.writeFileSync(Path.join(stage2, "index.html"), "<main>live-b2</main>");
+    FS.writeFileSync(Path.join(stage2, "assets", "app-b2.js"), "export const b2 = 2;");
+    await commitLiveWebBuild({
+      repoRoot,
+      stagedDir: stage2,
+      buildId: "20261217T070000Z-b2-0002",
+      gitSha: "b2",
+    });
+
+    const liveIndex = resolveRequest("synara://app/index.html");
+    expect("path" in liveIndex && FS.readFileSync(liveIndex.path, "utf8")).toBe(
+      "<main>live-b2</main>",
+    );
+    expect("headers" in liveIndex && liveIndex.headers?.["Cache-Control"]).toBe("no-cache");
+    expect(onIndexServed).toHaveBeenLastCalledWith("20261217T070000Z-b2-0002");
+
+    const liveAsset = resolveRequest("synara://app/assets/app-b2.js");
+    expect("path" in liveAsset && FS.readFileSync(liveAsset.path, "utf8")).toBe(
+      "export const b2 = 2;",
+    );
+    expect("headers" in liveAsset && liveAsset.headers?.["Cache-Control"]).toBe(
+      "public, max-age=31536000, immutable",
+    );
+
+    const retainedLazyAsset = resolveRequest("synara://app/assets/lazy-b1.js");
+    expect("path" in retainedLazyAsset && FS.readFileSync(retainedLazyAsset.path, "utf8")).toBe(
+      "export const b1 = 1;",
+    );
+    expect("headers" in retainedLazyAsset && retainedLazyAsset.headers?.["Cache-Control"]).toBe(
+      "public, max-age=31536000, immutable",
+    );
+
+    FS.writeFileSync(resolveLiveWebManifestPath(repoRoot), "{corrupt", "utf8");
+    expect(resolveRequest("synara://app/index.html")).toEqual({
+      path: Path.join(fallbackRoot, "index.html"),
+      headers: { "Cache-Control": "no-cache" },
+    });
+    expect(onIndexServed).toHaveBeenLastCalledWith(null);
+
+    expect(staticProtocolCacheControl("assets/app-123.js")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(staticProtocolCacheControl("index.html")).toBe("no-cache");
   });
 });

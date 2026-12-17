@@ -9,6 +9,44 @@ import type {
   DesktopLiveReloadState,
 } from "@synara/contracts";
 
+export interface PendingWebUpdatePillSummary {
+  readonly visible: boolean;
+  readonly buildId: string | null;
+  readonly headline: string;
+  readonly detail: string | null;
+}
+
+export function describePendingWebUpdatePill(
+  state: DesktopLiveReloadState | null,
+  dismissedBuildId: string | null,
+): PendingWebUpdatePillSummary {
+  const webTier = state?.tiers?.web;
+  if (!state?.enabled || !webTier?.pendingReload) {
+    return {
+      visible: false,
+      buildId: null,
+      headline: "",
+      detail: null,
+    };
+  }
+  const buildId = webTier.staticBuildId ?? "pending";
+  if (dismissedBuildId === buildId) {
+    return {
+      visible: false,
+      buildId,
+      headline: "",
+      detail: null,
+    };
+  }
+  const detail = webTier.staticGitSha ? webTier.staticGitSha.slice(0, 7) : null;
+  return {
+    visible: true,
+    buildId,
+    headline: "UI update ready",
+    detail,
+  };
+}
+
 export interface PendingReloadPillSummary {
   readonly visible: boolean;
   readonly snapshotKey: string | null;

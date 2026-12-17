@@ -470,6 +470,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     getState: () => ipcRenderer.invoke(IPC.liveReload.getState),
     updateConfig: (input) => ipcRenderer.invoke(IPC.liveReload.updateConfig, input),
     reloadBackend: (options) => ipcRenderer.invoke(IPC.liveReload.reloadBackend, options),
+    reloadWebUi: () => ipcRenderer.invoke(IPC.liveReload.reloadWebUi),
     clearLogs: () => ipcRenderer.invoke(IPC.liveReload.clearLogs),
     wakeWatchers: () => ipcRenderer.invoke(IPC.liveReload.wakeWatchers),
     clearPromptOverrideCache: () => ipcRenderer.invoke(IPC.liveReload.clearPromptOverrideCache),

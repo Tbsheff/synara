@@ -635,6 +635,10 @@
     "./wsCompactWire": {
       "types": "./src/wsCompactWire.ts",
       "import": "./src/wsCompactWire.ts"
+    },
+    "./liveHotSwap": {
+      "types": "./src/liveHotSwap.ts",
+      "import": "./src/liveHotSwap.ts"
     }
   },
   "scripts": {

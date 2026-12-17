@@ -6,6 +6,7 @@ import {
   overallStatusPresentation,
   promptTierPresentation,
   resolveServerTierStatus,
+  resolveWebMode,
   resolveWebTierStatus,
   resolveWebTierUrl,
   serverTierPresentation,
@@ -145,5 +146,12 @@ describe("LiveReloadSettingsSection.logic", () => {
     expect(webTierPresentation("future-status" as never).label).toBe("Off");
     expect(serverTierPresentation(undefined).label).toBe("Off");
     expect(serverTierPresentation("future-status" as never).label).toBe("Off");
+
+    expect(webTierPresentation("active", { mode: "static-hot-swap" }).label).toBe("Hot-Swap");
+    expect(
+      webTierPresentation("active", { mode: "static-hot-swap", pendingReload: true }).label,
+    ).toBe("Reload ready");
+    expect(resolveWebMode(null)).toBe("static-hot-swap");
+    expect(resolveWebMode(legacyActiveState)).toBe("vite-hmr");
   });
 });

@@ -10,7 +10,13 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/unstable/http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  commitLiveWebBuild,
+  resolveLiveWebManifestPath,
+  resolveLiveWebRoot,
+} from "@synara/shared/liveHotSwap";
+import { SYNARA_DEV_REPO_ROOT_ENV } from "./devPromptOverrides";
 
 import { AuthError, ServerAuth, type ServerAuthShape } from "./auth/Services/ServerAuth";
 import { RemoteSessionRegistryLive } from "./remoteSessions/sessionRegistry";
@@ -753,6 +759,63 @@ describe("production Effect HTTP routes", () => {
       const spaFallback = await fetch(`${origin}/chat/thread-id`);
       expect(spaFallback.headers.get("cache-control")).toBe("no-cache");
     });
+  });
+
+  it("serves .synara-live/web/current with retained chunk fallback and falls back to staticDir when missing or corrupt", async () => {
+    const repoRoot = makeTempDir("synara-effect-live-repo-");
+    const staticDir = makeTempDir("synara-effect-static-fallback-");
+    mkdirSync(path.join(staticDir, "assets"), { recursive: true });
+    writeFileSync(path.join(staticDir, "index.html"), "<main>Packaged fallback</main>");
+
+    vi.stubEnv(SYNARA_DEV_REPO_ROOT_ENV, repoRoot);
+    try {
+      await withEffectServer(makeConfig({ staticDir }), { kind: "static" }, async (origin) => {
+        const missingLive = await fetch(`${origin}/`);
+        expect(missingLive.status).toBe(200);
+        expect(await missingLive.text()).toBe("<main>Packaged fallback</main>");
+
+        const stage1 = path.join(resolveLiveWebRoot(repoRoot), ".stage-1");
+        mkdirSync(path.join(stage1, "assets"), { recursive: true });
+        writeFileSync(path.join(stage1, "index.html"), "<main>Live build 1</main>");
+        writeFileSync(path.join(stage1, "assets", "old-chunk.js"), "export const old = 1;");
+        await commitLiveWebBuild({
+          repoRoot,
+          stagedDir: stage1,
+          buildId: "20261217T060000Z-s1-0001",
+          gitSha: "s1",
+        });
+
+        const stage2 = path.join(resolveLiveWebRoot(repoRoot), ".stage-2");
+        mkdirSync(path.join(stage2, "assets"), { recursive: true });
+        writeFileSync(path.join(stage2, "index.html"), "<main>Live build 2</main>");
+        writeFileSync(path.join(stage2, "assets", "new-chunk.js"), "export const next = 2;");
+        await commitLiveWebBuild({
+          repoRoot,
+          stagedDir: stage2,
+          buildId: "20261217T070000Z-s2-0002",
+          gitSha: "s2",
+        });
+
+        const liveIndex = await fetch(`${origin}/`);
+        expect(liveIndex.status).toBe(200);
+        expect(liveIndex.headers.get("cache-control")).toBe("no-cache");
+        expect(await liveIndex.text()).toBe("<main>Live build 2</main>");
+
+        const retainedChunk = await fetch(`${origin}/assets/old-chunk.js`);
+        expect(retainedChunk.status).toBe(200);
+        expect(retainedChunk.headers.get("cache-control")).toBe(
+          "public, max-age=31536000, immutable",
+        );
+        expect(await retainedChunk.text()).toBe("export const old = 1;");
+
+        writeFileSync(resolveLiveWebManifestPath(repoRoot), "{invalid");
+        const corruptFallback = await fetch(`${origin}/`);
+        expect(corruptFallback.status).toBe(200);
+        expect(await corruptFallback.text()).toBe("<main>Packaged fallback</main>");
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("rejects traversal attempts including sidecar-shaped paths", async () => {

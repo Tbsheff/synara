@@ -12,6 +12,7 @@ import type {
   DesktopLiveReloadServerTierStatus,
   DesktopLiveReloadState,
   DesktopLiveReloadWatchMode,
+  DesktopLiveReloadWebMode,
   DesktopLiveReloadWebTierStatus,
 } from "@synara/contracts";
 
@@ -21,6 +22,23 @@ export interface StatusBadgePresentation {
   readonly badgeClassName: string;
   readonly pulse?: boolean;
 }
+
+export const WEB_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: DesktopLiveReloadWebMode;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    value: "static-hot-swap",
+    label: "Static Hot-Swap",
+    description: "Zero idle CPU. Build with bun run hot-swap:web and reload in one click.",
+  },
+  {
+    value: "vite-hmr",
+    label: "Vite HMR (Legacy)",
+    description: "Always-on Vite dev server and server tsdown watch.",
+  },
+];
 
 export const WATCH_MODE_OPTIONS: ReadonlyArray<{
   readonly value: DesktopLiveReloadWatchMode;
@@ -94,11 +112,23 @@ export function overallStatusPresentation(
 
 export function webTierPresentation(
   status: DesktopLiveReloadWebTierStatus | undefined,
+  options?: {
+    readonly mode?: DesktopLiveReloadWebMode;
+    readonly pendingReload?: boolean;
+  },
 ): StatusBadgePresentation {
+  if (options?.mode === "static-hot-swap" && options.pendingReload) {
+    return {
+      label: "Reload ready",
+      dotClassName: "bg-amber-500",
+      badgeClassName: "text-amber-600 dark:text-amber-400",
+      pulse: true,
+    };
+  }
   switch (status) {
     case "active":
       return {
-        label: "Live HMR",
+        label: options?.mode === "static-hot-swap" ? "Hot-Swap" : "Live HMR",
         dotClassName: "bg-emerald-500",
         badgeClassName: "text-emerald-600 dark:text-emerald-400",
       };
@@ -193,6 +223,17 @@ export function serverTierPresentation(
         badgeClassName: "text-muted-foreground",
       };
   }
+}
+
+export function resolveWebMode(state: DesktopLiveReloadState | null): DesktopLiveReloadWebMode {
+  const explicit = state?.webMode ?? state?.tiers?.web?.mode;
+  if (explicit === "static-hot-swap" || explicit === "vite-hmr") {
+    return explicit;
+  }
+  if (state?.viteManaged) {
+    return "vite-hmr";
+  }
+  return "static-hot-swap";
 }
 
 export function resolveWebTierStatus(

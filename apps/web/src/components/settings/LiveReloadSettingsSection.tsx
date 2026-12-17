@@ -10,6 +10,7 @@ import type {
   DesktopLiveReloadState,
   DesktopLiveReloadUpdateInput,
   DesktopLiveReloadWatchMode,
+  DesktopLiveReloadWebMode,
 } from "@synara/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -30,11 +31,13 @@ import {
   overallStatusPresentation,
   promptTierPresentation,
   resolveServerTierStatus,
+  resolveWebMode,
   resolveWebTierStatus,
   resolveWebTierUrl,
   serverTierPresentation,
   validateLoopbackUrlDraft,
   WATCH_MODE_OPTIONS,
+  WEB_MODE_OPTIONS,
   webTierPresentation,
 } from "./LiveReloadSettingsSection.logic";
 import { SettingsListRow, SettingsSection, SettingsSelectPopup } from "./SettingsPanelPrimitives";
@@ -57,10 +60,27 @@ function serverTierSubtitle(state: DesktopLiveReloadState | null): string {
   return "Bundled server";
 }
 
+function webTierSubtitle(
+  state: DesktopLiveReloadState | null,
+  webMode: DesktopLiveReloadWebMode,
+): string {
+  if (!state?.enabled) return "Bundled UI";
+  if (webMode === "static-hot-swap") {
+    const buildId = state.tiers?.web?.staticBuildId;
+    if (buildId) return buildId;
+    return "Run bun run hot-swap:web";
+  }
+  return resolveWebTierUrl(state) ?? "Bundled UI";
+}
+
 function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | null }) {
   const { state } = props;
-  const webTier = webTierPresentation(resolveWebTierStatus(state));
-  const webTierUrl = resolveWebTierUrl(state);
+  const webMode = resolveWebMode(state);
+  const webTier = webTierPresentation(resolveWebTierStatus(state), {
+    mode: webMode,
+    pendingReload: Boolean(state?.tiers?.web?.pendingReload),
+  });
+  const webSubtitle = webTierSubtitle(state, webMode);
   const promptTier = promptTierPresentation(state);
   const serverTier = serverTierPresentation(resolveServerTierStatus(state));
   const warnings = Array.isArray(state?.warnings) ? state.warnings : [];
@@ -70,7 +90,9 @@ function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | n
       <div className="grid gap-2 sm:grid-cols-3">
         <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ui-xs font-medium text-muted-foreground">Tier 1 · Web HMR</span>
+            <span className="text-ui-xs font-medium text-muted-foreground">
+              {webMode === "static-hot-swap" ? "Tier 1 · Static Web" : "Tier 1 · Web HMR"}
+            </span>
             <span
               className={cn(
                 "inline-flex items-center gap-1.5 text-ui-xs font-medium",
@@ -82,7 +104,7 @@ function LiveReloadTierStrip(props: { readonly state: DesktopLiveReloadState | n
             </span>
           </div>
           <div className="mt-1 truncate font-mono text-ui-xs tabular-nums text-foreground">
-            {webTierUrl ?? "Bundled UI"}
+            {webSubtitle}
           </div>
         </div>
 
@@ -349,8 +371,61 @@ function LiveReloadUrlRow(props: {
   );
 }
 
+function LiveReloadWebModeRow(props: {
+  readonly state: DesktopLiveReloadState | null;
+  readonly isUpdating: boolean;
+  readonly onApplyUpdate: (input: DesktopLiveReloadUpdateInput) => void;
+  readonly onReloadWebUi: () => void;
+}) {
+  const webModeValue = resolveWebMode(props.state);
+  const webModeLabel =
+    WEB_MODE_OPTIONS.find((opt) => opt.value === webModeValue)?.label ?? "Static Hot-Swap";
+  const webPendingReload = Boolean(props.state?.tiers?.web?.pendingReload);
+
+  return (
+    <SettingsListRow
+      title="Web delivery mode"
+      description={
+        webModeValue === "static-hot-swap"
+          ? "Zero idle CPU. Serves .synara-live/web/current directly and notifies when `bun run hot-swap:web` finishes."
+          : "Legacy always-on Vite dev server and server tsdown watcher."
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {webModeValue === "static-hot-swap" && webPendingReload ? (
+            <Button size="xs" variant="default" onClick={props.onReloadWebUi}>
+              Reload UI
+            </Button>
+          ) : null}
+          <Select
+            value={webModeValue}
+            disabled={props.isUpdating || props.state === null}
+            onValueChange={(value) => {
+              if (value === "static-hot-swap" || value === "vite-hmr") {
+                props.onApplyUpdate({ webMode: value });
+              }
+            }}
+          >
+            <SelectTrigger size="xs" className="w-40" aria-label="Web delivery mode">
+              <SelectValue>{webModeLabel}</SelectValue>
+            </SelectTrigger>
+            <SettingsSelectPopup>
+              {WEB_MODE_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SettingsSelectPopup>
+          </Select>
+        </div>
+      }
+    />
+  );
+}
+
 function LiveReloadScopeRow(props: {
   readonly state: DesktopLiveReloadState | null;
+  readonly webMode: DesktopLiveReloadWebMode;
   readonly isUpdating: boolean;
   readonly onApplyUpdate: (input: DesktopLiveReloadUpdateInput) => void;
 }) {
@@ -364,8 +439,12 @@ function LiveReloadScopeRow(props: {
 
   return (
     <SettingsListRow
-      title="Watch scope & hibernation"
-      description="Switch to Web-only for lighter daily-driver usage, or pause watchers automatically when idle."
+      title={props.webMode === "static-hot-swap" ? "Reload scope" : "Watch scope & hibernation"}
+      description={
+        props.webMode === "static-hot-swap"
+          ? "Choose whether to stage local server builds alongside static web hot-swap."
+          : "Switch to Web-only for lighter daily-driver usage, or pause watchers automatically when idle."
+      }
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Select
@@ -389,27 +468,29 @@ function LiveReloadScopeRow(props: {
             </SettingsSelectPopup>
           </Select>
 
-          <Select
-            value={hibernationValue}
-            disabled={props.isUpdating || props.state === null}
-            onValueChange={(value) => {
-              const minutes = Number(value);
-              if (Number.isFinite(minutes) && minutes >= 0) {
-                props.onApplyUpdate({ hibernationMinutes: minutes });
-              }
-            }}
-          >
-            <SelectTrigger size="xs" className="w-32" aria-label="Idle hibernation">
-              <SelectValue>{hibernationLabel}</SelectValue>
-            </SelectTrigger>
-            <SettingsSelectPopup>
-              {HIBERNATION_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SettingsSelectPopup>
-          </Select>
+          {props.webMode === "vite-hmr" ? (
+            <Select
+              value={hibernationValue}
+              disabled={props.isUpdating || props.state === null}
+              onValueChange={(value) => {
+                const minutes = Number(value);
+                if (Number.isFinite(minutes) && minutes >= 0) {
+                  props.onApplyUpdate({ hibernationMinutes: minutes });
+                }
+              }}
+            >
+              <SelectTrigger size="xs" className="w-32" aria-label="Idle hibernation">
+                <SelectValue>{hibernationLabel}</SelectValue>
+              </SelectTrigger>
+              <SettingsSelectPopup>
+                {HIBERNATION_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SettingsSelectPopup>
+            </Select>
+          ) : null}
         </div>
       }
     />
@@ -600,6 +681,17 @@ function useLiveReloadSettingsController(liveReloadBridge: DesktopLiveReloadBrid
     [liveReloadBridge, refreshState],
   );
 
+  const reloadWebUiNow = useCallback(() => {
+    void liveReloadBridge
+      ?.reloadWebUi?.()
+      .then((reloaded) => {
+        if (!reloaded) window.location.reload();
+      })
+      .catch(() => {
+        window.location.reload();
+      });
+  }, [liveReloadBridge]);
+
   const clearLogs = useCallback(() => {
     void liveReloadBridge
       ?.clearLogs?.()
@@ -625,6 +717,7 @@ function useLiveReloadSettingsController(liveReloadBridge: DesktopLiveReloadBrid
     handleUrlDraftChange,
     openPromptOverridesDir,
     openPromptOverrideFile,
+    reloadWebUiNow,
     clearLogs,
   };
 }
@@ -688,6 +781,7 @@ export function LiveReloadSettingsSection() {
   }
 
   const { state } = controller;
+  const webMode = resolveWebMode(state);
   const pendingReload = Boolean(state?.tiers?.server?.pendingReload);
 
   return (
@@ -726,32 +820,44 @@ export function LiveReloadSettingsSection() {
         }
       />
 
-      <SettingsListRow
-        title="Auto-start watchers"
-        description="Automatically spawn Vite HMR and server tsdown watch inside Synara when Live Reload is enabled."
-        actions={
-          <Switch
-            checked={state?.autoStart ?? false}
-            disabled={controller.isUpdating || state === null || !state.enabled}
-            aria-label="Auto-start watchers"
-            onCheckedChange={(checked) =>
-              void controller.applyUpdate({ autoStart: Boolean(checked) })
-            }
-          />
-        }
-      />
-
-      <LiveReloadUrlRow
+      <LiveReloadWebModeRow
         state={state}
         isUpdating={controller.isUpdating}
-        urlDraft={controller.urlDraft}
-        urlError={controller.urlError}
-        onUrlDraftChange={controller.handleUrlDraftChange}
-        onSave={() => void controller.saveWebDevUrl()}
+        onApplyUpdate={(input) => void controller.applyUpdate(input)}
+        onReloadWebUi={controller.reloadWebUiNow}
       />
+
+      {webMode === "vite-hmr" ? (
+        <>
+          <SettingsListRow
+            title="Auto-start watchers"
+            description="Automatically spawn Vite HMR and server tsdown watch inside Synara when Live Reload is enabled."
+            actions={
+              <Switch
+                checked={state?.autoStart ?? false}
+                disabled={controller.isUpdating || state === null || !state.enabled}
+                aria-label="Auto-start watchers"
+                onCheckedChange={(checked) =>
+                  void controller.applyUpdate({ autoStart: Boolean(checked) })
+                }
+              />
+            }
+          />
+
+          <LiveReloadUrlRow
+            state={state}
+            isUpdating={controller.isUpdating}
+            urlDraft={controller.urlDraft}
+            urlError={controller.urlError}
+            onUrlDraftChange={controller.handleUrlDraftChange}
+            onSave={() => void controller.saveWebDevUrl()}
+          />
+        </>
+      ) : null}
 
       <LiveReloadScopeRow
         state={state}
+        webMode={webMode}
         isUpdating={controller.isUpdating}
         onApplyUpdate={(input) => void controller.applyUpdate(input)}
       />

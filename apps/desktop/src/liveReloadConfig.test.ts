@@ -490,6 +490,36 @@ describe("SYNARA_TRUSTED_DEV_ORIGIN gating, did-fail-load, repo layout, prompt o
         activeLiveReloadUrl: "http://localhost:5733",
       }),
     ).toBeNull();
+
+    expect(
+      resolveTrustedDevOriginForBackend({
+        isDevelopment: false,
+        liveReloadConfig: {
+          enabled: true,
+          autoStart: false,
+          repoRoot: "/repo",
+          webDevUrl: "http://localhost:5733",
+          serverEntry: undefined,
+          webMode: "static-hot-swap",
+        },
+        activeLiveReloadUrl: null,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveTrustedDevOriginForBackend({
+        isDevelopment: false,
+        liveReloadConfig: {
+          enabled: true,
+          autoStart: true,
+          repoRoot: "/repo",
+          webDevUrl: "http://localhost:5733",
+          serverEntry: undefined,
+          webMode: "vite-hmr",
+        },
+        activeLiveReloadUrl: null,
+      }),
+    ).toBe("http://localhost:5733");
   });
 
   it("triggers did-fail-load fallback only for main-frame non-aborted failures on the active Live Reload URL", () => {

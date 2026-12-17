@@ -6,6 +6,7 @@ import {
 } from "./desktopUpdateControl";
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "./remoteResourceBroker";
 import {
+  DEFAULT_LIVE_RELOAD_WEB_MODE,
   DEFAULT_LIVE_RELOAD_WEB_URL,
   DEV_PROMPTS_RELATIVE_DIR,
   LIVE_RELOAD_CONFIG_FILENAME,
@@ -366,7 +367,7 @@ import {
   resolveDesktopUserDataPath,
 } from "./desktopUserDataProfile";
 import { handleDesktopStdioError, isBrokenPipeError } from "./desktopProcessErrors";
-import { createDesktopStaticProtocolResolver } from "./desktopStaticProtocol";
+import { createHotSwapDesktopStaticProtocolResolver } from "./desktopStaticProtocol";
 import {
   readCustomTitleBarSettings,
   resolveDesktopCustomTitleBarState,
@@ -2083,7 +2084,17 @@ function registerDesktopProtocol(): void {
     );
   }
 
-  const resolveStaticRequest = createDesktopStaticProtocolResolver(staticRoot);
+  const resolveStaticRequest = createHotSwapDesktopStaticProtocolResolver({
+    fallbackRoot: staticRoot,
+    getLiveRepoRoot: () =>
+      liveReloadConfig?.enabled &&
+      (liveReloadConfig.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE) === "static-hot-swap"
+        ? (liveReloadConfig.repoRoot ?? null)
+        : null,
+    onIndexServed: (buildId) => {
+      liveReloadSupervisor.recordServedStaticWebBuild(buildId);
+    },
+  });
 
   protocol.registerFileProtocol(DESKTOP_SCHEME, (request, callback) => {
     callback(resolveStaticRequest(request.url, request.method));
@@ -5534,6 +5545,23 @@ async function ensureBackendTrustsLiveReloadOrigin(targetUrl: string): Promise<b
 
 async function connectLiveReloadUi(): Promise<void> {
   liveReloadConfig = loadLiveReloadConfig("connect-live-reload");
+  const effectiveWebMode = liveReloadConfig?.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE;
+  if (liveReloadConfig?.enabled && effectiveWebMode === "static-hot-swap") {
+    await liveReloadSupervisor.applyConfig(liveReloadConfig);
+    activeLiveReloadUrl = null;
+    if (desktopShellSetupStarted) {
+      configureApplicationMenu();
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const currentUrl = mainWindow.webContents.getURL();
+      if (currentUrl.startsWith(`${DESKTOP_SCHEME}://`)) {
+        mainWindow.webContents.reloadIgnoringCache();
+      } else {
+        void mainWindow.loadURL(desktopIdentity.entryUrl);
+      }
+    }
+    return;
+  }
   const targetUrl = liveReloadConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
   let connectedUrl: string | null = null;
   if (liveReloadConfig?.enabled) {
@@ -5609,6 +5637,23 @@ function resolveUpdatedHibernationMinutes(
   return Math.max(0, Math.min(24 * 60, Math.round(rawMinutes)));
 }
 
+function resolveUpdatedWebMode(
+  rawMode: DesktopLiveReloadUpdateInput["webMode"],
+  currentMode: LiveReloadConfig["webMode"],
+  repoRoot: string | undefined,
+): LiveReloadConfig["webMode"] {
+  if (rawMode === "static-hot-swap" || rawMode === "vite-hmr") return rawMode;
+  if (currentMode !== undefined) return currentMode;
+  return repoRoot !== undefined ? DEFAULT_LIVE_RELOAD_WEB_MODE : undefined;
+}
+
+function resolveUpdatedWatchMode(
+  rawMode: DesktopLiveReloadUpdateInput["watchMode"],
+  currentMode: LiveReloadConfig["watchMode"],
+): LiveReloadConfig["watchMode"] {
+  return rawMode === "web-only" || rawMode === "web-and-server" ? rawMode : currentMode;
+}
+
 function mergeLiveReloadUpdate(
   rawInput: unknown,
   current: LiveReloadConfig | null,
@@ -5623,10 +5668,8 @@ function mergeLiveReloadUpdate(
     typeof input.autoStart === "boolean"
       ? input.autoStart
       : (current?.autoStart ?? (enabled && repoRoot !== undefined));
-  const watchMode =
-    input.watchMode === "web-only" || input.watchMode === "web-and-server"
-      ? input.watchMode
-      : current?.watchMode;
+  const webMode = resolveUpdatedWebMode(input.webMode, current?.webMode, repoRoot);
+  const watchMode = resolveUpdatedWatchMode(input.watchMode, current?.watchMode);
   const hibernationMinutes = resolveUpdatedHibernationMinutes(
     input.hibernationMinutes,
     current?.hibernationMinutes,
@@ -5638,6 +5681,7 @@ function mergeLiveReloadUpdate(
     repoRoot,
     webDevUrl: resolveUpdatedWebDevUrl(input.webDevUrl, current?.webDevUrl),
     serverEntry: current?.serverEntry,
+    ...(webMode !== undefined ? { webMode } : {}),
     ...(watchMode !== undefined ? { watchMode } : {}),
     ...(hibernationMinutes !== undefined ? { hibernationMinutes } : {}),
   };
@@ -6499,9 +6543,10 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   );
 
   ipcMain.removeHandler(IPC.liveReload.getState);
-  ipcMain.handle(IPC.liveReload.getState, async () =>
-    liveReloadSupervisor.refreshPromptOverrides(),
-  );
+  ipcMain.handle(IPC.liveReload.getState, async () => {
+    liveReloadSupervisor.refreshStaticWebManifest();
+    return liveReloadSupervisor.refreshPromptOverrides();
+  });
 
   ipcMain.removeHandler(IPC.liveReload.updateConfig);
   ipcMain.handle(IPC.liveReload.updateConfig, async (_event, rawInput: unknown) =>
@@ -6515,6 +6560,14 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       typeof rawOptions === "object" &&
       (rawOptions as { readonly force?: unknown }).force === true;
     return reloadBackendInPlace({ force });
+  });
+
+  ipcMain.removeHandler(IPC.liveReload.reloadWebUi);
+  ipcMain.handle(IPC.liveReload.reloadWebUi, async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    liveReloadSupervisor.refreshStaticWebManifest();
+    mainWindow.webContents.reloadIgnoringCache();
+    return true;
   });
 
   ipcMain.removeHandler(IPC.liveReload.clearLogs);
@@ -7334,6 +7387,13 @@ function createWindow(): BrowserWindow {
       }
     },
   );
+
+  window.webContents.on("did-finish-load", () => {
+    const loadedUrl = window.webContents.getURL();
+    if (loadedUrl.startsWith(`${DESKTOP_SCHEME}://`)) {
+      liveReloadSupervisor.markStaticWebBuildLoaded();
+    }
+  });
 
   window.on("focus", () => {
     liveReloadSupervisor.recordActivity();

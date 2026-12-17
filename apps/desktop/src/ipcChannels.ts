@@ -34,6 +34,7 @@ export const DESKTOP_IPC_CHANNELS = {
     getState: "desktop:live-reload-get-state",
     updateConfig: "desktop:live-reload-update-config",
     reloadBackend: "desktop:live-reload-reload-backend",
+    reloadWebUi: "desktop:live-reload-reload-web-ui",
     clearLogs: "desktop:live-reload-clear-logs",
     wakeWatchers: "desktop:live-reload-wake-watchers",
     clearPromptOverrideCache: "desktop:live-reload-clear-prompt-override-cache",

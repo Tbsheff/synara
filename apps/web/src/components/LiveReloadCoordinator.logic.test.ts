@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   describePendingReloadPill,
+  describePendingWebUpdatePill,
   describeReloadConfirmationCopy,
 } from "./LiveReloadCoordinator.logic";
 
@@ -138,5 +139,59 @@ describe("LiveReloadCoordinator.logic", () => {
       requestId: "req-2",
     } as unknown as Parameters<typeof describeReloadConfirmationCopy>[0]);
     expect(missingCountsCopy.title).toBe("Reload backend server now?");
+  });
+
+  it("shows the web UI update pill when a newer static buildId arrives and honors per-build dismissal", () => {
+    const idleState = makeState({
+      webMode: "static-hot-swap",
+      tiers: {
+        ...makeState().tiers,
+        web: {
+          status: "active",
+          url: "/repo/synara/.synara-live/web",
+          managed: false,
+          portAutoPicked: false,
+          lastError: null,
+          mode: "static-hot-swap",
+          staticBuildId: "20261217T060000Z-abc1234-0001",
+          staticGitSha: "abc123456789",
+          loadedBuildId: "20261217T050000Z-old0000-0000",
+          pendingReload: true,
+        },
+      },
+    });
+    const pill = describePendingWebUpdatePill(idleState, null);
+    expect(pill).toEqual({
+      visible: true,
+      buildId: "20261217T060000Z-abc1234-0001",
+      headline: "UI update ready",
+      detail: "abc1234",
+    });
+    expect(describePendingWebUpdatePill(idleState, pill.buildId).visible).toBe(false);
+
+    const newerState = makeState({
+      webMode: "static-hot-swap",
+      tiers: {
+        ...idleState.tiers,
+        web: {
+          ...idleState.tiers.web,
+          staticBuildId: "20261217T070000Z-def5678-0002",
+          staticGitSha: "def567890123",
+          pendingReload: true,
+        },
+      },
+    });
+    expect(describePendingWebUpdatePill(newerState, pill.buildId).visible).toBe(true);
+    expect(
+      describePendingWebUpdatePill(
+        makeState({
+          tiers: {
+            ...idleState.tiers,
+            web: { ...idleState.tiers.web, pendingReload: false },
+          },
+        }),
+        null,
+      ).visible,
+    ).toBe(false);
   });
 });

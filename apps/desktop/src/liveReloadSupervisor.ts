@@ -19,16 +19,32 @@ import type {
   DesktopLiveReloadServerTierStatus,
   DesktopLiveReloadState,
   DesktopLiveReloadWarning,
+  DesktopLiveReloadWebMode,
   DesktopLiveReloadWebTierStatus,
 } from "@synara/contracts";
+import {
+  LIVE_CURRENT_LINK,
+  LIVE_HOT_SWAP_DIR,
+  LIVE_MANIFEST_FILENAME,
+  LIVE_SERVER_SUBDIR,
+  LIVE_WEB_SUBDIR,
+  parseLiveWebBuildManifest,
+  resolveLiveRoot,
+  resolveLiveServerRoot,
+  resolveLiveWebManifestPath,
+  resolveLiveWebRoot,
+  type LiveWebBuildManifest,
+} from "@synara/shared/liveHotSwap";
 import {
   MIGRATION_RUNTIME_SOURCE_RELATIVE_PATH,
   migrationRuntimeSourceDigest,
 } from "@synara/shared/migrationRecovery";
 
+import { resolveValidLiveWebDirSync } from "./desktopStaticProtocol";
 import {
   DEFAULT_LIVE_RELOAD_HIBERNATION_MINUTES,
   DEFAULT_LIVE_RELOAD_WATCH_MODE,
+  DEFAULT_LIVE_RELOAD_WEB_MODE,
   DEFAULT_LIVE_RELOAD_WEB_URL,
   DEV_PROMPTS_RELATIVE_DIR,
   findAvailableLoopbackPort,
@@ -126,6 +142,9 @@ export interface LiveReloadSupervisor {
     options?: { readonly isMigrationMismatch?: boolean },
   ) => void;
   readonly setServerActivity: (activity: LiveReloadServerActivityInput) => void;
+  readonly recordServedStaticWebBuild: (buildId: string | null) => void;
+  readonly markStaticWebBuildLoaded: (buildId?: string | null) => void;
+  readonly refreshStaticWebManifest: () => DesktopLiveReloadState;
   readonly resolveStagedServerEntry: (sourceEntry: string) => string;
   readonly pinActiveServerEntry: (entryPath: string | null) => void;
   readonly getStagedServerSnapshot: () => StagedServerSnapshot | null;
@@ -149,6 +168,7 @@ export interface LiveReloadSupervisorOptions {
   readonly onLog?: (message: string) => void;
   readonly onWatcherLog?: (entry: DesktopLiveReloadLogEntry) => void;
   readonly onViteReady?: (url: string) => void;
+  readonly onStaticWebBuildChanged?: (manifest: LiveWebBuildManifest) => void;
   readonly onNewServerSnapshot?: (
     snapshot: StagedServerSnapshot,
     activeSnapshotDir: string | null,
@@ -512,11 +532,16 @@ export function createLiveReloadSupervisor(
   let disposed = false;
   let applyGeneration = 0;
 
-  // Web tier state
   let effectiveWebDevUrl: string = currentConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
   let portAutoPicked = false;
   let webTierStatus: DesktopLiveReloadWebTierStatus = currentConfig?.enabled ? "starting" : "off";
   let webLastError: string | null = null;
+  let staticWebManifest: LiveWebBuildManifest | null = null;
+  let lastServedStaticWebBuildId: string | null = null;
+  let loadedStaticWebBuildId: string | null = null;
+  let hasLoadedStaticWebPage = false;
+  let staticWebWatcher: { readonly close: () => void } | null = null;
+  let staticServerManifestWatcher: { readonly close: () => void } | null = null;
 
   // Server tier state
   let serverBuildState: "idle" | "watching" | "building" | "ready" | "error" = "idle";
@@ -626,18 +651,51 @@ export function createLiveReloadSupervisor(
     return "off";
   };
 
-  const buildTiersSnapshot = (
+  const resolveWebTierUrlSnapshot = (
     enabled: boolean,
     repoRoot: string | null,
-    pendingReload: boolean,
-  ): DesktopLiveReloadState["tiers"] => ({
-    web: {
-      status: !enabled ? "off" : hibernated ? "hibernated" : webTierStatus,
-      url: enabled ? effectiveWebDevUrl : null,
+    effectiveWebMode: DesktopLiveReloadWebMode,
+  ): string | null => {
+    if (!enabled) return null;
+    if (effectiveWebMode !== "static-hot-swap") return effectiveWebDevUrl;
+    return staticWebManifest && repoRoot ? resolveLiveWebRoot(repoRoot) : null;
+  };
+
+  const buildWebTierSnapshot = (
+    enabled: boolean,
+    repoRoot: string | null,
+    effectiveWebMode: DesktopLiveReloadWebMode,
+  ): DesktopLiveReloadState["tiers"]["web"] => {
+    const isStatic = effectiveWebMode === "static-hot-swap";
+    const status = !enabled ? "off" : hibernated ? "hibernated" : webTierStatus;
+    const pendingReload =
+      enabled &&
+      isStatic &&
+      hasLoadedStaticWebPage &&
+      staticWebManifest !== null &&
+      staticWebManifest.buildId !== loadedStaticWebBuildId;
+    return {
+      status,
+      url: resolveWebTierUrlSnapshot(enabled, repoRoot, effectiveWebMode),
       managed: viteSlot.child !== null,
       portAutoPicked,
       lastError: webLastError,
-    },
+      mode: effectiveWebMode,
+      staticBuildId: isStatic ? (staticWebManifest?.buildId ?? null) : null,
+      staticBuiltAt: isStatic ? (staticWebManifest?.builtAt ?? null) : null,
+      staticGitSha: isStatic ? (staticWebManifest?.gitSha ?? null) : null,
+      loadedBuildId: isStatic ? loadedStaticWebBuildId : null,
+      pendingReload,
+    };
+  };
+
+  const buildTiersSnapshot = (
+    enabled: boolean,
+    repoRoot: string | null,
+    effectiveWebMode: DesktopLiveReloadWebMode,
+    pendingReload: boolean,
+  ): DesktopLiveReloadState["tiers"] => ({
+    web: buildWebTierSnapshot(enabled, repoRoot, effectiveWebMode),
     prompts: {
       status: enabled && repoRoot ? "active" : "off",
       dirPath: enabled && repoRoot ? Path.join(repoRoot, DEV_PROMPTS_RELATIVE_DIR) : null,
@@ -657,35 +715,36 @@ export function createLiveReloadSupervisor(
     },
   });
 
+  const readConfigDefaults = () => ({
+    enabled: currentConfig?.enabled ?? false,
+    autoStart: currentConfig?.autoStart ?? false,
+    repoRoot: currentConfig?.repoRoot ?? null,
+    configuredWebDevUrl: currentConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL,
+    serverEntry: currentConfig?.serverEntry ?? null,
+    webMode: currentConfig?.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE,
+    watchMode: currentConfig?.watchMode ?? DEFAULT_LIVE_RELOAD_WATCH_MODE,
+    hibernationMinutes:
+      currentConfig?.hibernationMinutes ?? DEFAULT_LIVE_RELOAD_HIBERNATION_MINUTES,
+  });
+
   const snapshot = (): DesktopLiveReloadState => {
-    const enabled = currentConfig?.enabled ?? false;
-    const watchMode = currentConfig?.watchMode ?? DEFAULT_LIVE_RELOAD_WATCH_MODE;
-    const hibernationMinutes =
-      currentConfig?.hibernationMinutes ?? DEFAULT_LIVE_RELOAD_HIBERNATION_MINUTES;
-    const configuredWebDevUrl = currentConfig?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
+    const cfg = readConfigDefaults();
     const pendingReload = isServerReloadPending({
-      enabled,
-      watchMode,
+      enabled: cfg.enabled,
+      watchMode: cfg.watchMode,
       serverFallbackReason,
       latestSnapshotDir: latestSnapshot?.dir ?? null,
       activeSnapshotDir,
     });
-    const repoRoot = currentConfig?.repoRoot ?? null;
     return {
-      enabled,
-      autoStart: currentConfig?.autoStart ?? false,
-      repoRoot,
+      ...cfg,
       webDevUrl: effectiveWebDevUrl,
-      configuredWebDevUrl,
-      serverEntry: currentConfig?.serverEntry ?? null,
-      watchMode,
-      hibernationMinutes,
       hibernated,
-      mode: enabled && serverFallbackReason !== null ? "fallback" : mode,
+      mode: cfg.enabled && serverFallbackReason !== null ? "fallback" : mode,
       viteManaged: viteSlot.child !== null,
       serverWatcherManaged: serverWatcherSlot.child !== null,
-      lastError: computeEffectiveError(enabled, lastError, serverFallbackReason),
-      tiers: buildTiersSnapshot(enabled, repoRoot, pendingReload),
+      lastError: computeEffectiveError(cfg.enabled, lastError, serverFallbackReason),
+      tiers: buildTiersSnapshot(cfg.enabled, cfg.repoRoot, cfg.webMode, pendingReload),
       warnings: Array.from(warnings.values()),
       recentLogs,
     };
@@ -730,6 +789,13 @@ export function createLiveReloadSupervisor(
     lockfileWatcher?.close();
     lockfileWatcher = null;
     watchedRepoMetaRoot = null;
+  };
+
+  const clearStaticWatchers = (): void => {
+    staticWebWatcher?.close();
+    staticWebWatcher = null;
+    staticServerManifestWatcher?.close();
+    staticServerManifestWatcher = null;
   };
 
   const clearHibernationTimer = (): void => {
@@ -1089,6 +1155,7 @@ export function createLiveReloadSupervisor(
 
   const stopAll = (): void => {
     clearDistWatch();
+    clearStaticWatchers();
     clearRepoMetaWatchers();
     clearHibernationTimer();
     stopSlot(viteSlot, platform);
@@ -1420,6 +1487,116 @@ export function createLiveReloadSupervisor(
     return { connectedUrl: null, pendingViteUpgrade: true, state: snapshot() };
   };
 
+  const readValidStaticWebManifest = (repoRoot: string): LiveWebBuildManifest | null => {
+    const resolved = resolveValidLiveWebDirSync(repoRoot);
+    if (!resolved) {
+      return null;
+    }
+    try {
+      const raw = FS.readFileSync(resolveLiveWebManifestPath(repoRoot), "utf8");
+      return parseLiveWebBuildManifest(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  };
+
+  const syncStaticWebManifest = (repoRoot: string): void => {
+    const previousBuildId = staticWebManifest?.buildId ?? null;
+    const nextManifest = readValidStaticWebManifest(repoRoot);
+    staticWebManifest = nextManifest;
+    if (nextManifest) {
+      const changed = nextManifest.buildId !== previousBuildId;
+      mode = "active";
+      webTierStatus = "active";
+      webLastError = null;
+      lastError = null;
+      if (changed) {
+        const msg = `[live-reload] static web build ready: ${nextManifest.buildId}`;
+        log(msg);
+        appendLog("supervisor", "info", msg);
+        options.onStaticWebBuildChanged?.(nextManifest);
+      }
+      emitState();
+      return;
+    }
+    const fallbackMessage =
+      "No valid .synara-live/web build found; using bundled UI. Run `bun run hot-swap:web`.";
+    const changed =
+      previousBuildId !== null || webTierStatus !== "fallback" || webLastError !== fallbackMessage;
+    mode = "fallback";
+    webTierStatus = "fallback";
+    webLastError = fallbackMessage;
+    lastError = fallbackMessage;
+    if (changed) {
+      emitState();
+    }
+  };
+
+  const ensureStaticWebWatch = (repoRoot: string): void => {
+    staticWebWatcher?.close();
+    staticWebWatcher = null;
+    syncStaticWebManifest(repoRoot);
+
+    const webRoot = resolveLiveWebRoot(repoRoot);
+    if (FS.existsSync(webRoot)) {
+      staticWebWatcher = watchDir(webRoot, (_eventType, filename) => {
+        if (!filename || filename === LIVE_MANIFEST_FILENAME || filename === LIVE_CURRENT_LINK) {
+          syncStaticWebManifest(repoRoot);
+        }
+      });
+      return;
+    }
+
+    const liveRoot = resolveLiveRoot(repoRoot);
+    if (FS.existsSync(liveRoot)) {
+      staticWebWatcher = watchDir(liveRoot, (_eventType, filename) => {
+        if (!filename || filename === LIVE_WEB_SUBDIR) {
+          ensureStaticWebWatch(repoRoot);
+        }
+      });
+      return;
+    }
+
+    staticWebWatcher = watchDir(repoRoot, (_eventType, filename) => {
+      if (!filename || filename === LIVE_HOT_SWAP_DIR) {
+        ensureStaticWebWatch(repoRoot);
+      }
+    });
+  };
+
+  const ensureStaticServerWatch = (config: LiveReloadConfig): void => {
+    staticServerManifestWatcher?.close();
+    staticServerManifestWatcher = null;
+    stopSlot(serverWatcherSlot, platform);
+    if (!config.repoRoot || config.watchMode === "web-only") {
+      clearDistWatch();
+      serverBuildState = "idle";
+      return;
+    }
+    ensureDistWatcher(config);
+    const targetDistDir = config.serverEntry
+      ? Path.dirname(config.serverEntry)
+      : Path.join(config.repoRoot, "apps/server/dist");
+    const resolvedDist = Path.resolve(targetDistDir);
+    const serverLiveRoot = resolveLiveServerRoot(config.repoRoot);
+    if (FS.existsSync(serverLiveRoot)) {
+      staticServerManifestWatcher = watchDir(serverLiveRoot, (_eventType, filename) => {
+        if (!filename || filename === LIVE_MANIFEST_FILENAME || filename === LIVE_CURRENT_LINK) {
+          scheduleDistSnapshot(resolvedDist);
+        }
+      });
+      return;
+    }
+    const liveRoot = resolveLiveRoot(config.repoRoot);
+    if (FS.existsSync(liveRoot)) {
+      staticServerManifestWatcher = watchDir(liveRoot, (_eventType, filename) => {
+        if (!filename || filename === LIVE_SERVER_SUBDIR) {
+          ensureStaticServerWatch(config);
+        }
+      });
+    }
+  };
+
   const applyConfig = async (config: LiveReloadConfig | null): Promise<LiveReloadApplyResult> => {
     const generation = ++applyGeneration;
     const previousConfig = currentConfig;
@@ -1432,6 +1609,7 @@ export function createLiveReloadSupervisor(
       serverFallbackReason = null;
       serverFallbackIsMigrationMismatch = false;
       portAutoPicked = false;
+      staticWebManifest = null;
       effectiveWebDevUrl = config?.webDevUrl ?? DEFAULT_LIVE_RELOAD_WEB_URL;
       setWarning("port-auto-picked", null);
       setWarning("lockfile-changed", null);
@@ -1441,6 +1619,29 @@ export function createLiveReloadSupervisor(
       return { connectedUrl: null, pendingViteUpgrade: false, state: snapshot() };
     }
 
+    const effectiveWebMode = config.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE;
+    if (effectiveWebMode === "static-hot-swap") {
+      stopSlot(viteSlot, platform);
+      stopSlot(serverWatcherSlot, platform);
+      clearHibernationTimer();
+      portAutoPicked = false;
+      setWarning("port-auto-picked", null);
+      pruneOrphansForConfig(config);
+      ensureRepoMetaWatchers(config);
+      if (!config.repoRoot) {
+        clearStaticWatchers();
+        clearDistWatch();
+        staticWebManifest = null;
+        updateStatus("fallback", "Repository path is not configured; using bundled UI.");
+        return { connectedUrl: null, pendingViteUpgrade: false, state: snapshot() };
+      }
+      ensureStaticWebWatch(config.repoRoot);
+      ensureStaticServerWatch(config);
+      return { connectedUrl: null, pendingViteUpgrade: false, state: snapshot() };
+    }
+
+    clearStaticWatchers();
+    staticWebManifest = null;
     resetForConfigChange(previousConfig, config);
     pruneOrphansForConfig(config);
     ensureRepoMetaWatchers(config);
@@ -1516,6 +1717,29 @@ export function createLiveReloadSupervisor(
       }
       serverActivity = activity;
       emitState();
+    },
+    recordServedStaticWebBuild: (buildId) => {
+      lastServedStaticWebBuildId = buildId;
+    },
+    markStaticWebBuildLoaded: (explicitBuildId) => {
+      const nextLoaded =
+        explicitBuildId !== undefined ? explicitBuildId : lastServedStaticWebBuildId;
+      const changed = !hasLoadedStaticWebPage || loadedStaticWebBuildId !== nextLoaded;
+      hasLoadedStaticWebPage = true;
+      loadedStaticWebBuildId = nextLoaded;
+      if (changed) {
+        emitState();
+      }
+    },
+    refreshStaticWebManifest: () => {
+      if (
+        currentConfig?.enabled &&
+        currentConfig.repoRoot &&
+        (currentConfig.webMode ?? DEFAULT_LIVE_RELOAD_WEB_MODE) === "static-hot-swap"
+      ) {
+        ensureStaticWebWatch(currentConfig.repoRoot);
+      }
+      return snapshot();
     },
     resolveStagedServerEntry,
     pinActiveServerEntry,
