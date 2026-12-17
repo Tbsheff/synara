@@ -9,6 +9,9 @@ const PR_DOCK_MODULES = [
   "GitHubItemHeader.tsx",
   "PullRequestCodeTab.tsx",
   "PullRequestSummaryTab.tsx",
+  "GitHubLabelChips.tsx",
+  "PullRequestCommentCard.tsx",
+  "PullRequestMarkdown.tsx",
 ] as const;
 
 describe("PR right dock React Compiler coverage", () => {

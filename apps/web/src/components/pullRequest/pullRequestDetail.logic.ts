@@ -203,6 +203,7 @@ function resolveReadinessPhrase(
   if (counts.failingChecks.length > 0) return `${counts.failingChecks.length} failing`;
   if (counts.pendingChecks.length > 0) return `${counts.pendingChecks.length} pending`;
   if (detail.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
+  if (detail.reviewDecision === "REVIEW_REQUIRED") return "Review required";
   if (detail.mergeability === "mergeable" || detail.mergeStateStatus === "CLEAN") {
     return "Ready to merge";
   }
@@ -264,7 +265,9 @@ function resolveReadinessTone(
     detail.reviewDecision === "CHANGES_REQUESTED" ||
     mergeBlocker !== null;
   if (hasBlocker) return "failure";
-  if (counts.pendingChecks.length > 0) return "warning";
+  if (counts.pendingChecks.length > 0 || detail.reviewDecision === "REVIEW_REQUIRED") {
+    return "warning";
+  }
   if (detail.isDraft) return "neutral";
   const allChecksGreen = counts.total > 0 && counts.passingCount === counts.total;
   const ready =

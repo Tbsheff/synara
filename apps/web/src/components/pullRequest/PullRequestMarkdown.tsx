@@ -22,7 +22,9 @@ function DetailsSection({
   cwd,
   onImageExpand,
   className,
+  defaultWrapCode,
 }: {
+  defaultWrapCode: boolean;
   summary: string;
   body: string;
   cwd: string | undefined;
@@ -45,6 +47,7 @@ function DetailsSection({
         <div className="mt-1 border-l border-border pl-3">
           {body ? (
             <ChatMarkdown
+              defaultWrapCode={defaultWrapCode}
               text={body}
               cwd={cwd}
               isStreaming={false}
@@ -62,16 +65,18 @@ export function PullRequestMarkdown({
   text,
   fallback,
   cwd,
-  appearance: appearanceProp,
+  appearance,
 }: {
   text: string;
   fallback: string;
   cwd: string | undefined;
-  appearance?: "default" | "page";
+  appearance?: "default" | "page" | "dock";
 }) {
+  const dock = appearance === "dock";
   const proseClassName = cn(
     "pull-request-prose",
-    (appearanceProp ?? "default") === "page" && "pull-request-prose--page",
+    appearance === "page" && "pull-request-prose--page",
+    dock && "pull-request-prose--dock",
     PR_BODY_TEXT_CLASS_NAME,
   );
   const containerRef = useRef<HTMLDivElement>(null);
@@ -105,6 +110,7 @@ export function PullRequestMarkdown({
             cwd={cwd}
             isStreaming={false}
             onImageExpand={expandImage}
+            defaultWrapCode={dock}
             className={proseClassName}
           />
         ) : (
@@ -115,6 +121,7 @@ export function PullRequestMarkdown({
             body={section.body}
             cwd={cwd}
             onImageExpand={expandImage}
+            defaultWrapCode={dock}
             className={proseClassName}
           />
         ),

@@ -274,7 +274,7 @@
   .pr-dock-secondary-btn:hover {
     background: var(--color-background-button-secondary-hover, var(--accent));
   }
-  .pr-dock-tab[data-active="true"] {
+  .pr-dock-tab[aria-selected="true"] {
     border-bottom-color: var(--pr-dock-accent);
   }
   .pr-dock-diff-card {
@@ -4032,6 +4032,43 @@ diffs-container {
 .pull-request-prose h3,
 .pull-request-prose h4 {
   font-size: var(--app-font-size-ui-lg, 13px);
+}
+.pull-request-prose--dock {
+  font-size: calc(var(--app-font-size-ui-lg) * 1.1);
+  line-height: 1.55;
+}
+.pull-request-prose--dock :is(h1, h2, h3, h4) {
+  margin-block: 1.3em 0.4em;
+  text-wrap: pretty;
+}
+.pull-request-prose--dock h1 {
+  font-size: 1.35em;
+}
+.pull-request-prose--dock h2 {
+  font-size: 1.22em;
+}
+.pull-request-prose--dock h3 {
+  font-size: 1.1em;
+}
+.pull-request-prose--dock h4 {
+  font-size: 1em;
+}
+.pull-request-prose--dock :is(strong, b) {
+  font-weight: 600;
+}
+.pull-request-prose--dock :is(h1, h2, h3, h4) + :is(p, ul, ol) {
+  margin-top: 0;
+}
+.pull-request-prose--dock li + li {
+  margin-top: 0.5em;
+}
+.pull-request-prose--dock blockquote:not([data-github-alert]) {
+  border-color: color-mix(in srgb, var(--foreground) 25%, transparent);
+  color: color-mix(in srgb, var(--foreground) 78%, transparent);
+}
+.pull-request-prose--dock a:not(.chat-markdown-entity-pill) {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 .pull-request-prose--page {
   line-height: 1.6;

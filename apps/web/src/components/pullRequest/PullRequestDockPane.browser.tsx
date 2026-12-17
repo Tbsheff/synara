@@ -9,10 +9,11 @@ import {
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 import { useRightDockStore } from "~/rightDockStore";
 import type { RightDockPane } from "~/rightDockStore.logic";
 
@@ -162,6 +163,8 @@ describe("PullRequestDockPane", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    detailMock.mockReset();
+    diffMock.mockReset();
     queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -173,6 +176,77 @@ describe("PullRequestDockPane", () => {
     queryClient.clear();
     useRightDockStore.setState(useRightDockStore.getInitialState(), true);
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  });
+
+  it("wraps labels and code and keeps the composer visible while scrolling comments", async () => {
+    const projectId = ProjectId.makeUnsafe("proj-1");
+    const longLabel = "workspace-navigation-and-keyboard-shortcuts".repeat(2);
+    const code =
+      "```ts\nconst selectedFile = workspace.findFileByPath(previousSelection.relativePath);\n```";
+    const comment = makeExternalDetail().comments[0]!;
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        projectId,
+        labels: [
+          { name: "bug", color: "d73a4a" },
+          { name: longLabel, color: "fffefe" },
+        ],
+        body: [
+          "## What changed",
+          "1. Open a file.\n2. Switch branches.",
+          "> Keep the active file in view.",
+          code,
+        ].join("\n\n"),
+        comments: [
+          {
+            ...comment,
+            body: code + "\n\n" + "Confirm the selected file stays in view.\n\n".repeat(20),
+          },
+          { ...comment, id: "last", body: "Confirmed on macOS." },
+        ],
+      }),
+    );
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[720px] w-[340px]">
+          <PullRequestDockPane
+            pane={makePrPane({ pullRequestProjectId: projectId })}
+            hostThreadId={THREAD_ID}
+            pollingEnabled={false}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await expect.element(page.getByRole("heading", { name: "What changed" })).toBeVisible();
+    const label = page.getByText(longLabel).element();
+    const header = label.closest("header")!;
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(label.getBoundingClientRect().height).toBeGreaterThan(
+      page.getByText("bug").element().getBoundingClientRect().height,
+    );
+    expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
+      header.getBoundingClientRect().right,
+    );
+    const descriptionCode = page.getByRole("tabpanel").element().querySelector("pre")!;
+    expect(descriptionCode.scrollWidth).toBeLessThanOrEqual(descriptionCode.clientWidth);
+
+    await page.getByRole("tab", { name: /Comments/ }).click();
+    const panel = page.getByRole("tabpanel").element();
+    const composer = page.getByRole("textbox", { name: /Leave a comment/ }).element();
+    const composerTop = composer.getBoundingClientRect().top;
+    expect(composer.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      panel.getBoundingClientRect().bottom,
+    );
+    const pre = panel.querySelector("pre")!;
+    expect(pre.scrollWidth).toBeLessThanOrEqual(pre.clientWidth);
+    const last = page.getByText("Confirmed on macOS.").element();
+    expect(last.getBoundingClientRect().top).toBeGreaterThan(composerTop);
+    const list = page.getByRole("region", { name: "Comments" }).element();
+    list.scrollTop = list.scrollHeight;
+    expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(composerTop);
+    expect(composer.getBoundingClientRect().top).toBe(composerTop);
+    expect(header.contains(page.getByText(longLabel).element())).toBe(true);
   });
 
   it("renders Frame 5 compact header, unified readiness strip, underline tabs, inline diff cards, hunk ask action, and inline PR link switching", async () => {
@@ -244,6 +318,8 @@ describe("PullRequestDockPane", () => {
     const peerButton = page.getByRole("button", { name: /PullRequestService\.ts/ });
     await expect.element(peerButton).toHaveAttribute("aria-expanded", "false");
     await peerButton.click();
+    await expect.element(peerButton).toHaveFocus();
+    await expect.element(peerButton).toHaveAttribute("aria-expanded", "true");
     await expect.element(page.getByText("@@ -1,2 +1,3 @@ PullRequestService")).toBeVisible();
 
     await page.getByRole("button", { name: "Ask SynMate →" }).first().click();
@@ -260,6 +336,79 @@ describe("PullRequestDockPane", () => {
     await expect.element(page.getByText("abc1234")).toBeVisible();
 
     await page.getByRole("tab", { name: /Comments/ }).click();
+    await expect.element(page.getByText("Looks clean!")).toBeVisible();
+  });
+
+  it("keeps narrow tabs in place and loads the diff only when selected", async () => {
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        reviewDecision: "REVIEW_REQUIRED",
+        commits: [],
+        comments: [],
+      }),
+    );
+    diffMock.mockResolvedValue({ patch: "", truncated: false });
+
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[540px] w-[340px]">
+          <PullRequestDockPane pane={makePrPane()} pollingEnabled={false} />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    const readiness = page.getByRole("button", { name: /1\/1 checks passed · Review required/ });
+    await expect.element(readiness).toBeVisible();
+    const summary = page.getByRole("tab", { name: /Summary/ });
+    const changes = page.getByRole("tab", { name: /Changes/ });
+    await summary.click();
+    const tabPositions = () =>
+      page
+        .getByRole("tab")
+        .elements()
+        .map((tab) => {
+          const { x, y, width, height } = tab.getBoundingClientRect();
+          return { x, y, width, height };
+        });
+    const initial = tabPositions();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(changes).toHaveFocus();
+    await expect.element(summary).toHaveAttribute("aria-selected", "true");
+    expect(diffMock).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("This pull request has no file changes.")).toBeVisible();
+    await expect.element(page.getByRole("tabpanel", { name: /Changes/ })).toBeVisible();
+    expect(tabPositions()).toEqual(initial);
+    await page.getByRole("tab", { name: /Comments/ }).click();
+    await expect.element(page.getByText("No comments")).toBeVisible();
+    await page.getByRole("tab", { name: /Commits/ }).click();
+    await expect.element(page.getByText("No commits to show.")).toBeVisible();
+
+    await readiness.click();
+    await expect.element(page.getByRole("button", { name: /typecheck Succeeded/ })).toBeVisible();
+  });
+
+  it("keeps the PR header and tabs available when the diff fails", async () => {
+    const detail = deferred<PullRequestDetail>();
+    detailMock.mockReturnValue(detail.promise);
+    diffMock.mockRejectedValue(new Error("GitHub did not return the patch."));
+
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[460px] w-[340px]">
+          <PullRequestDockPane
+            pane={makePrPane({ pullRequestInitialTab: "code" })}
+            pollingEnabled={false}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await expect.element(page.getByRole("status", { name: /Loading pull request/ })).toBeVisible();
+    detail.resolve(makeExternalDetail());
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load the diff.");
+    await expect.element(page.getByText("GitHub did not return the patch.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Open on GitHub" })).toBeVisible();
+    await page.getByRole("tab", { name: /Summary/ }).click();
     await expect.element(page.getByText("Looks clean!")).toBeVisible();
   });
 

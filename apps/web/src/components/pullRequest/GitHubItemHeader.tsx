@@ -14,6 +14,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, LinkIcon, PencilIcon } 
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
+import { GitHubLabelChips } from "./GitHubLabelChips";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import {
@@ -75,7 +76,7 @@ const TITLE_TEXT_CLASS_NAME =
   "text-[1.5rem] leading-[1.25] font-semibold tracking-tight text-balance break-words";
 
 const DOCK_TITLE_TEXT_CLASS_NAME =
-  "m-0 text-[17px] leading-[23px] font-semibold tracking-[-0.015em] text-foreground text-balance break-words";
+  "m-0 text-ui-xl leading-snug font-semibold tracking-[-0.015em] text-foreground text-balance wrap-anywhere";
 
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
@@ -204,31 +205,35 @@ function DockPullRequestHeader({
 
   return (
     <header className={cn("flex min-w-0 shrink-0 flex-col gap-1.5", className)}>
-      <div className="flex min-w-0 items-center justify-between gap-2">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <span
-          className="min-w-0 shrink-0 font-mono text-ui font-medium tabular-nums text-muted-foreground"
+          dir="rtl"
+          className="col-start-1 row-start-1 min-w-0 truncate text-left font-mono text-ui-sm font-medium tabular-nums text-muted-foreground"
           title={`${item.repository}#${item.number}`}
         >
-          {item.repository}#{item.number}
+          <bdi dir="ltr">
+            {item.repository}#{item.number}
+          </bdi>
         </span>
-        <div className="flex min-w-0 items-center justify-end gap-2.5">
-          <span
-            className="flex min-w-0 items-center gap-1 font-mono text-ui-sm text-[var(--color-text-foreground-tertiary)]"
-            title={`${item.baseBranch} ← ${item.headBranch}`}
-          >
-            <span className="shrink-0">{item.baseBranch}</span>
-            <span aria-hidden="true" className="shrink-0">
-              ←
-            </span>
-            <MiddleTruncatedText text={item.headBranch} />
+        <span
+          dir="ltr"
+          className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 overflow-hidden font-mono text-ui-sm text-muted-foreground @sm:col-span-1 @sm:col-start-2 @sm:row-start-1 @sm:justify-end-safe"
+          title={`${item.baseBranch} ← ${item.headBranch}`}
+        >
+          <span className="max-w-2/5 shrink-0 truncate">{item.baseBranch}</span>
+          <span aria-hidden="true" className="shrink-0">
+            ←
           </span>
+          <MiddleTruncatedText text={item.headBranch} />
+        </span>
+        <div className="col-start-2 row-start-1 flex items-center gap-3 @sm:col-start-3">
           {trailingUtility}
           <button
             type="button"
             aria-label={t("workspace:openOnGitHub")}
             title={t("workspace:openOnGitHub")}
             onClick={() => void ensureNativeApi().shell.openExternal(item.url)}
-            className="inline-visual-hit-target inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-[color,transform] duration-150 ease-out hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-visual-hit-target inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-[color,scale] duration-150 ease-out hover:bg-foreground/5 hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             <LinkIcon aria-hidden="true" className="size-3.5" />
           </button>
@@ -252,7 +257,7 @@ function DockPullRequestHeader({
             label={t("git:editTitle")}
             tooltip={t("git:editTitle")}
             className={cn(
-              "mt-0.5 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100",
+              "shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
               editingTitle && "invisible",
             )}
             onClick={() => setEditingTitle(true)}
@@ -261,37 +266,32 @@ function DockPullRequestHeader({
           </IconButton>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui tabular-nums text-muted-foreground">
-        <span className="inline-flex items-center gap-[5px] font-medium text-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ui-sm tabular-nums text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
+            <span aria-hidden="true" className={cn("size-1.5 rounded-full", status.dotClassName)} />
+            {status.label}
+          </span>
+          {authorLabel ? (
+            <>
+              <DockMetaSeparator />
+              <span className="truncate" title={authorLabel}>
+                {authorLabel}
+              </span>
+            </>
+          ) : null}
+          <DockMetaSeparator />
           <span
-            aria-hidden="true"
-            className={cn("size-1.5 shrink-0 rounded-full", status.dotClassName)}
-          />
-          <span>{status.label}</span>
+            className="whitespace-nowrap"
+            title={new Date(item.createdAt).toLocaleString(formatLocale)}
+          >
+            {relativeAge}
+          </span>
         </span>
-        {authorLabel ? (
-          <>
-            <DockMetaSeparator />
-            <span className="truncate">{authorLabel}</span>
-          </>
-        ) : null}
-        <DockMetaSeparator />
-        <span
-          className="whitespace-nowrap"
-          title={new Date(item.createdAt).toLocaleString(formatLocale)}
-        >
-          {relativeAge}
-        </span>
-        {fileCountLabel ? (
-          <>
-            <DockMetaSeparator />
-            <span className="whitespace-nowrap">{fileCountLabel}</span>
-          </>
-        ) : null}
-        {hasDiffStats ? (
-          <>
-            <DockMetaSeparator />
-            <span className="inline-flex items-baseline gap-1.5 font-medium tabular-nums">
+        <span className="inline-flex flex-wrap items-baseline gap-x-2 font-medium">
+          {fileCountLabel ? <span>{fileCountLabel}</span> : null}
+          {hasDiffStats ? (
+            <span dir="ltr" className="inline-flex gap-1.5 font-mono">
               <span className="pr-dock-diff-stat-add">
                 +{item.additions!.toLocaleString("en-US")}
               </span>
@@ -299,9 +299,15 @@ function DockPullRequestHeader({
                 -{item.deletions!.toLocaleString("en-US")}
               </span>
             </span>
-          </>
-        ) : null}
+          ) : null}
+        </span>
       </div>
+      {item.labels.length > 0 ? (
+        <div className="mt-1">
+          <span className="sr-only">{t("git:labels")}</span>
+          <GitHubLabelChips labels={item.labels} wrap />
+        </div>
+      ) : null}
     </header>
   );
 }
