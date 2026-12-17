@@ -1577,9 +1577,25 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
 }
 
 export function getServerDisabledProviders(
-  settings: Pick<ServerSettingsView, "providers">,
+  settings: Pick<ServerSettingsView, "providers"> &
+    Partial<Pick<ServerSettingsView, "providerInstances">>,
 ): ProviderKind[] {
-  return DEFAULT_PROVIDER_ORDER.filter((provider) => !settings.providers[provider].enabled);
+  return DEFAULT_PROVIDER_ORDER.filter((provider) => {
+    if (settings.providers[provider].enabled) {
+      return false;
+    }
+    const providerInstances = settings.providerInstances;
+    if (!providerInstances) {
+      return true;
+    }
+    return !Object.entries(providerInstances).some(([instanceId, instance]) => {
+      if (instance.driver !== provider || instanceId === provider) {
+        return false;
+      }
+      const config = isRecord(instance.config) ? instance.config : {};
+      return instance.enabled !== false && config.enabled !== false;
+    });
+  });
 }
 
 export function didProviderEnablementChange(

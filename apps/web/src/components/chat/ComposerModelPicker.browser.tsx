@@ -1153,6 +1153,46 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
+  it("surfaces an enabled custom claude-hub status even when providerInstances only lists the disabled default", async () => {
+    const onProviderModelChange = vi.fn();
+    const customInstanceId = "claudeAgent_6cc673dd-926e-468a-9788-72f6343f623a";
+    const screen = await mountPicker({
+      providers: [
+        readyProvider("codex"),
+        { ...readyProvider("claudeAgent"), enabled: false, available: false },
+        {
+          ...readyProvider("claudeAgent"),
+          instanceId: customInstanceId,
+          displayName: "claude-hub",
+          enabled: true,
+          available: true,
+        },
+      ],
+      providerInstances: [
+        { instanceId: "codex", provider: "codex", label: "Codex", enabled: true, isDefault: true },
+        {
+          instanceId: "claudeAgent",
+          provider: "claudeAgent",
+          label: "Claude",
+          enabled: false,
+          isDefault: true,
+        },
+      ],
+      onProviderModelChange,
+    });
+    try {
+      const claudeHubTab = page.getByRole("tab", { name: "claude-hub", exact: true });
+      await expect.element(claudeHubTab).toBeVisible();
+      await claudeHubTab.click();
+      await page.getByRole("menuitem", { name: /Claude Sonnet 4\.6/u }).click();
+      expect(onProviderModelChange).toHaveBeenCalledWith("claudeAgent", SONNET, {
+        instanceId: customInstanceId,
+      });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("does not rerender its parent when opened and closed by click or controllerRef", async () => {
     let parentRenders = 0;
     const onProviderModelChange = vi.fn();

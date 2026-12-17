@@ -144,9 +144,31 @@ export function resolveComposerModelPickerProviderTabs(input: {
   lockedInstanceId?: ProviderInstanceId | null | undefined;
 }): ComposerModelPickerProviderTab[] {
   return input.options.flatMap((option) => {
-    const accounts = (input.providerInstances ?? []).filter(
+    const configuredAccounts = (input.providerInstances ?? []).filter(
       (instance) => instance.enabled && instance.provider === option.value,
     );
+    const accounts =
+      configuredAccounts.length > 0
+        ? configuredAccounts
+        : (input.providers ?? [])
+            .filter(
+              (status) =>
+                (status.driver ?? status.provider) === option.value &&
+                status.enabled !== false &&
+                status.available,
+            )
+            .map((status) => {
+              const instanceId = (status.instanceId ?? option.value) as ProviderInstanceId;
+              const isDefault = instanceId === option.value;
+              return {
+                instanceId,
+                provider: option.value,
+                label: status.displayName?.trim() || (isDefault ? option.label : instanceId),
+                enabled: true,
+                isDefault,
+                accentColor: undefined,
+              };
+            });
     const hasSiblingAccounts = accounts.length > 1;
     const tabs =
       accounts.length > 0

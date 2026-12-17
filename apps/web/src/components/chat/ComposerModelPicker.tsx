@@ -213,6 +213,8 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
       return props.selectedProviderInstanceId;
     }
     return (
+      instances.find((instance) => instance.enabled && instance.isDefault)?.instanceId ??
+      instances.find((instance) => instance.enabled)?.instanceId ??
       instances.find((instance) => instance.isDefault)?.instanceId ??
       instances[0]?.instanceId ??
       provider
