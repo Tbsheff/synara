@@ -665,7 +665,7 @@ export function ProjectPanel({
             className={cn(
               "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
               tab === "context"
-                ? "visible z-0 [content-visibility:visible]"
+                ? "z-0 [content-visibility:visible]"
                 : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]",
             )}
           >
@@ -742,7 +742,7 @@ export function ProjectPanel({
             "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
             configured && tab === "context"
               ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-              : "visible z-0 [content-visibility:visible]",
+              : "z-0 [content-visibility:visible]",
           )}
         >
           <div className="mx-auto flex min-h-full w-full max-w-[44rem] flex-col gap-5">

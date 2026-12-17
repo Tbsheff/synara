@@ -213,88 +213,31 @@ function SortableUnifiedToolTabItem({
   );
 }
 
-export function UnifiedRightDockTabBar({
-  ariaLabel,
+interface UnifiedPinnedHubTabsProps {
+  readonly activePinnedTabKey: HubPinnedTabKey | null;
+  readonly threadCount: number;
+  readonly waitingCount: number;
+  readonly onSelectThreads: () => void;
+  readonly onSelectContext: () => void;
+  readonly onJumpToNextWaiting?: (() => void) | undefined;
+}
+
+function UnifiedPinnedHubTabs({
   activePinnedTabKey,
-  activeToolTabKey,
   threadCount,
   waitingCount,
-  toolTabs,
   onSelectThreads,
   onSelectContext,
   onJumpToNextWaiting,
-  onMoveToolTab,
-  trailing,
-}: UnifiedRightDockTabBarProps) {
+}: UnifiedPinnedHubTabsProps) {
   const { t } = useTranslation();
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const navRef = useRef<HTMLElement>(null);
-  const [hiddenToolTabIndexes, setHiddenToolTabIndexes] = useState<readonly number[]>([]);
-  const toolTabCount = toolTabs.length;
-  const activeKey = activeToolTabKey ?? activePinnedTabKey;
   const threadsActive = activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY;
   const contextActive = activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY;
   const hasWaitingBadge = waitingCount > 0;
   const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
-  const canReorderToolTabs = Boolean(onMoveToolTab) && toolTabCount > 1;
 
-  useLayoutEffect(() => {
-    const strip = navRef.current?.querySelector<HTMLElement>(".unified-right-dock-tabs");
-    if (!strip) return;
-    let frame: number | null = null;
-    const measure = () => {
-      frame = null;
-      const stripRect = strip.getBoundingClientRect();
-      const next = findHiddenSurfaceTabIndexes(
-        { left: stripRect.left, right: stripRect.right },
-        Array.from(strip.querySelectorAll<HTMLElement>("[data-surface-tab]"), (tab) => {
-          const rect = tab.getBoundingClientRect();
-          return { left: rect.left, right: rect.right };
-        }),
-      );
-      setHiddenToolTabIndexes((previous) =>
-        previous.length === next.length && previous.every((index, i) => index === next[i])
-          ? previous
-          : next,
-      );
-    };
-    const schedule = () => {
-      if (frame === null) frame = window.requestAnimationFrame(measure);
-    };
-    const deferred = createResizeDragDeferral(schedule);
-    schedule();
-    const resizeObserver = new ResizeObserver(deferred.run);
-    resizeObserver.observe(strip);
-    strip.addEventListener("scroll", schedule, { passive: true });
-    return () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
-      resizeObserver.disconnect();
-      deferred.dispose();
-      strip.removeEventListener("scroll", schedule);
-    };
-  }, [toolTabCount]);
-
-  const hiddenToolTabs = hiddenToolTabIndexes.flatMap((index) => {
-    const tab = toolTabs[index];
-    return tab ? [tab] : [];
-  });
-
-  const toolTabNodes = toolTabs.map((tab) => {
-    const active = tab.key === activeToolTabKey;
-    return canReorderToolTabs ? (
-      <SortableUnifiedToolTabItem key={tab.key} tab={tab} active={active} />
-    ) : (
-      <UnifiedToolTabItem key={tab.key} tab={tab} active={active} draggable={false} />
-    );
-  });
-
-  const stripContent = (
-    <SurfaceTabStrip
-      activeKey={activeKey}
-      role="tablist"
-      aria-label={ariaLabel}
-      className="unified-right-dock-tabs h-full w-max max-w-full items-stretch gap-3.5"
-    >
+  return (
+    <div data-testid="hub-pinned-tabs" className="flex h-full shrink-0 items-stretch gap-3.5">
       <div className="flex h-full shrink-0 items-center gap-1.5">
         <button
           type="button"
@@ -361,75 +304,193 @@ export function UnifiedRightDockTabBar({
         <span>{t("workspace:hubContext")}</span>
         {contextActive ? <span aria-hidden className={UNIFIED_ACTIVE_INDICATOR_CLASS} /> : null}
       </button>
-
-      {toolTabCount > 0 ? (
-        <span aria-hidden className="my-auto h-3.5 w-px shrink-0 bg-[var(--app-surface-divider)]" />
-      ) : null}
-
-      {toolTabNodes}
-
-      {trailing ? <div className="flex shrink-0 items-center self-center">{trailing}</div> : null}
-    </SurfaceTabStrip>
+    </div>
   );
+}
+
+function UnifiedHiddenToolTabsMenu({
+  hiddenToolTabs,
+  activeToolTabKey,
+}: {
+  readonly hiddenToolTabs: readonly UnifiedRightDockToolTab[];
+  readonly activeToolTabKey: string | null;
+}) {
+  const { t } = useTranslation();
+  if (hiddenToolTabs.length === 0) return null;
 
   return (
-    <nav ref={navRef} aria-label={t("chat:openPanels")} className="flex h-full min-w-0 flex-1">
-      {canReorderToolTabs && onMoveToolTab ? (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          modifiers={[restrictToHorizontalAxis, restrictToFirstScrollableAncestor]}
-          onDragEnd={({ active, over }) => {
-            if (over && active.id !== over.id) {
-              onMoveToolTab(String(active.id), String(over.id));
-            }
-          }}
-        >
-          <SortableContext
-            items={toolTabs.map((tab) => tab.key)}
-            strategy={horizontalListSortingStrategy}
+    <Menu modal={false}>
+      <MenuTrigger
+        render={
+          <Button
+            variant="chrome"
+            size="icon-xs"
+            aria-label={t("chat:more", {
+              value0: hiddenToolTabs.length,
+              value1: hiddenToolTabs.length === 1 ? t("computer:tab") : t("chat:tabs"),
+            })}
+            title={t("chat:showHiddenTabs")}
+            className={cn(DOCK_HEADER_ICON_BUTTON_CLASS, "shrink-0 self-center")}
+          />
+        }
+      >
+        <ChevronDownIcon className="size-3.5" />
+      </MenuTrigger>
+      <ComposerPickerMenuPopup align="end" side="bottom" className="w-64 min-w-48">
+        {hiddenToolTabs.map((tab) => (
+          <MenuItem
+            key={tab.key}
+            disabled={!tab.onSelect}
+            onClick={() => tab.onSelect?.()}
+            data-active={tab.key === activeToolTabKey ? "" : undefined}
           >
-            {stripContent}
-          </SortableContext>
-        </DndContext>
-      ) : (
-        stripContent
-      )}
-      {hiddenToolTabs.length > 0 ? (
-        <Menu modal={false}>
-          <MenuTrigger
-            render={
-              <Button
-                variant="chrome"
-                size="icon-xs"
-                aria-label={t("chat:more", {
-                  value0: hiddenToolTabs.length,
-                  value1: hiddenToolTabs.length === 1 ? t("computer:tab") : t("chat:tabs"),
-                })}
-                title={t("chat:showHiddenTabs")}
-                className={cn(DOCK_HEADER_ICON_BUTTON_CLASS, "ms-0.5 self-center")}
-              />
-            }
-          >
-            <ChevronDownIcon className="size-3.5" />
-          </MenuTrigger>
-          <ComposerPickerMenuPopup align="end" side="bottom" className="w-64 min-w-48">
-            {hiddenToolTabs.map((tab) => (
-              <MenuItem
-                key={tab.key}
-                disabled={!tab.onSelect}
-                onClick={() => tab.onSelect?.()}
-                data-active={tab.key === activeToolTabKey ? "" : undefined}
+            <span className="flex size-3.5 shrink-0 items-center justify-center">{tab.icon}</span>
+            <span className="min-w-0 truncate">{tab.title}</span>
+          </MenuItem>
+        ))}
+      </ComposerPickerMenuPopup>
+    </Menu>
+  );
+}
+
+export function UnifiedRightDockTabBar({
+  ariaLabel,
+  activePinnedTabKey,
+  activeToolTabKey,
+  threadCount,
+  waitingCount,
+  toolTabs,
+  onSelectThreads,
+  onSelectContext,
+  onJumpToNextWaiting,
+  onMoveToolTab,
+  trailing,
+}: UnifiedRightDockTabBarProps) {
+  const { t } = useTranslation();
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const navRef = useRef<HTMLElement>(null);
+  const [hiddenToolTabIndexes, setHiddenToolTabIndexes] = useState<readonly number[]>([]);
+  const toolTabCount = toolTabs.length;
+  const canReorderToolTabs = Boolean(onMoveToolTab) && toolTabCount > 1;
+
+  useLayoutEffect(() => {
+    const strip = navRef.current?.querySelector<HTMLElement>(".unified-right-dock-tabs");
+    if (!strip) return;
+    let frame: number | null = null;
+    const measure = () => {
+      frame = null;
+      const stripRect = strip.getBoundingClientRect();
+      const next = findHiddenSurfaceTabIndexes(
+        { left: stripRect.left, right: stripRect.right },
+        Array.from(strip.querySelectorAll<HTMLElement>("[data-surface-tab]"), (tab) => {
+          const rect = tab.getBoundingClientRect();
+          return { left: rect.left, right: rect.right };
+        }),
+      );
+      setHiddenToolTabIndexes((previous) =>
+        previous.length === next.length && previous.every((index, i) => index === next[i])
+          ? previous
+          : next,
+      );
+    };
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(measure);
+    };
+    const deferred = createResizeDragDeferral(schedule);
+    schedule();
+    const resizeObserver = new ResizeObserver(deferred.run);
+    resizeObserver.observe(strip);
+    strip.addEventListener("scroll", schedule, { passive: true });
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      deferred.dispose();
+      strip.removeEventListener("scroll", schedule);
+    };
+  }, [toolTabCount]);
+
+  const hiddenToolTabs =
+    toolTabCount === 0
+      ? []
+      : hiddenToolTabIndexes.flatMap((index) => {
+          const tab = toolTabs[index];
+          return tab ? [tab] : [];
+        });
+
+  const toolTabNodes = toolTabs.map((tab) => {
+    const active = tab.key === activeToolTabKey;
+    return canReorderToolTabs ? (
+      <SortableUnifiedToolTabItem key={tab.key} tab={tab} active={active} />
+    ) : (
+      <UnifiedToolTabItem key={tab.key} tab={tab} active={active} draggable={false} />
+    );
+  });
+
+  const toolStrip =
+    toolTabCount > 0 ? (
+      <SurfaceTabStrip
+        activeKey={activeToolTabKey}
+        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-3.5"
+      >
+        {toolTabNodes}
+      </SurfaceTabStrip>
+    ) : null;
+
+  return (
+    <nav
+      ref={navRef}
+      aria-label={t("chat:openPanels")}
+      className="flex h-full min-w-0 flex-1 items-stretch gap-1.5"
+    >
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className="flex h-full min-w-0 flex-initial items-stretch gap-3.5"
+      >
+        <UnifiedPinnedHubTabs
+          activePinnedTabKey={activePinnedTabKey}
+          threadCount={threadCount}
+          waitingCount={waitingCount}
+          onSelectThreads={onSelectThreads}
+          onSelectContext={onSelectContext}
+          onJumpToNextWaiting={onJumpToNextWaiting}
+        />
+
+        {toolTabCount > 0 ? (
+          <>
+            <span
+              aria-hidden
+              className="my-auto h-3.5 w-px shrink-0 bg-[var(--app-surface-divider)]"
+            />
+            {canReorderToolTabs && onMoveToolTab ? (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                modifiers={[restrictToHorizontalAxis, restrictToFirstScrollableAncestor]}
+                onDragEnd={({ active, over }) => {
+                  if (over && active.id !== over.id) {
+                    onMoveToolTab(String(active.id), String(over.id));
+                  }
+                }}
               >
-                <span className="flex size-3.5 shrink-0 items-center justify-center">
-                  {tab.icon}
-                </span>
-                <span className="min-w-0 truncate">{tab.title}</span>
-              </MenuItem>
-            ))}
-          </ComposerPickerMenuPopup>
-        </Menu>
-      ) : null}
+                <SortableContext
+                  items={toolTabs.map((tab) => tab.key)}
+                  strategy={horizontalListSortingStrategy}
+                >
+                  {toolStrip}
+                </SortableContext>
+              </DndContext>
+            ) : (
+              toolStrip
+            )}
+          </>
+        ) : null}
+      </div>
+      <UnifiedHiddenToolTabsMenu
+        hiddenToolTabs={hiddenToolTabs}
+        activeToolTabKey={activeToolTabKey}
+      />
+      {trailing ? <div className="flex shrink-0 items-center self-center">{trailing}</div> : null}
     </nav>
   );
 }

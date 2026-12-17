@@ -1047,7 +1047,7 @@ export function SingleChatSurface(props: {
     urlHubWorkerId: requestedHubWorkerId,
     rememberedWorkerThreadId: hubViewState.openWorkerThreadId,
     hubPanelClosed,
-    rightDockOpen: dockState.open,
+    rightDockOpen: hubCoordinatorContext !== null ? activePane !== null : dockState.open,
     scratchpadOpen: activeChatScratchpadSurface !== null,
     existingThreadIds: knownHubWorkerThreadIds,
     archivedThreadIds,
@@ -1902,7 +1902,10 @@ export function SingleChatSurface(props: {
               projectId={props.projectId}
               isActive={context.isVisible}
               onClosePanel={() => {
-                ensureHubSidebarOpenAfterToolClose();
+                if (hubCoordinatorContext) {
+                  handleCloseDockPane(pane.id);
+                  return;
+                }
                 removePane(props.threadId, pane.id);
               }}
             />
@@ -2175,9 +2178,9 @@ export function SingleChatSurface(props: {
               inert={!isVisible || unifiedSidebar.showHubWorker}
               className={cn(
                 "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
-                unifiedSidebar.showHubWorker
+                !isVisible || unifiedSidebar.showHubWorker
                   ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-                  : "visible z-0 [content-visibility:visible]",
+                  : "z-0 [content-visibility:visible]",
               )}
             >
               <FrozenHubLayer isActive={isVisible && !unifiedSidebar.showHubWorker}>
@@ -2218,9 +2221,9 @@ export function SingleChatSurface(props: {
                 inert={!isVisible || !unifiedSidebar.showHubWorker}
                 className={cn(
                   "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
-                  !unifiedSidebar.showHubWorker
+                  !isVisible || !unifiedSidebar.showHubWorker
                     ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-                    : "visible z-0 [content-visibility:visible]",
+                    : "z-0 [content-visibility:visible]",
                 )}
               >
                 <FrozenHubLayer isActive={isVisible && unifiedSidebar.showHubWorker}>

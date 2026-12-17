@@ -1,27 +1,309 @@
 import "~/index.css";
 
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectAgentConfig, ProjectId, ThreadId } from "@synara/contracts";
+import type { ProjectAgentOverview, ProjectAgentSummary } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+const HUB_PROJECT_ID = ProjectId.makeUnsafe("project-hub-unified");
+const COORDINATOR_ID = ThreadId.makeUnsafe("thread-hub-coordinator");
+const WORKER_A = ThreadId.makeUnsafe("thread-hub-worker-a");
+const WORKER_B = ThreadId.makeUnsafe("thread-hub-worker-b");
+const WIDTH_STORAGE_KEY = "test_unified_hub_right_sidebar_width";
+
+const nativeApiHarness = vi.hoisted(() => {
+  const api = {
+    projectAgent: {
+      getOverview: vi.fn(),
+      listSummaries: vi.fn(async () => ({ summaries: [] as ProjectAgentSummary[] })),
+      listTasks: vi.fn(async () => ({ tasks: [] })),
+      listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
+      listDocuments: vi.fn(async () => ({ documents: [] })),
+      listThreadIndex: vi.fn(async () => ({ threads: [] })),
+      subscribe: vi.fn(async () => undefined),
+      unsubscribe: vi.fn(async () => undefined),
+      onEvent: vi.fn(() => () => {}),
+      configure: vi.fn(),
+      readDocument: vi.fn(async () => ({
+        head: {
+          projectId: "project-hub-unified",
+          logicalPath: "instructions.md",
+          revision: 1,
+          contentHash: "h",
+          diskHash: "h",
+          conflictPending: false,
+          updatedAt: "2026-09-01T00:00:00.000Z",
+        },
+        document: { logicalPath: "instructions.md", content: "", revision: 1 },
+        history: [],
+      })),
+      writeDocument: vi.fn(),
+      linkProject: vi.fn(),
+      unlinkProject: vi.fn(),
+    },
+    automation: {
+      list: vi.fn(async () => ({ definitions: [], runs: [] })),
+      onEvent: vi.fn(() => () => {}),
+    },
+    orchestration: { dispatchCommand: vi.fn(async () => ({ sequence: 1 })) },
+    server: { getConfig: vi.fn(async () => ({ cwd: "/srv" })) },
+    provider: { listModels: vi.fn(async () => ({ models: [], source: "disabled" })) },
+    contextMenu: { show: vi.fn(async () => null) },
+    git: {},
+    shell: {},
+  };
+  return { api };
+});
+
+vi.mock("~/nativeApi", () => ({
+  readNativeApi: () => nativeApiHarness.api,
+  ensureNativeApi: () => nativeApiHarness.api,
+}));
+
 import { useGroupPanelClosedStore } from "~/groupPanelClosedStore";
 import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
+import { cn } from "~/lib/utils";
 import { selectRightDockState, useRightDockStore } from "~/rightDockStore";
 import { resolveActivePane, type RightDockThreadState } from "~/rightDockStore.logic";
+import { useStore } from "~/store";
+import { makeProject } from "~/storeTestFixtures";
+import type { SidebarThreadSummary } from "~/types";
 import { SidebarProvider } from "../ui/sidebar";
+import { ProjectPanel } from "./project/ProjectPanel";
+import { clearProjectAgentCacheForTests } from "./project/useProjectAgent";
+import { useProjectAgentSummariesStore } from "./project/useProjectAgentSummaries";
 import { RightDock } from "./RightDock";
 import {
   resolveActiveSingleChatRightSurface,
   resolveUnifiedRightSidebarState,
 } from "./rightSurfaceCoordination.logic";
 
-const HUB_PROJECT_ID = ProjectId.makeUnsafe("project-hub-unified");
-const COORDINATOR_ID = ThreadId.makeUnsafe("thread-hub-coordinator");
-const WORKER_A = ThreadId.makeUnsafe("thread-hub-worker-a");
-const WIDTH_STORAGE_KEY = "test_unified_hub_right_sidebar_width";
+function makeHubThreadSummary(id: ThreadId, title: string): SidebarThreadSummary {
+  return {
+    id,
+    projectId: HUB_PROJECT_ID,
+    title,
+    modelSelection: { provider: "codex", model: "gpt-5-codex" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    session: null,
+    latestTurn: null,
+    createdAt: "2026-12-17T04:00:00.000Z",
+    updatedAt: "2026-12-17T05:00:00.000Z",
+    archivedAt: null,
+    branch: null,
+    worktreePath: null,
+    workingDirectory: null,
+    envMode: "local",
+    parentThreadId: id === COORDINATOR_ID ? null : COORDINATOR_ID,
+    sourceThreadId: null,
+    sidechatSourceThreadId: null,
+    sidechatContext: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    hasActionableProposedPlan: false,
+    latestUserMessageAt: null,
+    latestAssistantMessageAt: null,
+    lastKnownPr: null,
+    pullRequests: [],
+    hasSidechats: false,
+    goal: null,
+  } as unknown as SidebarThreadSummary;
+}
+
+function seedHubProjectPanelState() {
+  const config = ProjectAgentConfig.makeUnsafe({
+    projectId: HUB_PROJECT_ID,
+    coordinatorThreadId: COORDINATOR_ID,
+    coordinatorName: "SynMate",
+    coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+    limits: {
+      maxConcurrentWorkers: 4,
+      maxNewWorkersPerTurn: 2,
+      maxWorkerCreationsPerGoal: 12,
+      maxAutomaticContinuationsPerGoal: 2,
+      maxRepairRoundsPerTask: 2,
+    },
+    captureEnabled: true,
+    enabled: true,
+    automationId: null,
+    revision: 1,
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+    disabledAt: null,
+  });
+  const overview: ProjectAgentOverview = {
+    projectId: HUB_PROJECT_ID,
+    configured: true,
+    config,
+    goal: null,
+    digest: null,
+    linkedProjectIds: [],
+    blockers: [],
+    recentOutcomes: [],
+    coordinatorStatus: "idle",
+  } as ProjectAgentOverview;
+  nativeApiHarness.api.projectAgent.getOverview.mockResolvedValue(overview);
+  useProjectAgentSummariesStore.setState({
+    summariesByProjectId: new Map([
+      [
+        HUB_PROJECT_ID,
+        {
+          projectId: HUB_PROJECT_ID,
+          configured: true,
+          coordinatorName: "SynMate",
+          coordinatorThreadId: COORDINATOR_ID,
+          coordinatorIcon: null,
+          coordinatorColor: null,
+          coordinatorStatus: "idle",
+          revision: 1,
+          pausedAt: null,
+          archivedAt: null,
+          memberThreadIds: [WORKER_A, WORKER_B],
+          needsYouThreadIds: [],
+          linkedProjectIds: [],
+          hasGoal: false,
+        } as ProjectAgentSummary,
+      ],
+    ]),
+    loaded: true,
+    membersLoaded: true,
+  });
+  useStore.setState({
+    projects: [makeProject({ id: HUB_PROJECT_ID, kind: "group", name: "SynMate", cwd: "/tmp" })],
+    sidebarThreadSummaryById: {
+      [COORDINATOR_ID]: makeHubThreadSummary(COORDINATOR_ID, "SynMate"),
+      [WORKER_A]: makeHubThreadSummary(WORKER_A, "Audit unified sidebar layout"),
+      [WORKER_B]: makeHubThreadSummary(WORKER_B, "Verify pinned Threads tab"),
+    },
+    threadIds: [COORDINATOR_ID, WORKER_A, WORKER_B],
+    threadsHydrated: true,
+  });
+}
+
+function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: number }) {
+  const dockState = useRightDockStore(selectRightDockState(COORDINATOR_ID));
+  const openPane = useRightDockStore((store) => store.openPane);
+  const closePane = useRightDockStore((store) => store.closePane);
+  const setActivePane = useRightDockStore((store) => store.setActivePane);
+  const setDockOpen = useRightDockStore((store) => store.setDockOpen);
+  const hubPanelClosed = useGroupPanelClosedStore((state) =>
+    state.closedProjectIds.includes(HUB_PROJECT_ID),
+  );
+  const setGroupPanelClosed = useGroupPanelClosedStore((state) => state.setGroupPanelClosed);
+  const hubViewState = useHubViewStateStore(selectHubViewState(HUB_PROJECT_ID));
+  const setHubActiveTab = useHubViewStateStore((state) => state.setActiveTab);
+
+  const activePane = resolveActivePane(dockState);
+  const activeRightSurface = resolveActiveSingleChatRightSurface({
+    rightDockOpen: dockState.open,
+    hasHubCoordinator: true,
+    activeHubWorkerThreadId: null,
+    hubPanelClosed,
+  });
+  const unified = resolveUnifiedRightSidebarState({
+    hasHubCoordinator: true,
+    activeRightSurface,
+    hubActiveTab: hubViewState.activeTab,
+    activeHubWorkerThreadId: null,
+    activeDockPane: activePane,
+  });
+  const effectiveDockState: RightDockThreadState = {
+    open: unified.open,
+    panes: dockState.panes,
+    activePaneId: unified.showDockPane ? dockState.activePaneId : null,
+  };
+
+  return (
+    <div
+      data-sidebar-layout="rail"
+      data-sidebar-side="left"
+      data-testid="hub-project-shell"
+      style={{ display: "flex", width: shellWidth, height: 640, position: "relative" }}
+    >
+      <main data-testid="coordinator-chat" style={{ flex: 1, minWidth: 0 }}>
+        Coordinator chat
+      </main>
+      <RightDock
+        state={effectiveDockState}
+        minWidth={360}
+        defaultWidth="460px"
+        shouldAcceptWidth={() => true}
+        addMenuKinds={["diff", "terminal", "browser"]}
+        paneLabelOverrides={{
+          "pr-42": "PR #42 Native Review Panel",
+          "artifact-1": "Architecture Design Document",
+          "canvas-1": "Unified Sidebar Wireframes",
+        }}
+        onSelectPane={(paneId) => setActivePane(COORDINATOR_ID, paneId)}
+        onClosePane={(paneId) => {
+          if (hubPanelClosed) setGroupPanelClosed(HUB_PROJECT_ID, false);
+          closePane(COORDINATOR_ID, paneId);
+        }}
+        onCollapse={() => {
+          setGroupPanelClosed(HUB_PROJECT_ID, true);
+          if (dockState.open) setDockOpen(COORDINATOR_ID, false);
+        }}
+        onOpenChange={(open) => {
+          setGroupPanelClosed(HUB_PROJECT_ID, !open);
+          if (!open && dockState.open) setDockOpen(COORDINATOR_ID, false);
+        }}
+        onAddPane={(kind) => openPane(COORDINATOR_ID, { kind })}
+        hub={{
+          ariaLabel: "SynMate",
+          activePinnedTabKey: unified.activeHubTabKey,
+          threadCount: 2,
+          waitingCount: 0,
+          onSelectThreads: () => {
+            setGroupPanelClosed(HUB_PROJECT_ID, false);
+            setHubActiveTab(HUB_PROJECT_ID, "activity");
+            if (dockState.open) setDockOpen(COORDINATOR_ID, false);
+          },
+          onSelectContext: () => {
+            setGroupPanelClosed(HUB_PROJECT_ID, false);
+            setHubActiveTab(HUB_PROJECT_ID, "context");
+            if (dockState.open) setDockOpen(COORDINATOR_ID, false);
+          },
+          renderContent: ({ isVisible }) => (
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div
+                aria-hidden={!isVisible || undefined}
+                inert={!isVisible}
+                className={cn(
+                  "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
+                  !isVisible
+                    ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
+                    : "z-0 [content-visibility:visible]",
+                )}
+              >
+                <ProjectPanel
+                  open={unified.open}
+                  variant="pane"
+                  hideHeader
+                  projectId={HUB_PROJECT_ID}
+                  projectName="SynMate"
+                  workspacePath="/tmp"
+                  defaultModelSelection={null}
+                  activeThreadId={null}
+                  isCoordinatorThreadActive
+                  onOpenCoordinator={() => {}}
+                  onOpenThread={() => {}}
+                  onOpenThreadSplit={() => {}}
+                  onOpenAutomation={() => {}}
+                  onClose={() => setGroupPanelClosed(HUB_PROJECT_ID, true)}
+                />
+              </div>
+            </div>
+          ),
+        }}
+        renderPane={(pane) => <div data-testid={`tool-pane-${pane.id}`}>Tool pane {pane.id}</div>}
+      />
+    </div>
+  );
+}
 
 function renderWithProviders(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
@@ -222,16 +504,22 @@ function UnifiedHubRightSidebarHarness({
 describe("RightDock unified Hub sidebar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearProjectAgentCacheForTests();
     window.localStorage.clear();
     useRightDockStore.setState(useRightDockStore.getInitialState(), true);
     useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
     useGroupPanelClosedStore.setState(useGroupPanelClosedStore.getInitialState(), true);
+    useProjectAgentSummariesStore.setState(useProjectAgentSummariesStore.getInitialState(), true);
+    useStore.setState(useStore.getInitialState(), true);
   });
 
   afterEach(() => {
+    clearProjectAgentCacheForTests();
     useRightDockStore.setState(useRightDockStore.getInitialState(), true);
     useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
     useGroupPanelClosedStore.setState(useGroupPanelClosedStore.getInitialState(), true);
+    useProjectAgentSummariesStore.setState(useProjectAgentSummariesStore.getInitialState(), true);
+    useStore.setState(useStore.getInitialState(), true);
     window.localStorage.clear();
   });
 
@@ -377,6 +665,120 @@ describe("RightDock unified Hub sidebar", () => {
         .poll(() => document.querySelectorAll('[data-mobile="true"][data-slot="sidebar"]').length)
         .toBe(1);
       expect(document.querySelectorAll("[data-hub-worker-pane]")).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("renders the unified right sidebar open with ProjectPanel thread rows when 0 dock panes are open", async () => {
+    await page.viewport(1280, 800);
+    seedHubProjectPanelState();
+    const screen = await renderWithProviders(<UnifiedHubProjectPanelHarness shellWidth={1040} />);
+
+    try {
+      const threadsTab = page.getByTestId("hub-panel-tab-threads");
+      await expect.element(threadsTab).toBeVisible();
+      await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
+
+      const firstRow = page.getByRole("button", {
+        name: "Audit unified sidebar layout",
+        exact: true,
+      });
+      const secondRow = page.getByRole("button", {
+        name: "Verify pinned Threads tab",
+        exact: true,
+      });
+      await expect.element(firstRow).toBeVisible();
+      await expect.element(secondRow).toBeVisible();
+
+      const sidebarContainer = document.querySelector<HTMLElement>(
+        '[data-slot="sidebar"][data-side="right"] [data-slot="sidebar-container"]',
+      )!;
+      const firstRowRect = document
+        .querySelector<HTMLElement>('button[title="Audit unified sidebar layout"]')!
+        .getBoundingClientRect();
+      expect(sidebarContainer.getBoundingClientRect().width).toBeGreaterThanOrEqual(360);
+      expect(sidebarContainer.getBoundingClientRect().height).toBeGreaterThan(200);
+      expect(firstRowRect.width).toBeGreaterThan(0);
+      expect(firstRowRect.height).toBeGreaterThan(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps pinned Threads tab visible across overflowing Canvas, Artifact, and PR tabs and switches cleanly to the thread list", async () => {
+    await page.viewport(1280, 800);
+    seedHubProjectPanelState();
+    useRightDockStore.getState().openPane(COORDINATOR_ID, {
+      paneId: "pr-42",
+      kind: "pullRequest",
+      pullRequestRepository: "Tbsheff/synara",
+      pullRequestNumber: 42,
+    });
+    useRightDockStore.getState().openPane(COORDINATOR_ID, {
+      paneId: "artifact-1",
+      kind: "artifact",
+      artifactId: "a".repeat(32),
+    });
+    useRightDockStore.getState().openPane(COORDINATOR_ID, {
+      paneId: "canvas-1",
+      kind: "canvas",
+      canvasWorkId: "canvas-work-1",
+    });
+
+    const screen = await renderWithProviders(<UnifiedHubProjectPanelHarness shellWidth={920} />);
+
+    try {
+      await expect.element(page.getByTestId("tool-pane-canvas-1")).toBeVisible();
+
+      const nav = document.querySelector<HTMLElement>('nav[aria-label="Open panels"]')!;
+      const threadsTabEl = document.querySelector<HTMLElement>(
+        '[data-testid="hub-panel-tab-threads"]',
+      )!;
+      const contextTabEl = document.querySelector<HTMLElement>(
+        '[data-testid="hub-panel-tab-context"]',
+      )!;
+
+      const strip = document.querySelector<HTMLElement>(".unified-right-dock-tabs")!;
+      await expect.poll(() => strip.scrollWidth > strip.clientWidth).toBe(true);
+
+      await expect
+        .poll(() => {
+          const navRect = nav.getBoundingClientRect();
+          const threadsRect = threadsTabEl.getBoundingClientRect();
+          const contextRect = contextTabEl.getBoundingClientRect();
+          return (
+            threadsRect.width > 0 &&
+            threadsRect.left >= navRect.left - 1 &&
+            threadsRect.right <= navRect.right + 1 &&
+            contextRect.width > 0 &&
+            contextRect.left >= navRect.left - 1 &&
+            contextRect.right <= navRect.right + 1
+          );
+        })
+        .toBe(true);
+
+      const hiddenThreadRow = document.querySelector<HTMLElement>(
+        'button[title="Audit unified sidebar layout"]',
+      );
+      if (hiddenThreadRow) {
+        expect(window.getComputedStyle(hiddenThreadRow).visibility).toBe("hidden");
+      }
+
+      await page.getByTestId("hub-panel-tab-threads").click();
+      await expect
+        .element(page.getByTestId("hub-panel-tab-threads"))
+        .toHaveAttribute("aria-selected", "true");
+      const visibleRow = page.getByRole("button", {
+        name: "Audit unified sidebar layout",
+        exact: true,
+      });
+      await expect.element(visibleRow).toBeVisible();
+      const rowRect = document
+        .querySelector<HTMLElement>('button[title="Audit unified sidebar layout"]')!
+        .getBoundingClientRect();
+      expect(rowRect.width).toBeGreaterThan(0);
+      expect(rowRect.height).toBeGreaterThan(0);
     } finally {
       await screen.unmount();
     }
