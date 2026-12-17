@@ -1,6 +1,7 @@
 import "~/index.css";
 
 import {
+  ProjectId,
   PullRequestsUnavailableError,
   ThreadId,
   type PullRequestDetail,
@@ -11,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useRightDockStore } from "~/rightDockStore";
 import type { RightDockPane } from "~/rightDockStore.logic";
 
@@ -43,21 +45,6 @@ vi.mock("~/hooks/useStartGitHubItemThread", () => ({
   useStartGitHubItemThread: () => ({ start: vi.fn(), pendingAction: null }),
 }));
 
-vi.mock("~/components/DiffPanelPatchViewport", () => ({
-  DiffPanelPatchViewport: (props: {
-    diffRenderMode: string;
-    renderableFiles: ReadonlyArray<{ name: string }>;
-  }) => (
-    <div data-testid="mock-pr-diff-viewport" data-diff-mode={props.diffRenderMode}>
-      {props.renderableFiles.map((file) => file.name).join(",")}
-    </div>
-  ),
-}));
-
-vi.mock("~/components/DiffWorkerPoolProvider", () => ({
-  DiffWorkerPoolProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
-
 import { PullRequestDockPane } from "./PullRequestDockPane";
 
 function makeExternalDetail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
@@ -79,7 +66,7 @@ function makeExternalDetail(overrides: Partial<PullRequestDetail> = {}): PullReq
     reviewDecision: "APPROVED",
     additions: 18,
     deletions: 4,
-    changedFiles: 1,
+    changedFiles: 2,
     headBranch: "feat/native-pr",
     baseBranch: "main",
     createdAt: "2026-12-15T10:00:00.000Z",
@@ -114,10 +101,18 @@ function makeExternalDetail(overrides: Partial<PullRequestDetail> = {}): PullReq
     ],
     commentsTruncated: false,
     commentsIncomplete: false,
-    commits: [],
+    commits: [
+      {
+        oid: "abc1234def567890",
+        messageHeadline: "feat(pr): polish right dock",
+        messageBody: "",
+        committedDate: "2026-12-16T08:00:00.000Z",
+        authors: [{ login: "tyler", name: "Tyler", avatarUrl: null, url: null }],
+      },
+    ],
     mergeCapabilities: {
-      merge: false,
-      squash: false,
+      merge: true,
+      squash: true,
       rebase: false,
       deleteBranchOnMerge: false,
     },
@@ -143,6 +138,25 @@ function makePrPane(overrides: Partial<RightDockPane> = {}): RightDockPane {
   };
 }
 
+const MULTI_FILE_PATCH = [
+  "diff --git a/src/PullRequestDockPane.tsx b/src/PullRequestDockPane.tsx",
+  "index 1111111..2222222 100644",
+  "--- a/src/PullRequestDockPane.tsx",
+  "+++ b/src/PullRequestDockPane.tsx",
+  "@@ -10,3 +10,4 @@ PullRequestDockPane",
+  " const pr = usePullRequest(url);",
+  '-window.open(url, "_blank");',
+  '+const tab = useDockTab("pr", pr.number);',
+  "+return <DockPanel />;",
+  "diff --git a/src/PullRequestService.ts b/src/PullRequestService.ts",
+  "index 3333333..4444444 100644",
+  "--- a/src/PullRequestService.ts",
+  "+++ b/src/PullRequestService.ts",
+  "@@ -1,2 +1,3 @@ PullRequestService",
+  " export const service = true;",
+  "+export const nativeDock = true;",
+].join("\n");
+
 describe("PullRequestDockPane", () => {
   let queryClient: QueryClient;
 
@@ -152,41 +166,42 @@ describe("PullRequestDockPane", () => {
       defaultOptions: { queries: { retry: false } },
     });
     useRightDockStore.setState(useRightDockStore.getInitialState(), true);
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   });
 
   afterEach(() => {
     queryClient.clear();
     useRightDockStore.setState(useRightDockStore.getInitialState(), true);
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   });
 
-  it("renders external PR details, unified diff by default, external link escape hatch, and switches PRs on inline PR link click", async () => {
-    const pane = makePrPane();
+  it("renders Frame 5 compact header, unified readiness strip, underline tabs, inline diff cards, hunk ask action, and inline PR link switching", async () => {
+    const pane = makePrPane({
+      pullRequestProjectId: ProjectId.makeUnsafe("proj-1"),
+    });
     useRightDockStore.getState().openPane(THREAD_ID, {
       paneId: pane.id,
       kind: "pullRequest",
-      pullRequestProjectId: null,
+      pullRequestProjectId: ProjectId.makeUnsafe("proj-1"),
       pullRequestRepository: "openai/codex",
       pullRequestNumber: 99,
       pullRequestInitialTab: "summary",
     });
 
-    detailMock.mockResolvedValue(makeExternalDetail());
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        projectId: ProjectId.makeUnsafe("proj-1"),
+        projectTitle: "codex",
+      }),
+    );
     diffMock.mockResolvedValue({
-      patch: [
-        "diff --git a/src/app.ts b/src/app.ts",
-        "index 1111111..2222222 100644",
-        "--- a/src/app.ts",
-        "+++ b/src/app.ts",
-        "@@ -1 +1 @@",
-        "-const a = 1;",
-        "+const a = 2;",
-      ].join("\n"),
+      patch: MULTI_FILE_PATCH,
       truncated: false,
     });
 
     await render(
       <QueryClientProvider client={queryClient}>
-        <div className="flex h-[700px] w-[520px]">
+        <div className="flex h-[760px] w-[520px]">
           <PullRequestDockPane pane={pane} hostThreadId={THREAD_ID} pollingEnabled={false} />
         </div>
       </QueryClientProvider>,
@@ -195,8 +210,11 @@ describe("PullRequestDockPane", () => {
     await expect
       .element(page.getByRole("heading", { name: "Native sidebar pull request viewer" }))
       .toBeVisible();
-    await expect.element(page.getByText("codex #99")).toBeVisible();
+    await expect.element(page.getByText("openai/codex#99")).toBeVisible();
     await expect.element(page.getByText("feat/native-pr")).toBeVisible();
+    await expect.element(page.getByText("1/1 checks passed · Ready to merge")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Review" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Merge PR" })).toBeVisible();
     await expect.element(page.getByText("Looks clean!")).toBeVisible();
 
     await page.getByRole("button", { name: "Open on GitHub" }).click();
@@ -214,13 +232,35 @@ describe("PullRequestDockPane", () => {
       }),
     ]);
 
-    await page.getByRole("radio", { name: /Changes/ }).click();
-    const diffViewport = page.getByTestId("mock-pr-diff-viewport");
+    await page.getByRole("tab", { name: /Changes/ }).click();
+    const diffViewport = page.getByTestId("pr-dock-diff-viewport");
     await expect.element(diffViewport).toBeVisible();
     await expect.element(diffViewport).toHaveAttribute("data-diff-mode", "stacked");
 
-    await page.getByRole("button", { name: "Split", exact: true }).click();
+    await expect.element(page.getByText("PullRequestDockPane.tsx")).toBeVisible();
+    await expect.element(page.getByText("@@ -10,3 +10,4 @@ PullRequestDockPane")).toBeVisible();
+    await expect.element(page.getByText("PullRequestService.ts")).toBeVisible();
+
+    const peerButton = page.getByRole("button", { name: /PullRequestService\.ts/ });
+    await expect.element(peerButton).toHaveAttribute("aria-expanded", "false");
+    await peerButton.click();
+    await expect.element(page.getByText("@@ -1,2 +1,3 @@ PullRequestService")).toBeVisible();
+
+    await page.getByRole("button", { name: "Ask SynMate →" }).first().click();
+    const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt ?? "";
+    expect(draftPrompt).toContain("PR #99");
+    expect(draftPrompt).toContain("src/PullRequestDockPane.tsx");
+    expect(draftPrompt).toContain("@@ -10,3 +10,4 @@ PullRequestDockPane");
+
+    await page.getByRole("button", { name: "Switch to split diff" }).click();
     await expect.element(diffViewport).toHaveAttribute("data-diff-mode", "split");
+
+    await page.getByRole("tab", { name: /Commits/ }).click();
+    await expect.element(page.getByText("feat(pr): polish right dock")).toBeVisible();
+    await expect.element(page.getByText("abc1234")).toBeVisible();
+
+    await page.getByRole("tab", { name: /Comments/ }).click();
+    await expect.element(page.getByText("Looks clean!")).toBeVisible();
   });
 
   it("keeps Open on GitHub accessible when gh authentication fails", async () => {

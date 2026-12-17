@@ -136,3 +136,163 @@ export function describePullRequestChecksBrief(
     label,
   };
 }
+
+export interface PullRequestReadinessSummary {
+  readonly tone: "success" | "failure" | "warning" | "neutral";
+  readonly headline: string;
+  readonly subline: string | null;
+}
+
+function summarizeCheckNames(
+  checks: ReadonlyArray<{ name: string }>,
+  prefix: string | null,
+): string | null {
+  if (checks.length === 0) return null;
+  const visible = checks.slice(0, 2).map((check) => check.name);
+  const remainder = checks.length - visible.length;
+  const names = remainder > 0 ? `${visible.join(", ")} +${remainder}` : visible.join(", ");
+  return prefix ? `${prefix}: ${names}` : names;
+}
+
+function describeReviewDecisionLabel(decision: string | null): string | null {
+  if (decision === "APPROVED") return "Approved";
+  if (decision === "CHANGES_REQUESTED") return "Changes requested";
+  if (decision === "REVIEW_REQUIRED") return "Review required";
+  return null;
+}
+
+type PullRequestReadinessDetail = Pick<
+  PullRequestDetail,
+  | "state"
+  | "isDraft"
+  | "mergeability"
+  | "mergeStateStatus"
+  | "reviewDecision"
+  | "baseBranch"
+  | "changedFiles"
+  | "checks"
+  | "stack"
+>;
+
+interface ReadinessCheckCounts {
+  readonly total: number;
+  readonly passingCount: number;
+  readonly failingChecks: ReadonlyArray<PullRequestDetail["checks"][number]>;
+  readonly pendingChecks: ReadonlyArray<PullRequestDetail["checks"][number]>;
+}
+
+function summarizeReadinessChecks(checks: PullRequestDetail["checks"]): ReadinessCheckCounts {
+  const failingChecks = checks.filter(
+    (check) => check.status === "failure" || check.status === "cancelled",
+  );
+  const pendingChecks = checks.filter((check) => check.status === "pending");
+  const passingCount = checks.filter((check) => check.status === "success").length;
+  return { total: checks.length, passingCount, failingChecks, pendingChecks };
+}
+
+function resolveReadinessPhrase(
+  detail: PullRequestReadinessDetail,
+  counts: ReadinessCheckCounts,
+  mergeBlocker: string | null,
+): string {
+  if (detail.state === "merged") return "Merged";
+  if (detail.state === "closed") return "Closed";
+  if (detail.isDraft) return "Draft";
+  if (detail.mergeability === "conflicting") return `Conflicts with ${detail.baseBranch}`;
+  if (mergeBlocker !== null) return "Merge blocked";
+  if (counts.failingChecks.length > 0) return `${counts.failingChecks.length} failing`;
+  if (counts.pendingChecks.length > 0) return `${counts.pendingChecks.length} pending`;
+  if (detail.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
+  if (detail.mergeability === "mergeable" || detail.mergeStateStatus === "CLEAN") {
+    return "Ready to merge";
+  }
+  return "Open for review";
+}
+
+function resolveChecksSubline(
+  checks: PullRequestDetail["checks"],
+  counts: ReadinessCheckCounts,
+): string | null {
+  if (counts.failingChecks.length > 0) {
+    return summarizeCheckNames(counts.failingChecks, "Failing");
+  }
+  if (counts.pendingChecks.length > 0) {
+    return summarizeCheckNames(counts.pendingChecks, "Running");
+  }
+  if (counts.total > 0) {
+    return summarizeCheckNames(checks, null);
+  }
+  return null;
+}
+
+function buildReadinessSubline(
+  detail: PullRequestReadinessDetail,
+  counts: ReadinessCheckCounts,
+  readinessPhrase: string,
+  input: { mergeBlocker: string | null; stackLabel: string | null },
+): string | null {
+  const parts: string[] = [];
+  const reviewLabel = describeReviewDecisionLabel(detail.reviewDecision);
+  if (reviewLabel && reviewLabel !== readinessPhrase) {
+    parts.push(reviewLabel);
+  }
+  const checksSummary = resolveChecksSubline(detail.checks, counts);
+  if (checksSummary) {
+    parts.push(checksSummary);
+  }
+  if (detail.stack && input.stackLabel) {
+    parts.push(`Stack ${detail.stack.position}/${detail.stack.size} · ${input.stackLabel}`);
+  } else if (input.mergeBlocker && detail.mergeability !== "conflicting") {
+    parts.push(input.mergeBlocker);
+  }
+  if (parts.length === 0 && detail.state === "open") {
+    parts.push(`${detail.changedFiles} ${detail.changedFiles === 1 ? "file" : "files"} changed`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function resolveReadinessTone(
+  detail: PullRequestReadinessDetail,
+  counts: ReadinessCheckCounts,
+  mergeBlocker: string | null,
+): PullRequestReadinessSummary["tone"] {
+  if (detail.state === "merged") return "success";
+  if (detail.state !== "open") return "neutral";
+  const hasBlocker =
+    counts.failingChecks.length > 0 ||
+    detail.mergeability === "conflicting" ||
+    detail.reviewDecision === "CHANGES_REQUESTED" ||
+    mergeBlocker !== null;
+  if (hasBlocker) return "failure";
+  if (counts.pendingChecks.length > 0) return "warning";
+  if (detail.isDraft) return "neutral";
+  const allChecksGreen = counts.total > 0 && counts.passingCount === counts.total;
+  const ready =
+    detail.mergeability === "mergeable" || detail.mergeStateStatus === "CLEAN" || allChecksGreen;
+  return ready ? "success" : "neutral";
+}
+
+export function buildPullRequestReadinessSummary(
+  detail: PullRequestReadinessDetail,
+  input: {
+    mergeBlocker: string | null;
+    stackLabel: string | null;
+  },
+): PullRequestReadinessSummary {
+  const counts = summarizeReadinessChecks(detail.checks);
+  const readinessPhrase = resolveReadinessPhrase(detail, counts, input.mergeBlocker);
+  const checksPhrase =
+    counts.total > 0 ? `${counts.passingCount}/${counts.total} checks passed` : null;
+  const isOpenReady = detail.state === "open" && !detail.isDraft;
+  const headline = !checksPhrase
+    ? readinessPhrase
+    : isOpenReady
+      ? `${checksPhrase} · ${readinessPhrase}`
+      : `${readinessPhrase} · ${checksPhrase}`;
+
+  return {
+    tone: resolveReadinessTone(detail, counts, input.mergeBlocker),
+    headline,
+    subline: buildReadinessSubline(detail, counts, readinessPhrase, input),
+  };
+}

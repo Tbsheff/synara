@@ -5,6 +5,7 @@ import type { PullRequestComment, PullRequestCommit } from "@synara/contracts";
 import type { RightDockPane } from "~/rightDockStore.logic";
 
 import {
+  buildPullRequestReadinessSummary,
   buildPullRequestTimelineEvents,
   pullRequestDetailInputFromPane,
   stripHtmlComments,
@@ -220,5 +221,82 @@ describe("describePullRequestChecksBrief", () => {
         { status: "success" },
       ]),
     ).toEqual({ tone: "failure", label: "1 failing, 1 pending, 1 successful" });
+  });
+});
+
+describe("buildPullRequestReadinessSummary", () => {
+  const baseDetail = {
+    state: "open" as const,
+    isDraft: false,
+    mergeability: "mergeable" as const,
+    mergeStateStatus: "CLEAN",
+    reviewDecision: "APPROVED",
+    baseBranch: "main",
+    changedFiles: 4,
+    checks: [
+      {
+        name: "typecheck",
+        status: "success" as const,
+        description: null,
+        url: null,
+        startedAt: null,
+        completedAt: null,
+      },
+      {
+        name: "unit",
+        status: "success" as const,
+        description: null,
+        url: null,
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    stack: null,
+  };
+
+  it("summarizes passing checks and ready-to-merge state", () => {
+    expect(
+      buildPullRequestReadinessSummary(baseDetail, { mergeBlocker: null, stackLabel: null }),
+    ).toEqual({
+      tone: "success",
+      headline: "2/2 checks passed · Ready to merge",
+      subline: "Approved · typecheck, unit",
+    });
+  });
+
+  it("highlights failing checks with failure tone", () => {
+    const result = buildPullRequestReadinessSummary(
+      {
+        ...baseDetail,
+        checks: [
+          ...baseDetail.checks,
+          {
+            name: "lint",
+            status: "failure",
+            description: null,
+            url: null,
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
+      },
+      { mergeBlocker: null, stackLabel: null },
+    );
+    expect(result.tone).toBe("failure");
+    expect(result.headline).toBe("2/3 checks passed · 1 failing");
+    expect(result.subline).toContain("Failing: lint");
+  });
+
+  it("reports merge conflicts as failure", () => {
+    const result = buildPullRequestReadinessSummary(
+      {
+        ...baseDetail,
+        mergeability: "conflicting",
+        mergeStateStatus: "DIRTY",
+      },
+      { mergeBlocker: "Resolve merge conflicts before merging", stackLabel: null },
+    );
+    expect(result.tone).toBe("failure");
+    expect(result.headline).toBe("2/2 checks passed · Conflicts with main");
   });
 });
