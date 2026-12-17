@@ -510,16 +510,22 @@ describe("ChatView message submission benchmark & reconciliation", () => {
 
   it("benchmarks Enter submit on a 60-message thread and verifies zero remounts and preserved focus", async () => {
     await page.viewport(1200, 900);
-    const commits: Array<{ phase: string; actualDuration: number; commitTime: number }> = [];
+    const commits: Array<{
+      phase: string;
+      actualDuration: number;
+      baseDuration: number;
+      startTime: number;
+      commitTime: number;
+    }> = [];
     const onRender: ProfilerOnRenderCallback = (
       _id,
       phase,
       actualDuration,
-      _base,
-      _start,
+      baseDuration,
+      startTime,
       commitTime,
     ) => {
-      commits.push({ phase, actualDuration, commitTime });
+      commits.push({ phase, actualDuration, baseDuration, startTime, commitTime });
     };
 
     const router = getRouter(createMemoryHistory({ initialEntries: [`/${THREAD_ID}`] }));
@@ -571,6 +577,7 @@ describe("ChatView message submission benchmark & reconciliation", () => {
           ackResolve = resolve;
         });
 
+        let enterTs = 0;
         fixture.onTurnStart = (payload) => {
           sentMessageId = payload.messageId;
           pushServerMessageAck({
@@ -592,7 +599,6 @@ describe("ChatView message submission benchmark & reconciliation", () => {
         };
         window.requestAnimationFrame(trackFrame);
 
-        let enterTs = 0;
         let composerClearedDomMs = -1;
         let composerClearedPaintMs = -1;
         let messagePaintedDomMs = -1;
@@ -684,8 +690,8 @@ describe("ChatView message submission benchmark & reconciliation", () => {
           }
         }
 
-        const droppedFrames = frameDeltas.filter((dt) => dt > 16.7).length;
-        const maxFrameMs = frameDeltas.length > 0 ? Math.max(...frameDeltas) : 0;
+        const droppedFrames = frameDeltas.filter((delta) => delta > 16.7).length;
+        const maxFrameMs = frameDeltas.reduce((max, delta) => Math.max(max, delta), 0);
         const submitScriptMs = submitCommits.reduce((sum, c) => sum + c.actualDuration, 0);
         const totalScriptMs = allCommits.reduce((sum, c) => sum + c.actualDuration, 0);
 

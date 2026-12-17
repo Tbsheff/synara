@@ -262,11 +262,29 @@ export function createAllThreadsMessagelessSelector(): (state: AppState) => bool
   };
 }
 
-export type ThreadShellSettings = Omit<ThreadShell, "updatedAt">;
+const VOLATILE_THREAD_SHELL_KEYS = new Set<string>([
+  "updatedAt",
+  "latestUserMessageAt",
+  "latestHumanMessageAt",
+  "latestReplyPreview",
+  "lastVisitedAt",
+]);
+
+export type ThreadShellSettings = Omit<
+  ThreadShell,
+  | "updatedAt"
+  | "latestUserMessageAt"
+  | "latestHumanMessageAt"
+  | "latestReplyPreview"
+  | "lastVisitedAt"
+>;
 
 function threadShellSettingsEqual(left: ThreadShell, right: ThreadShell): boolean {
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
-    if (key !== "updatedAt" && left[key as keyof ThreadShell] !== right[key as keyof ThreadShell]) {
+    if (
+      !VOLATILE_THREAD_SHELL_KEYS.has(key) &&
+      left[key as keyof ThreadShell] !== right[key as keyof ThreadShell]
+    ) {
       return false;
     }
   }

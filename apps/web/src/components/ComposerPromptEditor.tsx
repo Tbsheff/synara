@@ -536,7 +536,7 @@ interface ComposerPromptEditorProps {
   singleLine?: boolean;
   historyResetKey?: string | undefined;
   onRemoveTerminalContext: (contextId: string) => void;
-  onCollapsePastedText?: (text: string) => void;
+  onCollapsePastedText?: ((text: string) => void) | undefined;
   onChange: (
     nextValue: string,
     nextCursor: number,

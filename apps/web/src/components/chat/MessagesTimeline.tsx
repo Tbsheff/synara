@@ -894,6 +894,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   }, [structuralRows, tailAnchorMessageId]);
   const [anchorVerticalInsetPx, setAnchorVerticalInsetPx] = useState(0);
+  const measuredAnchorInsetRef = useRef<{
+    node: HTMLElement;
+    contentInsetBottomPx: number | undefined;
+  } | null>(null);
   useLayoutEffect(() => {
     if (tailAnchorMessageId === null) {
       return;
@@ -903,6 +907,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     if (!node || !view) {
       return;
     }
+    const previous = measuredAnchorInsetRef.current;
+    if (
+      previous !== null &&
+      previous.node === node &&
+      previous.contentInsetBottomPx === contentInsetBottomPx
+    ) {
+      return;
+    }
+    measuredAnchorInsetRef.current = { node, contentInsetBottomPx };
     // Measured by the node's own window: in the mini chat it is not this one.
     const style = view.getComputedStyle(node);
     // Only the *class-based* padding belongs here. The composer inset is applied through

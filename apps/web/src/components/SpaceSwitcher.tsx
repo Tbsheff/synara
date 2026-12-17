@@ -9,6 +9,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { SPACE_NAME_MAX_LENGTH, type ProjectId, type SpaceId } from "@synara/contracts";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -353,12 +354,12 @@ interface SpaceSwitcherProps {
   jumpShortcutLabelForTab?: (tabIndex: number) => string | null;
 }
 
-export function SpaceSwitcher(props: SpaceSwitcherProps) {
+export const SpaceSwitcher = memo(function SpaceSwitcher(props: SpaceSwitcherProps) {
   if (props.spaces.length === 0) {
     return null;
   }
   return <SpaceSwitcherStrip {...props} />;
-}
+});
 
 function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
   const { t } = useTranslation();

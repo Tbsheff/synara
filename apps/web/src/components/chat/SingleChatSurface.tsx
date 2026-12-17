@@ -78,12 +78,15 @@ import {
 } from "../../splitViewStore";
 import { useStore } from "../../store";
 import { useWorkspacePathsStore } from "../../workspacePathsStore";
+import type { SidebarThreadSummary } from "../../types";
 import {
   createProjectSelector,
   createSidebarThreadSummariesSelector,
   createSidechatSummariesForSourceSelector,
   createThreadWorkspaceMetadataSelector,
 } from "../../storeSelectors";
+
+const EMPTY_SIDEBAR_THREAD_SUMMARIES: readonly SidebarThreadSummary[] = [];
 import { sortThreadsForSidebar } from "../Sidebar.logic";
 import {
   ChatMountLoader,
@@ -901,12 +904,8 @@ export function SingleChatSurface(props: {
   });
   const excludedThreadIds = new Set<ThreadId>([props.threadId]);
 
-  // Use the coarse sidebar-summary selector: the full thread selector re-emits on every streaming token of any thread.
-  const threadSummaries = useStore(useMemo(() => createSidebarThreadSummariesSelector(), []));
-  const existingThreadIds = useMemo(
-    () => new Set(threadSummaries.map((thread) => thread.id)),
-    [threadSummaries],
-  );
+  const threadIds = useStore((store) => store.threadIds);
+  const existingThreadIds = useMemo(() => new Set(threadIds), [threadIds]);
   const { summariesByProjectId, loaded: hubSummariesLoaded } = useProjectAgentSummaries();
   const baseHubCoordinatorContext = useMemo(
     () =>
@@ -916,6 +915,11 @@ export function SingleChatSurface(props: {
         summariesByProjectId,
       }),
     [props.projectId, props.threadId, summariesByProjectId],
+  );
+  const needsThreadSummaries = baseHubCoordinatorContext !== null || dockState.panes.length > 0;
+  const selectThreadSummaries = useMemo(() => createSidebarThreadSummariesSelector(), []);
+  const threadSummaries = useStore((state) =>
+    needsThreadSummaries ? selectThreadSummaries(state) : EMPTY_SIDEBAR_THREAD_SUMMARIES,
   );
   const hubWorkItems = useHubWorkItems(baseHubCoordinatorContext?.projectId ?? null);
   const hubCoordinatorContext = useMemo(
@@ -1507,8 +1511,9 @@ export function SingleChatSurface(props: {
     project.kind === "project" ? [{ id: project.id, name: project.name }] : [],
   );
   const openEditorProject = async (projectId: ProjectId) => {
+    const liveThreadSummaries = Object.values(useStore.getState().sidebarThreadSummaryById);
     const latestThread = sortThreadsForSidebar(
-      threadSummaries.filter((thread) => thread.projectId === projectId),
+      liveThreadSummaries.filter((thread) => thread.projectId === projectId),
       appSettings.sidebarThreadSortOrder,
       { attentionFirst: appSettings.sidebarThreadAttentionFirst },
     )[0];
@@ -1925,6 +1930,15 @@ export function SingleChatSurface(props: {
     );
   }
 
+  const editorViewModeAction = useMemo(
+    () => ({
+      label: t("chat:environment_editorView"),
+      active: false,
+      onClick: handleOpenEditorView,
+    }),
+    [handleOpenEditorView, t],
+  );
+
   return (
     <WorkspaceFileOpenerContext.Provider value={dockFileOpener}>
       <div
@@ -1985,11 +1999,7 @@ export function SingleChatSurface(props: {
                     requestedLibrarySeq: requestedHubLibrarySeq,
                   }
                 : {})}
-              viewModeAction={{
-                label: t("chat:environment_editorView"),
-                active: false,
-                onClick: handleOpenEditorView,
-              }}
+              viewModeAction={editorViewModeAction}
             />
             {floatingBrowserVisible ? (
               <FloatingBrowserPanel

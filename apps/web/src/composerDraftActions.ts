@@ -1992,7 +1992,11 @@ export const createComposerDraftStoreState =
         return;
       }
       set((state) => {
-        const current = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
+        const existing = state.draftsByThreadId[threadId];
+        if ((existing?.restoredSourceProposedPlan ?? null) === source) {
+          return state;
+        }
+        const current = existing ?? createEmptyThreadDraft();
         const nextDraft: ComposerThreadDraftState = {
           ...current,
           restoredSourceProposedPlan: source,

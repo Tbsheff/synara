@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@synara/contracts";
 import {
+  memo,
   useDeferredValue,
   useEffect,
   useEffectEvent,
@@ -167,7 +168,9 @@ function groupRowElements(
   ));
 }
 
-export function ComposerModelPicker(props: ComposerModelPickerProps) {
+export const ComposerModelPicker = memo(function ComposerModelPicker(
+  props: ComposerModelPickerProps,
+) {
   const { t } = useTranslation();
 
   const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
@@ -752,4 +755,4 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       ) : null}
     </Menu>
   );
-}
+});

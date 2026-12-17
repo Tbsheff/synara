@@ -1,5 +1,5 @@
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId } from "@synara/contracts";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
@@ -47,7 +47,7 @@ const CLOSE_TABS_MENU_ROWS: readonly { scope: OpenThreadTabCloseScope; labelKey:
   { scope: "others", labelKey: "chat:closeOtherTabs" },
 ];
 
-export function OpenThreadTabStrip(props: {
+export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
   activeThreadId: ThreadId;
   keybindings: ResolvedKeybindingsConfig;
   closeActiveTabRef?: RefObject<(() => boolean) | null>;
@@ -294,4 +294,4 @@ export function OpenThreadTabStrip(props: {
       }
     />
   );
-}
+});

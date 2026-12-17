@@ -302,6 +302,9 @@ export function KeptChatPane({
     if (!pane) {
       return;
     }
+    if (pane.threadId === threadId && Object.is(pane.content, children)) {
+      return;
+    }
     pane.threadId = threadId;
     pane.content = children;
     for (const listener of pane.listeners) {

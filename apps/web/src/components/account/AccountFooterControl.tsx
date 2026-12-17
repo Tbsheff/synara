@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Menu,
@@ -40,7 +41,7 @@ function settingsShortcutLabel(): string {
   return isMacPlatform(navigator.platform) ? "⌘," : "Ctrl+,";
 }
 
-export function AccountFooterControl() {
+export const AccountFooterControl = memo(function AccountFooterControl() {
   const account = useAccount();
   if (account.me) return <SignedInFooter />;
   // A read that has not answered is not a sign-out; the local sign-in menu made a slow launch network look like a lost session.
@@ -52,7 +53,7 @@ export function AccountFooterControl() {
       />
     );
   return <SignedOutFooter />;
-}
+});
 
 function AccountStatusUnknownFooter({
   unavailable,

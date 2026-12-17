@@ -810,6 +810,31 @@ function sameCheckpointTurnCounts(
   return leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key]);
 }
 
+const EMPTY_REVERT_TURN_COUNT_MAP = new Map<ChatMessage["id"], number>();
+
+function hasInferredCheckpointTurnCounts(
+  inferred: Readonly<Record<string, number | undefined>>,
+): boolean {
+  for (const key in inferred) {
+    if (Object.hasOwn(inferred, key) && inferred[key] !== undefined) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sameRevertTurnCountMap(
+  left: ReadonlyMap<ChatMessage["id"], number>,
+  right: ReadonlyMap<ChatMessage["id"], number>,
+): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) return false;
+  }
+  return true;
+}
+
 export function deriveRevertTurnCountIndex(input: {
   threadId: ThreadIdType;
   entries: ReadonlyArray<TimelineEntry>;
@@ -817,6 +842,24 @@ export function deriveRevertTurnCountIndex(input: {
   inferredCheckpointTurnCountByTurnId: Readonly<Record<string, number | undefined>>;
 }): RevertTurnCountIndex {
   const previous = revertTurnCountIndexByThreadId.get(input.threadId) ?? null;
+  if (
+    input.turnDiffSummaryByAssistantMessageId.size === 0 &&
+    !hasInferredCheckpointTurnCounts(input.inferredCheckpointTurnCountByTurnId)
+  ) {
+    if (
+      previous &&
+      previous.byUserMessageId.size === 0 &&
+      previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId
+    ) {
+      return rememberRevertTurnCountIndex(input.threadId, previous);
+    }
+    return rememberRevertTurnCountIndex(input.threadId, {
+      userMessageIds: [],
+      turnDiffSummaryByAssistantMessageId: input.turnDiffSummaryByAssistantMessageId,
+      inferredCheckpointTurnCountByTurnId: input.inferredCheckpointTurnCountByTurnId,
+      byUserMessageId: EMPTY_REVERT_TURN_COUNT_MAP,
+    });
+  }
   if (
     previous &&
     previous.turnDiffSummaryByAssistantMessageId === input.turnDiffSummaryByAssistantMessageId &&
@@ -877,8 +920,12 @@ export function deriveRevertTurnCountIndex(input: {
     }
   }
 
+  const stableByUserMessageId =
+    previous && sameRevertTurnCountMap(previous.byUserMessageId, byUserMessageId)
+      ? previous.byUserMessageId
+      : byUserMessageId;
   return rememberRevertTurnCountIndex(input.threadId, {
-    byUserMessageId,
+    byUserMessageId: stableByUserMessageId,
     turnDiffSummaryByAssistantMessageId: input.turnDiffSummaryByAssistantMessageId,
     inferredCheckpointTurnCountByTurnId: input.inferredCheckpointTurnCountByTurnId,
     userMessageIds,
