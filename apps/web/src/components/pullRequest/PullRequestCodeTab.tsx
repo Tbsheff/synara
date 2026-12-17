@@ -58,7 +58,7 @@ function diffRowClasses(kind: InlineDiffLine["kind"]): {
   }
   return {
     row: "pr-dock-diff-line-ctx",
-    gutter: "text-muted-foreground/55",
+    gutter: "text-muted-foreground",
     prefix: " ",
   };
 }
@@ -95,13 +95,13 @@ function InlineDiffSplitCell({
       <span
         aria-hidden="true"
         className={cn(
-          "w-7 shrink-0 select-none pr-2 text-right",
+          "min-w-[5ch] shrink-0 select-none pe-2 text-end whitespace-nowrap",
           style?.gutter ?? "text-muted-foreground/35",
         )}
       >
         {lineNumber ?? ""}
       </span>
-      <span className="min-w-0 whitespace-pre">
+      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
         {line ? `${style?.prefix ?? " "} ${line.text}` : ""}
       </span>
     </div>
@@ -125,7 +125,7 @@ function InlineDiffHunkSection({
     <div>
       <div
         className={cn(
-          "pr-dock-hunk-bar flex items-center justify-between gap-2 border-b border-border/50 px-3 py-[5px]",
+          "pr-dock-hunk-bar flex min-h-10 pointer-coarse:min-h-11 items-center justify-between gap-2 border-b border-border/50 px-3 py-2",
           hunkIndex > 0 && "border-t border-t-border/60",
         )}
       >
@@ -146,15 +146,15 @@ function InlineDiffHunkSection({
                 endLine: hunk.endLine,
               })
             }
-            className="pr-dock-ask-btn shrink-0 cursor-pointer rounded-xs px-1 py-0.5 text-ui-xs font-medium transition-[opacity,transform] duration-150 ease-out hover:opacity-80 motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="pr-dock-ask-btn inline-visual-hit-target-y shrink-0 cursor-pointer rounded-md px-1 py-0.5 text-ui-sm font-medium transition-[background-color,scale] duration-150 ease-out hover:bg-foreground/5 motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             Ask SynMate →
           </button>
         ) : null}
       </div>
       {diffRenderMode === "split" ? (
-        <div className="overflow-x-auto font-mono text-chat-code leading-[20px] tabular-nums">
-          <div className="min-w-[36rem]">
+        <div className="overflow-x-auto font-mono text-chat-code leading-relaxed tabular-nums">
+          <div className="min-w-[32rem]">
             {hunk.splitRows.map((row) => {
               const rowKey = `${row.left?.kind ?? "empty"}:${row.left?.oldLineNumber ?? ""}:${row.right?.kind ?? "empty"}:${row.right?.newLineNumber ?? ""}`;
               return (
@@ -175,7 +175,7 @@ function InlineDiffHunkSection({
           </div>
         </div>
       ) : (
-        <div className="overflow-x-auto font-mono text-chat-code leading-[20px] tabular-nums">
+        <div className="overflow-x-auto font-mono text-chat-code leading-relaxed tabular-nums">
           {hunk.lines.map((line) => {
             const style = diffRowClasses(line.kind);
             const lineNumber = line.newLineNumber ?? line.oldLineNumber;
@@ -184,7 +184,10 @@ function InlineDiffHunkSection({
               <div key={lineKey} className={cn("flex min-w-max px-2.5", style.row)}>
                 <span
                   aria-hidden="true"
-                  className={cn("w-7 shrink-0 select-none pr-2 text-right", style.gutter)}
+                  className={cn(
+                    "min-w-[5ch] shrink-0 select-none pe-2 text-end whitespace-nowrap",
+                    style.gutter,
+                  )}
                 >
                   {lineNumber ?? ""}
                 </span>
@@ -224,43 +227,26 @@ function InlineDiffFileCard({
   onToggle: () => void;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
-  if (!expanded) {
-    return (
-      <button
-        type="button"
-        aria-expanded={false}
-        onClick={onToggle}
-        data-pr-diff-file={file.path}
-        className="pr-dock-diff-row flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-[8px] px-3 py-[9px] text-left transition-[background-color,transform] duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <span className="flex min-w-0 items-center gap-[7px]">
-          <DisclosureChevron open={false} className="size-3 shrink-0 text-muted-foreground" />
-          <span
-            className="min-w-0 truncate font-mono text-ui-sm font-medium text-foreground/85"
-            title={file.path}
-          >
-            {label}
-          </span>
-        </span>
-        <InlineDiffFileStats additions={file.additions} deletions={file.deletions} />
-      </button>
-    );
-  }
-
   return (
     <section
       data-pr-diff-file={file.path}
       data-diff-mode={diffRenderMode}
-      className="pr-dock-diff-card flex flex-col overflow-hidden rounded-[10px]"
+      className={cn(
+        "flex flex-col overflow-hidden rounded-[10px]",
+        expanded ? "pr-dock-diff-card" : "pr-dock-diff-row",
+      )}
     >
       <button
         type="button"
-        aria-expanded={true}
+        aria-expanded={expanded}
         onClick={onToggle}
-        className="pr-dock-diff-header flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 border-b border-border/70 px-3 py-[9px] text-left transition-colors duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+        className={cn(
+          "pr-dock-diff-header flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-start transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          expanded && "border-b border-border/70",
+        )}
       >
-        <span className="flex min-w-0 items-center gap-[7px]">
-          <DisclosureChevron open={true} className="size-3 shrink-0 text-muted-foreground" />
+        <span className="flex min-w-0 items-center gap-2">
+          <DisclosureChevron open={expanded} className="size-3 shrink-0 text-muted-foreground" />
           <span
             className="min-w-0 truncate font-mono text-ui-sm font-semibold text-foreground"
             title={file.path}
@@ -270,7 +256,7 @@ function InlineDiffFileCard({
         </span>
         <InlineDiffFileStats additions={file.additions} deletions={file.deletions} />
       </button>
-      {file.hunks.length === 0 ? (
+      {!expanded ? null : file.hunks.length === 0 ? (
         <p className="m-0 px-3 py-2.5 text-ui-sm text-muted-foreground">
           {file.type === "rename-pure"
             ? "File renamed without content changes."
@@ -336,10 +322,13 @@ function DockDiffViewportContent({
   }
   if (isError && !renderablePatch) {
     return (
-      <PanelStateMessage density="compact" fill="flex" className="items-start justify-start p-5">
-        <p className="text-left text-ui-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load diff."}
+      <PanelStateMessage density="compact" fill="flex" className="flex-col gap-1 py-4">
+        <p role="alert" className="font-medium text-foreground">
+          Could not load the diff.
         </p>
+        {error instanceof Error ? (
+          <p className="text-ui-sm text-pretty wrap-anywhere">{error.message}</p>
+        ) : null}
       </PanelStateMessage>
     );
   }
@@ -356,7 +345,7 @@ function DockDiffViewportContent({
   }
   if (renderablePatch.kind === "raw") {
     return (
-      <div className="flex flex-col gap-2 px-5 py-4">
+      <div className="flex flex-col gap-2 px-4 py-4 @md:px-5">
         <p className="m-0 text-ui-sm text-muted-foreground">{renderablePatch.reason}</p>
         <pre className="pr-dock-diff-card m-0 max-h-[72vh] overflow-auto rounded-[10px] p-3 font-mono text-chat-code leading-relaxed text-muted-foreground whitespace-pre-wrap wrap-break-word">
           {renderablePatch.text}
@@ -365,7 +354,7 @@ function DockDiffViewportContent({
     );
   }
   return (
-    <div className="flex flex-col gap-2.5 px-5 py-4">
+    <div className="flex shrink-0 flex-col gap-2 px-4 py-4 @md:px-5">
       {inlineDiffFiles.map((file, index) => (
         <InlineDiffFileCard
           key={file.key}

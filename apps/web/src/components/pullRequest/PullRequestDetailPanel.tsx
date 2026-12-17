@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import type {
   PullRequestAction,
   PullRequestDetail,
@@ -19,8 +20,11 @@ import {
   buildResolveConflictsPrompt,
   createGitHubItemContextDraft,
   createPullRequestContextDraft,
+  PULL_REQUEST_CHECK_STATUS_LABELS,
   withStableCheckKeys,
 } from "~/components/chat/environment/environmentPullRequest.logic";
+import { DiffPanelLoadingState } from "~/components/DiffPanelShell";
+import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { Button } from "~/components/ui/button";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
@@ -123,13 +127,13 @@ const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
 const PAGE_SPLIT_CHEVRON_CLASS_NAME = "h-8 border-s px-2 sm:h-8";
 
 const DOCK_SECONDARY_BUTTON_CLASS_NAME =
-  "pr-dock-secondary-btn inline-flex cursor-pointer items-center justify-center rounded-[6px] px-2.5 py-[5px] text-ui font-medium text-foreground/90 transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
+  "pr-dock-secondary-btn inline-visual-hit-target-y inline-flex cursor-pointer items-center justify-center gap-1 min-h-8 rounded-md px-2.5 py-1 text-ui font-medium text-foreground/90 transition-[background-color,color,scale] duration-150 ease-out hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
 
 const DOCK_PRIMARY_BUTTON_CLASS_NAME =
-  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-[6px] bg-primary px-[11px] py-[5px] text-ui font-semibold text-primary-foreground transition-[background-color,opacity,transform] duration-150 ease-out hover:bg-primary/90 motion-safe:active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
+  "inline-visual-hit-target-y inline-flex cursor-pointer items-center justify-center gap-1.5 min-h-8 rounded-md bg-primary px-3 py-1 text-ui font-semibold text-primary-foreground transition-[background-color,opacity,scale] duration-150 ease-out hover:bg-primary/90 motion-safe:active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
 
 const DOCK_PRIMARY_BLOCKED_CLASS_NAME =
-  "inline-flex cursor-not-allowed items-center justify-center gap-1.5 rounded-[6px] bg-foreground/8 px-[11px] py-[5px] text-ui font-medium text-muted-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
+  "inline-visual-hit-target-y inline-flex cursor-not-allowed items-center justify-center gap-1.5 min-h-8 rounded-md bg-foreground/8 px-3 py-1 text-ui font-medium text-muted-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring";
 
 const PullRequestCodeTab = lazy(() => import("./PullRequestCodeTab"));
 
@@ -160,8 +164,14 @@ function resolveActionSuccessTitle(
 }
 
 function PullRequestDockSkeleton() {
+  const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-4 px-5 pt-[18px] pb-4" aria-busy="true">
+    <div
+      className="flex flex-col gap-4 overflow-hidden px-4 py-4 @md:px-5"
+      role="status"
+      aria-label={t("chat:loadingPullRequest")}
+      aria-busy="true"
+    >
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <Skeleton className="h-4 w-32" />
@@ -170,12 +180,12 @@ function PullRequestDockSkeleton() {
         <Skeleton className="h-6 w-11/12" />
         <Skeleton className="h-4 w-3/4" />
       </div>
-      <div className="pr-dock-strip flex items-center justify-between gap-3 rounded-[10px] px-3 py-2.5">
+      <div className="pr-dock-strip flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2.5">
         <div className="flex flex-col gap-1">
           <Skeleton className="h-4 w-44" />
           <Skeleton className="h-3.5 w-32" />
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="ms-auto flex items-center gap-2">
           <Skeleton className="h-7 w-16 rounded-[6px]" />
           <Skeleton className="h-7 w-20 rounded-[6px]" />
         </div>
@@ -332,6 +342,7 @@ function DockReviewMenu({
     <Menu>
       <MenuTrigger render={<button type="button" className={DOCK_SECONDARY_BUTTON_CLASS_NAME} />}>
         Review
+        <ChevronDownIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
       </MenuTrigger>
       <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
         {canApprove ? (
@@ -413,12 +424,19 @@ function DockReadinessStrip({
         aria-hidden="true"
         className={cn("size-[7px] shrink-0 rounded-full", readinessDotClassName(readiness.tone))}
       />
-      <span className="flex min-w-0 flex-col gap-px">
-        <span className="truncate text-ui font-medium tabular-nums text-foreground">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          dir="auto"
+          className="text-ui font-semibold leading-snug text-pretty wrap-anywhere tabular-nums text-foreground"
+        >
           {readiness.headline}
         </span>
         {readiness.subline ? (
-          <span className="truncate text-ui-sm tabular-nums text-muted-foreground">
+          <span
+            className="truncate text-ui-sm tabular-nums text-muted-foreground"
+            dir="auto"
+            title={readiness.subline}
+          >
             {readiness.subline}
           </span>
         ) : null}
@@ -427,24 +445,27 @@ function DockReadinessStrip({
   );
 
   return (
-    <div
-      data-testid="pr-dock-readiness-strip"
-      className="pr-dock-strip flex flex-col rounded-[10px]"
-    >
-      <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+    <div data-testid="pr-dock-readiness-strip" className="pr-dock-strip flex flex-col rounded-xl">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5",
+          checksOpen && "sticky top-0 z-10 rounded-t-xl bg-(--pr-dock-surface-raised)",
+        )}
+      >
         {checkRows.length > 0 ? (
           <button
             type="button"
             aria-expanded={checksOpen}
             onClick={() => setChecksOpen((current) => !current)}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex min-h-10 min-w-0 flex-[1_1_16rem] cursor-pointer items-center gap-2 rounded-md text-start transition-colors duration-150 hover:bg-foreground/5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             {statusContent}
+            <DisclosureChevron open={checksOpen} />
           </button>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2">{statusContent}</div>
+          <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">{statusContent}</div>
         )}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
           <DockReviewMenu
             detail={detail}
             canMutate={canMutate}
@@ -470,17 +491,22 @@ function DockReadinessStrip({
       </div>
       {checkRows.length > 0 ? (
         <DisclosureRegion open={checksOpen}>
-          <div className="flex flex-col gap-0.5 border-t border-border/60 px-2.5 py-2">
+          <div className="flex flex-col border-t border-border/60 p-1.5">
             {checkRows.map(({ key, check }) => (
               <button
                 key={key}
                 type="button"
                 disabled={!check.url}
                 onClick={() => check.url && void ensureNativeApi().shell.openExternal(check.url)}
-                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-ui-sm text-foreground/90 transition-colors hover:bg-foreground/5 disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex min-h-10 pointer-coarse:min-h-11 min-w-0 shrink-0 scroll-mt-32 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-start text-ui-sm text-foreground transition-colors hover:bg-foreground/5 disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <PullRequestCheckStatusIcon status={check.status} />
-                <span className="min-w-0 flex-1 truncate">{check.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={check.name}>
+                  {check.name}
+                </span>
+                <span className="shrink-0 text-muted-foreground">
+                  {PULL_REQUEST_CHECK_STATUS_LABELS[check.status]}
+                </span>
               </button>
             ))}
           </div>
@@ -490,13 +516,15 @@ function DockReadinessStrip({
   );
 }
 
-function DockSubTabsBar({
+function DockTabs({
+  children,
   detail,
   dockTab,
   dockDiffMode,
   onTabChange,
   onToggleDiffMode,
 }: {
+  children: ReactNode;
   detail: PullRequestDetail;
   dockTab: DockTab;
   dockDiffMode: "stacked" | "split";
@@ -512,62 +540,64 @@ function DockSubTabsBar({
   ];
 
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-5">
-      <div
-        role="tablist"
-        aria-label={t("git:pullRequestDetailTabs")}
-        className="flex min-w-0 items-center gap-[18px] overflow-x-auto tabular-nums"
-      >
-        {dockTabs.map((item) => {
-          const active = dockTab === item.value;
-          return (
-            <button
+    <Tabs.Root
+      className="flex min-h-0 flex-1 flex-col"
+      value={dockTab}
+      onValueChange={(value) => {
+        const next = dockTabs.find((item) => item.value === value);
+        if (next) onTabChange(next.value);
+      }}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 @md:px-5">
+        <Tabs.List
+          aria-label={t("git:pullRequestDetailTabs")}
+          className="flex min-w-0 items-center gap-3 overflow-x-auto tabular-nums @md:gap-5"
+        >
+          {dockTabs.map((item) => (
+            <Tabs.Tab
               key={item.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-active={active ? "true" : undefined}
-              onClick={() => onTabChange(item.value)}
-              className={cn(
-                "pr-dock-tab -mb-px inline-flex shrink-0 cursor-pointer items-center gap-[5px] border-b-2 pt-2 pb-[9px] text-ui transition-colors duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-                active
-                  ? "font-semibold text-foreground"
-                  : "border-b-transparent font-medium text-muted-foreground hover:text-foreground",
-              )}
+              value={item.value}
+              className="pr-dock-tab inline-flex min-h-10 pointer-coarse:min-h-11 shrink-0 cursor-pointer items-center gap-1 border-b-2 aria-[selected=false]:border-transparent text-ui-sm font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-selected:text-foreground @sm:text-ui"
             >
-              <span>{item.label}</span>
+              {item.label}
               {item.count !== undefined ? (
-                <span
-                  className={cn(
-                    "font-medium",
-                    active ? "text-muted-foreground" : "text-muted-foreground/75",
-                  )}
-                >
+                <span className="text-ui-sm text-muted-foreground @max-[22rem]:sr-only">
                   {item.count}
                 </span>
               ) : null}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+        <div className="flex w-7 shrink-0 justify-center">
+          {dockTab === "code" ? (
+            <button
+              type="button"
+              aria-label={
+                dockDiffMode === "split" ? "Switch to unified diff" : "Switch to split diff"
+              }
+              title={dockDiffMode === "split" ? "Unified diff" : "Split diff"}
+              aria-pressed={dockDiffMode === "split"}
+              onClick={onToggleDiffMode}
+              className={cn(
+                "inline-visual-hit-target inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                dockDiffMode === "split"
+                  ? "bg-foreground/10 text-foreground"
+                  : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
+              )}
+            >
+              <Columns2Icon aria-hidden="true" className="size-3.5" />
             </button>
-          );
-        })}
+          ) : null}
+        </div>
       </div>
-      {dockTab === "code" ? (
-        <button
-          type="button"
-          aria-label={dockDiffMode === "split" ? "Switch to unified diff" : "Switch to split diff"}
-          title={dockDiffMode === "split" ? "Unified diff" : "Split diff"}
-          aria-pressed={dockDiffMode === "split"}
-          onClick={onToggleDiffMode}
-          className={cn(
-            "inline-visual-hit-target inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-            dockDiffMode === "split"
-              ? "bg-foreground/10 text-foreground"
-              : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-          )}
-        >
-          <Columns2Icon aria-hidden="true" className="size-3.5" />
-        </button>
-      ) : null}
-    </div>
+      <Tabs.Panel
+        key={dockTab}
+        value={dockTab}
+        className="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {children}
+      </Tabs.Panel>
+    </Tabs.Root>
   );
 }
 
@@ -586,9 +616,10 @@ function DockTabContent({
   host: GitHubItemPageHost;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
+  const { t } = useTranslation();
   if (dockTab === "code") {
     return (
-      <Suspense fallback={<PullRequestDockSkeleton />}>
+      <Suspense fallback={<DiffPanelLoadingState label={t("git:loadingPullRequestDiff")} />}>
         <PullRequestCodeTab
           input={input}
           detail={detail}
@@ -705,40 +736,41 @@ function PullRequestDockView({
     const readiness = buildPullRequestReadinessSummary(detail, { mergeBlocker, stackLabel });
     body = (
       <>
-        {banners}
-        <div className="flex shrink-0 flex-col gap-3.5 px-5 pt-[18px] pb-4">
-          <GitHubItemHeader
-            density="dock"
-            item={{ kind: "pullRequest", ...detail }}
-            onRenameTitle={renameTitle}
-            trailingUtility={stackPopover}
-          />
-          <DockReadinessStrip
-            detail={detail}
-            readiness={readiness}
-            canMutate={canMutate}
-            canApprove={canApprove}
-            approving={approving}
-            actionPending={actionPending}
-            pendingAction={pendingAction}
-            primaryAction={primaryAction}
-            actionsMenu={actionsMenu}
-            onApprove={onApprove}
-            onReady={onReady}
-            onMerge={onMerge}
-            onReopen={onReopen}
-            onAsk={onAsk}
-            askPending={askPending}
-          />
+        <div className="max-h-[60%] shrink-0 overflow-y-auto overscroll-contain">
+          {banners}
+          <div className="flex flex-col gap-4 px-4 pt-4 pb-2 @md:px-5">
+            <GitHubItemHeader
+              density="dock"
+              item={{ kind: "pullRequest", ...detail }}
+              onRenameTitle={renameTitle}
+              trailingUtility={stackPopover}
+            />
+            <DockReadinessStrip
+              detail={detail}
+              readiness={readiness}
+              canMutate={canMutate}
+              canApprove={canApprove}
+              approving={approving}
+              actionPending={actionPending}
+              pendingAction={pendingAction}
+              primaryAction={primaryAction}
+              actionsMenu={actionsMenu}
+              onApprove={onApprove}
+              onReady={onReady}
+              onMerge={onMerge}
+              onReopen={onReopen}
+              onAsk={onAsk}
+              askPending={askPending}
+            />
+          </div>
         </div>
-        <DockSubTabsBar
+        <DockTabs
           detail={detail}
           dockTab={dockTab}
           dockDiffMode={dockDiffMode}
           onTabChange={onTabChange}
           onToggleDiffMode={onToggleDiffMode}
-        />
-        <div className="min-h-0 flex-1">
+        >
           <DockTabContent
             input={input}
             detail={detail}
@@ -747,13 +779,13 @@ function PullRequestDockView({
             host={host}
             onAskHunk={onAskHunk}
           />
-        </div>
+        </DockTabs>
       </>
     );
   }
 
   return (
-    <div className="pr-dock-root app-pane-surface flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground">
+    <div className="pr-dock-root app-pane-surface @container flex h-full min-h-0 min-w-0 w-full flex-col overflow-y-auto text-foreground wrap-anywhere [&_[data-slot=empty]]:px-4 [&_[data-slot=empty-title]]:text-ui-xl">
       {body}
       {confirmDialog}
     </div>

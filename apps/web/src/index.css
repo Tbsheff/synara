@@ -274,7 +274,7 @@
   .pr-dock-secondary-btn:hover {
     background: var(--color-background-button-secondary-hover, var(--accent));
   }
-  .pr-dock-tab[data-active="true"] {
+  .pr-dock-tab[aria-selected="true"] {
     border-bottom-color: var(--pr-dock-accent);
   }
   .pr-dock-diff-card {
