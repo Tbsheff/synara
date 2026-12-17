@@ -157,8 +157,8 @@ export function resolveComposerModelPickerProviderTabs(input: {
               : account.isDefault
                 ? option.label
                 : account.label,
-            name: hasSiblingAccounts ? account.label : null,
-            dotted: hasSiblingAccounts && !account.isDefault,
+            name: hasSiblingAccounts || !account.isDefault ? account.label : null,
+            dotted: (hasSiblingAccounts || !account.isDefault) && !account.isDefault,
             accentColor: account.accentColor,
           }))
         : [

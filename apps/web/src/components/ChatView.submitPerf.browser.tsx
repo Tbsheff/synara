@@ -841,4 +841,57 @@ describe("ChatView message submission benchmark & reconciliation", () => {
       router.options.context.queryClient.clear();
     }
   });
+
+  it("opens the composer model picker without remounting the trigger or transcript rows", async () => {
+    await page.viewport(1200, 900);
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/${THREAD_ID}`] }));
+    await Promise.all([
+      router.loadRouteChunk(router.routesById["/_chat"]),
+      router.loadRouteChunk(router.routesById["/_chat/$threadId"]),
+      import("./chat/SplitChatSurface"),
+    ]);
+
+    const host = createFullscreenTestHost();
+    const screen = await render(<RouterProvider router={router} />, { container: host });
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(host.querySelector('[data-testid="composer-editor"]')).not.toBeNull();
+          expect(host.querySelector('[data-message-id="msg-assistant-59"]')).not.toBeNull();
+        },
+        { timeout: 15_000 },
+      );
+      for (let i = 0; i < 6; i += 1) await nextFrame();
+
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      await expect.element(trigger).toBeVisible();
+      const triggerElBefore = trigger.element();
+      const messageElBefore = host.querySelector<HTMLElement>(
+        '[data-message-id="msg-assistant-59"]',
+      );
+
+      await trigger.click();
+      await vi.waitFor(() => {
+        expect(document.querySelector("[data-model-picker-popup]")).not.toBeNull();
+      });
+      for (let i = 0; i < 4; i += 1) await nextFrame();
+
+      expect(trigger.element()).toBe(triggerElBefore);
+      expect(host.querySelector<HTMLElement>('[data-message-id="msg-assistant-59"]')).toBe(
+        messageElBefore,
+      );
+
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => {
+        expect(document.querySelector("[data-model-picker-popup]")).toBeNull();
+      });
+      expect(trigger.element()).toBe(triggerElBefore);
+    } finally {
+      await screen.unmount();
+      host.remove();
+      await router.options.context.queryClient.cancelQueries();
+      router.options.context.queryClient.clear();
+    }
+  });
 });

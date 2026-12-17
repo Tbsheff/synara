@@ -59,6 +59,7 @@ import { MATE_TEMPLATES, economyModelSlug, suggestMateDrafts } from "@synara/sha
 import { slugifyGroupTitle } from "@synara/shared/groupSlug";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
 import { MEMORY_AUTO_DOCUMENT_PATH } from "@synara/shared/projectAgent";
+import { deriveProviderInstances } from "@synara/shared/providerInstances";
 import { threadMentionPathForThreadId } from "@synara/shared/threadMentions";
 import { userStoppedTurnId } from "@synara/shared/turnStopActivity";
 import {
@@ -833,8 +834,11 @@ const make = Effect.gen(function* () {
   const availableProviders = () =>
     Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const derivedInstances = settings ? deriveProviderInstances(settings) : null;
       const isEnabled = (provider: ProviderKind) =>
-        settings?.providers?.[provider]?.enabled ?? true;
+        derivedInstances
+          ? derivedInstances.some((instance) => instance.driver === provider && instance.enabled)
+          : true;
       let statuses = yield* providerHealth.getStatuses;
       if (
         (Object.keys(DEFAULT_MODEL_BY_PROVIDER) as ProviderKind[]).some(
@@ -860,7 +864,12 @@ const make = Effect.gen(function* () {
         (near?.provider === provider ? near.model : undefined) ??
         DEFAULT_MODEL_BY_PROVIDER[provider as keyof typeof DEFAULT_MODEL_BY_PROVIDER] ??
         slugs[0];
-      return decodeModelSelection({ provider, model });
+      const instanceId = near?.provider === provider ? near.instanceId : undefined;
+      return decodeModelSelection({
+        provider,
+        model,
+        ...(instanceId !== undefined ? { instanceId } : {}),
+      });
     });
 
   const createMate = (spec: {

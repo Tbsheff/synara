@@ -3,7 +3,11 @@ import { economyModelSlug } from "@synara/shared/mates";
 import { getDefaultModel } from "@synara/shared/model";
 import { useMemo } from "react";
 
-import { useAppSettings } from "~/appSettings";
+import {
+  getProviderInstanceOptions,
+  resolveSelectableProviderInstanceId,
+  useAppSettings,
+} from "~/appSettings";
 import { useNewChatDefault } from "~/hooks/useNewChatDefault";
 import { useProviderModelCatalog } from "~/hooks/useProviderModelCatalog";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
@@ -26,25 +30,46 @@ export function useMateDefaultEngine(): ModelSelection {
       hasDefaultModel: (candidate) => getDefaultModel(candidate) != null,
     });
     const model = provider === preferred.provider ? null : getDefaultModel(provider);
-    return model ? buildModelSelection(provider, model) : preferred;
-  }, [newChatDefault, settings.hiddenProviders, settings.providerOrder, statuses]);
+    const resolvedInstanceId = resolveSelectableProviderInstanceId(
+      settings,
+      provider,
+      provider === preferred.provider ? preferred.instanceId : undefined,
+    );
+    const configuredInstance = getProviderInstanceOptions(settings).find(
+      (instance) => instance.provider === provider && instance.instanceId === resolvedInstanceId,
+    );
+    const instanceId =
+      configuredInstance && !configuredInstance.isDefault ? configuredInstance.instanceId : null;
+    return model
+      ? buildModelSelection(provider, model, undefined, { instanceId })
+      : instanceId && preferred.instanceId !== instanceId
+        ? buildModelSelection(preferred.provider, preferred.model, undefined, { instanceId })
+        : preferred;
+  }, [newChatDefault, settings, statuses]);
   const prefetchProviders = useMemo(() => [fallback.provider], [fallback.provider]);
   const modelHintByProvider = useMemo(
     () => ({ [fallback.provider]: fallback.model }),
     [fallback.provider, fallback.model],
   );
-  const { modelOptionsByProvider } = useProviderModelCatalog({
+  const { modelOptionsByProvider, modelOptionsByProviderInstance } = useProviderModelCatalog({
     selectedProvider: fallback.provider,
+    selectedProviderInstanceId: fallback.instanceId ?? fallback.provider,
     discoveryEnabled: false,
     prefetchProviders,
     modelHintByProvider,
   });
-  const options = modelOptionsByProvider[fallback.provider];
+  const options =
+    modelOptionsByProviderInstance[fallback.instanceId ?? fallback.provider] ??
+    modelOptionsByProvider[fallback.provider];
   return useMemo(() => {
     const slug = economyModelSlug(
       fallback.provider,
       (options ?? []).map((option) => option.slug),
     );
-    return slug ? buildModelSelection(fallback.provider, slug) : fallback;
+    return slug
+      ? buildModelSelection(fallback.provider, slug, undefined, {
+          instanceId: fallback.instanceId ?? null,
+        })
+      : fallback;
   }, [fallback, options]);
 }

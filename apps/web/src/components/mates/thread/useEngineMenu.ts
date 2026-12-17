@@ -1,15 +1,21 @@
-import { PROVIDER_DISPLAY_NAMES, type ModelSelection, type ProviderKind } from "@synara/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type ModelSelection,
+  type ProviderInstanceId,
+  type ProviderKind,
+} from "@synara/contracts";
 import { getDefaultModel } from "@synara/shared/model";
 import { createElement, useMemo, useState } from "react";
 
-import { useAppSettings } from "~/appSettings";
+import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
+import { ProviderAccountDot } from "~/components/ProviderAccountMark";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { useProviderModelCatalog } from "~/hooks/useProviderModelCatalog";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { useTranslation } from "~/i18n";
 import { buildModelSelection } from "~/providerModelOptions";
 
-import { availableMateProviders } from "../editor/newMate.logic";
+import { availableMateEngineChoices } from "../editor/newMate.logic";
 import type { MenuEntry } from "../kit/Menu";
 
 const providerName = (provider: ProviderKind) => PROVIDER_DISPLAY_NAMES[provider] ?? provider;
@@ -31,44 +37,91 @@ export function useEngineMenu({
   const { settings } = useAppSettings();
   const statuses = useProviderStatusesForLocalConfig();
   const [open, setOpen] = useState(false);
+  const selectedInstanceId = (selection.instanceId ?? selection.provider) as ProviderInstanceId;
+  const providerInstances = useMemo(() => getProviderInstanceOptions(settings), [settings]);
   const modelHintByProvider = useMemo(
     () => ({ [selection.provider]: selection.model }),
     [selection.model, selection.provider],
   );
   const catalog = useProviderModelCatalog({
     selectedProvider: selection.provider,
+    selectedProviderInstanceId: selectedInstanceId,
     discoveryEnabled: open,
     modelHintByProvider,
     prefetchProviders: [selection.provider],
   });
-  const providers = useMemo(
+  const choices = useMemo(
     () =>
-      availableMateProviders({
+      availableMateEngineChoices({
         statuses,
+        providerInstances,
         hiddenProviders: settings.hiddenProviders,
         providerOrder: settings.providerOrder as ProviderKind[],
-        include: selection.provider,
+        current: { provider: selection.provider, instanceId: selection.instanceId },
       }),
-    [selection.provider, settings.hiddenProviders, settings.providerOrder, statuses],
+    [
+      providerInstances,
+      selection.instanceId,
+      selection.provider,
+      settings.hiddenProviders,
+      settings.providerOrder,
+      statuses,
+    ],
   );
-  const models = catalog.modelOptionsByProvider[selection.provider] ?? [];
+  const activeChoice = choices.find(
+    (choice) => choice.provider === selection.provider && choice.instanceId === selectedInstanceId,
+  );
+  const models =
+    catalog.modelOptionsByProviderInstance[selectedInstanceId] ??
+    catalog.modelOptionsByProvider[selection.provider] ??
+    [];
   const current = models.find((model) => model.slug === selection.model);
 
   const items: MenuEntry[] = [
     { section: t("mates:engineSection") },
-    ...providers.map((provider) => ({
-      id: `engine:${provider}`,
-      label: providerName(provider),
+    ...choices.map((choice) => ({
+      id: `engine:${choice.id}`,
+      label: choice.label,
+      ...(choice.disabledReason === "disabled"
+        ? { detail: t("chat:disabled") }
+        : choice.disabledReason === "unavailable"
+          ? { detail: t("chat:providerModelPicker_unavailable") }
+          : {}),
       ...(withProviderIcons
-        ? { glyph: createElement(ProviderIcon, { provider, className: "size-4" }) }
+        ? {
+            glyph: choice.accentColor
+              ? createElement(
+                  "span",
+                  { className: "relative flex shrink-0" },
+                  createElement(ProviderIcon, { provider: choice.provider, className: "size-4" }),
+                  createElement(ProviderAccountDot, {
+                    accentColor: choice.accentColor,
+                    className: "absolute -top-0.5 -right-1 size-1.5",
+                  }),
+                )
+              : createElement(ProviderIcon, { provider: choice.provider, className: "size-4" }),
+          }
         : {}),
-      checked: provider === selection.provider,
+      checked: choice.provider === selection.provider && choice.instanceId === selectedInstanceId,
+      disabled: choice.disabled,
       onSelect: () => {
-        if (provider === selection.provider) return;
+        if (
+          choice.disabled ||
+          (choice.provider === selection.provider && choice.instanceId === selectedInstanceId)
+        ) {
+          return;
+        }
         const model =
-          getDefaultModel(provider) ?? catalog.modelOptionsByProvider[provider]?.[0]?.slug;
+          (choice.provider === selection.provider ? selection.model : null) ??
+          getDefaultModel(choice.provider) ??
+          catalog.modelOptionsByProviderInstance[choice.instanceId]?.[0]?.slug ??
+          catalog.modelOptionsByProvider[choice.provider]?.[0]?.slug;
         if (!model) return;
-        onChange(buildModelSelection(provider, model));
+        onChange(
+          buildModelSelection(choice.provider, model, undefined, {
+            instanceId: choice.isDefault ? null : choice.instanceId,
+          }),
+        );
       },
     })),
     { section: t("mates:modelSection") },
@@ -100,5 +153,7 @@ export function useEngineMenu({
     items,
     setOpen,
     modelName: current?.name ?? selection.model,
+    accountLabel: activeChoice?.accountLabel ?? null,
+    accountAccentColor: activeChoice?.accentColor,
   };
 }

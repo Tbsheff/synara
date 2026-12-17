@@ -465,7 +465,7 @@ export function isInitialModelDiscoveryPending(query: {
   readonly isFetching: boolean;
   readonly isPlaceholderData: boolean;
 }): boolean {
-  return query.isLoading || (query.isFetching && query.isPlaceholderData);
+  return query.isLoading || (query.isPlaceholderData && query.isFetching);
 }
 
 export function providerModelsQueryOptions(input: {

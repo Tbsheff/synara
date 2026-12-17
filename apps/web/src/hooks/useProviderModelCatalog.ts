@@ -218,8 +218,13 @@ export function useProviderModelCatalog(input: {
     provider: ProviderKind,
     prefetchRequested = discoveryEnabled,
   ): boolean => {
-    // serverSettings is undefined while loading and forever if it fails, so treating that as disabled would silence discovery for every provider.
-    if (serverSettings?.providers[provider]?.enabled === false) {
+    if (
+      serverSettings?.providers[provider]?.enabled === false &&
+      !Object.entries(serverSettings.providerInstances ?? {}).some(
+        ([instanceId, instance]) =>
+          instanceId !== provider && instance.driver === provider && instance.enabled !== false,
+      )
+    ) {
       return false;
     }
     if (provider === selectedProvider) {
@@ -251,6 +256,11 @@ export function useProviderModelCatalog(input: {
         (candidate) =>
           candidate.provider === provider && candidate.instanceId === selectedInstanceId,
       ) ??
+      providerInstances.find(
+        (candidate) =>
+          candidate.provider === provider && candidate.instanceId === provider && candidate.enabled,
+      ) ??
+      providerInstances.find((candidate) => candidate.provider === provider && candidate.enabled) ??
       providerInstances.find(
         (candidate) => candidate.provider === provider && candidate.instanceId === provider,
       ) ??
@@ -411,7 +421,8 @@ export function useProviderModelCatalog(input: {
   const antigravityModelDiscoveryPending =
     antigravityModelDiscoveryEnabled &&
     !(
-      antigravityModelsQuery.data?.source === "antigravity.cli" &&
+      (antigravityModelsQuery.data?.source === "antigravity.cli" ||
+        antigravityModelsQuery.data?.source === "antigravity.acp") &&
       (antigravityModelsQuery.data.models.length ?? 0) > 0
     ) &&
     isInitialModelDiscoveryPending(antigravityModelsQuery);
@@ -729,8 +740,8 @@ export function useProviderModelCatalog(input: {
     selectedProviderRuntimeModelDiscoveryPending ||
     (loadingModelProviders[selectedProvider] === undefined &&
       (selectedProviderModelsQuery.isLoading ||
-        (selectedProviderModelsQuery.isFetching &&
-          selectedProviderModelsQuery.data === undefined)));
+        (selectedProviderModelsQuery.data === undefined &&
+          selectedProviderModelsQuery.isFetching)));
 
   return useMemo(
     () => ({

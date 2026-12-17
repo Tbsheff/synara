@@ -28,6 +28,7 @@ import {
   ProjectManagedWorker,
   PROVIDER_DISPLAY_NAMES,
   hubWorkItem,
+  type ModelSelection,
   type OrchestrationCommand,
   type OrchestrationEvent,
   type ProjectActivity,
@@ -3199,64 +3200,76 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const existing = yield* repository
             .getConfig(input.projectId)
             .pipe(Effect.mapError(toServiceError("Failed to load project coordinator.")));
-          // The stored selection is the rebind signal; saving an unusable provider would tear the session down and wedge heartbeats, so reject the save.
-          const requestedProvider = input.coordinatorModelSelection.provider;
           const providerSettings = yield* serverSettingsService.getSettings.pipe(
             Effect.mapError(toServiceError("Failed to read provider settings.")),
           );
-          const requestedInstanceId = input.coordinatorModelSelection.instanceId;
-          const defaultInstance = resolveProviderInstance(providerSettings, {
-            provider: requestedProvider,
-            instanceId: requestedInstanceId,
-          });
-          // The engine menu picks a driver, not an instance. When the driver's
-          // default instance is off, run on the first enabled instance of it.
-          const requestedInstance =
-            requestedInstanceId === undefined &&
-            defaultInstance !== null &&
-            !defaultInstance.enabled
-              ? (deriveProviderInstances(providerSettings).find(
-                  (instance) => instance.driver === requestedProvider && instance.enabled,
-                ) ?? defaultInstance)
-              : defaultInstance;
-          const coordinatorModelSelection =
-            requestedInstance !== null &&
-            requestedInstanceId === undefined &&
-            requestedInstance !== defaultInstance
-              ? ({
-                  ...input.coordinatorModelSelection,
-                  instanceId: requestedInstance.instanceId,
-                } as typeof input.coordinatorModelSelection)
-              : input.coordinatorModelSelection;
-          if (
-            !providerSettings.providers[requestedProvider].enabled ||
-            (requestedInstance !== null && !requestedInstance.enabled)
-          ) {
-            return yield* Effect.fail(
-              fail(providerDisabledSettingsMessage(requestedProvider), "invalid"),
-            );
-          }
-          const statusInstanceId =
-            requestedInstance?.instanceId ??
-            resolveProviderStatusInstanceId({
-              provider: requestedProvider,
-              instanceId: requestedInstanceId,
-            });
-          const providerStatus = (yield* providerHealth.getStatuses.pipe(
+          const providerStatuses = yield* providerHealth.getStatuses.pipe(
             Effect.mapError(toServiceError("Failed to read provider status.")),
-          )).find(
-            (entry) =>
-              entry.provider === requestedProvider && entry.instanceId === statusInstanceId,
           );
-          if (providerStatus !== undefined && !providerStatus.available) {
-            return yield* Effect.fail(
-              fail(
-                providerStatus.message ??
-                  `${PROVIDER_DISPLAY_NAMES[requestedProvider]} is not installed or not on PATH.`,
-                "invalid",
-              ),
-            );
-          }
+          const resolveAndValidateSelection = <TSelection extends ModelSelection>(
+            selection: TSelection,
+          ) =>
+            Effect.gen(function* () {
+              const requestedProvider = selection.provider;
+              const requestedInstanceId = selection.instanceId;
+              const defaultInstance = resolveProviderInstance(providerSettings, {
+                provider: requestedProvider,
+                instanceId: requestedInstanceId,
+              });
+              const requestedInstance =
+                (requestedInstanceId === undefined || requestedInstanceId === requestedProvider) &&
+                defaultInstance !== null &&
+                !defaultInstance.enabled
+                  ? (deriveProviderInstances(providerSettings).find(
+                      (instance) => instance.driver === requestedProvider && instance.enabled,
+                    ) ?? defaultInstance)
+                  : defaultInstance;
+              const resolvedSelection =
+                requestedInstance !== null && requestedInstance !== defaultInstance
+                  ? ({
+                      ...selection,
+                      instanceId: requestedInstance.instanceId,
+                    } as TSelection)
+                  : selection;
+              if (requestedInstance === null || !requestedInstance.enabled) {
+                return yield* Effect.fail(
+                  fail(providerDisabledSettingsMessage(requestedProvider), "invalid"),
+                );
+              }
+              const statusInstanceId =
+                requestedInstance.instanceId ??
+                resolveProviderStatusInstanceId({
+                  provider: requestedProvider,
+                  instanceId: requestedInstanceId,
+                });
+              const providerStatus = providerStatuses.find(
+                (entry) =>
+                  (entry.driver ?? entry.provider) === requestedProvider &&
+                  (entry.instanceId ?? entry.provider) === statusInstanceId,
+              );
+              if (providerStatus !== undefined && !providerStatus.available) {
+                return yield* Effect.fail(
+                  fail(
+                    providerStatus.message ??
+                      `${PROVIDER_DISPLAY_NAMES[requestedProvider]} is not installed or not on PATH.`,
+                    "invalid",
+                  ),
+                );
+              }
+              return resolvedSelection;
+            });
+          const coordinatorModelSelection = yield* resolveAndValidateSelection(
+            input.coordinatorModelSelection,
+          );
+          const resolvedWorkerRouting =
+            input.workerRouting?.modelSelection !== undefined
+              ? {
+                  ...input.workerRouting,
+                  modelSelection: yield* resolveAndValidateSelection(
+                    input.workerRouting.modelSelection,
+                  ),
+                }
+              : input.workerRouting;
           const now = isoNow();
           const coordinatorName = input.coordinatorName ?? project.title;
           let coordinatorThreadId: ThreadId;
@@ -3319,8 +3332,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
               : existingConfig?.coordinatorProviderOptions
                 ? { coordinatorProviderOptions: existingConfig.coordinatorProviderOptions }
                 : {}),
-            ...(input.workerRouting
-              ? { workerRouting: input.workerRouting }
+            ...(resolvedWorkerRouting
+              ? { workerRouting: resolvedWorkerRouting }
               : existingConfig?.workerRouting
                 ? { workerRouting: existingConfig.workerRouting }
                 : {}),

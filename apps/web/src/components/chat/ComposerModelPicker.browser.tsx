@@ -26,7 +26,8 @@ import {
   deriveContextWindowSelectionStatus,
   deriveSelectedContextWindowSnapshot,
 } from "../../lib/contextWindow";
-import { ComposerModelPicker } from "./ComposerModelPicker";
+import { useRef } from "react";
+import { ComposerModelPicker, type ComposerModelPickerHandle } from "./ComposerModelPicker";
 import { type ProviderModelPickerInstance } from "./ProviderModelPicker";
 
 const THREAD_ID = ThreadId.makeUnsafe("thread-composer-model-picker");
@@ -1100,6 +1101,108 @@ describe("ComposerModelPicker with several accounts", () => {
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_WORK, {
         instanceId: "codex_work",
       });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("shows a custom claude-hub instance when the default Claude account is disabled and commits its id", async () => {
+    const onProviderModelChange = vi.fn();
+    const screen = await mountPicker({
+      providers: [
+        readyProvider("codex"),
+        { ...readyProvider("claudeAgent"), enabled: false, available: false },
+        {
+          ...readyProvider("claudeAgent"),
+          instanceId: "claude-hub",
+          displayName: "Claude Hub",
+          enabled: true,
+          available: true,
+        },
+      ],
+      providerInstances: [
+        { instanceId: "codex", provider: "codex", label: "Codex", enabled: true, isDefault: true },
+        {
+          instanceId: "claudeAgent",
+          provider: "claudeAgent",
+          label: "Claude",
+          enabled: false,
+          isDefault: true,
+        },
+        {
+          instanceId: "claude-hub",
+          provider: "claudeAgent",
+          label: "Claude Hub",
+          accentColor: "#ea580c",
+          enabled: true,
+          isDefault: false,
+        },
+      ],
+      onProviderModelChange,
+    });
+    try {
+      const claudeHubTab = page.getByRole("tab", { name: "Claude Hub", exact: true });
+      await expect.element(claudeHubTab).toBeVisible();
+      await claudeHubTab.click();
+      await page.getByRole("menuitem", { name: /Claude Sonnet 4\.6/u }).click();
+      expect(onProviderModelChange).toHaveBeenCalledWith("claudeAgent", SONNET, {
+        instanceId: "claude-hub",
+      });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("does not rerender its parent when opened and closed by click or controllerRef", async () => {
+    let parentRenders = 0;
+    const onProviderModelChange = vi.fn();
+    const onPromptChange = vi.fn();
+    const providers = [readyProvider("codex"), readyProvider("claudeAgent")];
+
+    function ParentWrapper() {
+      parentRenders += 1;
+      const controllerRef = useRef<ComposerModelPickerHandle | null>(null);
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => controllerRef.current?.setOpen(true)}
+            data-testid="imperative-open"
+          >
+            Open picker
+          </button>
+          <ComposerModelPicker
+            controllerRef={controllerRef}
+            provider="codex"
+            model={GPT_5_5}
+            lockedProvider={null}
+            providers={providers}
+            modelOptionsByProvider={MODEL_OPTIONS_BY_PROVIDER}
+            onProviderModelChange={onProviderModelChange}
+            threadId={THREAD_ID}
+            modelOptions={undefined}
+            onPromptChange={onPromptChange}
+          />
+        </div>
+      );
+    }
+
+    const screen = await render(<ParentWrapper />);
+    try {
+      expect(parentRenders).toBe(1);
+      await page.getByRole("button", { name: "Change model and reasoning" }).click();
+      await expect.element(page.getByRole("menuitem", { name: /GPT-5\.4/u })).toBeVisible();
+      expect(parentRenders).toBe(1);
+
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .element(page.getByRole("menuitem", { name: /GPT-5\.4/u }))
+        .not.toBeInTheDocument();
+      expect(parentRenders).toBe(1);
+
+      await page.getByTestId("imperative-open").click();
+      await expect.element(page.getByRole("menuitem", { name: /GPT-5\.4/u })).toBeVisible();
+      expect(parentRenders).toBe(1);
     } finally {
       await screen.unmount();
     }

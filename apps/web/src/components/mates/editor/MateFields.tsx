@@ -2,6 +2,7 @@ import type { MateAutonomy, ModelSelection, ProjectId } from "@synara/contracts"
 import type { ReactNode } from "react";
 
 import { ProjectSidebarIcon } from "~/components/ProjectSidebarIcon";
+import { ProviderAccountDot } from "~/components/ProviderAccountMark";
 import { ProviderIcon } from "~/components/ProviderIcon";
 import { useTranslation } from "~/i18n";
 import { ChevronDownIcon, CircleQuestionIcon, PlayIcon } from "~/lib/icons";
@@ -153,8 +154,18 @@ export function EngineField({
           <span className="mate-row__item-name">{sameAs.label}</span>
         ) : (
           <span className="mate-row__item">
-            <ProviderIcon provider={selection.provider} className="size-4" />
-            <span className="mate-row__item-name">{engine.modelName}</span>
+            <span className="relative flex shrink-0">
+              <ProviderIcon provider={selection.provider} className="size-4" />
+              <ProviderAccountDot
+                accentColor={engine.accountAccentColor}
+                className="absolute -top-0.5 -right-1 size-1.5"
+              />
+            </span>
+            <span className="mate-row__item-name">
+              {engine.accountLabel
+                ? `${engine.accountLabel} · ${engine.modelName}`
+                : engine.modelName}
+            </span>
           </span>
         )
       }

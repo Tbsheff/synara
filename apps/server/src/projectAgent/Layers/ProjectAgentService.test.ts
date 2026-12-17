@@ -135,6 +135,8 @@ function makeTestLayer(options?: {
   readonly failCommandTypes?: ReadonlyArray<OrchestrationCommand["type"]>;
   readonly disabledProviders?: ReadonlyArray<ProviderKind>;
   readonly unavailableProviders?: ReadonlyArray<ProviderKind>;
+  readonly providerInstances?: ServerSettings["providerInstances"];
+  readonly extraProviderStatuses?: ReadonlyArray<ServerProviderStatus>;
   readonly providerSessions?: ReadonlyArray<ProviderSession>;
   readonly applyAutomationUpdates?: boolean;
 }) {
@@ -427,22 +429,24 @@ function makeTestLayer(options?: {
         ]),
       ),
     },
+    ...(options?.providerInstances ? { providerInstances: options.providerInstances } : {}),
   };
-  const providerStatuses: ServerProviderStatus[] = (
-    Object.keys(DEFAULT_SERVER_SETTINGS.providers) as ProviderKind[]
-  ).map((provider) => {
-    const unavailable = (options?.unavailableProviders ?? []).includes(provider);
-    return {
-      provider,
-      driver: provider,
-      instanceId: provider,
-      status: unavailable ? "error" : "ready",
-      available: !unavailable,
-      authStatus: "authenticated",
-      checkedAt: now,
-      message: unavailable ? `${provider} CLI is not installed or not on PATH.` : undefined,
-    };
-  });
+  const providerStatuses: ServerProviderStatus[] = [
+    ...(Object.keys(DEFAULT_SERVER_SETTINGS.providers) as ProviderKind[]).map((provider) => {
+      const unavailable = (options?.unavailableProviders ?? []).includes(provider);
+      return {
+        provider,
+        driver: provider,
+        instanceId: provider,
+        status: unavailable ? ("error" as const) : ("ready" as const),
+        available: !unavailable,
+        authStatus: "authenticated" as const,
+        checkedAt: now,
+        message: unavailable ? `${provider} CLI is not installed or not on PATH.` : undefined,
+      };
+    }),
+    ...(options?.extraProviderStatuses ?? []),
+  ];
   const serverSettingsLayer = Layer.succeed(ServerSettingsService, {
     getSettings: Effect.succeed(serverSettings),
   } as unknown as ServerSettingsService["Service"]);
@@ -1497,6 +1501,97 @@ it.effect("rejects a coordinator model whose provider is disabled in settings", 
     assert.deepEqual(harness.runNowCalls, []);
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "accepts an enabled custom provider instance even when the default provider entry is disabled",
+  () => {
+    const harness = makeTestLayer({
+      disabledProviders: ["claudeAgent"],
+      providerInstances: {
+        "claude-hub": {
+          driver: "claudeAgent",
+          displayName: "Claude Hub",
+          enabled: true,
+        },
+        "claude-off": {
+          driver: "claudeAgent",
+          displayName: "Claude Off",
+          enabled: false,
+        },
+      },
+      extraProviderStatuses: [
+        {
+          provider: "claudeAgent",
+          driver: "claudeAgent",
+          instanceId: "claude-hub",
+          displayName: "Claude Hub",
+          enabled: true,
+          status: "ready",
+          available: true,
+          authStatus: "authenticated",
+          checkedAt: now,
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* ProjectAgentRepository;
+      yield* configureTestGroup(service, "req-claude-hub-init");
+
+      yield* service.configure(
+        {
+          requestId: "req-claude-hub-explicit",
+          projectId: groupId,
+          coordinatorModelSelection: {
+            provider: "claudeAgent" as const,
+            instanceId: "claude-hub",
+            model: "claude-opus-4-6",
+          },
+          workerRouting: {
+            modelSelection: {
+              provider: "claudeAgent" as const,
+              instanceId: "claude-hub",
+              model: "claude-sonnet-4-6",
+            },
+            runtimeMode: "full-access",
+          },
+        },
+        { kind: "user" },
+      );
+
+      const stored = yield* repository.getConfig(groupId);
+      assert.isTrue(Option.isSome(stored));
+      if (Option.isSome(stored)) {
+        assert.deepEqual(stored.value.coordinatorModelSelection, {
+          provider: "claudeAgent",
+          instanceId: "claude-hub",
+          model: "claude-opus-4-6",
+        });
+        assert.deepEqual(stored.value.workerRouting?.modelSelection, {
+          provider: "claudeAgent",
+          instanceId: "claude-hub",
+          model: "claude-sonnet-4-6",
+        });
+      }
+
+      const disabledInstanceError = yield* Effect.flip(
+        service.configure(
+          {
+            requestId: "req-claude-off",
+            projectId: groupId,
+            coordinatorModelSelection: {
+              provider: "claudeAgent" as const,
+              instanceId: "claude-off",
+              model: "claude-opus-4-6",
+            },
+          },
+          { kind: "user" },
+        ),
+      );
+      assert.match(disabledInstanceError.message, /disabled in Settings > Providers/);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("rejects a coordinator model whose provider is not installed", () => {
   const harness = makeTestLayer({ unavailableProviders: ["grok"] });

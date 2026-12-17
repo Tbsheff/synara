@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { blankMateEditorForm, mateCreateInput } from "./mateEditor.logic";
 import {
+  availableMateEngineChoices,
+  availableMateProviders,
   fillMateIdentity,
   mateIdentity,
   newMateEngineProvider,
@@ -70,6 +72,119 @@ describe("newMateEngineProvider", () => {
         ],
       }),
     ).toBe("codex");
+  });
+});
+
+describe("availableMateEngineChoices", () => {
+  it("surfaces enabled custom instances like claude-hub and excludes disabled default providers", () => {
+    const choices = availableMateEngineChoices({
+      statuses: [
+        {
+          provider: "claudeAgent",
+          driver: "claudeAgent",
+          instanceId: "claudeAgent",
+          available: false,
+          enabled: false,
+        },
+        {
+          provider: "claudeAgent",
+          driver: "claudeAgent",
+          instanceId: "claude-hub",
+          displayName: "Claude Hub",
+          available: true,
+          enabled: true,
+        },
+        {
+          provider: "antigravity",
+          driver: "antigravity",
+          instanceId: "antigravity",
+          available: true,
+          enabled: true,
+        },
+        {
+          provider: "grok",
+          driver: "grok",
+          instanceId: "grok",
+          available: true,
+          enabled: false,
+        },
+      ],
+      providerInstances: [
+        {
+          instanceId: "claudeAgent",
+          provider: "claudeAgent",
+          label: "Claude",
+          enabled: false,
+          isDefault: true,
+        },
+        {
+          instanceId: "claude-hub",
+          provider: "claudeAgent",
+          label: "Claude Hub",
+          accentColor: "#ea580c",
+          enabled: true,
+          isDefault: false,
+        },
+        {
+          instanceId: "antigravity",
+          provider: "antigravity",
+          label: "Antigravity",
+          enabled: true,
+          isDefault: true,
+        },
+        {
+          instanceId: "grok",
+          provider: "grok",
+          label: "Grok",
+          enabled: false,
+          isDefault: true,
+        },
+      ],
+      hiddenProviders: [],
+      providerOrder: ["claudeAgent", "antigravity"],
+      current: { provider: "claudeAgent" },
+    });
+
+    expect(
+      choices.map((choice) => ({
+        instanceId: choice.instanceId,
+        label: choice.label,
+        disabled: choice.disabled,
+        disabledReason: choice.disabledReason,
+      })),
+    ).toEqual([
+      {
+        instanceId: "claudeAgent",
+        label: "Claude",
+        disabled: true,
+        disabledReason: "disabled",
+      },
+      {
+        instanceId: "claude-hub",
+        label: "Claude Hub",
+        disabled: false,
+        disabledReason: undefined,
+      },
+      {
+        instanceId: "antigravity",
+        label: "Antigravity",
+        disabled: false,
+        disabledReason: undefined,
+      },
+    ]);
+  });
+
+  it("ignores disabled statuses in availableMateProviders", () => {
+    expect(
+      availableMateProviders({
+        statuses: [
+          { provider: "claudeAgent", available: true, enabled: false },
+          { provider: "antigravity", available: true, enabled: true },
+        ],
+        hiddenProviders: [],
+        providerOrder: ["claudeAgent", "antigravity"],
+      }),
+    ).toEqual(["antigravity"]);
   });
 });
 

@@ -13,9 +13,11 @@ import {
   useDeferredValue,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { appHistory } from "../../appNavigation";
@@ -95,6 +97,10 @@ export type ComposerModelSelectionOptions = {
   instanceId?: ProviderInstanceId;
 };
 
+export interface ComposerModelPickerHandle {
+  setOpen: (open: boolean) => void;
+}
+
 type ComposerModelPickerProps = {
   provider: ProviderKind;
   model: ModelSlug;
@@ -134,11 +140,12 @@ type ComposerModelPickerProps = {
   >;
   runtimeAgents?: ReadonlyArray<ProviderAgentDescriptor> | null | undefined;
   modelOptions: ProviderModelOptions[ProviderKind] | undefined;
-  prompt: string;
+  prompt?: string | undefined;
   onPromptChange: (prompt: string) => void;
 
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  controllerRef?: RefObject<ComposerModelPickerHandle | null> | undefined;
   shortcutLabel?: string | null;
 };
 
@@ -168,18 +175,30 @@ function groupRowElements(
   ));
 }
 
-export const ComposerModelPicker = memo(function ComposerModelPicker(
-  props: ComposerModelPickerProps,
-) {
+function ComposerModelPickerContent(props: ComposerModelPickerProps) {
   const { t } = useTranslation();
 
-  const { onOpenChange, onRefreshModels, open, lockedProvider, threadId } = props;
+  const { onOpenChange, onRefreshModels, open, lockedProvider, threadId, controllerRef } = props;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const isMenuOpen = open ?? uncontrolledOpen;
+  const [lastThreadId, setLastThreadId] = useState(threadId);
+  if (lastThreadId !== threadId) {
+    setLastThreadId(threadId);
+    if (uncontrolledOpen) {
+      setUncontrolledOpen(false);
+    }
+  }
+  const isMenuOpen = !props.disabled && (open ?? uncontrolledOpen);
   const [menuMounted, setMenuMounted] = useState(isMenuOpen);
   const activeProvider = lockedProvider ?? props.provider;
   const effortControl = props.effortControl ?? "menu";
   const usesEffortSlider = effortControl === "slider";
+  const draftPrompt = useComposerDraftStore((store) => {
+    if (props.prompt !== undefined) return "";
+    const raw = store.draftsByThreadId[threadId]?.prompt ?? "";
+    if (isMenuOpen) return raw;
+    return activeProvider === "claudeAgent" && /\bultrathink\b/i.test(raw) ? raw : "";
+  });
+  const effectivePrompt = props.prompt ?? draftPrompt;
 
   const { starredModels, toggleStarredModel, unstarModel } = useStarredModels();
   const instancesFor = (provider: ProviderKind): ReadonlyArray<ProviderModelPickerInstance> =>
@@ -228,18 +247,61 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
   const normalizedQuery = useDeferredValue(query).trim().toLowerCase();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // A model picked while the panel stays open (slider mode) still owes the composer its focus hand-off, paid on close.
   const selectionCommittedWhileOpenRef = useRef(false);
+  const visibleProviderOptions = resolveVisibleProviderOptions({
+    provider: props.provider,
+    lockedProvider,
+    providers: props.providers,
+    hiddenProviders: props.hiddenProviders,
+    providerOrder: props.providerOrder,
+  }).filter((option) => lockedProvider === null || option.value === lockedProvider);
+  const activeProviderStatus = findProviderStatusForInstance({
+    providers: props.providers,
+    provider: activeProvider,
+    instanceId: activeInstanceId,
+  });
+  const activeProviderOption =
+    activeProviderStatus?.enabled === false
+      ? undefined
+      : AVAILABLE_PROVIDER_OPTIONS.find((option) => option.value === activeProvider);
+  const providerTabs = resolveComposerModelPickerProviderTabs({
+    options:
+      activeProviderOption &&
+      !visibleProviderOptions.some((option) => option.value === activeProvider)
+        ? [activeProviderOption, ...visibleProviderOptions]
+        : visibleProviderOptions,
+    providers: props.providers,
+    providerInstances: props.providerInstances,
+    lockedInstanceId: lockedProvider !== null ? activeInstanceId : null,
+  });
+  const activeProviderTab = providerTabs.find(
+    (providerTab) => providerTab.instanceId === activeInstanceId,
+  );
+  const initialTabForOpen = (): ComposerModelPickerTab =>
+    usableStarredModels.length > 0 && !activeProviderTab?.setupMessage
+      ? STARRED_TAB
+      : (activeProviderTab?.instanceId ?? providerTabs[0]?.instanceId ?? STARRED_TAB);
+
   const setMenuOpen = (nextOpen: boolean) => {
-    if (open === undefined) {
-      setUncontrolledOpen(nextOpen);
+    const resolvedOpen = props.disabled ? false : nextOpen;
+    if (resolvedOpen && !isMenuOpen) {
+      setTab(initialTabForOpen());
+      setQuery("");
+      setMenuMounted(true);
     }
-    onOpenChange?.(nextOpen);
-    if (!nextOpen && selectionCommittedWhileOpenRef.current) {
+    if (open === undefined) {
+      setUncontrolledOpen(resolvedOpen);
+    }
+    onOpenChange?.(resolvedOpen);
+    if (!resolvedOpen && selectionCommittedWhileOpenRef.current) {
       selectionCommittedWhileOpenRef.current = false;
       props.onSelectionCommitted?.();
     }
   };
+
+  useImperativeHandle(controllerRef, () => ({
+    setOpen: setMenuOpen,
+  }));
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -258,7 +320,8 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
       ? props.modelOptions
       : (draftSelectionByProvider?.[provider]?.options ??
         stickySelectionByProvider[provider]?.options);
-  const promptFor = (provider: ProviderKind) => (provider === props.provider ? props.prompt : "");
+  const promptFor = (provider: ProviderKind) =>
+    provider === props.provider ? effectivePrompt : "";
   const runtimeModelsFor = (provider: ProviderKind, instanceId: string) =>
     provider === "codex"
       ? (props.runtimeModelsByProviderInstance?.[instanceId as ProviderInstanceId] ??
@@ -297,7 +360,7 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
   const currentTraitSelection = getComposerTraitSelection(
     props.provider,
     props.model,
-    props.prompt,
+    effectivePrompt,
     props.modelOptions,
     props.runtimeModel,
     t,
@@ -307,45 +370,13 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
       ? resolveComposerOrderedEffortLadder(currentTraitSelection)
       : null;
 
-  const visibleProviderOptions = resolveVisibleProviderOptions({
-    provider: props.provider,
-    lockedProvider,
-    providers: props.providers,
-    hiddenProviders: props.hiddenProviders,
-    providerOrder: props.providerOrder,
-  }).filter((option) => lockedProvider === null || option.value === lockedProvider);
-  const activeProviderStatus = findProviderStatusForInstance({
-    providers: props.providers,
-    provider: activeProvider,
-    instanceId: activeInstanceId,
-  });
-  const activeProviderOption =
-    activeProviderStatus?.enabled === false
-      ? undefined
-      : AVAILABLE_PROVIDER_OPTIONS.find((option) => option.value === activeProvider);
-  const providerTabs = resolveComposerModelPickerProviderTabs({
-    options:
-      activeProviderOption &&
-      !visibleProviderOptions.some((option) => option.value === activeProvider)
-        ? [activeProviderOption, ...visibleProviderOptions]
-        : visibleProviderOptions,
-    providers: props.providers,
-    providerInstances: props.providerInstances,
-    lockedInstanceId: lockedProvider !== null ? activeInstanceId : null,
-  });
-  const activeProviderTab = providerTabs.find(
-    (providerTab) => providerTab.instanceId === activeInstanceId,
-  );
-  const [wasMenuOpen, setWasMenuOpen] = useState(isMenuOpen);
-  if (wasMenuOpen !== isMenuOpen) {
-    setWasMenuOpen(isMenuOpen);
-    if (isMenuOpen) {
-      setTab(
-        usableStarredModels.length > 0 && !activeProviderTab?.setupMessage
-          ? STARRED_TAB
-          : (activeProviderTab?.instanceId ?? providerTabs[0]?.instanceId ?? STARRED_TAB),
-      );
+  const [wasControlledOpen, setWasControlledOpen] = useState(open === true);
+  if (open !== undefined && wasControlledOpen !== open) {
+    setWasControlledOpen(open);
+    if (open) {
+      setTab(initialTabForOpen());
       setQuery("");
+      setMenuMounted(true);
     }
   }
 
@@ -563,7 +594,7 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
           threadId={threadId}
           model={props.model}
           modelOptions={props.modelOptions}
-          prompt={props.prompt}
+          prompt={effectivePrompt}
           selection={currentTraitSelection}
           ladder={effortBarsLadder}
           disabled={props.disabled}
@@ -738,14 +769,13 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
             runtimeModel={props.runtimeModel}
             runtimeAgents={props.runtimeAgents}
             modelOptions={props.modelOptions}
-            prompt={props.prompt}
+            prompt={effectivePrompt}
             onPromptChange={props.onPromptChange}
             effortControl={effortControl}
             fastModeNotice={props.provider === "claudeAgent" ? props.fastModeNotice : null}
           />
         </div>
       </ComposerPickerMenuPopup>
-      {/* Rendered by the menu root, so it survives the popup closing. */}
       {signInAccount ? (
         <ProviderGuidedSignIn
           key={String(signInAccount.instanceId)}
@@ -755,4 +785,10 @@ export const ComposerModelPicker = memo(function ComposerModelPicker(
       ) : null}
     </Menu>
   );
+}
+
+export const ComposerModelPicker = memo(function ComposerModelPicker(
+  props: ComposerModelPickerProps,
+) {
+  return <ComposerModelPickerContent {...props} />;
 });

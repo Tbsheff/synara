@@ -4,7 +4,7 @@ import type {
   ProviderModelDescriptor,
   ThreadId,
 } from "@synara/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import type { ProviderOptions } from "../../providerModelOptions";
 import { getComposerTraitSelection, planComposerEffortCycle } from "./composerTraits";
@@ -20,31 +20,51 @@ export function useComposerEffortCycle(input: {
   runtimeModel: ProviderModelDescriptor | undefined;
   modelOptions: ProviderOptions | undefined;
   prompt: string;
+  onPreviewOpenChange: (open: boolean) => void;
 }) {
-  const { threadId, provider, providerInstanceId, model, runtimeModel, modelOptions, prompt } =
-    input;
-  const [isEffortPreviewOpen, setIsEffortPreviewOpen] = useState(false);
+  const {
+    threadId,
+    provider,
+    providerInstanceId,
+    model,
+    runtimeModel,
+    modelOptions,
+    prompt,
+    onPreviewOpenChange,
+  } = input;
+  const previewActiveRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
   const commitTrait = useComposerTraitCommit(input);
 
-  const dismissEffortPreview = useCallback(() => {
+  const clearEffortPreviewTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-    setIsEffortPreviewOpen(false);
+    previewActiveRef.current = false;
   }, []);
 
+  const dismissEffortPreview = useCallback(() => {
+    const wasActive = previewActiveRef.current;
+    clearEffortPreviewTimer();
+    if (wasActive) {
+      onPreviewOpenChange(false);
+    }
+  }, [clearEffortPreviewTimer, onPreviewOpenChange]);
+
   useEffect(() => {
-    const reset = window.setTimeout(dismissEffortPreview, 0);
+    dismissEffortPreview();
     return () => {
-      window.clearTimeout(reset);
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
+      clearEffortPreviewTimer();
     };
-  }, [threadId, provider, providerInstanceId, model, dismissEffortPreview]);
+  }, [
+    threadId,
+    provider,
+    providerInstanceId,
+    model,
+    dismissEffortPreview,
+    clearEffortPreviewTimer,
+  ]);
 
   const cycleEffort = useCallback((): boolean => {
     const selection = getComposerTraitSelection(
@@ -57,11 +77,21 @@ export function useComposerEffortCycle(input: {
     const plan = planComposerEffortCycle({ provider, selection, prompt });
     if (!plan || plan.kind !== "options") return false;
     commitTrait(plan.patch);
-    setIsEffortPreviewOpen(true);
+    onPreviewOpenChange(true);
+    previewActiveRef.current = true;
     if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(dismissEffortPreview, EFFORT_PREVIEW_DURATION_MS);
     return true;
-  }, [provider, model, prompt, modelOptions, runtimeModel, commitTrait, dismissEffortPreview]);
+  }, [
+    provider,
+    model,
+    prompt,
+    modelOptions,
+    runtimeModel,
+    commitTrait,
+    dismissEffortPreview,
+    onPreviewOpenChange,
+  ]);
 
-  return { isEffortPreviewOpen, cycleEffort, dismissEffortPreview };
+  return { cycleEffort, dismissEffortPreview, clearEffortPreviewTimer };
 }

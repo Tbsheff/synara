@@ -1257,4 +1257,62 @@ describe("ProviderModelPicker dismissal", () => {
       host.remove();
     }
   });
+
+  it("shows a custom claude-hub instance label when the default Claude account is disabled", async () => {
+    await withPicker(
+      {
+        provider: "codex",
+        model: "gpt-5-codex",
+        lockedProvider: null,
+        providers: [
+          providerStatus("codex"),
+          providerStatus("claudeAgent", { enabled: false, available: false, status: "warning" }),
+          providerStatus("claudeAgent", {
+            instanceId: "claude-hub",
+            displayName: "Claude Hub",
+            enabled: true,
+            available: true,
+          }),
+        ],
+        providerInstances: [
+          {
+            instanceId: "codex",
+            provider: "codex",
+            label: "Codex",
+            enabled: true,
+            isDefault: true,
+          },
+          {
+            instanceId: "claudeAgent",
+            provider: "claudeAgent",
+            label: "Claude",
+            enabled: false,
+            isDefault: true,
+          },
+          {
+            instanceId: "claude-hub",
+            provider: "claudeAgent",
+            label: "Claude Hub",
+            accentColor: "#ea580c",
+            enabled: true,
+            isDefault: false,
+          },
+        ],
+      },
+      async (mounted) => {
+        const claudeHubTrigger = page.getByRole("menuitem", { name: "Claude Hub" });
+        await expect.element(claudeHubTrigger).toBeVisible();
+        await claudeHubTrigger.hover();
+        await expect
+          .element(page.getByRole("menuitemradio", { name: "Claude Opus 4.6" }))
+          .toBeVisible();
+        await page.getByRole("menuitemradio", { name: "Claude Opus 4.6" }).click();
+        expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+          "claudeAgent",
+          "claude-opus-4-6",
+          "claude-hub",
+        );
+      },
+    );
+  });
 });

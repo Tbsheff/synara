@@ -763,7 +763,10 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
       {visibleAvailableProviderOptions.map((option) => {
         const OptionIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[option.value];
         const accounts = getProviderInstances(option.value).filter((instance) => instance.enabled);
-        if (props.showProviderInstanceChoices !== false && accounts.length > 1) {
+        const showNamedAccounts =
+          props.showProviderInstanceChoices !== false &&
+          (accounts.length > 1 || (accounts.length === 1 && !accounts[0]!.isDefault));
+        if (showNamedAccounts) {
           return accounts.map((account) => {
             const accountAvailability = resolveInstanceAvailability(account);
             const accountLabel = providerAccountQualifiedLabel(option.label, account.label);
@@ -996,7 +999,7 @@ export const ProviderModelPicker = function ProviderModelPicker(props: ProviderM
         value0: t("settings:missingAccount"),
         value1: selectedModelLabel,
       })
-    : selectedAccount && selectedAccountHasSiblings
+    : selectedAccount && (selectedAccountHasSiblings || !selectedAccount.isDefault)
       ? t("common:symbol9", { value0: selectedAccount.label, value1: selectedModelLabel })
       : selectedModelLabel;
   const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[activeProvider];

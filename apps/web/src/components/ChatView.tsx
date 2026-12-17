@@ -381,6 +381,7 @@ import {
 } from "./chat/ComposerLocalDirectoryMenu";
 import {
   ComposerModelPicker,
+  type ComposerModelPickerHandle,
   type ComposerModelSelectionOptions,
 } from "./chat/ComposerModelPicker";
 import { ProviderInstancePicker } from "./chat/ProviderInstancePicker";
@@ -1049,8 +1050,7 @@ const ChatView = memo(function ChatView({
   );
   const [dismissedClaudeSwitchKey, setDismissedClaudeSwitchKey] = useState<string | null>(null);
   const [submittedClaudeSwitchKey, setSubmittedClaudeSwitchKey] = useState<string | null>(null);
-  const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
-  const [isTraitsPickerOpen, setIsTraitsPickerOpen] = useState(false);
+  const composerModelPickerRef = useRef<ComposerModelPickerHandle | null>(null);
   const legendListRef = useRef<LegendListRef | null>(null);
   const timelineControllerRef = useRef<MessagesTimelineController | null>(null);
   const [threadFindOpen, setThreadFindOpen] = useState(false);
@@ -1076,16 +1076,12 @@ const ChatView = memo(function ChatView({
     const settle = window.setTimeout(() => {
       setComposerCommandPicker((current) => (current === null ? current : null));
       setIsComposerExtrasPanelOpen((current) => (current ? false : current));
-      setIsModelPickerOpen((current) => (current ? false : current));
-      setIsTraitsPickerOpen((current) => (current ? false : current));
       setThreadFindOpen((current) => (current ? false : current));
     }, 0);
     return () => window.clearTimeout(settle);
   }, [
     setComposerCommandPicker,
     setIsComposerExtrasPanelOpen,
-    setIsModelPickerOpen,
-    setIsTraitsPickerOpen,
     setThreadFindOpen,
     threadId,
     threadFindHighlightStore,
@@ -1563,8 +1559,14 @@ const ChatView = memo(function ChatView({
   const isCoordinatorConversation = Boolean(
     activeThread && coordinatorThreadIds.has(activeThread.id),
   );
+  const storeMateEngine = useMatesStore((store) =>
+    mateEngine != null || !activeThread
+      ? null
+      : (store.data.mates.find((entry) => entry.threadId === activeThread.id) ?? null),
+  );
+  const effectiveMateEngine = mateEngine ?? storeMateEngine;
   const mateEngineSwitchable =
-    mateEngine != null &&
+    effectiveMateEngine != null &&
     activeThread != null &&
     canSwitchThreadProviderNow({ thread: activeThread });
   const providerModels = useChatProviderModels({
@@ -1608,9 +1610,11 @@ const ChatView = memo(function ChatView({
   } = providerModels;
   useLiveThreadModelSelection({
     threadId,
-    serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
+    serverModelSelection: effectiveMateEngine
+      ? effectiveMateEngine.modelSelection
+      : serverThread?.modelSelection,
     composerModelSelection: selectedModelSelection,
-    ...(mateEngine ? { sync: mateEngineSync } : {}),
+    ...(effectiveMateEngine ? { sync: mateEngineSync } : {}),
   });
   useDraftProviderPrewarm({
     threadId,
@@ -2203,7 +2207,7 @@ const ChatView = memo(function ChatView({
       hasPendingUserInput: pendingUserInputs.length > 0,
     })
   );
-  const providerSwitchBlocked = mateEngine
+  const providerSwitchBlocked = effectiveMateEngine
     ? !(
         activeThread &&
         mateEngineSwitchable &&
@@ -2600,7 +2604,10 @@ const ChatView = memo(function ChatView({
   );
   const supportsFastSlashCommand = selectedModelCaps.supportsFastMode;
   const currentProviderModelOptions = composerModelOptions?.[selectedProvider];
-  const { isEffortPreviewOpen, cycleEffort, dismissEffortPreview } = useComposerEffortCycle({
+  const handleEffortPreviewOpenChange = useCallback((open: boolean) => {
+    composerModelPickerRef.current?.setOpen(open);
+  }, []);
+  const { cycleEffort, dismissEffortPreview, clearEffortPreviewTimer } = useComposerEffortCycle({
     threadId,
     provider: selectedProvider,
     providerInstanceId: selectedProviderInstanceId,
@@ -2608,9 +2615,8 @@ const ChatView = memo(function ChatView({
     runtimeModel: selectedRuntimeModel,
     modelOptions: currentProviderModelOptions,
     prompt,
+    onPreviewOpenChange: handleEffortPreviewOpenChange,
   });
-  const isComposerModelEffortPickerOpen =
-    isModelPickerOpen || isTraitsPickerOpen || isEffortPreviewOpen;
   const fastModeEnabled =
     supportsFastSlashCommand &&
     (currentProviderModelOptions as { fastMode?: boolean } | undefined)?.fastMode === true;
@@ -3233,13 +3239,10 @@ const ChatView = memo(function ChatView({
   }, [pendingComposerFocusRef, focusComposer]);
   const handleModelPickerOpenChange = useCallback(
     (open: boolean) => {
-      dismissEffortPreview();
-      setIsModelPickerOpen(open);
-      if (open) {
-        setIsTraitsPickerOpen(false);
-      }
+      clearEffortPreviewTimer();
+      composerModelPickerRef.current?.setOpen(open);
     },
-    [dismissEffortPreview, setIsModelPickerOpen, setIsTraitsPickerOpen],
+    [clearEffortPreviewTimer],
   );
   const handleOpenRecoveryModelPicker = useCallback(
     () => handleModelPickerOpenChange(true),
@@ -3247,13 +3250,10 @@ const ChatView = memo(function ChatView({
   );
   const handleTraitsPickerOpenChange = useCallback(
     (open: boolean) => {
-      dismissEffortPreview();
-      setIsTraitsPickerOpen(open);
-      if (open) {
-        setIsModelPickerOpen(false);
-      }
+      clearEffortPreviewTimer();
+      composerModelPickerRef.current?.setOpen(open);
     },
-    [dismissEffortPreview, setIsModelPickerOpen, setIsTraitsPickerOpen],
+    [clearEffortPreviewTimer],
   );
   const appendVoiceTranscriptToComposer = useCallback(
     (transcript: string) => {
@@ -4347,10 +4347,7 @@ const ChatView = memo(function ChatView({
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
 
   const handleCycleEffort = useCallback(() => {
-    if (!cycleEffort()) return false;
-    setIsModelPickerOpen(false);
-    setIsTraitsPickerOpen(false);
-    return true;
+    return cycleEffort();
   }, [cycleEffort]);
 
   const closeActiveThreadTabRef = useRef<(() => boolean) | null>(null);
@@ -4872,7 +4869,7 @@ const ChatView = memo(function ChatView({
   );
   const prepareProviderHandoffForSend = useStableCallback(
     async (threadForSend: Thread, selectionForSend: ModelSelection): Promise<void> => {
-      if (mateEngine) {
+      if (effectiveMateEngine) {
         await saveMateEngineNow(threadForSend.id, selectionForSend);
         return;
       }
@@ -5219,22 +5216,14 @@ const ChatView = memo(function ChatView({
   const composerModelEffortPickerWidthClassName = isComposerFooterCompact ? "w-40" : "w-44 sm:w-52";
   const handleComposerModelEffortPickerOpenChange = useCallback(
     (open: boolean) => {
-      if (open) {
-        handleModelPickerOpenChange(true);
-      } else {
+      if (!open) {
         dismissEffortPreview();
-        setIsModelPickerOpen(false);
-        setIsTraitsPickerOpen(false);
+      } else {
+        clearEffortPreviewTimer();
       }
     },
-    [
-      dismissEffortPreview,
-      setIsModelPickerOpen,
-      setIsTraitsPickerOpen,
-      handleModelPickerOpenChange,
-    ],
+    [clearEffortPreviewTimer, dismissEffortPreview],
   );
-  // Handlers read live thread and draft state and are recreated per token or keystroke; one identity stops children re-rendering.
   const handleProviderModelChange = useStableCallback(onProviderModelSelect);
   const composerModelAndTraitsControls = showComposerModelBootstrapSkeleton ? (
     selectedProviderRuntimeModelDiscoveryPending ? (
@@ -5244,6 +5233,7 @@ const ChatView = memo(function ChatView({
     )
   ) : (
     <ComposerModelPicker
+      controllerRef={composerModelPickerRef}
       collapseAccountName={!composerFooterControlsPlan.showAccountName}
       hideContextWindowLabel={!composerFooterControlsPlan.showContextWindowLabel}
       contextWindowLabel={composerContextWindowLabel}
@@ -5274,16 +5264,9 @@ const ChatView = memo(function ChatView({
       runtimeModelsByProviderInstance={runtimeModelsByProviderInstance}
       runtimeAgents={dynamicAgents}
       modelOptions={selectedProviderModelOptions}
-      prompt={
-        isComposerModelEffortPickerOpen ||
-        (selectedProvider === "claudeAgent" && /\bultrathink\b/i.test(prompt))
-          ? prompt
-          : ""
-      }
       onPromptChange={setPromptFromTraits}
       onProviderModelChange={handleProviderModelChange}
       onSelectionCommitted={scheduleComposerFocus}
-      open={isComposerModelEffortPickerOpen}
       onOpenChange={handleComposerModelEffortPickerOpenChange}
       shortcutLabel={modelPickerShortcutLabel}
     />
