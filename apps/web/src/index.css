@@ -162,6 +162,171 @@
       0 0 14px var(--background);
   }
 
+  .pr-dock-root {
+    --pr-dock-surface-raised: color-mix(in srgb, var(--foreground) 3%, var(--background));
+    --pr-dock-surface-raised-hover: color-mix(in srgb, var(--foreground) 5.5%, var(--background));
+    --pr-dock-surface-code: color-mix(in srgb, var(--foreground) 1%, var(--background));
+    --pr-dock-ring: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.04);
+    --pr-dock-ring-subtle: 0 0 0 1px rgb(0 0 0 / 0.07);
+    --pr-dock-hunk-bg: color-mix(in srgb, var(--info) 5%, var(--background));
+    --pr-dock-accent: var(--color-text-accent, var(--claude));
+    --pr-dock-ask-text: color-mix(in srgb, var(--pr-dock-accent) 88%, var(--foreground));
+    --pr-dock-added-text: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 82%,
+      var(--foreground)
+    );
+    --pr-dock-deleted-text: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 82%,
+      var(--foreground)
+    );
+    --pr-diff-add-bg: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 10%,
+      transparent
+    );
+    --pr-diff-add-stripe: var(--color-decoration-added, var(--status-success));
+    --pr-diff-add-text: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 76%,
+      var(--foreground)
+    );
+    --pr-diff-add-gutter: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 60%,
+      var(--muted-foreground)
+    );
+    --pr-diff-del-bg: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 10%,
+      transparent
+    );
+    --pr-diff-del-stripe: var(--color-decoration-deleted, var(--status-failure));
+    --pr-diff-del-text: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 76%,
+      var(--foreground)
+    );
+    --pr-diff-del-gutter: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 60%,
+      var(--muted-foreground)
+    );
+  }
+  .dark .pr-dock-root {
+    --pr-dock-surface-raised: color-mix(in srgb, var(--foreground) 4.5%, var(--background));
+    --pr-dock-surface-raised-hover: color-mix(in srgb, var(--foreground) 7.5%, var(--background));
+    --pr-dock-surface-code: color-mix(in srgb, var(--color-black) 32%, var(--background));
+    --pr-dock-ring: 0 0 0 1px rgb(255 255 255 / 0.08);
+    --pr-dock-ring-subtle: 0 0 0 1px rgb(255 255 255 / 0.06);
+    --pr-dock-hunk-bg: color-mix(in srgb, var(--info) 7%, var(--background));
+    --pr-dock-ask-text: color-mix(in srgb, var(--pr-dock-accent) 76%, var(--foreground));
+    --pr-dock-added-text: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 70%,
+      var(--foreground)
+    );
+    --pr-dock-deleted-text: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 66%,
+      var(--foreground)
+    );
+    --pr-diff-add-bg: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 11%,
+      transparent
+    );
+    --pr-diff-add-text: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 70%,
+      var(--foreground)
+    );
+    --pr-diff-add-gutter: color-mix(
+      in srgb,
+      var(--color-decoration-added, var(--status-success)) 55%,
+      var(--muted-foreground)
+    );
+    --pr-diff-del-bg: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 12%,
+      transparent
+    );
+    --pr-diff-del-text: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 68%,
+      var(--foreground)
+    );
+    --pr-diff-del-gutter: color-mix(
+      in srgb,
+      var(--color-decoration-deleted, var(--status-failure)) 55%,
+      var(--muted-foreground)
+    );
+  }
+  .pr-dock-strip {
+    background: var(--pr-dock-surface-raised);
+    box-shadow: var(--pr-dock-ring);
+  }
+  .pr-dock-secondary-btn {
+    background: var(--color-background-button-secondary, var(--secondary));
+    box-shadow: var(--pr-dock-ring-subtle);
+  }
+  .pr-dock-secondary-btn:hover {
+    background: var(--color-background-button-secondary-hover, var(--accent));
+  }
+  .pr-dock-tab[data-active="true"] {
+    border-bottom-color: var(--pr-dock-accent);
+  }
+  .pr-dock-diff-card {
+    background: var(--pr-dock-surface-code);
+    box-shadow: var(--pr-dock-ring);
+  }
+  .pr-dock-diff-header {
+    background: var(--pr-dock-surface-raised);
+  }
+  .pr-dock-diff-header:hover {
+    background: var(--pr-dock-surface-raised-hover);
+  }
+  .pr-dock-diff-row {
+    background: var(--pr-dock-surface-raised);
+    box-shadow: var(--pr-dock-ring-subtle);
+  }
+  .pr-dock-diff-row:hover {
+    background: var(--pr-dock-surface-raised-hover);
+  }
+  .pr-dock-hunk-bar {
+    background: var(--pr-dock-hunk-bg);
+  }
+  .pr-dock-ask-btn {
+    color: var(--pr-dock-ask-text);
+  }
+  .pr-dock-diff-stat-add {
+    color: var(--pr-dock-added-text);
+  }
+  .pr-dock-diff-stat-del {
+    color: var(--pr-dock-deleted-text);
+  }
+  .pr-dock-diff-line-add {
+    border-left: 2px solid var(--pr-diff-add-stripe);
+    background: var(--pr-diff-add-bg);
+    color: var(--pr-diff-add-text);
+  }
+  .pr-dock-diff-line-del {
+    border-left: 2px solid var(--pr-diff-del-stripe);
+    background: var(--pr-diff-del-bg);
+    color: var(--pr-diff-del-text);
+  }
+  .pr-dock-diff-line-ctx {
+    border-left: 2px solid transparent;
+    color: var(--muted-foreground);
+  }
+  .pr-dock-diff-gutter-add {
+    color: var(--pr-diff-add-gutter);
+  }
+  .pr-dock-diff-gutter-del {
+    color: var(--pr-diff-del-gutter);
+  }
+
   .inline-visual-blocks {
     contain: layout style;
     --chart-accent: var(--info);

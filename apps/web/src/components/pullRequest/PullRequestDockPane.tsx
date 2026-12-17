@@ -2,6 +2,7 @@ import type { ThreadId } from "@synara/contracts";
 import { useMemo } from "react";
 
 import { useAppSettings } from "~/appSettings";
+import { appendComposerPromptText } from "~/lib/chatReferences";
 import { openExternalLink } from "~/lib/linkChips";
 import { ChatLinkActionsContext, type ChatLinkActions } from "~/lib/linkContextMenu";
 import { parseGitHubPullRequestTarget } from "~/lib/openPullRequestInDock";
@@ -9,10 +10,12 @@ import { useRightDockStore } from "~/rightDockStore";
 import type { RightDockPane } from "~/rightDockStore.logic";
 
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
+import type { PullRequestHunkAskTarget } from "./PullRequestCodeTab";
 import {
   pullRequestDetailInputFromPane,
   pullRequestDetailInputKey,
 } from "./pullRequestDetail.logic";
+import { formatPullRequestHunkReference } from "./pullRequestDiff.logic";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 import { useHostThreadSidechatAsk } from "./useHostThreadSidechatAsk";
 import { useTranslation } from "~/i18n";
@@ -69,15 +72,27 @@ export function PullRequestDockPane({
   if (!input) {
     return <PanelStateMessage>{t("git:selectAPullRequestToOpenItHere")}</PanelStateMessage>;
   }
+  const handleAskHunk = hostThreadId
+    ? (target: PullRequestHunkAskTarget) => {
+        appendComposerPromptText(
+          hostThreadId,
+          formatPullRequestHunkReference({
+            prNumber: input.number,
+            ...target,
+          }),
+        );
+      }
+    : undefined;
   return (
     <ChatLinkActionsContext.Provider value={linkActions}>
       <PullRequestDetailPanel
         key={pullRequestDetailInputKey(input)}
         input={input}
-        initialTab={pane.pullRequestInitialTab ?? "summary"}
+        initialTab={pane.pullRequestInitialTab ?? "code"}
         pollingEnabled={pollingEnabled}
         onAsk={hostSidechat.ask}
         askPending={hostSidechat.pending}
+        onAskHunk={handleAskHunk}
         {...(onClose ? { onClose } : {})}
         {...(onSelectPullRequest ? { onSelectPullRequest } : {})}
       />

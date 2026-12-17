@@ -10,9 +10,10 @@ import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPop
 import { IconButton } from "~/components/ui/icon-button";
 import { Menu, MenuTrigger } from "~/components/ui/menu";
 import { useCommitDraft, useCommitDraftBlurHandlers } from "~/lib/automationInlineDraft";
-import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, PencilIcon } from "~/lib/icons";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, LinkIcon, PencilIcon } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
+import { ensureNativeApi } from "~/nativeApi";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import {
@@ -43,6 +44,9 @@ export type GitHubItemHeaderItem =
   | ({
       kind: "pullRequest";
       mergeability?: GitPullRequestMergeability | undefined;
+      changedFiles?: number | undefined;
+      additions?: number | undefined;
+      deletions?: number | undefined;
     } & Pick<PullRequestDetail, HeaderFields | "state" | "isDraft" | "headBranch" | "baseBranch">)
   | ({ kind: "issue" } & Pick<
       GitHubIssueDetail,
@@ -70,6 +74,9 @@ export function MiddleTruncatedText({ text, className }: { text: string; classNa
 const TITLE_TEXT_CLASS_NAME =
   "text-[1.5rem] leading-[1.25] font-semibold tracking-tight text-balance break-words";
 
+const DOCK_TITLE_TEXT_CLASS_NAME =
+  "m-0 text-[17px] leading-[23px] font-semibold tracking-[-0.015em] text-foreground text-balance break-words";
+
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
 
@@ -77,10 +84,12 @@ function GitHubItemTitleField({
   title,
   onCommit,
   onDone,
+  className,
 }: {
   title: string;
   onCommit: (title: string) => void;
   onDone: () => void;
+  className?: string;
 }) {
   const { t } = useTranslation();
   const draft = useCommitDraft({
@@ -115,7 +124,7 @@ function GitHubItemTitleField({
         }
       }}
       className={cn(
-        TITLE_TEXT_CLASS_NAME,
+        className ?? TITLE_TEXT_CLASS_NAME,
         "font-system-ui field-sizing-content -mx-2 -my-1 min-w-0 flex-1 resize-none rounded-lg bg-foreground/4 px-2 py-1 text-foreground outline-none ring-1 ring-[color:var(--color-border)] focus-visible:ring-ring",
       )}
     />
@@ -144,19 +153,187 @@ export function GitHubItemBackButton({
   );
 }
 
+function dockStatusPresentation(item: Extract<GitHubItemHeaderItem, { kind: "pullRequest" }>): {
+  label: string;
+  dotClassName: string;
+} {
+  if (item.state === "merged") {
+    return { label: "Merged", dotClassName: "bg-status-merged" };
+  }
+  if (item.state === "closed") {
+    return { label: "Closed", dotClassName: "bg-status-neutral" };
+  }
+  if (item.isDraft) {
+    return { label: "Draft", dotClassName: "bg-status-neutral" };
+  }
+  if (item.mergeability === "conflicting") {
+    return { label: "Conflicts", dotClassName: "bg-status-failure" };
+  }
+  return { label: "Open", dotClassName: "bg-status-open" };
+}
+
+function DockMetaSeparator() {
+  return (
+    <span aria-hidden="true" className="text-muted-foreground/50">
+      ·
+    </span>
+  );
+}
+
+function DockPullRequestHeader({
+  item,
+  onRenameTitle,
+  trailingUtility,
+  className,
+}: {
+  item: Extract<GitHubItemHeaderItem, { kind: "pullRequest" }>;
+  onRenameTitle?: ((title: string) => void) | undefined;
+  trailingUtility?: ReactNode;
+  className?: string | undefined;
+}) {
+  const { t, formatLocale } = useTranslation();
+  const [editingTitle, setEditingTitle] = useState(false);
+  const status = dockStatusPresentation(item);
+  const authorLabel = item.author?.login?.trim() || item.author?.name?.trim() || null;
+  const relativeAge = formatRelativeTimeAgo(item.createdAt, undefined, formatLocale, t);
+  const fileCountLabel =
+    item.changedFiles !== undefined
+      ? `${item.changedFiles} ${item.changedFiles === 1 ? "file" : "files"}`
+      : null;
+  const hasDiffStats = item.additions !== undefined && item.deletions !== undefined;
+
+  return (
+    <header className={cn("flex min-w-0 shrink-0 flex-col gap-1.5", className)}>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span
+          className="min-w-0 shrink-0 font-mono text-ui font-medium tabular-nums text-muted-foreground"
+          title={`${item.repository}#${item.number}`}
+        >
+          {item.repository}#{item.number}
+        </span>
+        <div className="flex min-w-0 items-center justify-end gap-2.5">
+          <span
+            className="flex min-w-0 items-center gap-1 font-mono text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+            title={`${item.baseBranch} ← ${item.headBranch}`}
+          >
+            <span className="shrink-0">{item.baseBranch}</span>
+            <span aria-hidden="true" className="shrink-0">
+              ←
+            </span>
+            <MiddleTruncatedText text={item.headBranch} />
+          </span>
+          {trailingUtility}
+          <button
+            type="button"
+            aria-label={t("workspace:openOnGitHub")}
+            title={t("workspace:openOnGitHub")}
+            onClick={() => void ensureNativeApi().shell.openExternal(item.url)}
+            className="inline-visual-hit-target inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-[color,transform] duration-150 ease-out hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <LinkIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        </div>
+      </div>
+      <div className="group flex min-w-0 items-start gap-2">
+        {onRenameTitle && editingTitle ? (
+          <GitHubItemTitleField
+            title={item.title}
+            onCommit={onRenameTitle}
+            onDone={() => setEditingTitle(false)}
+            className={DOCK_TITLE_TEXT_CLASS_NAME}
+          />
+        ) : (
+          <h1 className={cn(DOCK_TITLE_TEXT_CLASS_NAME, "min-w-0 flex-1")}>{item.title}</h1>
+        )}
+        {onRenameTitle ? (
+          <IconButton
+            variant="ghost"
+            size="icon-xs"
+            label={t("git:editTitle")}
+            tooltip={t("git:editTitle")}
+            className={cn(
+              "mt-0.5 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100",
+              editingTitle && "invisible",
+            )}
+            onClick={() => setEditingTitle(true)}
+          >
+            <PencilIcon className="size-3.5" />
+          </IconButton>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui tabular-nums text-muted-foreground">
+        <span className="inline-flex items-center gap-[5px] font-medium text-foreground">
+          <span
+            aria-hidden="true"
+            className={cn("size-1.5 shrink-0 rounded-full", status.dotClassName)}
+          />
+          <span>{status.label}</span>
+        </span>
+        {authorLabel ? (
+          <>
+            <DockMetaSeparator />
+            <span className="truncate">{authorLabel}</span>
+          </>
+        ) : null}
+        <DockMetaSeparator />
+        <span
+          className="whitespace-nowrap"
+          title={new Date(item.createdAt).toLocaleString(formatLocale)}
+        >
+          {relativeAge}
+        </span>
+        {fileCountLabel ? (
+          <>
+            <DockMetaSeparator />
+            <span className="whitespace-nowrap">{fileCountLabel}</span>
+          </>
+        ) : null}
+        {hasDiffStats ? (
+          <>
+            <DockMetaSeparator />
+            <span className="inline-flex items-baseline gap-1.5 font-medium tabular-nums">
+              <span className="pr-dock-diff-stat-add">
+                +{item.additions!.toLocaleString("en-US")}
+              </span>
+              <span className="pr-dock-diff-stat-del">
+                -{item.deletions!.toLocaleString("en-US")}
+              </span>
+            </span>
+          </>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
 export function GitHubItemHeader({
   item,
   stateMenu,
   onRenameTitle,
+  density: densityProp,
+  trailingUtility,
   className,
 }: {
   item: GitHubItemHeaderItem;
   stateMenu?: ReactNode;
   onRenameTitle?: ((title: string) => void) | undefined;
+  density?: "page" | "dock";
+  trailingUtility?: ReactNode;
   className?: string;
 }) {
   const { t, formatLocale } = useTranslation();
   const [editingTitle, setEditingTitle] = useState(false);
+
+  if (densityProp === "dock" && item.kind === "pullRequest") {
+    return (
+      <DockPullRequestHeader
+        item={item}
+        onRenameTitle={onRenameTitle}
+        trailingUtility={trailingUtility}
+        className={className}
+      />
+    );
+  }
 
   const state =
     item.kind === "pullRequest"
