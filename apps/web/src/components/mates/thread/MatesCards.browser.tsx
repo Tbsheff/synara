@@ -82,6 +82,35 @@ describe("the merge question", () => {
     await expect.element(page.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
   });
 
+  it("keeps the sentinel below the card steady when Yes, merge resolves", async () => {
+    api.cardAction.mockResolvedValue({
+      cardId: card.id,
+      optionId: "merge",
+      createdMateIds: [],
+      outcome: { kind: "merged" },
+    });
+    await render(
+      <div className="hb">
+        <MatesCard
+          entryId={card.id}
+          notice={{ kind: "mates.card", payload: card }}
+          threadId={threadId}
+        />
+        <div data-testid="after-merge-card">Following message</div>
+      </div>,
+    );
+    const sentinel = page.getByTestId("after-merge-card").element();
+    const topBefore = sentinel.getBoundingClientRect().top;
+
+    await page.getByRole("button", { name: "Yes, merge" }).click();
+    await expect.element(page.getByText("Merged into main")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Yes, merge" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+
+    const topAfter = sentinel.getBoundingClientRect().top;
+    expect(Math.abs(topAfter - topBefore)).toBeLessThanOrEqual(1);
+  });
+
   it("shows what an earlier Yes did once the answer is in the thread", async () => {
     await render(
       <div className="hb">
@@ -128,6 +157,7 @@ const renderShipCard = (resolution?: { optionId: string; label: string }) =>
         notice={{ kind: "mates.card", payload: shipCard, ...(resolution ? { resolution } : {}) }}
         threadId={threadId}
       />
+      <div data-testid="after-ship-card">Following message</div>
     </div>,
   );
 
@@ -165,6 +195,8 @@ describe("the pull request question", () => {
         }),
     );
     await renderShipCard();
+    const sentinel = page.getByTestId("after-ship-card").element();
+    const topBefore = sentinel.getBoundingClientRect().top;
     const yes = page.getByRole("button", { name: "Yes now" });
     await yes.click();
     await expect.element(yes).toBeDisabled();
@@ -178,6 +210,9 @@ describe("the pull request question", () => {
     finish({ cardId: shipCard.id, optionId: "ship", createdMateIds: [] });
     await expect.element(page.getByRole("button", { name: "Not now" })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Yes now" })).toBeDisabled();
+    const topAfter = sentinel.getBoundingClientRect().top;
+    const shipCardSettledShiftMaxPx = 8;
+    expect(Math.abs(topAfter - topBefore)).toBeLessThanOrEqual(shipCardSettledShiftMaxPx);
   });
 
   it("answers from the keyboard: A is Not now, B is Yes now", async () => {

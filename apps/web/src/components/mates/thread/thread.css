@@ -751,9 +751,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.hb .choice__close {
+.hb .choice__close,
+.hb .choice__close-spacer {
   flex-shrink: 0;
   margin: -4px -4px 0 0;
+}
+.hb .choice__close-spacer {
+  display: block;
+  pointer-events: none;
 }
 .hb .choice__hint,
 .hb .choice__note {
@@ -852,6 +857,15 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
+.hb .choice__row-note {
+  margin-inline-start: auto;
+  min-width: 0;
+  font-size: var(--app-font-size-ui-sm);
+  line-height: var(--hb-mark);
+  color: var(--muted-foreground);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
 .hb .choice--done .choice__sub {
   display: none;
 }
@@ -945,6 +959,12 @@
 }
 .hb .choice--done .choice__row {
   min-height: 26px;
+}
+.hb .choice--merge.choice--done {
+  gap: calc(var(--hb-gap-sm) + 2px);
+}
+.hb .choice--merge.choice--done .choice__row {
+  min-height: var(--hb-control);
 }
 .hb .choice--done .choice__row[data-picked] .choice__letter {
   background: var(--foreground);

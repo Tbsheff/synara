@@ -28,6 +28,82 @@ const decodeCard = Schema.decodeUnknownOption(MateCard);
 const decodeDelegationNotice = Schema.decodeUnknownOption(MateDelegationNotice);
 const decodeControlNotice = Schema.decodeUnknownOption(MateControlNotice);
 
+function buildChoiceRows({
+  card,
+  open,
+  mergeCard,
+  choices,
+  labels,
+  chosenOptionId,
+  outcome,
+}: {
+  readonly card: MateCard;
+  readonly open: boolean;
+  readonly mergeCard: boolean;
+  readonly choices: readonly MateCard["options"][number][];
+  readonly labels: ReadonlyMap<string, string>;
+  readonly chosenOptionId: string | undefined;
+  readonly outcome: string | undefined;
+}): ChoiceRow[] {
+  return (open ? choices : card.options)
+    .filter((option) => open || option.id === chosenOptionId)
+    .map((option) => {
+      const place = choices.indexOf(option);
+      const picked = option.id === chosenOptionId;
+      return {
+        id: option.id,
+        label: labels.get(option.id) ?? option.label,
+        note: picked && mergeCard ? outcome : undefined,
+        danger: option.tone === "danger",
+        primary: option.tone === "primary",
+        picked,
+        letter: place >= 0 ? (LETTERS[place] ?? null) : null,
+      };
+    });
+}
+
+function choiceCardClassName(open: boolean, pair: boolean, mergeCard: boolean): string {
+  const base = open ? (pair ? "choice choice--pair" : "choice") : "choice choice--done";
+  return mergeCard ? `squircle ${base} choice--merge` : `squircle ${base}`;
+}
+
+function choiceOptions(card: MateCard, consent: boolean) {
+  const close = consent ? undefined : card.options.find((option) => option.tone === "dismiss");
+  const choices = consent
+    ? card.options.toSorted(
+        (left, right) => Number(left.tone === "primary") - Number(right.tone === "primary"),
+      )
+    : card.options.filter((option) => option.tone !== "dismiss");
+  return { close, choices };
+}
+
+function ChoiceCloseSlot({
+  close,
+  open,
+  label,
+  disabled,
+  onClose,
+}: {
+  readonly close: MateCard["options"][number] | undefined;
+  readonly open: boolean;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onClose: () => void;
+}) {
+  if (!close) return null;
+  if (!open) return <span className="choice__close-spacer size-9 sm:size-8" aria-hidden />;
+  return (
+    <IconButton
+      icon="close"
+      kind="ghost"
+      className="choice__close"
+      label={label}
+      disabled={disabled}
+      onClick={onClose}
+    />
+  );
+}
+
 function MateChoiceCard({
   card,
   threadId,
@@ -52,45 +128,38 @@ function MateChoiceCard({
     );
   }
   const open = chosen === null && threadId !== null;
-  const consent = isConsentCard(card);
-  const close = consent ? undefined : card.options.find((option) => option.tone === "dismiss");
-  const choices = consent
-    ? card.options.toSorted(
-        (left, right) => Number(left.tone === "primary") - Number(right.tone === "primary"),
-      )
-    : card.options.filter((option) => option.tone !== "dismiss");
-  const rows: ChoiceRow[] = (open ? choices : card.options)
-    .filter((option) => open || option.id === chosen?.optionId)
-    .map((option) => {
-      const place = choices.indexOf(option);
-      return {
-        id: option.id,
-        label: text.labels.get(option.id) ?? option.label,
-        danger: option.tone === "danger",
-        primary: option.tone === "primary",
-        picked: option.id === chosen?.optionId,
-        letter: place >= 0 ? (LETTERS[place] ?? null) : null,
-      };
-    });
+  const mergeCard = card.kind === "merge-pr";
+  const { close, choices } = choiceOptions(card, isConsentCard(card));
+  const outcome = chosen?.outcome ? outcomeText(card, chosen.outcome, t) : undefined;
+  const rows = buildChoiceRows({
+    card,
+    open,
+    mergeCard,
+    choices,
+    labels: text.labels,
+    chosenOptionId: chosen?.optionId,
+    outcome,
+  });
   const pick = (row: ChoiceRow) => answer(row.id, row.label);
   const pair = open && !close && choices.length === 2;
   const onKeyDown = letterKeysFor(rows, open && pending === null, pick);
+  const showBlockOutcome = outcome !== undefined && (!mergeCard || rows.length === 0);
+  const closeLabel = close ? (text.labels.get(close.id) ?? close.label) : "";
   return (
     <div
-      className={`squircle ${open ? (pair ? "choice choice--pair" : "choice") : "choice choice--done"}`}
+      className={choiceCardClassName(open, pair, mergeCard)}
       onKeyDown={open ? onKeyDown : undefined}
     >
       <ChoiceHead title={<InlineText text={text.title} />}>
-        {close && open ? (
-          <IconButton
-            icon="close"
-            kind="ghost"
-            className="choice__close"
-            label={text.labels.get(close.id) ?? close.label}
-            disabled={pending !== null}
-            onClick={() => answer(close.id, text.labels.get(close.id) ?? close.label)}
-          />
-        ) : null}
+        <ChoiceCloseSlot
+          close={close}
+          open={open}
+          label={closeLabel}
+          disabled={pending !== null}
+          onClose={() => {
+            if (close) answer(close.id, closeLabel);
+          }}
+        />
       </ChoiceHead>
       {card.body ? (
         <p className="choice__body">
@@ -102,9 +171,7 @@ function MateChoiceCard({
       ) : rows.length > 0 ? (
         <ChoiceRows rows={rows} open={open} disabled={pending !== null} onPick={pick} />
       ) : null}
-      {chosen?.outcome ? (
-        <p className="choice__note">{outcomeText(card, chosen.outcome, t)}</p>
-      ) : null}
+      {showBlockOutcome ? <p className="choice__note">{outcome}</p> : null}
     </div>
   );
 }
