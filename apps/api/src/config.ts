@@ -87,6 +87,8 @@ export function loadApnsConfig(env: Env): ApnsConfig | undefined {
 export type PolarBillingConfig = {
   environment: AccountBillingEnvironment;
   productionPaymentsEnabled?: boolean;
+  planSwitchEnabled?: boolean;
+  planSwitchUserId?: string;
   returnOrigins?: readonly string[];
   expectedCatalog?: {
     currency: string;
@@ -243,7 +245,12 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
       throw new ApiConfigError(`${name} must be a positive integer in minor currency units`);
     return amount;
   };
+  const switchEnabled = env.POLAR_PLAN_SWITCH_ENABLED;
+  if (switchEnabled !== undefined && switchEnabled !== "true" && switchEnabled !== "false")
+    throw new ApiConfigError("POLAR_PLAN_SWITCH_ENABLED must be true or false");
   const config: PolarBillingConfig = {
+    ...(switchEnabled === "true" ? { planSwitchEnabled: true } : {}),
+    ...(env.POLAR_PLAN_SWITCH_USER_ID ? { planSwitchUserId: env.POLAR_PLAN_SWITCH_USER_ID } : {}),
     environment: env.POLAR_ENVIRONMENT,
     ...(liveEnabled === "true" ? { productionPaymentsEnabled: true } : {}),
     ...(env.POLAR_RETURN_ORIGINS !== undefined
@@ -286,7 +293,24 @@ export function loadPolarBillingConfig(env: Env): PolarBillingConfig | undefined
   };
 }
 
+export type ComplimentaryAccess = ReadonlyMap<string, Date>;
+
+function parseComplimentaryAccess(value: string): ComplimentaryAccess {
+  const grants = new Map<string, Date>();
+  for (const entry of value.split(",")) {
+    const match = /^([a-f0-9]{64}):(.+)$/.exec(entry);
+    const expiresAt = new Date(match?.[2] ?? "");
+    if (!match || !Number.isFinite(expiresAt.getTime()) || expiresAt.toISOString() !== match[2])
+      throw new ApiConfigError("ALTO_COMPLIMENTARY_ACCESS requires a user ID hash and UTC expiry");
+    const digest = match[1]!;
+    if (grants.has(digest)) throw new ApiConfigError("Duplicate ALTO_COMPLIMENTARY_ACCESS account");
+    grants.set(digest, expiresAt);
+  }
+  return grants;
+}
+
 export type ApiConfigBase = {
+  complimentaryAccess?: ComplimentaryAccess;
   polarBilling?: PolarBillingConfig;
   remoteBillingEnforced?: boolean;
   profileBillingEnforced?: boolean;
@@ -526,6 +550,9 @@ export function loadApiConfig(env: Env): ApiConfig {
   const avatarStorage = loadAvatarStorageConfig(env);
   const artifactStorage = loadArtifactStorageConfig(env);
   const polarBilling = loadPolarBillingConfig(env);
+  const complimentaryAccess = env.ALTO_COMPLIMENTARY_ACCESS
+    ? parseComplimentaryAccess(env.ALTO_COMPLIMENTARY_ACCESS)
+    : undefined;
   const remoteBilling = env.POLAR_REMOTE_ACCESS_ENFORCED;
   if (remoteBilling !== undefined && remoteBilling !== "true" && remoteBilling !== "false")
     throw new ApiConfigError("POLAR_REMOTE_ACCESS_ENFORCED must be true or false");
@@ -579,6 +606,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
       ...(polarBilling ? { polarBilling } : {}),
+      ...(complimentaryAccess ? { complimentaryAccess } : {}),
       ...(apns ? { apns } : {}),
     };
   }
@@ -614,6 +642,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     ...(accountActivityHmacKey ? { accountActivityHmacKey } : {}),
     ...(avatarStorage ? { avatarStorage } : {}),
     ...(polarBilling ? { polarBilling } : {}),
+    ...(complimentaryAccess ? { complimentaryAccess } : {}),
     ...(apns ? { apns } : {}),
     workosApiKey: env.WORKOS_API_KEY as string,
     workosClientId,

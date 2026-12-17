@@ -13,7 +13,9 @@ import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import {
+  forEachProjectImportItem,
   mergeProjectImportThreads,
+  PROJECT_IMPORT_CONCURRENCY,
   projectImportItemKey,
   projectImportPickItems,
   projectImportPickNeedsAllThreads,
@@ -198,10 +200,22 @@ export function useProjectImportRun(options: {
             setCompleted((current) => new Set([...current, ...succeeded]));
           };
           publish();
-          for (const [index, item] of prepared.items.entries()) {
-            if (isStopped()) break;
-            const title = projectImportItemTitle(item, t);
-            setProgress({ current: index + 1, total: prepared.items.length, title });
+          const total = prepared.items.length;
+          const inFlight = new Map<number, string>();
+          let settled = 0;
+          const showProgress = () => {
+            const [title] = inFlight.values();
+            if (title !== undefined)
+              setProgress({ current: Math.min(settled + 1, total), total, title });
+          };
+          await forEachProjectImportItem(
+            prepared.items,
+            PROJECT_IMPORT_CONCURRENCY,
+            isStopped,
+            async (item, index) => {
+              const title = projectImportItemTitle(item, t);
+              inFlight.set(index, title);
+              showProgress();
             try {
               const result = await api.orchestration.importProject(item.input);
               if (!mountedRef.current) return;
@@ -217,8 +231,13 @@ export function useProjectImportRun(options: {
                 item,
               });
             }
-            publish();
-          }
+              inFlight.delete(index);
+              settled += 1;
+              publish();
+              showProgress();
+            },
+          );
+          if (!mountedRef.current) return;
           setProgress((current) =>
             current ? { ...current, current: current.current ?? 0, title: "" } : current,
           );
