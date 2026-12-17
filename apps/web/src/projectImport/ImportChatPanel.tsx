@@ -33,6 +33,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { isElectron } from "~/env";
+import { settleAttempt } from "~/lib/settle";
 import { useTranslation } from "~/i18n";
 import { ChevronRightIcon, LoaderCircleIcon } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
@@ -137,35 +138,39 @@ export function ImportChatPanel(props: {
     )
       ? chosenDestination
       : null;
-    try {
-      const api = ensureNativeApi();
-      const imported = await api.orchestration.importProject({
-        projectKey: hit.project.key,
-        threadKey: thread.key,
-        session: {
-          provider: thread.provider,
-          providerInstanceId: thread.providerInstanceId,
-          externalId: thread.externalId,
-        },
-        ...(current?.projectId ? { projectId: current.projectId } : {}),
-        ...(relinkedRoot ? { workspaceRoot: relinkedRoot } : {}),
-        ...(destination && destination !== thread.providerInstanceId
-          ? { destinationProviderInstanceId: destination }
-          : {}),
-      });
-      try {
-        syncSnapshot(await api.orchestration.getShellSnapshot());
-      } catch {}
-      if (imported.threadId) props.onOpenThread(imported.threadId);
-      props.onClose();
-    } catch (error) {
-      setImportError({
-        key: hitKey(hit),
-        message: errorText(error, t("workspace:projectImport_importFailed")),
-      });
-    } finally {
-      setImporting(false);
-    }
+    await settleAttempt(
+      async () => {
+        const api = ensureNativeApi();
+        const imported = await api.orchestration.importProject({
+          projectKey: hit.project.key,
+          threadKey: thread.key,
+          session: {
+            provider: thread.provider,
+            providerInstanceId: thread.providerInstanceId,
+            externalId: thread.externalId,
+          },
+          ...(current?.projectId ? { projectId: current.projectId } : {}),
+          ...(relinkedRoot ? { workspaceRoot: relinkedRoot } : {}),
+          ...(destination && destination !== thread.providerInstanceId
+            ? { destinationProviderInstanceId: destination }
+            : {}),
+        });
+        try {
+          syncSnapshot(await api.orchestration.getShellSnapshot());
+        } catch {}
+        if (imported.threadId) props.onOpenThread(imported.threadId);
+        props.onClose();
+      },
+      (error) => {
+        setImportError({
+          key: hitKey(hit),
+          message: errorText(error, t("workspace:projectImport_importFailed")),
+        });
+      },
+      () => {
+        setImporting(false);
+      },
+    );
   };
 
   const locateFolder = async () => {

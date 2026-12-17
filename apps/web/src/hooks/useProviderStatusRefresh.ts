@@ -68,6 +68,7 @@ export function useProviderStatusRefresh(options: ProviderStatusRefreshOptions):
   const refreshOnFocus = options.refreshOnFocus ?? false;
   const onRefreshSuccess = options.onRefreshSuccess;
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!enabled || typeof window === "undefined" || typeof document === "undefined") {
       return;

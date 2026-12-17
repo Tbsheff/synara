@@ -18,7 +18,9 @@ import { FilterPillGroup } from "~/components/FilterPillGroup";
 import { Button } from "~/components/ui/button";
 import { SearchInput } from "~/components/ui/search-input";
 import { useTranslation } from "~/i18n";
+import { useNowMs } from "~/hooks/useNowMs";
 import { LoaderCircleIcon } from "~/lib/icons";
+import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import {
@@ -86,10 +88,12 @@ export function ProjectImportPanel(props: {
   } | null>(null);
   const mountedRef = useRef(true);
   const knownSourcesRef = useRef<ReadonlySet<string> | null>(null);
-  const scannedProjectsRef = useRef(new Map<string, ProjectImportProject>());
+  const [scannedProjects, setScannedProjects] = useState<ReadonlyMap<string, ProjectImportProject>>(
+    () => new Map(),
+  );
   const exactHitsRef = useRef(new Map<string, ProjectImportSessionHit>());
   const storeProjects = useStore((store) => store.projects);
-  const initialProviders = useRef(props.initialProviders ?? IMPORT_PROVIDERS).current;
+  const [initialProviders] = useState(() => props.initialProviders ?? IMPORT_PROVIDERS);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -101,50 +105,52 @@ export function ProjectImportPanel(props: {
   const scan = useCallback(async () => {
     setScanning(true);
     setScanError(null);
-    try {
-      const result = await ensureNativeApi().orchestration.listProjectImports({
-        providers: [...IMPORT_PROVIDERS],
-        threadLimit: PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
-      });
-      if (!mountedRef.current) return;
-      const enabled = result.sources.filter((source) => source.enabled);
-      const known = knownSourcesRef.current;
-      setCheckedSources((current) => {
-        if (known === null) {
+    await settleAttempt(
+      async () => {
+        const result = await ensureNativeApi().orchestration.listProjectImports({
+          providers: [...IMPORT_PROVIDERS],
+          threadLimit: PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
+        });
+        if (!mountedRef.current) return;
+        const enabled = result.sources.filter((source) => source.enabled);
+        const known = knownSourcesRef.current;
+        setCheckedSources((current) => {
+          if (known === null) {
+            return new Set(
+              enabled
+                .filter((source) => initialProviders.includes(source.provider))
+                .map((source) => source.providerInstanceId),
+            );
+          }
           return new Set(
             enabled
-              .filter((source) => initialProviders.includes(source.provider))
+              .filter(
+                (source) =>
+                  current.has(source.providerInstanceId) || !known.has(source.providerInstanceId),
+              )
               .map((source) => source.providerInstanceId),
           );
-        }
-        return new Set(
-          enabled
-            .filter(
-              (source) =>
-                current.has(source.providerInstanceId) || !known.has(source.providerInstanceId),
-            )
-            .map((source) => source.providerInstanceId),
+        });
+        knownSourcesRef.current = new Set(enabled.map((source) => source.providerInstanceId));
+        setScannedProjects(new Map(result.projects.map((project) => [project.key, project])));
+        const projects = withExactProjectImportHits(result.projects, exactHitsRef.current.values());
+        setPicks((current) =>
+          known === null
+            ? recommendedProjectImportPicks(projects)
+            : retainProjectImportPicks(current, projects),
         );
-      });
-      knownSourcesRef.current = new Set(enabled.map((source) => source.providerInstanceId));
-      scannedProjectsRef.current = new Map(
-        result.projects.map((project) => [project.key, project]),
-      );
-      const projects = withExactProjectImportHits(result.projects, exactHitsRef.current.values());
-      setPicks((current) =>
-        known === null
-          ? recommendedProjectImportPicks(projects)
-          : retainProjectImportPicks(current, projects),
-      );
-      setCatalog({ ...result, projects });
-      setPages(new Map());
-      setScannedAt(new Date().toISOString());
-    } catch (caught) {
-      if (mountedRef.current)
-        setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
-    } finally {
-      if (mountedRef.current) setScanning(false);
-    }
+        setCatalog({ ...result, projects });
+        setPages(new Map());
+        setScannedAt(new Date().toISOString());
+      },
+      (caught) => {
+        if (mountedRef.current)
+          setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
+      },
+      () => {
+        if (mountedRef.current) setScanning(false);
+      },
+    );
   }, [initialProviders, t]);
 
   useEffect(() => {
@@ -186,7 +192,7 @@ export function ProjectImportPanel(props: {
     return page ? mergeProjectImportThreads(page.threads, inline) : inline;
   };
   const incompleteScan = (project: ProjectImportProject) => {
-    const scanned = scannedProjectsRef.current.get(project.key);
+    const scanned = scannedProjects.get(project.key);
     if (!scanned) return null;
     const page = pages.get(pageKey(project.key));
     if (page && !page.loading && page.error === null && page.cursor === null) return null;
@@ -285,7 +291,7 @@ export function ProjectImportPanel(props: {
   const activeLookup = lookupQuery && lookup?.query === lookupQuery ? lookup : null;
 
   const projects = catalog?.projects ?? [];
-  const now = Date.now();
+  const now = useNowMs(catalog !== null, 60_000);
   const visible = lookupQuery
     ? activeLookup
       ? visibleProjectImports(projects, {
@@ -346,15 +352,19 @@ export function ProjectImportPanel(props: {
   const enableSource = props.onEnableSource
     ? async (source: ProjectImportSourceSummary) => {
         setEnabling(source.providerInstanceId);
-        try {
-          await props.onEnableSource?.(source);
-          if (mountedRef.current) await scan();
-        } catch (caught) {
-          if (mountedRef.current)
-            setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
-        } finally {
-          if (mountedRef.current) setEnabling(null);
-        }
+        await settleAttempt(
+          async () => {
+            await props.onEnableSource?.(source);
+            if (mountedRef.current) await scan();
+          },
+          (caught) => {
+            if (mountedRef.current)
+              setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
+          },
+          () => {
+            if (mountedRef.current) setEnabling(null);
+          },
+        );
       }
     : undefined;
 

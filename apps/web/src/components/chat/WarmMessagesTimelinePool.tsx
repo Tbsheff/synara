@@ -455,35 +455,44 @@ export function WarmMessagesTimelinePool({
   readonly listRef: RefObject<LegendListRef | null>;
   readonly controllerRef?: RefObject<MessagesTimelineController | null> | undefined;
 }) {
-  const [retainedIds, setRetainedIds] = useState<readonly string[]>(() =>
-    canRetainActive ? [activeThreadId] : [],
-  );
-  const lruOrderRef = useRef<string[]>(canRetainActive ? [activeThreadId] : []);
+  const [pool, setPool] = useState<WarmTimelinePoolState>(() => ({
+    retainedIds: canRetainActive ? [activeThreadId] : [],
+    lruOrder: canRetainActive ? [activeThreadId] : [],
+  }));
 
   useEffect(() => {
     if (!canRetainActive) {
       return;
     }
-    setRetainedIds((previous) => {
-      const next = retainWarmTimelineSlot(
-        { retainedIds: previous, lruOrder: lruOrderRef.current },
-        activeThreadId,
-      );
-      lruOrderRef.current = [...next.lruOrder];
-      return next.retainedIds;
+    setPool((previous) => {
+      const next = retainWarmTimelineSlot(previous, activeThreadId);
+      if (
+        next.retainedIds === previous.retainedIds &&
+        next.lruOrder.length === previous.lruOrder.length &&
+        next.lruOrder.every((id, index) => id === previous.lruOrder[index])
+      ) {
+        return previous;
+      }
+      return next;
     });
   }, [activeThreadId, canRetainActive]);
 
   useEffect(() => {
     return subscribeThreadDetailEvictions((evictedThreadId: ThreadId) => {
       const id = String(evictedThreadId);
-      lruOrderRef.current = lruOrderRef.current.filter((entry) => entry !== id);
-      setRetainedIds((previous) =>
-        previous.includes(id) ? previous.filter((entry) => entry !== id) : previous,
-      );
+      setPool((previous) => {
+        if (!previous.retainedIds.includes(id) && !previous.lruOrder.includes(id)) {
+          return previous;
+        }
+        return {
+          retainedIds: previous.retainedIds.filter((entry) => entry !== id),
+          lruOrder: previous.lruOrder.filter((entry) => entry !== id),
+        };
+      });
     });
   }, []);
 
+  const retainedIds = pool.retainedIds;
   const renderedIds = retainedIds.includes(activeThreadId)
     ? retainedIds
     : [...retainedIds, activeThreadId];

@@ -19,6 +19,7 @@ import {
   type WorktreeSetupResolution,
 } from "../ChatView.logic";
 import { useChatPendingInteractions } from "./useChatPendingInteractions";
+import { useNowMs } from "../../hooks/useNowMs";
 const setupResolutions = new Map<ThreadId, WorktreeSetupResolution>();
 function threadSetupResolutionRef(threadId: ThreadId) {
   return {
@@ -108,6 +109,9 @@ export function useChatLocalDispatch({
       phase,
     ],
   );
+  const nowMs = useNowMs(localDispatch !== null && !localDispatch.worktreeSetup, 1_000, {
+    whileHidden: true,
+  });
   const turnTakenOver = useMemo(
     () =>
       hasLiveTurnTakenOver({
@@ -119,7 +123,7 @@ export function useChatLocalDispatch({
         hasPendingUserInput: activePendingUserInput !== null,
         claudeCacheReview: activeThread?.claudeCacheReview,
         threadError: activeThread?.error,
-        now: Date.now(),
+        now: nowMs,
       }),
     [
       activeLatestTurn,
@@ -129,6 +133,7 @@ export function useChatLocalDispatch({
       activeThread?.claudeCacheReview,
       activeThread?.session,
       localDispatch,
+      nowMs,
       phase,
     ],
   );

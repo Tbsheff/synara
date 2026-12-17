@@ -62,8 +62,6 @@ export function HubRightPaneTabBar({
       }
     },
   });
-  const threadsNav = tabItemProps("activity");
-  const contextNav = tabItemProps("context");
   const hasWaitingBadge = waitingCount > 0;
   const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
 
@@ -76,16 +74,14 @@ export function HubRightPaneTabBar({
       >
         <div className="flex h-full shrink-0 items-center gap-1.5">
           <button
-            ref={threadsNav.ref}
             id={threadsTabId}
             type="button"
             role="tab"
-            tabIndex={threadsNav.tabIndex}
             aria-selected={activeTab === "activity"}
             aria-controls={threadsPanelId}
             data-testid={threadsTestId}
-            onKeyDown={threadsNav.onKeyDown}
             onClick={onSelectThreads}
+            {...tabItemProps("activity")}
             className={cn(
               HUB_TAB_BUTTON_BASE_CLASS,
               activeTab === "activity"
@@ -132,16 +128,14 @@ export function HubRightPaneTabBar({
           ) : null}
         </div>
         <button
-          ref={contextNav.ref}
           id={contextTabId}
           type="button"
           role="tab"
-          tabIndex={contextNav.tabIndex}
           aria-selected={activeTab === "context"}
           aria-controls={contextPanelId}
           data-testid={contextTestId}
-          onKeyDown={contextNav.onKeyDown}
           onClick={onSelectContext}
+          {...tabItemProps("context")}
           className={cn(
             HUB_TAB_BUTTON_BASE_CLASS,
             activeTab === "context"

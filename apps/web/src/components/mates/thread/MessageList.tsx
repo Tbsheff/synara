@@ -796,7 +796,7 @@ export function MessageList({
           bannerTarget,
         )
       : null;
-  let previousShown: MateThreadRow | null = null;
+  const visibleRows = shownRows.filter((row) => !hidden(row.key));
   return (
     <>
       {banner}
@@ -819,10 +819,8 @@ export function MessageList({
             </div>
           )
         ) : null}
-        {shownRows.flatMap((row) => {
-          if (hidden(row.key)) return [];
-          const above = previousShown;
-          previousShown = row;
+        {visibleRows.flatMap((row, index) => {
+          const above = index > 0 ? (visibleRows[index - 1] ?? null) : null;
           const draw = (one: MateThreadRow) => {
             const messageId = one.kind === "message" ? one.message.id : null;
             return (
@@ -871,7 +869,7 @@ export function MessageList({
           return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
         })}
         {approval ? (
-          <MateCardRow close={approvalSitsClose(previousShown)}>
+          <MateCardRow close={approvalSitsClose(visibleRows.at(-1) ?? null)}>
             <ApprovalCard
               key={approval.requestId}
               approval={approval}

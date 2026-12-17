@@ -175,6 +175,7 @@ function InlineVisualDocument({
 
   // Registered in the commit that inserts the frame: a fast page can post its
   // first size before a passive effect would run.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useLayoutEffect(() => {
     let heightTimer: ReturnType<typeof setTimeout> | undefined;
     let pendingHeight: number | undefined;

@@ -17,6 +17,7 @@ import { pollWhile } from "~/lib/hosts/pollWhile";
 import { callRemoteAccess, remoteAccessErrorMessage } from "~/lib/hosts/remoteAccess";
 import { CheckIcon, XIcon } from "~/lib/icons";
 import { cn, isMacNavigatorPlatform } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi, readNativeApi } from "~/nativeApi";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -128,23 +129,27 @@ export function ConnectionsSshHosts() {
     );
     if (!confirmed) return;
     setRestarting(host.id);
-    try {
-      await callRemoteAccess({
-        operation: "restart-ssh-host",
-        hostId: host.id,
-        environmentId: host.environmentId,
-      });
-      await connections.connect.mutateAsync({ hostId: host.id });
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: t("settings:sshRestartFailed", { value0: host.name }),
-        description: remoteAccessErrorMessage(cause, t("settings:sshSetupFailed")),
-      });
-    } finally {
-      setRestarting(null);
-      void versions.refetch();
-    }
+    await settleAttempt(
+      async () => {
+        await callRemoteAccess({
+          operation: "restart-ssh-host",
+          hostId: host.id,
+          environmentId: host.environmentId,
+        });
+        await connections.connect.mutateAsync({ hostId: host.id });
+      },
+      (cause) => {
+        toastManager.add({
+          type: "error",
+          title: t("settings:sshRestartFailed", { value0: host.name }),
+          description: remoteAccessErrorMessage(cause, t("settings:sshSetupFailed")),
+        });
+      },
+      () => {
+        setRestarting(null);
+        void versions.refetch();
+      },
+    );
   };
 
   return (
@@ -368,36 +373,41 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   ) => {
     const { signal } = controller;
     const fallback = t("settings:sshSetupFailed");
-    try {
-      if (!alreadyOpening) setPhase({ kind: "running", step: "open", ...(probe ? { probe } : {}) });
-      const hostsApi = readHostsApi();
-      if (!hostsApi) throw new Error(fallback);
-      const connection = await hostsApi.connect({ hostId });
-      signal.throwIfAborted();
-      await activateHost({
-        hostId: connection.hostId,
-        hostName: connection.hostName,
-        wsPath: connection.wsPath,
-        ...(connection.executionScope ? { executionScope: connection.executionScope } : {}),
-      });
-      await invalidateHostConnections(queryClient);
-      if (!signal.aborted) onClose();
-    } catch (cause) {
-      if (signal.aborted) return;
-      setPhase({
-        kind: "failed",
-        hostId,
-        ...(probe ? { probe } : {}),
-        failure: {
-          step: "open",
-          title: remoteAccessErrorMessage(cause, fallback),
-          detail: t("settings:sshConnectFailedDetail"),
-          untouched: false,
-        },
-      });
-    } finally {
-      if (run.current === controller) run.current = null;
-    }
+    await settleAttempt(
+      async () => {
+        if (!alreadyOpening)
+          setPhase({ kind: "running", step: "open", ...(probe ? { probe } : {}) });
+        const hostsApi = readHostsApi();
+        if (!hostsApi) throw new Error(fallback);
+        const connection = await hostsApi.connect({ hostId });
+        signal.throwIfAborted();
+        await activateHost({
+          hostId: connection.hostId,
+          hostName: connection.hostName,
+          wsPath: connection.wsPath,
+          ...(connection.executionScope ? { executionScope: connection.executionScope } : {}),
+        });
+        await invalidateHostConnections(queryClient);
+        if (!signal.aborted) onClose();
+      },
+      (cause) => {
+        if (signal.aborted) return;
+        setPhase({
+          kind: "failed",
+          hostId,
+          ...(probe ? { probe } : {}),
+          failure: {
+            step: "open",
+            title: remoteAccessErrorMessage(cause, fallback),
+            detail: t("settings:sshConnectFailedDetail"),
+            untouched: false,
+          },
+        });
+      },
+      () => {
+        if (run.current === controller) run.current = null;
+      },
+    );
   };
 
   const start = async () => {
@@ -410,38 +420,44 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
     const fail = (failure: Failure) => {
       if (!signal.aborted) setPhase({ kind: "failed", failure, ...(probe ? { probe } : {}) });
     };
-    let hostId: string;
-    try {
-      setPhase({ kind: "running", step });
-      const probed = await callRemoteAccess({ operation: "probe-ssh-host", alias }, { signal });
-      if (probed.kind !== "ssh-probe") throw new Error(fallback);
-      probe = probed;
-      const problem = problemFailure(probed);
-      if (problem) return fail(problem);
+    const hostId = await settleAttempt(
+      async (): Promise<string | null> => {
+        setPhase({ kind: "running", step });
+        const probed = await callRemoteAccess({ operation: "probe-ssh-host", alias }, { signal });
+        if (probed.kind !== "ssh-probe") throw new Error(fallback);
+        probe = probed;
+        const problem = problemFailure(probed);
+        if (problem) {
+          fail(problem);
+          return null;
+        }
 
-      step = "install";
-      setPhase({ kind: "running", step, probe });
-      const copied = await copyRuntime(alias, signal, probed);
-      if (copied.kind !== "ssh-runtime-ready") throw new Error(fallback);
+        step = "install";
+        setPhase({ kind: "running", step, probe });
+        const copied = await copyRuntime(alias, signal, probed);
+        if (copied.kind !== "ssh-runtime-ready") throw new Error(fallback);
 
-      step = "open";
-      setPhase({ kind: "running", step, probe });
-      const paired = await callRemoteAccess({ operation: "add-ssh-host", alias }, { signal });
-      if (paired.kind !== "paired") throw new Error(fallback);
-      hostId = paired.hostId;
-      await Promise.all([
-        invalidateHostConnections(queryClient),
-        invalidateRemoteHosts(queryClient),
-      ]);
-    } catch (cause) {
-      fail({
-        step,
-        title: remoteAccessErrorMessage(cause, fallback),
-        untouched: step === "connect",
-      });
-      if (run.current === controller) run.current = null;
-      return;
-    }
+        step = "open";
+        setPhase({ kind: "running", step, probe });
+        const paired = await callRemoteAccess({ operation: "add-ssh-host", alias }, { signal });
+        if (paired.kind !== "paired") throw new Error(fallback);
+        await Promise.all([
+          invalidateHostConnections(queryClient),
+          invalidateRemoteHosts(queryClient),
+        ]);
+        return paired.hostId;
+      },
+      (cause) => {
+        fail({
+          step,
+          title: remoteAccessErrorMessage(cause, fallback),
+          untouched: step === "connect",
+        });
+        if (run.current === controller) run.current = null;
+        return null;
+      },
+    );
+    if (!hostId) return;
     await openHost(hostId, controller, probe, true);
   };
 

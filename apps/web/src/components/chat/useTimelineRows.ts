@@ -1,4 +1,4 @@
-import { useMemo, useRef, type RefObject } from "react";
+import { useMemo, useState } from "react";
 
 import {
   computeStableMessagesTimelineRows,
@@ -13,12 +13,12 @@ export function useTimelineRows(
   input: MessagesTimelineRowsInput,
   scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const rowsCacheRef = useRef<TimelineRowsCache>({
-    derivation: null,
-    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
-  });
+  const [cacheToken] = useState<object>(() => ({}));
 
-  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
+  return useMemo(
+    () => reconcileTimelineRows(cacheToken, input, scopeKey),
+    [cacheToken, input, scopeKey],
+  );
 }
 
 type TimelineRowsCache = {
@@ -26,13 +26,21 @@ type TimelineRowsCache = {
   stable: StableMessagesTimelineRowsState;
 };
 
-// The caches read and rewrite their ref during the memo, which React Compiler rejects; a module helper (not compiled) holds that.
+const timelineRowsCacheByToken = new WeakMap<object, TimelineRowsCache>();
+
 function reconcileTimelineRows(
-  rowsCacheRef: RefObject<TimelineRowsCache>,
+  token: object,
   input: MessagesTimelineRowsInput,
   scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const cache = rowsCacheRef.current;
+  let cache = timelineRowsCacheByToken.get(token);
+  if (!cache) {
+    cache = {
+      derivation: null,
+      stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
+    };
+    timelineRowsCacheByToken.set(token, cache);
+  }
   const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
   const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
   cache.derivation = derivation.cache;

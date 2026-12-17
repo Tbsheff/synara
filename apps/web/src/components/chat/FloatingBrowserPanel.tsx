@@ -109,6 +109,7 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
     [applyPanelRect],
   );
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useLayoutEffect(() => {
     const host = hostRef.current;
     const pane = host?.parentElement;

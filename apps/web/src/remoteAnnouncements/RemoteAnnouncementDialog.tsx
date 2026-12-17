@@ -4,6 +4,7 @@ import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
 import { APP_VERSION } from "~/branding";
 import { AnnouncementSheet } from "~/components/AnnouncementSheet";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useNowMs } from "~/hooks/useNowMs";
 import { useTranslation } from "~/i18n";
 import { TriangleAlertIcon } from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
@@ -29,8 +30,9 @@ export function RemoteAnnouncementDialog() {
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
+  const nowMs = useNowMs(enabled, 60_000);
   const notice = enabled
-    ? selectRemoteAnnouncement(feed.data, flavor, APP_VERSION, seen, Date.now())
+    ? selectRemoteAnnouncement(feed.data, flavor, APP_VERSION, seen, nowMs)
     : null;
   if (!notice) return null;
   const acknowledge = () =>

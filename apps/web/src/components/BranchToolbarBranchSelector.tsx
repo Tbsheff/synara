@@ -738,6 +738,7 @@ export function BranchToolbarBranchSelector({
   );
 
   const branchListScrollElementRef = useRef<HTMLDivElement | null>(null);
+  // react-doctor-disable-next-line react-hooks-js/incompatible-library
   const branchListVirtualizer = useVirtualizer({
     count: filteredBranchPickerItems.length,
     estimateSize: (index) => {

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { useNowMs } from "~/hooks/useNowMs";
 import { accountErrorMessage, readAccountErrorCode } from "~/lib/accountLogic";
 import {
   DEVICE_USER_CODE_GROUP_SIZE,
@@ -58,6 +59,7 @@ function AddComputerDialogContent({
   const confirmationId = useId();
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<RemotePairingPreview | null>(null);
+  const nowMs = useNowMs(preview !== null, 1_000);
   const [compared, setCompared] = useState(false);
   const [deviceJkt, setDeviceJkt] = useState("");
   const [deviceRecoveryId, setDeviceRecoveryId] = useState<string | null>(null);
@@ -283,7 +285,7 @@ function AddComputerDialogContent({
             )}
             <Button
               shape="capsule"
-              disabled={busy || !compared || Date.parse(preview.expiresAt) <= Date.now()}
+              disabled={busy || !compared || Date.parse(preview.expiresAt) <= nowMs}
               onClick={() => {
                 setWaiting(true);
                 void perform({

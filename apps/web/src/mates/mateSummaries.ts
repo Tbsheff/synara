@@ -40,13 +40,24 @@ export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undef
   return useMemo(() => {
     if (!MATES_ON || status !== "ready") return undefined;
     if (data.mates.length === 0) return [];
-    const storeState = useStore.getState();
+    const messageIdsByThreadId: Record<string, unknown> = {};
+    const messageByThreadId: Record<string, unknown> = {};
+    const threadTurnStateById: Record<string, unknown> = {};
+    const sidebarThreadSummaryById: Record<string, unknown> = {};
+    for (let index = 0; index < mateThreadIds.length; index += 1) {
+      const threadId = mateThreadIds[index]!;
+      const offset = index * 4;
+      messageIdsByThreadId[threadId] = mateSlices[offset];
+      messageByThreadId[threadId] = mateSlices[offset + 1];
+      threadTurnStateById[threadId] = mateSlices[offset + 2];
+      sidebarThreadSummaryById[threadId] = mateSlices[offset + 3];
+    }
     const state = {
-      messageIdsByThreadId: storeState.messageIdsByThreadId,
-      messageByThreadId: storeState.messageByThreadId,
-      threadTurnStateById: storeState.threadTurnStateById,
-      sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
-    } as AppState;
+      messageIdsByThreadId,
+      messageByThreadId,
+      threadTurnStateById,
+      sidebarThreadSummaryById,
+    } as unknown as AppState;
     const briefOf = (id: string) => delegationBrief(data.delegations, id);
     return data.mates.map((mate) => ({
       id: mate.id,
@@ -61,5 +72,5 @@ export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undef
       preview: latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
       activityAt: latestMateActivityAt(state, mate, briefOf),
     }));
-  }, [data, mateSlices, status]);
+  }, [data, mateSlices, mateThreadIds, status]);
 }

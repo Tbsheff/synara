@@ -18,6 +18,7 @@ import {
 import { consumeCodexResetCredit, serverQueryKeys } from "~/lib/serverReactQuery";
 import { readNativeApi } from "~/nativeApi";
 import { useTranslation } from "~/i18n";
+import { useNowMs } from "~/hooks/useNowMs";
 import { settleAttempt } from "~/lib/settle";
 
 function formatExpiry(expiresAt: string | undefined, now: number): string {
@@ -59,6 +60,7 @@ export function ProviderUsageResetCredits({
   const surface = surfaceProp ?? "settings";
 
   const { accountId, availableCount, canUse, credits } = resetCredits;
+  const now = useNowMs(availableCount > 0, 60_000);
   const queryClient = useQueryClient();
   const locked = useRef(false);
   const [confirming, setConfirming] = useState(false);
@@ -114,7 +116,6 @@ export function ProviderUsageResetCredits({
     );
   };
   if (availableCount <= 0 && !pendingAttempt) return null;
-  const now = Date.now();
   const availableCredits = (credits ?? []).filter(
     (credit) =>
       credit.status === "available" && (!credit.expiresAt || Date.parse(credit.expiresAt) > now),

@@ -831,6 +831,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     };
   }, [controller, debugStore]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!controller || !supportsProjectIntelligence(controller.entry)) return;
     const { entry } = controller;

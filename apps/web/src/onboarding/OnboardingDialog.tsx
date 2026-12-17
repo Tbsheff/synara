@@ -63,7 +63,12 @@ function capitalize(text: string, locale: string): string {
   return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
 
-function OnboardingFlow(props: {
+function OnboardingFlow({
+  surfaceRef,
+  onComplete,
+  projectBusy,
+  onProjectBusyChange,
+}: {
   surfaceRef: RefObject<HTMLDivElement | null>;
   onComplete: () => void;
   projectBusy: boolean;
@@ -140,7 +145,6 @@ function OnboardingFlow(props: {
   }, [markEngaged, step]);
 
   const [finishAfterProject, setFinishAfterProject] = useState(false);
-  const { onComplete, projectBusy } = props;
   useEffect(() => {
     if (finishAfterProject && !projectBusy) onComplete();
   }, [finishAfterProject, projectBusy, onComplete]);
@@ -168,9 +172,9 @@ function OnboardingFlow(props: {
       </span>
       <button
         type="button"
-        disabled={props.projectBusy}
+        disabled={projectBusy}
         className="cursor-pointer text-ui text-foreground transition-opacity hover:opacity-70 disabled:opacity-50 motion-reduce:transition-none"
-        onClick={props.onComplete}
+        onClick={onComplete}
       >
         {t("onboarding:skipIntro")}
       </button>
@@ -248,7 +252,7 @@ function OnboardingFlow(props: {
             onBack={goBack}
             onNext={goNext}
             onChooseWhich={() => openProjectImport()}
-            onBusyChange={props.onProjectBusyChange}
+            onBusyChange={onProjectBusyChange}
           />
         );
       case "tasks":
@@ -407,9 +411,9 @@ function OnboardingFlow(props: {
             receipt={receipt}
             live={liveProviders}
             onProjectAdded={() => setFinishAfterProject(true)}
-            onExplore={props.onComplete}
+            onExplore={onComplete}
             onBack={goBack}
-            onBusyChange={props.onProjectBusyChange}
+            onBusyChange={onProjectBusyChange}
           />
         );
       }
@@ -418,7 +422,7 @@ function OnboardingFlow(props: {
 
   return (
     <div
-      ref={props.surfaceRef}
+      ref={surfaceRef}
       className="relative flex min-h-0 flex-1 flex-col outline-none"
       tabIndex={-1}
     >

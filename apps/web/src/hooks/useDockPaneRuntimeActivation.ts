@@ -21,7 +21,9 @@ export function useDockPaneRuntimeActivation(input: {
   threadId: ThreadId;
   activePane: RightDockPane | null;
 }) {
-  const immediateHydrationKindRef = useRef<RightDockPaneKind | "any" | null>(null);
+  const [immediateHydrationKind, setImmediateHydrationKind] = useState<
+    RightDockPaneKind | "any" | null
+  >(null);
   const [hydratedPaneKey, setHydratedPaneKey] = useState<string | null>(null);
   const activePaneId = input.activePane?.id ?? null;
   const activePaneKind = input.activePane?.kind ?? null;
@@ -43,8 +45,7 @@ export function useDockPaneRuntimeActivation(input: {
       ? resolveDockPaneRuntimeMode({
           kind: activePaneKind,
           reason:
-            immediateHydrationKindRef.current === "any" ||
-            immediateHydrationKindRef.current === activePaneKind
+            immediateHydrationKind === "any" || immediateHydrationKind === activePaneKind
               ? "explicit"
               : "restore",
           hydrated: hydratedPaneKey === activePaneKey,
@@ -64,7 +65,7 @@ export function useDockPaneRuntimeActivation(input: {
   }, [activePaneKey, activePaneKind]);
 
   const requestImmediateHydration = useCallback((kind?: RightDockPaneKind) => {
-    immediateHydrationKindRef.current = kind ?? "any";
+    setImmediateHydrationKind(kind ?? "any");
     const active = activePaneRef.current;
     if (active.key && (!kind || active.kind === kind)) {
       setHydratedPaneKey(active.key);
@@ -73,7 +74,7 @@ export function useDockPaneRuntimeActivation(input: {
 
   const requestActivePaneLive = useCallback(() => {
     const active = activePaneRef.current;
-    immediateHydrationKindRef.current = active.kind ?? "any";
+    setImmediateHydrationKind(active.kind ?? "any");
     if (active.key) {
       setHydratedPaneKey(active.key);
     }
@@ -81,18 +82,17 @@ export function useDockPaneRuntimeActivation(input: {
 
   useLayoutEffect(() => {
     if (activePaneKind === null || activePaneKey === null) {
-      immediateHydrationKindRef.current = null;
+      setImmediateHydrationKind(null);
       setHydratedPaneKey(null);
       return;
     }
 
     const reason =
-      immediateHydrationKindRef.current === "any" ||
-      immediateHydrationKindRef.current === activePaneKind
+      immediateHydrationKind === "any" || immediateHydrationKind === activePaneKind
         ? "explicit"
         : "restore";
     if (reason === "explicit") {
-      immediateHydrationKindRef.current = null;
+      setImmediateHydrationKind(null);
     }
 
     const nextRuntimeMode = resolveDockPaneRuntimeMode({
@@ -111,7 +111,7 @@ export function useDockPaneRuntimeActivation(input: {
       onHydrate: () => setHydratedPaneKey(activePaneKey),
       scheduler: browserDockPaneHydrationScheduler,
     });
-  }, [activePaneKey, activePaneKind, hydratedPaneKey]);
+  }, [activePaneKey, activePaneKind, hydratedPaneKey, immediateHydrationKind]);
 
   return {
     activePaneRuntimeMode,

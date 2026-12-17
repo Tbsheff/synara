@@ -5,6 +5,7 @@ import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { ExternalLinkIcon, EyeIcon, Key01Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi } from "~/nativeApi";
 import type { WorkLogSecretRequest } from "~/workLog";
 
@@ -31,23 +32,27 @@ export function SecretRequestCard(props: {
     if (!threadId || pending) return;
     setPending(true);
     setError(null);
-    try {
-      await ensureNativeApi().secretRequest.answer({
-        threadId: ThreadId.makeUnsafe(threadId),
-        requestId: request.requestId,
-        answer,
-      });
-      setValue("");
-      setAnswered(true);
-    } catch (cause) {
-      const message = cause instanceof Error && cause.message ? cause.message : "Could not send.";
-      if (message.includes("no longer waiting")) {
+    await settleAttempt(
+      async () => {
+        await ensureNativeApi().secretRequest.answer({
+          threadId: ThreadId.makeUnsafe(threadId),
+          requestId: request.requestId,
+          answer,
+        });
         setValue("");
-        setGone(true);
-      } else setError(message);
-    } finally {
-      setPending(false);
-    }
+        setAnswered(true);
+      },
+      (cause) => {
+        const message = cause instanceof Error && cause.message ? cause.message : "Could not send.";
+        if (message.includes("no longer waiting")) {
+          setValue("");
+          setGone(true);
+        } else setError(message);
+      },
+      () => {
+        setPending(false);
+      },
+    );
   };
 
   const open = request.status === undefined && !answered && !gone;

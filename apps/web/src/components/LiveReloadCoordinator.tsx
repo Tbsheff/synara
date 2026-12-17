@@ -25,6 +25,7 @@ import { commandDialogPopupClassName } from "~/components/ui/command";
 import { StatusDot } from "~/components/ui/status-chip";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import {
   describePendingReloadPill,
   describeReloadConfirmationCopy,
@@ -80,24 +81,28 @@ export function LiveReloadCoordinator() {
   const handleReloadNowFromPill = useCallback(async () => {
     if (!liveReloadBridge?.reloadBackend || reloadingNow) return;
     setReloadingNow(true);
-    try {
-      const reloaded = await liveReloadBridge.reloadBackend();
-      if (reloaded) {
+    await settleAttempt(
+      async () => {
+        const reloaded = await liveReloadBridge.reloadBackend();
+        if (reloaded) {
+          toastManager.add({
+            type: "success",
+            title: "Backend reloaded",
+            description: "The local backend server restarted with the latest snapshot.",
+          });
+        }
+      },
+      (error) => {
         toastManager.add({
-          type: "success",
-          title: "Backend reloaded",
-          description: "The local backend server restarted with the latest snapshot.",
+          type: "error",
+          title: "Backend reload failed",
+          description: error instanceof Error ? error.message : String(error),
         });
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Backend reload failed",
-        description: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setReloadingNow(false);
-    }
+      },
+      () => {
+        setReloadingNow(false);
+      },
+    );
   }, [liveReloadBridge, reloadingNow]);
 
   if (!liveReloadBridge) {

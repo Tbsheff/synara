@@ -297,93 +297,98 @@ export function useProjectAgent(input: {
       const changes = new Set<ProjectAgentStreamEvent["type"]>();
       pendingLoad.current = changes;
       const current = () => isCurrent() && generation === loadGeneration.current;
-      try {
-        const next = await api.getOverview({ projectId });
-        if (!current() || next.projectId !== projectId) return;
-        if (!changes.has("snapshot")) {
-          const items = mergeWorkItems(projectId, next.hubWorkItems ?? []);
-          setOverview((previous) => {
-            if (previous?.projectId !== projectId) return { ...next, hubWorkItems: items };
-            const merged =
-              changes.has("config-upserted") && previous.config
-                ? projectAgentOverviewWithConfig(next, previous.config)
-                : next;
-            return {
-              ...merged,
-              hubWorkItems: items,
-              goal: changes.has("goal-upserted") ? previous.goal : next.goal,
-              digest: changes.has("digest-upserted") ? previous.digest : next.digest,
-            };
-          });
-        }
-        if (next.configured || changes.has("snapshot")) {
-          const indexRequest = ++indexGeneration.current;
-          const results = await Promise.allSettled([
-            api.listTasks({ projectId, includeArchived: true }).then((list) => {
-              if (current())
-                setTasks((previous) => {
-                  if (!changes.has("task-upserted")) return list.tasks;
-                  const tasks = new Map(list.tasks.map((task) => [task.id, task]));
-                  for (const task of previous)
-                    if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
-                      tasks.set(task.id, task);
-                  return [...tasks.values()];
-                });
-            }),
-            api.listActivity({ projectId }).then((page) => {
-              if (!current()) return;
-              setActivity((previous) =>
-                changes.has("activity-appended")
-                  ? mergeReloadedActivityPage(previous, page.activity)
-                  : page.activity,
-              );
-              setActivityCursor(page.nextCursor);
-            }),
-            api.listDocuments({ projectId }).then((list) => {
-              if (current())
-                setDocuments((previous) => {
-                  if (!changes.has("document-head-updated")) return list.documents;
-                  const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
-                  for (const doc of previous) {
-                    if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
-                      heads.set(doc.logicalPath, doc);
-                  }
-                  return [...heads.values()];
-                });
-            }),
-            api.listThreadIndex({ projectId }).then((index) => {
-              if (current() && indexRequest === indexGeneration.current) setThreads(index.threads);
-            }),
-          ]);
-          if (!current()) return;
-          const failure = results.find((result) => result.status === "rejected");
-          if (failure) throw failure.reason;
-        } else {
-          setTasks([]);
-          setActivity([]);
-          setActivityCursor(null);
-          setDocuments([]);
-          setThreads([]);
-        }
-        reportError(null);
-      } catch (cause) {
-        if (!current()) return;
-        const message =
-          cause instanceof Error ? cause.message : "Failed to load project coordinator.";
-        if (retryOnTimeout && /timed?\s*out/i.test(message)) {
-          pendingLoad.current = null;
-          await new Promise<void>((resolve) => {
-            window.setTimeout(resolve, 600);
-          });
-          if (current()) {
-            await runLoad(false);
+      await settleAttempt(
+        async () => {
+          const next = await api.getOverview({ projectId });
+          if (!current() || next.projectId !== projectId) return;
+          if (!changes.has("snapshot")) {
+            const items = mergeWorkItems(projectId, next.hubWorkItems ?? []);
+            setOverview((previous) => {
+              if (previous?.projectId !== projectId) return { ...next, hubWorkItems: items };
+              const merged =
+                changes.has("config-upserted") && previous.config
+                  ? projectAgentOverviewWithConfig(next, previous.config)
+                  : next;
+              return {
+                ...merged,
+                hubWorkItems: items,
+                goal: changes.has("goal-upserted") ? previous.goal : next.goal,
+                digest: changes.has("digest-upserted") ? previous.digest : next.digest,
+              };
+            });
           }
-          return;
-        }
-        reportError(message);
-      } finally {
-        if (current()) pendingLoad.current = null;
-      }
+          if (next.configured || changes.has("snapshot")) {
+            const indexRequest = ++indexGeneration.current;
+            const results = await Promise.allSettled([
+              api.listTasks({ projectId, includeArchived: true }).then((list) => {
+                if (current())
+                  setTasks((previous) => {
+                    if (!changes.has("task-upserted")) return list.tasks;
+                    const tasks = new Map(list.tasks.map((task) => [task.id, task]));
+                    for (const task of previous)
+                      if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
+                        tasks.set(task.id, task);
+                    return [...tasks.values()];
+                  });
+              }),
+              api.listActivity({ projectId }).then((page) => {
+                if (!current()) return;
+                setActivity((previous) =>
+                  changes.has("activity-appended")
+                    ? mergeReloadedActivityPage(previous, page.activity)
+                    : page.activity,
+                );
+                setActivityCursor(page.nextCursor);
+              }),
+              api.listDocuments({ projectId }).then((list) => {
+                if (current())
+                  setDocuments((previous) => {
+                    if (!changes.has("document-head-updated")) return list.documents;
+                    const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
+                    for (const doc of previous) {
+                      if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
+                        heads.set(doc.logicalPath, doc);
+                    }
+                    return [...heads.values()];
+                  });
+              }),
+              api.listThreadIndex({ projectId }).then((index) => {
+                if (current() && indexRequest === indexGeneration.current)
+                  setThreads(index.threads);
+              }),
+            ]);
+            if (!current()) return;
+            const failure = results.find((result) => result.status === "rejected");
+            if (failure) throw failure.reason;
+          } else {
+            setTasks([]);
+            setActivity([]);
+            setActivityCursor(null);
+            setDocuments([]);
+            setThreads([]);
+          }
+          reportError(null);
+        },
+        async (cause) => {
+          if (!current()) return;
+          const message =
+            cause instanceof Error ? cause.message : "Failed to load project coordinator.";
+          if (retryOnTimeout && /timed?\s*out/i.test(message)) {
+            pendingLoad.current = null;
+            await new Promise<void>((resolve) => {
+              window.setTimeout(resolve, 600);
+            });
+            if (current()) {
+              await runLoad(false);
+            }
+            return;
+          }
+          reportError(message);
+        },
+        () => {
+          if (current()) pendingLoad.current = null;
+        },
+      );
     };
     await runLoad(true);
   }, [isCurrent, api, projectId, mergeWorkItems, reportError]);

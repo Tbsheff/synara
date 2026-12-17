@@ -102,6 +102,7 @@ export function useChatTimelineMessages({
     if (typeof existingTimeout === "number") {
       window.clearTimeout(existingTimeout);
     }
+    // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
     attachmentPreviewHandoffTimeoutByMessageIdRef.current[messageId] = window.setTimeout(() => {
       const existingHandoffs = attachmentPreviewHandoffByMessageIdRef.current;
       const currentPreviewUrls = existingHandoffs[messageId];

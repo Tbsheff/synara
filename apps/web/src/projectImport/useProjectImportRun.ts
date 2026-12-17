@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import {
@@ -145,7 +146,9 @@ export function useProjectImportRun(options: {
   const runningRef = useRef(false);
   const syncSnapshot = useStore((store) => store.syncServerShellSnapshot);
   const optionsRef = useRef(options);
-  optionsRef.current = options;
+  useEffect(() => {
+    optionsRef.current = options;
+  });
 
   const { onBusyChange } = options;
   useEffect(() => {
@@ -174,60 +177,68 @@ export function useProjectImportRun(options: {
       setRunning(true);
       setError(null);
       setProgress({ current: null, total: 0, title: "" });
-      try {
-        const api = ensureNativeApi();
-        const prepared = await prepare(isStopped);
-        if (!mountedRef.current) return;
-        const failed = new Map(prepared.failures.map((failure) => [failure.key, failure]));
-        const succeeded = new Set<string>();
-        const retried = new Set(
-          prepared.items.flatMap((item) => [item.key, projectImportItemKey(item.projectKey, "*")]),
-        );
-        const publish = () => {
-          setFailures((current) => [
-            ...current.filter((failure) => !retried.has(failure.key) && !failed.has(failure.key)),
-            ...failed.values(),
-          ]);
-          setCompleted((current) => new Set([...current, ...succeeded]));
-        };
-        publish();
-        for (const [index, item] of prepared.items.entries()) {
-          if (isStopped()) break;
-          const title = projectImportItemTitle(item, t);
-          setProgress({ current: index + 1, total: prepared.items.length, title });
-          try {
-            const result = await api.orchestration.importProject(item.input);
-            if (!mountedRef.current) return;
-            succeeded.add(item.key);
-            failed.delete(item.key);
-            optionsRef.current.onResult?.(result, item);
-          } catch (caught) {
-            if (!mountedRef.current) return;
-            failed.set(item.key, {
-              key: item.key,
-              title,
-              error: errorText(caught, t("workspace:projectImport_importFailed")),
-              item,
-            });
-          }
+      await settleAttempt(
+        async () => {
+          const api = ensureNativeApi();
+          const prepared = await prepare(isStopped);
+          if (!mountedRef.current) return;
+          const failed = new Map(prepared.failures.map((failure) => [failure.key, failure]));
+          const succeeded = new Set<string>();
+          const retried = new Set(
+            prepared.items.flatMap((item) => [
+              item.key,
+              projectImportItemKey(item.projectKey, "*"),
+            ]),
+          );
+          const publish = () => {
+            setFailures((current) => [
+              ...current.filter((failure) => !retried.has(failure.key) && !failed.has(failure.key)),
+              ...failed.values(),
+            ]);
+            setCompleted((current) => new Set([...current, ...succeeded]));
+          };
           publish();
-        }
-        setProgress((current) =>
-          current ? { ...current, current: current.current ?? 0, title: "" } : current,
-        );
-        try {
-          const snapshot = await api.orchestration.getShellSnapshot();
-          if (mountedRef.current) syncSnapshot(snapshot);
-        } catch {}
-      } catch (caught) {
-        if (mountedRef.current) setError(errorText(caught, t("workspace:couldNotStartTheImport")));
-      } finally {
-        runningRef.current = false;
-        if (mountedRef.current) {
-          setRunning(false);
-          optionsRef.current.onFinished?.();
-        }
-      }
+          for (const [index, item] of prepared.items.entries()) {
+            if (isStopped()) break;
+            const title = projectImportItemTitle(item, t);
+            setProgress({ current: index + 1, total: prepared.items.length, title });
+            try {
+              const result = await api.orchestration.importProject(item.input);
+              if (!mountedRef.current) return;
+              succeeded.add(item.key);
+              failed.delete(item.key);
+              optionsRef.current.onResult?.(result, item);
+            } catch (caught) {
+              if (!mountedRef.current) return;
+              failed.set(item.key, {
+                key: item.key,
+                title,
+                error: errorText(caught, t("workspace:projectImport_importFailed")),
+                item,
+              });
+            }
+            publish();
+          }
+          setProgress((current) =>
+            current ? { ...current, current: current.current ?? 0, title: "" } : current,
+          );
+          try {
+            const snapshot = await api.orchestration.getShellSnapshot();
+            if (mountedRef.current) syncSnapshot(snapshot);
+          } catch {}
+        },
+        (caught) => {
+          if (mountedRef.current)
+            setError(errorText(caught, t("workspace:couldNotStartTheImport")));
+        },
+        () => {
+          runningRef.current = false;
+          if (mountedRef.current) {
+            setRunning(false);
+            optionsRef.current.onFinished?.();
+          }
+        },
+      );
     },
     [syncSnapshot, t],
   );

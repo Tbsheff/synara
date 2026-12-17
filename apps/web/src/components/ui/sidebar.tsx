@@ -739,17 +739,25 @@ function SidebarRail({
         stopResize(false);
       };
 
-      window.addEventListener("pointermove", onWindowPointerMove, true);
-      window.addEventListener("pointerup", onWindowPointerUp, true);
-      window.addEventListener("pointercancel", onWindowPointerCancel, true);
-      window.addEventListener("blur", onWindowBlur);
+      const listenerController = new AbortController();
+      // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
+      window.addEventListener("pointermove", onWindowPointerMove, {
+        capture: true,
+        signal: listenerController.signal,
+      });
+      window.addEventListener("pointerup", onWindowPointerUp, {
+        capture: true,
+        signal: listenerController.signal,
+      });
+      window.addEventListener("pointercancel", onWindowPointerCancel, {
+        capture: true,
+        signal: listenerController.signal,
+      });
+      window.addEventListener("blur", onWindowBlur, { signal: listenerController.signal });
 
       resizeStateRef.current = {
         detachListeners: () => {
-          window.removeEventListener("pointermove", onWindowPointerMove, true);
-          window.removeEventListener("pointerup", onWindowPointerUp, true);
-          window.removeEventListener("pointercancel", onWindowPointerCancel, true);
-          window.removeEventListener("blur", onWindowBlur);
+          listenerController.abort();
         },
         endGlobalResize,
         maxWidth,

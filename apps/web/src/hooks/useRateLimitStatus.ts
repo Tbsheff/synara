@@ -12,7 +12,7 @@ export function useRateLimitStatus(
     () =>
       deriveLatestRateLimitStatus(
         activities,
-        Math.max(Date.now(), nowMs),
+        nowMs,
         provider && instanceId ? { provider, instanceId } : undefined,
       ),
     [activities, nowMs, provider, instanceId],

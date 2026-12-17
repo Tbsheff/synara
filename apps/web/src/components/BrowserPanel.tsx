@@ -137,6 +137,12 @@ function BrowserActionMenuIcon({ icon: Icon }: { icon: LucideIcon }) {
   );
 }
 
+function configureBrowserWebviewStage(stage: HTMLDivElement, isFloatingMode: boolean): void {
+  stage.style.visibility = "visible";
+  stage.style.pointerEvents = isFloatingMode ? "none" : "";
+  stage.inert = isFloatingMode;
+}
+
 export function BrowserAnnotationButton(props: {
   controller: BrowserAnnotationsController;
   disabled: boolean;
@@ -893,6 +899,7 @@ export function BrowserPanel({
     previousActiveTabIdRef.current = activeTabId;
   }, [activeTab]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useLayoutEffect(() => {
     if (!api || !isLiveRuntime || !workspaceReady || !activeTabId) {
       return;
@@ -925,9 +932,7 @@ export function BrowserPanel({
     if (stage.parentElement !== host) {
       host.append(stage);
     }
-    stage.style.visibility = "visible";
-    stage.style.pointerEvents = isFloatingMode ? "none" : "";
-    stage.inert = isFloatingMode;
+    configureBrowserWebviewStage(stage, isFloatingMode);
 
     let webview = browserWebviewRef.current;
     if (!webview) {

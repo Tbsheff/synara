@@ -404,30 +404,41 @@ export function rememberTimelineRowHeight(
   }
 }
 
+export type TimelineRowHeightEstimateCache = WeakMap<
+  MessagesTimelineRow,
+  { layoutKey: string; height: number }
+>;
+
+export function estimateCachedTimelineRowHeight(
+  estimates: TimelineRowHeightEstimateCache,
+  row: MessagesTimelineRow,
+  layout: TimelineRowHeightLayout,
+  options: TimelineRowHeightCacheOptions = {},
+): number {
+  if (options.namespace && (options.canRememberRow?.(row) ?? true)) {
+    const contentKey = resolveCacheableRowContentKey(row);
+    if (contentKey !== null) {
+      const key = rowHeightCacheKey(options.namespace, row.id, layout);
+      const remembered = rememberedRowHeights.get(key);
+      if (remembered && remembered.contentKey === contentKey) {
+        rememberedRowHeights.delete(key);
+        rememberedRowHeights.set(key, remembered);
+        return remembered.height;
+      }
+    }
+  }
+  const layoutKey = `${Math.round(layout.rowWidthPx)}:${layout.chatFontSizePx}:${layout.fontKey ?? ""}`;
+  const cached = estimates.get(row);
+  if (cached?.layoutKey === layoutKey) return cached.height;
+  const height = estimateTimelineRowHeight(row, layout);
+  estimates.set(row, { layoutKey, height });
+  return height;
+}
+
 export function createTimelineRowHeightEstimator(
   getLayout: () => TimelineRowHeightLayout,
   options: TimelineRowHeightCacheOptions = {},
 ): (row: MessagesTimelineRow) => number {
-  const estimates = new WeakMap<MessagesTimelineRow, { layoutKey: string; height: number }>();
-  return (row) => {
-    const layout = getLayout();
-    if (options.namespace && (options.canRememberRow?.(row) ?? true)) {
-      const contentKey = resolveCacheableRowContentKey(row);
-      if (contentKey !== null) {
-        const key = rowHeightCacheKey(options.namespace, row.id, layout);
-        const remembered = rememberedRowHeights.get(key);
-        if (remembered && remembered.contentKey === contentKey) {
-          rememberedRowHeights.delete(key);
-          rememberedRowHeights.set(key, remembered);
-          return remembered.height;
-        }
-      }
-    }
-    const layoutKey = `${Math.round(layout.rowWidthPx)}:${layout.chatFontSizePx}:${layout.fontKey ?? ""}`;
-    const cached = estimates.get(row);
-    if (cached?.layoutKey === layoutKey) return cached.height;
-    const height = estimateTimelineRowHeight(row, layout);
-    estimates.set(row, { layoutKey, height });
-    return height;
-  };
+  const estimates: TimelineRowHeightEstimateCache = new WeakMap();
+  return (row) => estimateCachedTimelineRowHeight(estimates, row, getLayout(), options);
 }

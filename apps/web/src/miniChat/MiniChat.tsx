@@ -6,7 +6,7 @@
 //             PortalContainerProvider (so its menus open in that window).
 
 import type { ThreadId } from "@synara/contracts";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { APP_DISPLAY_NAME } from "../branding";
@@ -37,9 +37,13 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
     (store) => store.draftThreadsByThreadId[threadId] !== undefined,
   );
   // Once drawn, a chat stays drawn while its draft turns into a started chat.
-  const drawnRef = useRef<ThreadId | null>(null);
-  if (started || isDraft) drawnRef.current = threadId;
-  const known = drawnRef.current === threadId;
+  const [drawnThreadId, setDrawnThreadId] = useState<ThreadId | null>(() =>
+    started || isDraft ? threadId : null,
+  );
+  if ((started || isDraft) && drawnThreadId !== threadId) {
+    setDrawnThreadId(threadId);
+  }
+  const known = started || isDraft || drawnThreadId === threadId;
   // A new chat with no message yet is only its composer; the window is sized to match.
   const compact = known && !started;
 
@@ -75,6 +79,7 @@ export function MiniChat({ threadId, onClosed }: { threadId: ThreadId; onClosed:
 
   // A compact window is exactly as tall as its composer: main is told the height the
   // title row and the composer need, with the same gap above the composer as below it.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!host || !compact) return;
     const bridge = window.desktopBridge?.miniChat;

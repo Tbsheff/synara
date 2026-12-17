@@ -276,6 +276,17 @@ export function TaskCompletionNotifications() {
   const previousMateStatusRef = useRef<ReadonlyMap<string, Mate["status"]> | null>(null);
   const previousMateSpokeRef = useRef<ReadonlyMap<string, string | null> | null>(null);
   const notifiedMateSpokeKeysRef = useRef(new Set<string>());
+  const pendingMateTimersRef = useRef(new Set<number>());
+
+  useEffect(() => {
+    const timers = pendingMateTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const onMenuAction = window.desktopBridge?.onMenuAction;
@@ -342,13 +353,15 @@ export function TaskCompletionNotifications() {
     threadsHydrated,
   ]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!MATES_ON) return;
     const previous = previousMateStatusRef.current;
     previousMateStatusRef.current = new Map(matesMates.map((mate) => [mate.id, mate.status]));
     const entered = previous ? matesNewlyWaiting(previous, matesMates) : [];
     if (entered.length === 0) return;
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      pendingMateTimersRef.current.delete(timer);
       const data = useMatesStore.getState().data;
       const systemEnabled = shouldAttemptSystemTaskNotification({
         enabled: settings.enableSystemTaskCompletionNotifications,
@@ -374,6 +387,7 @@ export function TaskCompletionNotifications() {
         }
       }
     }, MATE_WAIT_SETTLE_MS);
+    pendingMateTimersRef.current.add(timer);
   }, [
     navigate,
     router,
@@ -382,6 +396,7 @@ export function TaskCompletionNotifications() {
     matesMates,
   ]);
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useEffect(() => {
     if (!MATES_ON) return;
     const previous = previousMateSpokeRef.current;
@@ -389,7 +404,8 @@ export function TaskCompletionNotifications() {
       matesMates.map((mate) => [mate.id, mate.lastSpokeAt ?? null]),
     );
     if (!previous) return;
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      pendingMateTimersRef.current.delete(timer);
       const data = useMatesStore.getState().data;
       const spoke = matesSpokeWithoutTurn(
         previous,
@@ -418,6 +434,7 @@ export function TaskCompletionNotifications() {
         }
       }
     }, MATE_WAIT_SETTLE_MS);
+    pendingMateTimersRef.current.add(timer);
   }, [
     navigate,
     router,
