@@ -10,6 +10,7 @@ import { useTranslation } from "~/i18n";
 import { LRUCache } from "../lib/lruCache";
 import { MAX_MERMAID_DIAGRAM_LENGTH } from "../lib/syntaxHighlightingLimits";
 import { settleAfter } from "../lib/settle";
+import MermaidDiagramViewer from "./MermaidDiagramViewer";
 
 // Mermaid keeps its configuration in module state, so initialization and rendering
 // run through one queue; two diagrams with different themes must not exchange them.
@@ -22,14 +23,22 @@ function allocateMermaidDiagramId(): string {
 }
 
 type MermaidTheme = "light" | "dark";
+type DiagramStatus = "pending" | "rendered" | "failed";
 
 interface DiagramImage {
   code: string;
   theme: MermaidTheme;
   url: string;
   widthEm: number;
-  aspectRatio: number | undefined;
+  aspectRatio: number;
   title: string;
+}
+
+interface DiagramState {
+  code: string;
+  theme: MermaidTheme;
+  status: DiagramStatus;
+  image?: DiagramImage;
 }
 
 const MERMAID_CACHE_MAX_ENTRIES = 64;
@@ -82,10 +91,12 @@ export default function MermaidDiagram({
   code,
   theme,
   fallback,
+  pending,
 }: {
   code: string;
   theme: MermaidTheme;
   fallback: ReactNode;
+  pending: ReactNode;
 }) {
   const { t } = useTranslation();
   const fallbackTitle = t("chat:mermaidDiagram");
@@ -94,7 +105,7 @@ export default function MermaidDiagram({
   useEffect(() => {
     fallbackTitleRef.current = fallbackTitle;
   }, [fallbackTitle]);
-  const [image, setImage] = useState<DiagramImage | null>(null);
+  const [state, setState] = useState<DiagramState>(() => ({ code, theme, status: "pending" }));
   const [visible, setVisible] = useState(false);
 
   // Mermaid layout is main-thread work. Wait until the card is near the viewport
@@ -122,15 +133,24 @@ export default function MermaidDiagram({
   const cachedImage = visible ? mermaidImageCache.get(cacheKey) : null;
 
   useEffect(() => {
-    if (
-      !visible ||
-      cachedImage !== null ||
-      !code.trim() ||
-      code.length > MAX_MERMAID_DIAGRAM_LENGTH
-    ) {
+    setState((current) =>
+      current.code === code && current.theme === theme
+        ? current
+        : { code, theme, status: "pending" },
+    );
+    if (!code.trim() || code.length > MAX_MERMAID_DIAGRAM_LENGTH) {
+      setState({ code, theme, status: "failed" });
+      return;
+    }
+    if (!visible || cachedImage !== null) {
       return;
     }
     let cancelled = false;
+    const fail = () => {
+      if (!cancelled) {
+        setState({ code, theme, status: "failed" });
+      }
+    };
 
     const renderDiagram = async () => {
       const host = hostRef.current;
@@ -139,7 +159,7 @@ export default function MermaidDiagram({
       }
       const existing = mermaidImageCache.get(cacheKey);
       if (existing) {
-        setImage(existing);
+        setState({ code, theme, status: "rendered", image: existing });
         return;
       }
       const style = getComputedStyle(host);
@@ -162,7 +182,11 @@ export default function MermaidDiagram({
         secure: [...Object.keys(mermaid.mermaidAPI.defaultConfig), "htmlLabels"],
       });
       const parsed = await mermaid.mermaidAPI.getDiagramFromText(code);
-      if (cancelled || hasImageSource(parsed.type, parsed.db)) {
+      if (cancelled) {
+        return;
+      }
+      if (hasImageSource(parsed.type, parsed.db)) {
+        fail();
         return;
       }
       const container = document.createElement("div");
@@ -183,10 +207,19 @@ export default function MermaidDiagram({
           }
           const svgDocument = new DOMParser().parseFromString(svg, "image/svg+xml");
           const root = svgDocument.documentElement;
-          const viewBoxParts = root.getAttribute("viewBox")?.trim().split(/\s+/);
-          const width = Number(viewBoxParts?.[2]);
-          const height = Number(viewBoxParts?.[3]);
-          if (root.localName !== "svg" || !Number.isFinite(width) || width <= 0) {
+          const viewBox = root.getAttribute("viewBox")?.trim().split(/\s+/).map(Number) ?? [];
+          const viewBoxWidth = viewBox[2];
+          const viewBoxHeight = viewBox[3];
+          if (
+            root.localName !== "svg" ||
+            viewBoxWidth === undefined ||
+            viewBoxHeight === undefined ||
+            !Number.isFinite(viewBoxWidth) ||
+            viewBoxWidth <= 0 ||
+            !Number.isFinite(viewBoxHeight) ||
+            viewBoxHeight <= 0
+          ) {
+            fail();
             return;
           }
           const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -194,12 +227,12 @@ export default function MermaidDiagram({
             code,
             theme,
             url: dataUrl,
-            widthEm: width / fontSize,
-            aspectRatio: Number.isFinite(height) && height > 0 ? width / height : undefined,
+            widthEm: viewBoxWidth / fontSize,
+            aspectRatio: viewBoxWidth / viewBoxHeight,
             title: root.querySelector("title")?.textContent?.trim() || fallbackTitleRef.current,
           };
           mermaidImageCache.set(cacheKey, rendered, dataUrl.length * 2);
-          setImage(rendered);
+          setState({ code, theme, status: "rendered", image: rendered });
         },
         () => {
           container.remove();
@@ -208,32 +241,36 @@ export default function MermaidDiagram({
     };
 
     // A parse or render failure keeps the copyable source and must not poison the queue.
-    renderQueue = renderQueue.then(renderDiagram).catch(() => undefined);
+    renderQueue = renderQueue.then(renderDiagram).catch(fail);
     return () => {
       cancelled = true;
     };
   }, [cacheKey, cachedImage, code, theme, visible]);
 
+  const matches = state.code === code && state.theme === theme;
+  const status = matches ? state.status : "pending";
   const currentImage =
-    cachedImage ?? (image?.code === code && image.theme === theme ? image : null);
+    status === "failed"
+      ? null
+      : (cachedImage ?? (matches && state.status === "rendered" ? state.image : null));
+  const handleImageError = () => setState({ code, theme, status: "failed" });
+
   return (
     <div ref={hostRef}>
       {currentImage ? (
-        <div className="flex justify-center p-3">
-          {/* An SVG image is passive: no injected DOM, click handlers or scripts. */}
-          <img
-            src={currentImage.url}
-            alt={currentImage.title}
-            className="block h-auto max-w-full"
-            style={{
-              width: `${currentImage.widthEm}em`,
-              ...(currentImage.aspectRatio ? { aspectRatio: currentImage.aspectRatio } : {}),
-            }}
-            onError={() => setImage(null)}
-          />
-        </div>
-      ) : (
+        <MermaidDiagramViewer
+          image={{
+            src: currentImage.url,
+            title: currentImage.title,
+            widthEm: currentImage.widthEm,
+            aspectRatio: currentImage.aspectRatio,
+          }}
+          onImageError={handleImageError}
+        />
+      ) : status === "failed" ? (
         fallback
+      ) : (
+        pending
       )}
     </div>
   );

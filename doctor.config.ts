@@ -26,6 +26,7 @@ export default defineConfig({
       {
         // role="application" canvas viewport, keyboard-scrubbable charts, and scrollable error region intentionally use tabIndex={0} for keyboard access.
         files: [
+          "src/components/MermaidDiagramViewer.tsx",
           "src/components/canvas/editor/CanvasViewport.tsx",
           "src/components/chat/InlineVisualCharts.tsx",
           "src/components/chat/ThreadErrorBanner.tsx",

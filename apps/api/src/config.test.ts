@@ -89,6 +89,32 @@ describe("private artifact R2 configuration", () => {
 });
 
 describe("loadApiConfig", () => {
+  it("accepts only an exact digest and canonical UTC expiry for complimentary access", () => {
+    const digest = "a".repeat(64);
+    const expiry = "2027-01-01T00:00:00.000Z";
+    expect(
+      loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: digest + ":" + expiry })
+        .complimentaryAccess,
+    ).toEqual(new Map([[digest, new Date(expiry)]]));
+    const first = digest + ":" + expiry;
+    const second = "b".repeat(64) + ":" + expiry;
+    expect(
+      loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: first + "," + second })
+        .complimentaryAccess?.size,
+    ).toBe(2);
+    expect(loadApiConfig(base).complimentaryAccess).toBeUndefined();
+    for (const value of [
+      first + "," + first,
+      first + ",invalid",
+      "*:" + expiry,
+      digest + ":never",
+      digest + ":2027-02-31T00:00:00.000Z",
+    ]) {
+      expect(() => loadApiConfig({ ...base, ALTO_COMPLIMENTARY_ACCESS: value })).toThrow(
+        "ALTO_COMPLIMENTARY_ACCESS",
+      );
+    }
+  });
   it("requires explicit configured billing for paid Remote access in both identity modes", () => {
     expect(loadApiConfig(base).remoteBillingEnforced).toBe(false);
     expect(

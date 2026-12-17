@@ -264,6 +264,7 @@ import {
   resolveSplitViewFocusedThreadId,
   selectSplitView,
   useSplitViewStore,
+  type SplitView,
   type SplitViewPanePanelState,
 } from "../splitViewStore";
 import { useStore } from "../store";
@@ -715,6 +716,78 @@ function countTaskIdsOutside(
   return taskIds.filter((taskId) => !excludedIds.has(taskId)).length;
 }
 
+// V8 shares a render's closure context, so memoized command handlers in ChatView can pin prior transcripts across switches.
+function useChatThreadActions(
+  activeSplitView: SplitView | null,
+  projectId: ProjectId | null,
+  navigate: ReturnType<typeof useNavigate>,
+  t: ReturnType<typeof useTranslation>["t"],
+) {
+  const { handleNewThread } = useHandleNewThread();
+  const { handleNewChat } = useHandleNewChat();
+  const removeThreadFromSplitViews = useSplitViewStore((store) => store.removeThreadFromSplitViews);
+  const deletePlaceholderTerminalThread = useCallback(
+    async (terminalThreadId: ThreadId) => {
+      const api = readNativeApi();
+      if (!api) return;
+      // Body in a nested function: React Compiler's BuildHIR cannot lower value blocks (?., ??, ternary) directly inside a `try` and bails out.
+      const deleteEmptyTerminalThread = async () => {
+        await api.orchestration.dispatchCommand({
+          type: "thread.delete",
+          commandId: newCommandId(),
+          threadId: terminalThreadId,
+        });
+        void reconcileDeletedThreadFromClient({
+          threadId: terminalThreadId,
+          removeDeletedThreadFromClientState:
+            useStore.getState().removeDeletedThreadFromClientState,
+        });
+        useComposerDraftStore.getState().clearDraftThread(terminalThreadId);
+        useTerminalStateStore.getState().clearTerminalState(terminalThreadId);
+        removeThreadFromSplitViews(terminalThreadId);
+        if (activeSplitView) {
+          const nextSplitView = useSplitViewStore.getState().splitViewsById[activeSplitView.id];
+          const nextThreadId = nextSplitView
+            ? resolveSplitViewFocusedThreadId(nextSplitView)
+            : null;
+          if (nextSplitView && nextThreadId) {
+            await navigate({
+              to: "/$threadId",
+              params: { threadId: nextThreadId },
+              replace: true,
+              search: () => ({ splitViewId: nextSplitView.id }),
+            });
+            return;
+          }
+        }
+        await handleNewChat();
+      };
+
+      try {
+        await deleteEmptyTerminalThread();
+      } catch (error) {
+        console.error("Failed to delete empty terminal thread after closing its last terminal", {
+          threadId: terminalThreadId,
+          error,
+        });
+      }
+    },
+    [activeSplitView, handleNewChat, navigate, removeThreadFromSplitViews],
+  );
+  const handleClearConversation = useCallback(async () => {
+    if (!projectId) {
+      toastManager.add({
+        type: "warning",
+        title: t("chat:clearIsUnavailable"),
+        description: t("chat:openAProjectBeforeStartingAFreshThread"),
+      });
+      return;
+    }
+    await handleNewThread(projectId, { entryPoint: "chat" });
+  }, [projectId, handleNewThread, t]);
+  return { deletePlaceholderTerminalThread, handleClearConversation, handleNewThread };
+}
+
 const ChatView = memo(function ChatView({
   threadId,
   hideHeader: hideHeaderProp,
@@ -785,14 +858,11 @@ const ChatView = memo(function ChatView({
   const composerTranscriptInsetPx = composerTranscriptBottomInsetPx(composerOverlayHeightPx);
   const navigate = useNavigate();
   const designCanvasAccess = useDesignCanvasAccess();
-  const { handleNewThread } = useHandleNewThread();
-  const { handleNewChat } = useHandleNewChat();
   const { continueThreadHandoff, createThreadHandoff } = useThreadHandoff();
   const rawSearch = useDiffRouteSearch();
   const activeSplitView = useSplitViewStore(
     useMemo(() => selectSplitView(rawSearch.splitViewId ?? null), [rawSearch.splitViewId]),
   );
-  const removeThreadFromSplitViews = useSplitViewStore((store) => store.removeThreadFromSplitViews);
   const { resolvedTheme } = useTheme();
   const queryClient = useQueryClient();
   const createWorktreeMutation = useMutation(
@@ -1222,54 +1292,8 @@ const ChatView = memo(function ChatView({
   const activeProject = useStore(
     useMemo(() => createProjectSelector(activeProjectId), [activeProjectId]),
   );
-  const deletePlaceholderTerminalThread = useCallback(
-    async (terminalThreadId: ThreadId) => {
-      const api = readNativeApi();
-      if (!api) return;
-      // Body in a nested function: React Compiler's BuildHIR cannot lower value blocks (?., ??, ternary) directly inside a `try` and bails out.
-      const deleteEmptyTerminalThread = async () => {
-        await api.orchestration.dispatchCommand({
-          type: "thread.delete",
-          commandId: newCommandId(),
-          threadId: terminalThreadId,
-        });
-        void reconcileDeletedThreadFromClient({
-          threadId: terminalThreadId,
-          removeDeletedThreadFromClientState:
-            useStore.getState().removeDeletedThreadFromClientState,
-        });
-        useComposerDraftStore.getState().clearDraftThread(terminalThreadId);
-        useTerminalStateStore.getState().clearTerminalState(terminalThreadId);
-        removeThreadFromSplitViews(terminalThreadId);
-        if (activeSplitView) {
-          const nextSplitView = useSplitViewStore.getState().splitViewsById[activeSplitView.id];
-          const nextThreadId = nextSplitView
-            ? resolveSplitViewFocusedThreadId(nextSplitView)
-            : null;
-          if (nextSplitView && nextThreadId) {
-            await navigate({
-              to: "/$threadId",
-              params: { threadId: nextThreadId },
-              replace: true,
-              search: () => ({ splitViewId: nextSplitView.id }),
-            });
-            return;
-          }
-        }
-        await handleNewChat();
-      };
-
-      try {
-        await deleteEmptyTerminalThread();
-      } catch (error) {
-        console.error("Failed to delete empty terminal thread after closing its last terminal", {
-          threadId: terminalThreadId,
-          error,
-        });
-      }
-    },
-    [activeSplitView, handleNewChat, navigate, removeThreadFromSplitViews],
-  );
+  const { deletePlaceholderTerminalThread, handleClearConversation, handleNewThread } =
+    useChatThreadActions(activeSplitView, activeProject?.id ?? null, navigate, t);
   const {
     terminalState,
     terminalFocusRequestId,
@@ -5453,17 +5477,7 @@ const ChatView = memo(function ChatView({
         params: { threadId: nextThreadId },
         ...(options?.splitViewId ? { search: () => ({ splitViewId: options.splitViewId }) } : {}),
       }),
-    handleClearConversation: async () => {
-      if (!activeProject) {
-        toastManager.add({
-          type: "warning",
-          title: t("chat:clearIsUnavailable"),
-          description: t("chat:openAProjectBeforeStartingAFreshThread"),
-        });
-        return;
-      }
-      await handleNewThread(activeProject.id, { entryPoint: "chat" });
-    },
+    handleClearConversation,
     handleInteractionModeChange,
     openForkTargetPicker: () => {
       setComposerCommandPicker("fork-target");
