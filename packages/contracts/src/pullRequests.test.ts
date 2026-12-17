@@ -6,6 +6,7 @@ import {
   PullRequestCommit,
   PullRequestCommitAuthor,
   PullRequestCommentInput,
+  PullRequestDetailInput,
   PullRequestEditTitleInput,
   PullRequestActionResult,
   PullRequestDetail,
@@ -13,6 +14,7 @@ import {
 } from "./pullRequests";
 
 const decodeListEntry = Schema.decodeUnknownSync(PullRequestListEntry);
+const decodeDetailInput = Schema.decodeUnknownSync(PullRequestDetailInput);
 const decodeDetail = Schema.decodeUnknownSync(PullRequestDetail);
 const decodeCommentInput = Schema.decodeUnknownSync(PullRequestCommentInput);
 const decodeEditTitleInput = Schema.decodeUnknownSync(PullRequestEditTitleInput);
@@ -135,6 +137,60 @@ describe("PullRequestDetail", () => {
     expect(
       decodeDetail({ ...decoded, stackMetadataIncomplete: true }).stackMetadataIncomplete,
     ).toBe(true);
+  });
+
+  it("allows external pull request detail payloads without a local project", () => {
+    const inputWithoutProject = decodeDetailInput({
+      repository: "openai/codex",
+      number: 99,
+    });
+    expect(inputWithoutProject.projectId).toBeUndefined();
+    expect(
+      decodeDetailInput({ projectId: null, repository: "openai/codex", number: 99 }).projectId,
+    ).toBeNull();
+
+    const decoded = decodeDetail({
+      projectId: null,
+      projectTitle: null,
+      workspaceRoot: null,
+      repository: "openai/codex",
+      number: 99,
+      title: "External PR",
+      body: "Body",
+      url: "https://github.com/openai/codex/pull/99",
+      author: null,
+      state: "open",
+      isDraft: false,
+      mergeable: null,
+      mergeStateStatus: null,
+      reviewDecision: null,
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      headBranch: "fix/external",
+      baseBranch: "main",
+      createdAt: "2026-07-13T08:00:00.000Z",
+      updatedAt: "2026-07-14T08:00:00.000Z",
+      mergedAt: null,
+      closedAt: null,
+      maintainerCanModify: false,
+      reviewers: [],
+      labels: [],
+      checks: [],
+      comments: [],
+      commentsTruncated: false,
+      commentsIncomplete: false,
+      commits: [],
+      mergeCapabilities: {
+        merge: false,
+        squash: false,
+        rebase: false,
+        deleteBranchOnMerge: false,
+      },
+    });
+    expect(decoded.projectId).toBeNull();
+    expect(decoded.projectTitle).toBeNull();
+    expect(decoded.workspaceRoot).toBeNull();
   });
 });
 

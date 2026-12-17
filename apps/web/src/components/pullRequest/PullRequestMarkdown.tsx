@@ -25,7 +25,7 @@ function DetailsSection({
 }: {
   summary: string;
   body: string;
-  cwd: string;
+  cwd: string | undefined;
   onImageExpand: ImageExpandHandler;
   className: string;
 }) {
@@ -66,7 +66,7 @@ export function PullRequestMarkdown({
 }: {
   text: string;
   fallback: string;
-  cwd: string;
+  cwd: string | undefined;
   appearance?: "default" | "page";
 }) {
   const proseClassName = cn(

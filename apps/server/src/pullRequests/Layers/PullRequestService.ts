@@ -78,12 +78,13 @@ export const makePullRequestService = (
       github: dependencies.github,
       pins: dependencies.pins,
       findProject: access.findProject,
+      findProjectByRepository: access.findProjectByRepository,
       validateRepository: access.validateRepository,
       validateProjectRepository: access.validateProjectRepository,
       loadMergeCapabilities,
       withGitHubRead: dependencies.inbox.withGitHubRead,
       cacheDetail: (input, load) => {
-        const key = `${githubItemCacheKey(input.repository, input.number)}\u0000${input.projectId}`;
+        const key = `${githubItemCacheKey(input.repository, input.number)}\u0000${input.projectId ?? ""}`;
         return (input.forceRefresh ? detailCache.invalidate(key) : Effect.void).pipe(
           Effect.andThen(detailCache.get(key, load)),
         );

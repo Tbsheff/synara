@@ -43,11 +43,29 @@ export const DETACHED_GITHUB_ITEM_PAGE_HOST: GitHubItemPageHost = {
 
 export function PullRequestDetailSkeleton() {
   return (
-    <div className="space-y-4 p-5">
-      <Skeleton className="h-7 w-4/5" />
-      <Skeleton className="h-4 w-2/5" />
-      <Skeleton className="h-28 w-full" />
-      <Skeleton className="h-40 w-full" />
+    <div className="mx-auto w-full max-w-[56rem] space-y-6 px-6 pt-4 pb-8" aria-busy="true">
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-7 w-20 rounded-full" />
+          <Skeleton className="h-4 w-32" />
+        </div>
+        <Skeleton className="h-7 w-4/5" />
+        <div className="flex items-center gap-3">
+          <Skeleton className="size-6 rounded-full" />
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-4 w-44" />
+        </div>
+      </div>
+      <div className="space-y-2.5 rounded-2xl border border-[color:var(--color-border)] bg-foreground/4 p-4">
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-5 w-48" />
+        <Skeleton className="h-5 w-32" />
+      </div>
+      <div className="space-y-2.5">
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-11/12" />
+        <Skeleton className="h-4 w-3/4" />
+      </div>
     </div>
   );
 }
@@ -107,7 +125,8 @@ export interface GitHubItemTabOption<T extends string> {
 
 export const TOP_BAR_TRACK_CLASS_NAME = "bg-[var(--color-background-button-secondary)]";
 
-const TOP_BAR_ICON_BUTTON_CLASS_NAME = "size-7 rounded-full sm:size-7";
+const TOP_BAR_ICON_BUTTON_CLASS_NAME =
+  "size-7 rounded-full sm:size-7 transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 
 export function GitHubItemTabs<T extends string>({
   tabs,
@@ -226,6 +245,7 @@ export function GitHubItemDetailPage({
   actions,
   query,
   notFound,
+  externalUrl,
   banners,
   children,
   overlay,
@@ -241,6 +261,7 @@ export function GitHubItemDetailPage({
     loaded: boolean;
   };
   notFound: { title: string; description: string };
+  externalUrl?: string;
   banners?: ReactNode;
   children: ReactNode;
   overlay?: ReactNode;
@@ -266,6 +287,7 @@ export function GitHubItemDetailPage({
           <PullRequestsUnavailableState
             error={query.initialError}
             {...(query.subject ? { subject: query.subject } : {})}
+            {...(externalUrl ? { externalUrl } : {})}
             onRetry={query.onRetry}
           />
         ) : !query.loaded ? (
@@ -315,7 +337,7 @@ export function GitHubItemPageBody({
   return (
     <div className="relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto">
-        <div className="mx-auto w-full max-w-[56rem] px-6 pt-4 pb-44">
+        <div className={cn("mx-auto w-full max-w-[56rem] px-6 pt-4", composer ? "pb-44" : "pb-8")}>
           {header}
           <div className="mb-7">{info}</div>
           {children}

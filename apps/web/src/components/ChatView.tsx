@@ -119,6 +119,10 @@ import {
   parseGitHubItemUrl,
   type ChatLinkActions,
 } from "~/lib/linkContextMenu";
+import {
+  parseGitHubPullRequestTarget,
+  resolveCachedProjectIdForPullRequestRepository,
+} from "~/lib/openPullRequestInDock";
 import { openExternalLink } from "~/lib/linkChips";
 import {
   mergeProjectInstructionsIntoThreadNotes,
@@ -667,6 +671,7 @@ interface ChatViewProps {
   onToggleBrowserPanel?: () => void;
   onToggleDevicePanel?: () => void;
   onOpenBrowserUrl?: (url: string) => void;
+  onOpenPullRequest?: (url: string) => void;
   onOpenTurnDiffPanel?: (turnId: TurnId, filePath?: string) => void;
   onSplitSurface?: () => void;
   viewModeAction?: {
@@ -721,6 +726,7 @@ export default function ChatView({
   onToggleBrowserPanel,
   onToggleDevicePanel,
   onOpenBrowserUrl,
+  onOpenPullRequest,
   onOpenTurnDiffPanel,
   onSplitSurface,
   viewModeAction: viewModeActionProp,
@@ -2936,11 +2942,64 @@ export default function ChatView({
   const openLinkInBrowser = hideHeader ? openExternalLink : openBrowserUrl;
   const openGitHubItemLink = (url: string) => {
     const item = parseGitHubItemUrl(url);
-    if (!item || !activeProjectId) {
+    if (!item) {
       openLinkInBrowser(url);
       return;
     }
     const { kind, repository, number } = item;
+    if (kind === "pullRequest") {
+      if (onOpenPullRequest) {
+        onOpenPullRequest(url);
+        return;
+      }
+      if (opensPullRequestInCodeReview) {
+        if (!activeProjectId) {
+          openLinkInBrowser(url);
+          return;
+        }
+        void queryClient.fetchQuery(gitGithubRepositoryQueryOptions(gitBranchSourceCwd)).then(
+          (result) => {
+            const belongsToProject = result.repositories.some(
+              (candidate) => candidate.nameWithOwner.toLowerCase() === repository.toLowerCase(),
+            );
+            if (!belongsToProject) {
+              openLinkInBrowser(url);
+              return;
+            }
+            void navigate({
+              to: "/pull-requests",
+              search: {
+                kind,
+                selectedProjectId: activeProjectId,
+                selectedRepo: repository,
+                number,
+              },
+            });
+          },
+          () => openLinkInBrowser(url),
+        );
+        return;
+      }
+      const parsedTarget = parseGitHubPullRequestTarget(url);
+      const cachedProjectId = resolveCachedProjectIdForPullRequestRepository({
+        queryClient,
+        cwd: gitBranchSourceCwd,
+        projectId: activeProjectId,
+        repository,
+      });
+      openRightDockPane(sidechatHostThreadId ?? threadId, {
+        kind: "pullRequest",
+        pullRequestProjectId: cachedProjectId,
+        pullRequestRepository: repository,
+        pullRequestNumber: number,
+        pullRequestInitialTab: parsedTarget?.initialTab ?? "summary",
+      });
+      return;
+    }
+    if (!activeProjectId) {
+      openLinkInBrowser(url);
+      return;
+    }
     void queryClient.fetchQuery(gitGithubRepositoryQueryOptions(gitBranchSourceCwd)).then(
       (result) => {
         const belongsToProject = result.repositories.some(
@@ -2950,24 +3009,14 @@ export default function ChatView({
           openLinkInBrowser(url);
           return;
         }
-        if (kind === "issue" || opensPullRequestInCodeReview) {
-          void navigate({
-            to: "/pull-requests",
-            search: {
-              kind,
-              selectedProjectId: activeProjectId,
-              selectedRepo: repository,
-              number,
-            },
-          });
-          return;
-        }
-        openRightDockPane(sidechatHostThreadId ?? threadId, {
-          kind: "pullRequest",
-          pullRequestProjectId: activeProjectId,
-          pullRequestRepository: repository,
-          pullRequestNumber: number,
-          pullRequestInitialTab: "summary",
+        void navigate({
+          to: "/pull-requests",
+          search: {
+            kind,
+            selectedProjectId: activeProjectId,
+            selectedRepo: repository,
+            number,
+          },
         });
       },
       () => openLinkInBrowser(url),

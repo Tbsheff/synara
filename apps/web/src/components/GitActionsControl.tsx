@@ -100,6 +100,7 @@ import {
   refreshGitActionAvailability,
 } from "~/lib/gitReactQuery";
 import { cn, newCommandId, randomUUID } from "~/lib/utils";
+import { openPullRequestUrlInDock } from "~/lib/openPullRequestInDock";
 import { resolvePathLinkTarget } from "~/terminal-links";
 import { readNativeApi } from "~/nativeApi";
 import { createThreadGitActionsMetadataSelector } from "~/storeSelectors";
@@ -526,20 +527,23 @@ export default function GitActionsControl({
   useEffect(() => stopProgressTimer, [stopProgressTimer]);
 
   const openExistingPr = useCallback(async () => {
-    const api = readNativeApi();
-    if (!api) {
-      toastManager.add({
-        type: "error",
-        title: t("git:linkOpeningIsUnavailable"),
-        data: threadToastData,
-      });
-      return;
-    }
     const prUrl = gitStatusForActions?.pr?.state === "open" ? gitStatusForActions.pr.url : null;
     if (!prUrl) {
       toastManager.add({
         type: "error",
         title: t("git:noOpenPRFound"),
+        data: threadToastData,
+      });
+      return;
+    }
+    if (activeThreadId && openPullRequestUrlInDock(activeThreadId, prUrl)) {
+      return;
+    }
+    const api = readNativeApi();
+    if (!api) {
+      toastManager.add({
+        type: "error",
+        title: t("git:linkOpeningIsUnavailable"),
         data: threadToastData,
       });
       return;
@@ -552,7 +556,7 @@ export default function GitActionsControl({
         data: threadToastData,
       });
     });
-  }, [gitStatusForActions, threadToastData, t]);
+  }, [activeThreadId, gitStatusForActions, threadToastData, t]);
 
   const openCreatePrDialog = useCallback(
     (input?: {
@@ -861,9 +865,12 @@ export default function GitActionsControl({
                   actionProps: {
                     children: "View PR",
                     onClick: () => {
+                      closeResultToast();
+                      if (activeThreadId && openPullRequestUrlInDock(activeThreadId, prUrl)) {
+                        return;
+                      }
                       const api = readNativeApi();
                       if (!api) return;
-                      closeResultToast();
                       void api.shell.openExternal(prUrl);
                     },
                   },

@@ -125,20 +125,37 @@ function pullRequestActionTargetState(
   }
 }
 
+function isMatchingPullRequestDetailKey(
+  queryKey: readonly unknown[],
+  input: { readonly repository: string; readonly number: number },
+): boolean {
+  return (
+    queryKey[0] === "pull-requests" &&
+    queryKey[1] === "detail" &&
+    typeof queryKey[3] === "string" &&
+    queryKey[3].toLowerCase() === input.repository.toLowerCase() &&
+    queryKey[4] === input.number
+  );
+}
+
 function invalidatePullRequestActionDetails(
   queryClient: QueryClient,
   input: PullRequestActionInput,
 ) {
   if (input.action !== "merge") {
     return queryClient.invalidateQueries({
-      queryKey: pullRequestQueryKeys.detail(input),
-      exact: true,
+      predicate: (query) => isMatchingPullRequestDetailKey(query.queryKey, input),
     });
   }
   return queryClient.invalidateQueries({
     predicate: (query) => {
       const key = query.queryKey;
-      return key[0] === "pull-requests" && key[1] === "detail" && key[3] === input.repository;
+      return (
+        key[0] === "pull-requests" &&
+        key[1] === "detail" &&
+        typeof key[3] === "string" &&
+        key[3].toLowerCase() === input.repository.toLowerCase()
+      );
     },
   });
 }
@@ -353,8 +370,7 @@ export function pullRequestCommentMutationOptions(queryClient: QueryClient) {
       await Promise.all([
         invalidatePullRequestListScopes(queryClient, affectedScopes),
         queryClient.invalidateQueries({
-          queryKey: detailKey,
-          exact: true,
+          predicate: (query) => isMatchingPullRequestDetailKey(query.queryKey, input),
         }),
       ]);
     },
@@ -390,8 +406,7 @@ export function pullRequestEditTitleMutationOptions(queryClient: QueryClient) {
           listScopesContainingPullRequestRepository(queryClient, input),
         ),
         queryClient.invalidateQueries({
-          queryKey: pullRequestQueryKeys.detail(input),
-          exact: true,
+          predicate: (query) => isMatchingPullRequestDetailKey(query.queryKey, input),
         }),
       ]);
     },

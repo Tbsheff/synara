@@ -9,7 +9,7 @@ import type { RightDockPane } from "~/rightDockStore.logic";
 import { pullRequestMarkdownPreview } from "./pullRequestMarkdown.logic";
 
 export function pullRequestDetailInputKey(input: PullRequestDetailInput): string {
-  return `${input.projectId}:${input.repository}#${input.number}`;
+  return `${input.projectId ?? ""}:${input.repository}#${input.number}`;
 }
 
 export function pullRequestPaneTabLabel(number: number): string {
@@ -17,16 +17,11 @@ export function pullRequestPaneTabLabel(number: number): string {
 }
 
 export function pullRequestDetailInputFromPane(pane: RightDockPane): PullRequestDetailInput | null {
-  if (
-    pane.kind !== "pullRequest" ||
-    !pane.pullRequestProjectId ||
-    !pane.pullRequestRepository ||
-    !pane.pullRequestNumber
-  ) {
+  if (pane.kind !== "pullRequest" || !pane.pullRequestRepository || !pane.pullRequestNumber) {
     return null;
   }
   return {
-    projectId: pane.pullRequestProjectId,
+    ...(pane.pullRequestProjectId ? { projectId: pane.pullRequestProjectId } : {}),
     repository: pane.pullRequestRepository,
     number: pane.pullRequestNumber,
   };

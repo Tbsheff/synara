@@ -24,21 +24,32 @@ import { useTranslation } from "~/i18n";
 export function PullRequestCodeTab({
   input,
   detail,
+  layout: layoutProp,
 }: {
   input: PullRequestDetailInput;
   detail: PullRequestDetail;
+  layout?: "dock" | "page";
 }) {
   const { t } = useTranslation();
+  const layout = layoutProp ?? "page";
 
   const { resolvedTheme } = useTheme();
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(() => new Set());
+  const [diffRenderModeOverride, setDiffRenderModeOverride] = useState<"stacked" | "split" | null>(
+    null,
+  );
+  const diffRenderMode = diffRenderModeOverride ?? (layout === "dock" ? "stacked" : "split");
   const diffQuery = useQuery(pullRequestDiffQueryOptions(input));
 
   // Parse once per distinct patch: every collapse toggle or theme change re-renders this tab and a patch can be 8 MiB.
   const patch = diffQuery.data?.patch;
   const renderablePatch = useMemo(
-    () => getRenderablePatch(patch, `pull-request:${input.projectId}:${input.number}`),
-    [input.number, input.projectId, patch],
+    () =>
+      getRenderablePatch(
+        patch,
+        `pull-request:${input.projectId ?? ""}:${input.repository}:${input.number}`,
+      ),
+    [input.number, input.projectId, input.repository, patch],
   );
   const renderableFiles = useMemo(
     () => (renderablePatch?.kind === "files" ? sortFileDiffsByPath(renderablePatch.files) : []),
@@ -58,21 +69,40 @@ export function PullRequestCodeTab({
           </PullRequestWarningNote>
         ) : null}
         {patchTotals ? (
-          <PullRequestMetaLine
-            className={cn(
-              PR_META_TEXT_CLASS_NAME,
-              "border-b border-border px-3 py-2 text-muted-foreground",
-            )}
-          >
-            <span>
-              {patchTotals.fileCount} {t("chat:files")}
-            </span>
-            <PullRequestDiffStat
-              additions={patchTotals.additions}
-              deletions={patchTotals.deletions}
-              tone="diff"
-            />
-          </PullRequestMetaLine>
+          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <PullRequestMetaLine className={cn(PR_META_TEXT_CLASS_NAME, "text-muted-foreground")}>
+              <span className="tabular-nums">
+                {patchTotals.fileCount} {t("chat:files")}
+              </span>
+              <PullRequestDiffStat
+                additions={patchTotals.additions}
+                deletions={patchTotals.deletions}
+                tone="diff"
+              />
+            </PullRequestMetaLine>
+            <div
+              role="group"
+              aria-label={t("git:panel_changes")}
+              className="inline-flex shrink-0 items-center rounded-md bg-foreground/6 p-0.5 text-ui-xs"
+            >
+              {(["stacked", "split"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={diffRenderMode === mode}
+                  onClick={() => setDiffRenderModeOverride(mode)}
+                  className={cn(
+                    "cursor-pointer rounded-sm px-2 py-0.5 capitalize transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                    diffRenderMode === mode
+                      ? "bg-background font-medium text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {mode === "stacked" ? "Unified" : "Split"}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : null}
         {diffQuery.isPending ? (
           <DiffPanelLoadingState label={t("git:loadingPullRequestDiff")} />
@@ -81,7 +111,7 @@ export function PullRequestCodeTab({
             renderablePatch={renderablePatch}
             renderableFiles={renderableFiles}
             resolvedTheme={resolvedTheme}
-            diffRenderMode="split"
+            diffRenderMode={diffRenderMode}
             diffWordWrap
             workspaceRoot={detail.workspaceRoot}
             collapsedFiles={collapsedFiles}

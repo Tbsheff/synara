@@ -11,7 +11,6 @@ import {
   GitHubViewerInvolvement,
   PullRequestActor,
   PullRequestComment,
-  PullRequestDetailInput,
   PullRequestLabel,
   PullRequestListEntry,
   PullRequestProjectContext,
@@ -120,7 +119,12 @@ export const GitHubInboxListResult = Schema.Struct({
 });
 export type GitHubInboxListResult = typeof GitHubInboxListResult.Type;
 
-export const GitHubIssueDetailInput = PullRequestDetailInput;
+export const GitHubIssueDetailInput = Schema.Struct({
+  projectId: ProjectId,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  forceRefresh: Schema.optional(Schema.Boolean),
+});
 export type GitHubIssueDetailInput = typeof GitHubIssueDetailInput.Type;
 
 export const GitHubIssueDetail = Schema.Struct({

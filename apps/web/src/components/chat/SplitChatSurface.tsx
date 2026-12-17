@@ -92,9 +92,15 @@ const SINGLE_PANEL_MIN_WIDTH = 26 * 16;
 const BROWSER_PANEL_MIN_WIDTH = 21 * 16;
 const RIGHT_PANEL_SIDEBAR_WIDTH_STORAGE_KEY = "chat_right_panel_width";
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
 
 function isSplitDockOverlayPaneKind(kind: RightDockPaneKind): boolean {
-  return kind === "terminal" || kind === "subagents" || kind === "backgroundTasks";
+  return (
+    kind === "terminal" ||
+    kind === "subagents" ||
+    kind === "backgroundTasks" ||
+    kind === "pullRequest"
+  );
 }
 // Split panes cannot reuse the desktop Sidebar primitive because it positions the panel against the viewport.
 function SplitPaneEmbeddedPanel(props: {
@@ -129,7 +135,13 @@ function SplitPaneEmbeddedPanel(props: {
         (pane) => pane.id === dockState.activePaneId && pane.kind === "backgroundTasks",
       )
     : undefined;
-  const panel = terminalPane || subagentsPane || backgroundTasksPane ? null : props.panel;
+  const pullRequestPane = dockState.open
+    ? dockState.panes.find(
+        (pane) => pane.id === dockState.activePaneId && pane.kind === "pullRequest",
+      )
+    : undefined;
+  const panel =
+    terminalPane || subagentsPane || backgroundTasksPane || pullRequestPane ? null : props.panel;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const abortResizeRef = useRef<(() => void) | null>(null);
   useEffect(() => () => abortResizeRef.current?.(), []);
@@ -225,7 +237,7 @@ function SplitPaneEmbeddedPanel(props: {
   };
 
   const panelVisible =
-    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane) &&
+    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane || pullRequestPane) &&
     Boolean(props.threadId);
   const [useOverlay, setUseOverlay] = useState(false);
   useLayoutEffect(() => {
@@ -301,6 +313,25 @@ function SplitPaneEmbeddedPanel(props: {
             onClose={props.onClosePanel}
           />
           <BackgroundTasksDockPane hostThreadId={props.threadId} />
+        </div>
+      ) : pullRequestPane ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <Suspense
+            fallback={<PanelStateMessage>{t("chat:loadingPullRequest")}</PanelStateMessage>}
+          >
+            <PullRequestDockPane
+              pane={pullRequestPane}
+              hostThreadId={props.threadId}
+              pollingEnabled={props.isFocused}
+              onClose={props.onClosePanel}
+              onSelectPullRequest={(number) =>
+                useRightDockStore.getState().updatePane(props.threadId!, pullRequestPane.id, {
+                  pullRequestNumber: number,
+                  pullRequestInitialTab: "summary",
+                })
+              }
+            />
+          </Suspense>
         </div>
       ) : terminalPane ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -26,6 +26,7 @@ import {
 import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
 import {
   ActivityFilterIcon,
+  ChatBubbleIcon,
   CheckIcon,
   Columns2Icon,
   EllipsisIcon,
@@ -759,9 +760,11 @@ export function GroupThreadRow({
 export function GroupPullRequestsSection({
   rows,
   onOpenThread,
+  onOpenPullRequest,
 }: {
   readonly rows: readonly GroupPullRequestRow[];
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenPullRequest?: ((url: string) => void) | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -784,7 +787,22 @@ export function GroupPullRequestsSection({
             <button
               type="button"
               className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring rounded-lg"
-              onClick={() => onOpenThread(row.thread.id)}
+              onClick={(event) => {
+                if (onOpenPullRequest) {
+                  if (event.metaKey || event.ctrlKey) {
+                    void readNativeApi()?.shell.openExternal(row.pullRequest.url);
+                    return;
+                  }
+                  onOpenPullRequest(row.pullRequest.url);
+                  return;
+                }
+                onOpenThread(row.thread.id);
+              }}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  void readNativeApi()?.shell.openExternal(row.pullRequest.url);
+                }
+              }}
             >
               <span className="flex items-center gap-1.5">
                 <PrStateChip pr={row.pullRequest} />
@@ -798,17 +816,29 @@ export function GroupPullRequestsSection({
                 </span>
               </span>
             </button>
-            <IconButton
-              type="button"
-              label={t("workspace:openOnGitHub2", { value0: row.pullRequest.number })}
-              tooltip={t("workspace:openOnGitHub")}
-              className={HUB_ROW_ACTION_BUTTON_CLASS}
-              onClick={() => {
-                void readNativeApi()?.shell.openExternal(row.pullRequest.url);
-              }}
-            >
-              <GitHubIcon className="size-3.5" />
-            </IconButton>
+            {onOpenPullRequest ? (
+              <IconButton
+                type="button"
+                label={row.thread.title}
+                tooltip={row.thread.title}
+                className={HUB_ROW_ACTION_BUTTON_CLASS}
+                onClick={() => onOpenThread(row.thread.id)}
+              >
+                <ChatBubbleIcon className="size-3.5" />
+              </IconButton>
+            ) : (
+              <IconButton
+                type="button"
+                label={t("workspace:openOnGitHub2", { value0: row.pullRequest.number })}
+                tooltip={t("workspace:openOnGitHub")}
+                className={HUB_ROW_ACTION_BUTTON_CLASS}
+                onClick={() => {
+                  void readNativeApi()?.shell.openExternal(row.pullRequest.url);
+                }}
+              >
+                <GitHubIcon className="size-3.5" />
+              </IconButton>
+            )}
           </div>
         );
       })}

@@ -147,6 +147,7 @@ export interface ProjectPanelProps {
   onOpenThread: (threadId: ThreadId) => void;
   onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   onOpenThreadSplit: (threadId: ThreadId) => void;
+  onOpenPullRequest?: ((url: string) => void) | undefined;
   onOpenAutomation: (automationId: string) => void;
   onOpenLibrary?: (() => void) | undefined;
   onJumpToNextWaiting?: (() => void) | undefined;
@@ -175,6 +176,7 @@ export function ProjectPanel({
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
+  onOpenPullRequest,
   onOpenAutomation,
   onOpenLibrary,
   onJumpToNextWaiting,
@@ -865,6 +867,7 @@ export function ProjectPanel({
                                   <GroupPullRequestsSection
                                     rows={pullRequestRows}
                                     onOpenThread={onOpenThread}
+                                    onOpenPullRequest={onOpenPullRequest}
                                   />
                                 ) : null}
                                 {section.id === "automations" ? (

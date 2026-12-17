@@ -12,7 +12,13 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { copyTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { CheckIcon, CopyIcon, GitPullRequestIcon, TriangleAlertIcon } from "~/lib/icons";
+import {
+  CheckIcon,
+  CopyIcon,
+  GitHubMarkIcon,
+  GitPullRequestIcon,
+  TriangleAlertIcon,
+} from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { formatShortTimestamp } from "~/timestampFormat";
@@ -111,10 +117,12 @@ export function PullRequestsUnavailableState({
   error,
   onRetry,
   subject: subjectProp,
+  externalUrl,
 }: {
   error: unknown;
   onRetry?: () => void;
   subject?: string;
+  externalUrl?: string;
 }) {
   const { t, formatLocale } = useTranslation();
 
@@ -168,7 +176,7 @@ export function PullRequestsUnavailableState({
         <EmptyContent>
           {notAuthenticated ? <CommandLine command="gh auth login" /> : null}
           {installCommand ? <CommandLine command={installCommand} /> : null}
-          <div className="flex w-full items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2">
             {notInstalled ? (
               <Button
                 variant="outline"
@@ -179,9 +187,20 @@ export function PullRequestsUnavailableState({
                 {t("git:installInstructions")}
               </Button>
             ) : null}
+            {externalUrl ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                onClick={() => void ensureNativeApi().shell.openExternal(externalUrl)}
+              >
+                <GitHubMarkIcon className="size-3.5" aria-hidden />
+                <span>{t("workspace:openOnGitHub")}</span>
+              </Button>
+            ) : null}
             {onRetry ? (
               <Button
-                variant={notInstalled ? "ghost" : "outline"}
+                variant={notInstalled || externalUrl ? "ghost" : "outline"}
                 size="sm"
                 className="flex-1"
                 onClick={onRetry}
@@ -206,11 +225,23 @@ export function PullRequestsUnavailableState({
                 : t("git:checkYourConnectionAndTryAgain")}
             </span>
           </div>
-          {onRetry ? (
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              {t("common:common_retry")}
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {onRetry ? (
+              <Button variant="outline" size="sm" onClick={onRetry}>
+                {t("common:common_retry")}
+              </Button>
+            ) : null}
+            {externalUrl ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void ensureNativeApi().shell.openExternal(externalUrl)}
+              >
+                <GitHubMarkIcon className="size-3.5" aria-hidden />
+                <span>{t("workspace:openOnGitHub")}</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
       )}
     </Empty>

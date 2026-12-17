@@ -129,6 +129,8 @@ import {
 } from "./floatingBrowserRequestStore";
 import { pullRequestDetailInputFromPane } from "../pullRequest/pullRequestDetail.logic";
 import { usePullRequestPaneStateIcon } from "../pullRequest/usePullRequestPaneStateIcon";
+import { openExternalLink } from "~/lib/linkChips";
+import { openPullRequestUrlInDock } from "~/lib/openPullRequestInDock";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -1343,6 +1345,14 @@ export function SingleChatSurface(props: {
       setGroupPanelClosed,
     ],
   );
+  const handleOpenPullRequestUrl = useCallback(
+    (url: string) => {
+      if (!openPullRequestUrlInDock(props.threadId, url)) {
+        openExternalLink(url);
+      }
+    },
+    [props.threadId],
+  );
   const handleOpenHubAutomation = useCallback(
     (automationId: string) => {
       void navigate({
@@ -2104,6 +2114,7 @@ export function SingleChatSurface(props: {
                     onOpenThread={handleOpenHubWorker}
                     onOpenFullThread={handleOpenFullHubWorker}
                     onOpenThreadSplit={handleOpenHubThreadSplit}
+                    onOpenPullRequest={handleOpenPullRequestUrl}
                     onOpenAutomation={handleOpenHubAutomation}
                     onOpenLibrary={handleOpenHubLibrary}
                     onClose={() => handleToggleHubRightPane(false)}
@@ -2147,6 +2158,7 @@ export function SingleChatSurface(props: {
                         handleOpenWorkerTurnDiff(warmHubWorkerThreadId, turnId, filePath)
                       }
                       onOpenBrowserUrl={() => handleOpenWorkerBrowser(warmHubWorkerThreadId)}
+                      onOpenPullRequest={handleOpenPullRequestUrl}
                       onToggleZoom={handleToggleHubRightPaneZoom}
                       onCreateThread={handleCreateHubWorkerThread}
                       onBackToThreads={() => handleCloseHubWorkerToTab("activity")}
