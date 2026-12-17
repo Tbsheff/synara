@@ -937,3 +937,201 @@ it("renders all 8 new Arc UI block types and keeps tab panel height stable with 
   await screen.getByRole("button", { name: "Expand row" }).click();
   await expect.element(screen.getByText("chat/arc")).toBeVisible();
 });
+
+function textRect(element: Element): DOMRect {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect();
+}
+
+it("keeps compare table labels, values, and the Recommended pill inside their cells at 480px and 640px", async () => {
+  const spec: InlineVisualSpec = {
+    subtitle: "Provision is start until a command runs",
+    blocks: [
+      {
+        type: "compare",
+        options: [
+          {
+            title: "Cloudflare",
+            subtitle: "standard-2, measured",
+            highlight: true,
+            points: [
+              { label: "Provision", value: "5792 ms" },
+              { label: "Exec ready", value: "448 ms" },
+              { label: "Clone", value: "577 ms" },
+            ],
+          },
+          {
+            title: "Modal",
+            subtitle: "Profile active, not run",
+            points: [
+              { label: "Provision", value: "Not run" },
+              { label: "Exec ready", value: "Not run" },
+              { label: "Clone", value: "Not run" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  for (const width of [480, 640]) {
+    await unmountBlocks();
+    visualCount += 1;
+    const visualId = `vis_${String(visualCount).padStart(32, "0")}`;
+    vi.stubGlobal("nativeApi", {
+      orchestration: {
+        getInlineVisual: vi.fn(async () => ({
+          visualId,
+          html: JSON.stringify(spec),
+        })),
+      },
+    } as unknown as NativeApi);
+    const client = new QueryClient();
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <div
+          className="chat-markdown"
+          style={{ width, "--app-font-size-chat": "14px" } as CSSProperties}
+        >
+          <InlineVisualBlocks
+            threadId={THREAD_ID}
+            visual={{
+              visualId,
+              format: "components",
+              title: "Sandbox timings",
+              height: 200,
+              byteLength: 10,
+              sha256: "a".repeat(64),
+            }}
+            actions={{ cwd: undefined, onSendChoice: vi.fn() }}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    cleanup = async () => {
+      await screen.unmount();
+      client.clear();
+    };
+
+    await expect.element(screen.getByRole("table")).toBeVisible();
+
+    const table = screen.getByRole("table").element() as HTMLTableElement;
+    expect(getComputedStyle(table).display).toBe("table");
+
+    const headerCells = [...table.querySelectorAll<HTMLTableCellElement>("thead th")];
+    expect(headerCells).toHaveLength(3);
+    const [, highlightedHeader, secondHeader] = headerCells as [
+      HTMLTableCellElement,
+      HTMLTableCellElement,
+      HTMLTableCellElement,
+    ];
+    const highlightedHeaderRect = highlightedHeader.getBoundingClientRect();
+    const secondHeaderRect = secondHeader.getBoundingClientRect();
+
+    const recommendedPill = [...highlightedHeader.querySelectorAll("span")].find((node) =>
+      node.textContent?.includes("Recommended"),
+    )!;
+    expect(recommendedPill).toBeDefined();
+    const pillRect = recommendedPill.getBoundingClientRect();
+
+    expect(pillRect.left).toBeGreaterThanOrEqual(highlightedHeaderRect.left - 0.5);
+    expect(pillRect.right).toBeLessThanOrEqual(highlightedHeaderRect.right + 0.5);
+    expect(pillRect.top).toBeGreaterThanOrEqual(highlightedHeaderRect.top - 0.5);
+    expect(pillRect.bottom).toBeLessThanOrEqual(highlightedHeaderRect.bottom + 0.5);
+    expect(pillRect.right).toBeLessThanOrEqual(secondHeaderRect.left - 8);
+
+    const execReadyRow = [...table.querySelectorAll<HTMLTableRowElement>("tbody tr")].find((row) =>
+      row.textContent?.includes("Exec ready"),
+    )!;
+    const [criteriaCell, firstValueCell] = [
+      ...execReadyRow.querySelectorAll<HTMLTableCellElement>("td"),
+    ] as [HTMLTableCellElement, HTMLTableCellElement];
+    const criteriaTextRect = textRect(criteriaCell);
+    const firstValueTextRect = textRect(firstValueCell);
+
+    expect(criteriaTextRect.right).toBeLessThanOrEqual(firstValueTextRect.left - 12);
+    expect(criteriaTextRect.right).toBeLessThanOrEqual(
+      criteriaCell.getBoundingClientRect().right + 0.5,
+    );
+  }
+
+  await unmountBlocks();
+  visualCount += 1;
+  const wideVisualId = `vis_${String(visualCount).padStart(32, "0")}`;
+  const wideSpec: InlineVisualSpec = {
+    blocks: [
+      {
+        type: "compare",
+        options: [
+          {
+            title: "Cloudflare",
+            subtitle: "standard-2, measured",
+            highlight: true,
+            points: [{ label: "Exec ready", value: "448 ms" }],
+          },
+          {
+            title: "Modal",
+            subtitle: "Profile active, not run",
+            points: [{ label: "Exec ready", value: "Not run" }],
+          },
+          {
+            title: "Fly Machines",
+            subtitle: "shared-cpu-2x",
+            points: [{ label: "Exec ready", value: "612 ms" }],
+          },
+          {
+            title: "Daytona",
+            subtitle: "small-us-east",
+            points: [{ label: "Exec ready", value: "740 ms" }],
+          },
+        ],
+      },
+    ],
+  };
+  vi.stubGlobal("nativeApi", {
+    orchestration: {
+      getInlineVisual: vi.fn(async () => ({
+        visualId: wideVisualId,
+        html: JSON.stringify(wideSpec),
+      })),
+    },
+  } as unknown as NativeApi);
+  const wideClient = new QueryClient();
+  const wideScreen = await render(
+    <QueryClientProvider client={wideClient}>
+      <div
+        className="chat-markdown"
+        style={{ width: 480, "--app-font-size-chat": "14px" } as CSSProperties}
+      >
+        <InlineVisualBlocks
+          threadId={THREAD_ID}
+          visual={{
+            visualId: wideVisualId,
+            format: "components",
+            title: "Wide compare",
+            height: 200,
+            byteLength: 10,
+            sha256: "a".repeat(64),
+          }}
+          actions={{ cwd: undefined, onSendChoice: vi.fn() }}
+        />
+      </div>
+    </QueryClientProvider>,
+  );
+  cleanup = async () => {
+    await wideScreen.unmount();
+    wideClient.clear();
+  };
+
+  await expect.element(wideScreen.getByRole("table")).toBeVisible();
+  const wideTable = wideScreen.getByRole("table").element() as HTMLTableElement;
+  const scrollContainer = wideTable.parentElement!;
+  expect(scrollContainer.scrollWidth).toBeGreaterThan(scrollContainer.clientWidth);
+  const wideCells = [...wideTable.querySelectorAll<HTMLTableCellElement>("tbody tr td")];
+  for (let i = 0; i < wideCells.length - 1; i += 1) {
+    const leftText = textRect(wideCells[i]!);
+    const rightText = textRect(wideCells[i + 1]!);
+    expect(leftText.right).toBeLessThanOrEqual(rightText.left - 12);
+  }
+});
