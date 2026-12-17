@@ -29,6 +29,7 @@ async function mountBlocks(
   onSendChoice = vi.fn(),
   failure?: unknown,
   width = 640,
+  onOpenThread?: (threadId: ThreadId) => void,
 ) {
   visualCount += 1;
   const visualId = `vis_${String(visualCount).padStart(32, "0")}`;
@@ -57,7 +58,7 @@ async function mountBlocks(
             byteLength: 10,
             sha256: "a".repeat(64),
           }}
-          actions={{ cwd: undefined, onSendChoice }}
+          actions={{ cwd: undefined, onSendChoice, ...(onOpenThread ? { onOpenThread } : {}) }}
         />
       </div>
     </QueryClientProvider>,
@@ -1134,4 +1135,87 @@ it("keeps compare table labels, values, and the Recommended pill inside their ce
     const rightText = textRect(wideCells[i + 1]!);
     expect(leftText.right).toBeLessThanOrEqual(rightText.left - 12);
   }
+});
+
+it("renders https and thread:// markdown links in list item titles across all four list styles", async () => {
+  const onOpenThread = vi.fn();
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "list",
+          style: "bullets",
+          items: [
+            {
+              title: "[Compare card fix](https://github.com/Tbsheff/synara/pull/41)",
+              detail: "Merged when you clicked Yes.",
+            },
+            {
+              title: "[Modal bench](thread://agent-3ab1e65cf7a05a7fe4bd3066f227b9cb)",
+              detail: "Still running.",
+            },
+          ],
+        },
+        {
+          type: "list",
+          style: "numbered",
+          items: [{ title: "[Docs](https://example.com/docs)" }],
+        },
+        {
+          type: "list",
+          style: "steps",
+          items: [{ title: "[Step thread](thread://agent-step-1)", status: "current" }],
+        },
+        {
+          type: "list",
+          style: "checklist",
+          items: [{ title: "[Checklist PR](https://github.com/Tbsheff/synara/pull/42)" }],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    640,
+    onOpenThread,
+  );
+
+  const prLink = screen.getByRole("link", { name: "Compare card fix" });
+  await expect.element(prLink).toBeVisible();
+  expect(prLink.element().getAttribute("href")).toBe("https://github.com/Tbsheff/synara/pull/41");
+
+  const threadButton = screen.getByRole("button", { name: "Modal bench" });
+  await expect.element(threadButton).toBeVisible();
+  await userEvent.click(threadButton);
+  expect(onOpenThread).toHaveBeenCalledWith(
+    ThreadId.makeUnsafe("agent-3ab1e65cf7a05a7fe4bd3066f227b9cb"),
+  );
+
+  const docsLink = screen.getByRole("link", { name: "Docs" });
+  await expect.element(docsLink).toBeVisible();
+  expect(docsLink.element().getAttribute("href")).toBe("https://example.com/docs");
+
+  const stepButton = screen.getByRole("button", { name: "Step thread" });
+  await expect.element(stepButton).toBeVisible();
+  await userEvent.click(stepButton);
+  expect(onOpenThread).toHaveBeenCalledWith(ThreadId.makeUnsafe("agent-step-1"));
+
+  const checklistLink = screen.getByRole("link", { name: "Checklist PR" });
+  await expect.element(checklistLink).toBeVisible();
+  expect(checklistLink.element().getAttribute("href")).toBe(
+    "https://github.com/Tbsheff/synara/pull/42",
+  );
+
+  const figureText = document.querySelector<HTMLElement>(
+    "[data-inline-visual-blocks]",
+  )!.textContent;
+  expect(figureText).not.toContain("](");
+  expect(figureText).not.toContain("thread://");
+  expect(figureText).not.toContain("https://");
+
+  const titleRect = prLink.element().getBoundingClientRect();
+  const detailRect = screen
+    .getByText("Merged when you clicked Yes.")
+    .element()
+    .getBoundingClientRect();
+  expect(detailRect.top - titleRect.bottom).toBeLessThanOrEqual(8);
 });

@@ -557,7 +557,7 @@ function InlineVisualDetail({
     return text;
   }
   return (
-    <span className="inline-visual-detail inline-block max-w-full [&_.chat-markdown_p]:m-0 [&_.chat-markdown_p]:leading-snug">
+    <span className="inline-visual-detail inline-block max-w-full align-top [&_.chat-markdown]:text-inherit [&_.chat-markdown_p]:m-0 [&_.chat-markdown_p]:leading-snug">
       <ChatMarkdown
         text={text}
         cwd={actions.cwd}
@@ -607,7 +607,7 @@ function ListBlock({
                       : "font-medium text-foreground",
                 )}
               >
-                {item.title}
+                <InlineVisualDetail text={item.title} actions={actions} />
               </div>
               {item.detail ? (
                 <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
@@ -641,7 +641,7 @@ function ListBlock({
                       : "text-foreground",
                   )}
                 >
-                  {item.title}
+                  <InlineVisualDetail text={item.title} actions={actions} />
                 </span>
                 {item.detail ? (
                   <span className="mt-0.5 block text-chat-sm leading-snug text-pretty text-muted-foreground">
@@ -680,7 +680,7 @@ function ListBlock({
                     : "text-foreground",
                 )}
               >
-                {item.title}
+                <InlineVisualDetail text={item.title} actions={actions} />
               </span>
               {item.detail ? (
                 <span className="mt-0.5 block text-chat-sm leading-snug text-pretty text-muted-foreground">
