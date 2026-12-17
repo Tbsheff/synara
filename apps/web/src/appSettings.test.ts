@@ -194,6 +194,36 @@ describe("server-backed provider enablement", () => {
     ).toEqual(["opencode", "pi"]);
   });
 
+  it("keeps a provider enabled when a custom provider instance is enabled", () => {
+    expect(
+      getServerDisabledProviders({
+        ...DEFAULT_SERVER_SETTINGS_VIEW,
+        providers: {
+          ...DEFAULT_SERVER_SETTINGS_VIEW.providers,
+          claudeAgent: {
+            ...DEFAULT_SERVER_SETTINGS_VIEW.providers.claudeAgent,
+            enabled: false,
+          },
+          pi: {
+            ...DEFAULT_SERVER_SETTINGS_VIEW.providers.pi,
+            enabled: false,
+          },
+        },
+        providerInstances: {
+          claudeAgent: {
+            driver: "claudeAgent",
+            enabled: false,
+          },
+          "claudeAgent_6cc673dd-926e-468a-9788-72f6343f623a": {
+            driver: "claudeAgent",
+            displayName: "claude-hub",
+            enabled: true,
+          },
+        },
+      }),
+    ).toEqual(["pi"]);
+  });
+
   it("keeps server-backed provider disablement out of local settings", () => {
     const stored = AppSettingsSchema.makeUnsafe({
       disabledProviders: ["opencode"],

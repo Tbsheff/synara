@@ -133,7 +133,7 @@ import { projectScriptRuntimeEnv } from "@synara/shared/projectScripts";
 import {
   resolveAppModelSelection,
   resolveAssistantDeliveryMode,
-  resolveDefaultProviderInstanceId,
+  resolveSelectableProviderInstanceId,
   useAppSettings,
 } from "../appSettings";
 import {
@@ -1565,10 +1565,7 @@ const ChatView = memo(function ChatView({
       : (store.data.mates.find((entry) => entry.threadId === activeThread.id) ?? null),
   );
   const effectiveMateEngine = mateEngine ?? storeMateEngine;
-  const mateEngineSwitchable =
-    effectiveMateEngine != null &&
-    activeThread != null &&
-    canSwitchThreadProviderNow({ thread: activeThread });
+  const isCoordinatorEngineManaged = effectiveMateEngine != null || isCoordinatorConversation;
   const providerModels = useChatProviderModels({
     threadId,
     activeThread,
@@ -1577,7 +1574,7 @@ const ChatView = memo(function ChatView({
     settings,
     newChatDefault,
     resolvedThreadWorktreePath,
-    allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
+    allowProviderHandoff: isServerThread,
   });
   const {
     lockedProvider,
@@ -1614,7 +1611,7 @@ const ChatView = memo(function ChatView({
       ? effectiveMateEngine.modelSelection
       : serverThread?.modelSelection,
     composerModelSelection: selectedModelSelection,
-    ...(effectiveMateEngine ? { sync: mateEngineSync } : {}),
+    ...(isCoordinatorEngineManaged ? { sync: mateEngineSync } : {}),
   });
   useDraftProviderPrewarm({
     threadId,
@@ -2207,10 +2204,9 @@ const ChatView = memo(function ChatView({
       hasPendingUserInput: pendingUserInputs.length > 0,
     })
   );
-  const providerSwitchBlocked = effectiveMateEngine
+  const providerSwitchBlocked = isCoordinatorEngineManaged
     ? !(
         activeThread &&
-        mateEngineSwitchable &&
         isServerThread &&
         canSwitchThreadProviderNow({
           thread: activeThread,
@@ -4239,7 +4235,7 @@ const ChatView = memo(function ChatView({
         return;
       }
       const resolvedInstanceId =
-        selectionOptions?.instanceId ?? resolveDefaultProviderInstanceId(settings, provider);
+        selectionOptions?.instanceId ?? resolveSelectableProviderInstanceId(settings, provider);
       const lockedInstanceId =
         lockedProvider !== null
           ? (activeThread.session?.providerInstanceId ??
@@ -4869,7 +4865,7 @@ const ChatView = memo(function ChatView({
   );
   const prepareProviderHandoffForSend = useStableCallback(
     async (threadForSend: Thread, selectionForSend: ModelSelection): Promise<void> => {
-      if (effectiveMateEngine) {
+      if (isCoordinatorEngineManaged) {
         await saveMateEngineNow(threadForSend.id, selectionForSend);
         return;
       }
