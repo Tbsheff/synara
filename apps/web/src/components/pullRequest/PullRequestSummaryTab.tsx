@@ -8,7 +8,6 @@ import { pullRequestCommentMutationOptions } from "~/lib/pullRequestReactQuery";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import type { GitHubItemInfoThread } from "./GitHubItemInfo";
-import { GitHubLabelChips } from "./GitHubLabelChips";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestCommentCard } from "./PullRequestCommentCard";
 import {
@@ -52,6 +51,8 @@ export function GitHubItemPageSummary({
   );
 }
 
+type CommentLayout = "page" | "dock-summary" | "dock-comments";
+
 export function GitHubItemComments({
   comments,
   itemUrl,
@@ -59,7 +60,9 @@ export function GitHubItemComments({
   warning,
   target,
   mutation,
+  layout,
 }: {
+  layout?: CommentLayout;
   comments: ReadonlyArray<PullRequestComment>;
   itemUrl: string;
   workspaceRoot: string | null;
@@ -69,8 +72,11 @@ export function GitHubItemComments({
 }) {
   const { t } = useTranslation();
 
-  return (
-    <div className="space-y-2">
+  const composer = target ? (
+    <PullRequestCommentComposer target={target} mutation={mutation} />
+  ) : null;
+  const thread = (
+    <>
       {warning ? <PullRequestWarningNote>{warning}</PullRequestWarningNote> : null}
       {comments.length === 0 ? (
         <p className={cn(PR_BODY_TEXT_CLASS_NAME, "py-4 text-center text-muted-foreground")}>
@@ -84,23 +90,55 @@ export function GitHubItemComments({
               comment={comment}
               prUrl={itemUrl}
               workspaceRoot={workspaceRoot}
+              dock={layout === "dock-summary" || layout === "dock-comments"}
               defaultOpen={index >= comments.length - 2}
             />
           ))}
         </div>
       )}
-      {target ? <PullRequestCommentComposer target={target} mutation={mutation} /> : null}
+    </>
+  );
+
+  if (layout !== "dock-comments") {
+    return (
+      <div className="space-y-2">
+        {thread}
+        {composer}
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div
+        role="region"
+        aria-label={t("git:comments")}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 py-2 @md:px-5"
+      >
+        {thread}
+      </div>
+      {composer ? (
+        <div className="shrink-0 border-t border-border/60 px-4 py-3 @md:px-5 [&>div:focus-within]:ring-1 [&>div:focus-within]:ring-ring">
+          {composer}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function PullRequestComments({ detail }: { detail: PullRequestDetail }) {
+function PullRequestComments({
+  detail,
+  layout,
+}: {
+  detail: PullRequestDetail;
+  layout?: CommentLayout;
+}) {
   const commentMutation = usePullRequestCommentMutation();
   const commentTarget: GitHubCommentTarget | null = detail.projectId
     ? { projectId: detail.projectId, repository: detail.repository, number: detail.number }
     : null;
   return (
     <GitHubItemComments
+      layout={layout ?? "page"}
       comments={detail.comments}
       itemUrl={detail.url}
       workspaceRoot={detail.workspaceRoot}
@@ -139,13 +177,14 @@ export function PullRequestDockSummaryTab({
   onOpenThread?: ((id: ThreadId) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const hasMeta = detail.reviewers.length > 0 || detail.labels.length > 0 || threads.length > 0;
+  const hasMeta = detail.reviewers.length > 0 || threads.length > 0;
 
   return (
     <div className="h-full min-h-0 overflow-y-auto overscroll-contain px-4 py-4 @md:px-5">
       <div className="flex flex-col gap-5">
         <div className="text-pretty">
           <PullRequestMarkdown
+            appearance="dock"
             text={detail.body}
             fallback="_No description provided._"
             cwd={detail.workspaceRoot ?? undefined}
@@ -161,14 +200,6 @@ export function PullRequestDockSummaryTab({
                 {detail.reviewers.map((actor) => (
                   <PullRequestActorLabel key={actor.login} actor={actor} className="max-w-full" />
                 ))}
-              </div>
-            ) : null}
-            {detail.labels.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <span className="text-ui-sm font-medium text-muted-foreground">
-                  {t("git:labels")}
-                </span>
-                <GitHubLabelChips labels={detail.labels} className="flex-wrap" />
               </div>
             ) : null}
             {threads.length > 0 ? (
@@ -196,7 +227,7 @@ export function PullRequestDockSummaryTab({
             label={t("git:comments")}
             count={detail.comments.length}
           >
-            <PullRequestComments detail={detail} />
+            <PullRequestComments detail={detail} layout="dock-summary" />
           </PullRequestDisclosureSection>
         ) : null}
       </div>
@@ -214,11 +245,7 @@ export function PullRequestDockCommentsTab({ detail }: { detail: PullRequestDeta
   ) {
     return <PanelStateMessage density="compact">{t("git:noComments")}</PanelStateMessage>;
   }
-  return (
-    <div className="h-full min-h-0 overflow-y-auto overscroll-contain px-4 py-4 @md:px-5">
-      <PullRequestComments detail={detail} />
-    </div>
-  );
+  return <PullRequestComments detail={detail} layout="dock-comments" />;
 }
 
 export function PullRequestDockCommitsTab({ detail }: { detail: PullRequestDetail }) {

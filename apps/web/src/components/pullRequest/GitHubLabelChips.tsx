@@ -23,17 +23,19 @@ export function GitHubLabelDot({
 export function GitHubLabelChips({
   labels,
   limit,
+  wrap,
   className,
 }: {
   labels: ReadonlyArray<PullRequestLabel>;
   limit?: number;
+  wrap?: boolean;
   className?: string;
 }) {
   if (labels.length === 0) return null;
   const shown = limit === undefined ? labels : labels.slice(0, limit);
   const hidden = labels.slice(shown.length);
   return (
-    <span className={cn("flex min-w-0 items-center gap-1", className)}>
+    <span className={cn("flex min-w-0 items-center gap-1", wrap && "flex-wrap gap-1.5", className)}>
       {shown.map((label) => {
         const color = safeGitHubLabelColor(label.color);
         return (
@@ -41,11 +43,18 @@ export function GitHubLabelChips({
             key={label.name}
             variant="outline"
             size="sm"
-            className="max-w-[9rem] gap-1 font-normal text-muted-foreground"
+            className={
+              wrap
+                ? "h-auto max-w-full gap-1.5 rounded-md px-2 py-0.5 text-ui-sm whitespace-normal sm:h-auto sm:text-ui-sm"
+                : "max-w-[9rem] gap-1 font-normal text-muted-foreground"
+            }
             title={label.name}
           >
-            <GitHubLabelDot color={color} />
-            <span className="truncate">{label.name}</span>
+            <GitHubLabelDot
+              color={color}
+              className={wrap ? "size-2 ring-1 ring-foreground/15" : ""}
+            />
+            <span className={wrap ? "min-w-0 wrap-anywhere" : "truncate"}>{label.name}</span>
           </Badge>
         );
       })}

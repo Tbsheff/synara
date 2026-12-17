@@ -14,6 +14,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, LinkIcon, PencilIcon } 
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
+import { GitHubLabelChips } from "./GitHubLabelChips";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import {
@@ -301,6 +302,12 @@ function DockPullRequestHeader({
           ) : null}
         </span>
       </div>
+      {item.labels.length > 0 ? (
+        <div className="mt-1">
+          <span className="sr-only">{t("git:labels")}</span>
+          <GitHubLabelChips labels={item.labels} wrap />
+        </div>
+      ) : null}
     </header>
   );
 }

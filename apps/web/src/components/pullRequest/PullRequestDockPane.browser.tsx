@@ -178,6 +178,77 @@ describe("PullRequestDockPane", () => {
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   });
 
+  it("wraps labels and code and keeps the composer visible while scrolling comments", async () => {
+    const projectId = ProjectId.makeUnsafe("proj-1");
+    const longLabel = "workspace-navigation-and-keyboard-shortcuts".repeat(2);
+    const code =
+      "```ts\nconst selectedFile = workspace.findFileByPath(previousSelection.relativePath);\n```";
+    const comment = makeExternalDetail().comments[0]!;
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        projectId,
+        labels: [
+          { name: "bug", color: "d73a4a" },
+          { name: longLabel, color: "fffefe" },
+        ],
+        body: [
+          "## What changed",
+          "1. Open a file.\n2. Switch branches.",
+          "> Keep the active file in view.",
+          code,
+        ].join("\n\n"),
+        comments: [
+          {
+            ...comment,
+            body: code + "\n\n" + "Confirm the selected file stays in view.\n\n".repeat(20),
+          },
+          { ...comment, id: "last", body: "Confirmed on macOS." },
+        ],
+      }),
+    );
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[720px] w-[340px]">
+          <PullRequestDockPane
+            pane={makePrPane({ pullRequestProjectId: projectId })}
+            hostThreadId={THREAD_ID}
+            pollingEnabled={false}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await expect.element(page.getByRole("heading", { name: "What changed" })).toBeVisible();
+    const label = page.getByText(longLabel).element();
+    const header = label.closest("header")!;
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(label.getBoundingClientRect().height).toBeGreaterThan(
+      page.getByText("bug").element().getBoundingClientRect().height,
+    );
+    expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
+      header.getBoundingClientRect().right,
+    );
+    const descriptionCode = page.getByRole("tabpanel").element().querySelector("pre")!;
+    expect(descriptionCode.scrollWidth).toBeLessThanOrEqual(descriptionCode.clientWidth);
+
+    await page.getByRole("tab", { name: /Comments/ }).click();
+    const panel = page.getByRole("tabpanel").element();
+    const composer = page.getByRole("textbox", { name: /Leave a comment/ }).element();
+    const composerTop = composer.getBoundingClientRect().top;
+    expect(composer.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      panel.getBoundingClientRect().bottom,
+    );
+    const pre = panel.querySelector("pre")!;
+    expect(pre.scrollWidth).toBeLessThanOrEqual(pre.clientWidth);
+    const last = page.getByText("Confirmed on macOS.").element();
+    expect(last.getBoundingClientRect().top).toBeGreaterThan(composerTop);
+    const list = page.getByRole("region", { name: "Comments" }).element();
+    list.scrollTop = list.scrollHeight;
+    expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(composerTop);
+    expect(composer.getBoundingClientRect().top).toBe(composerTop);
+    expect(header.contains(page.getByText(longLabel).element())).toBe(true);
+  });
+
   it("renders Frame 5 compact header, unified readiness strip, underline tabs, inline diff cards, hunk ask action, and inline PR link switching", async () => {
     const pane = makePrPane({
       pullRequestProjectId: ProjectId.makeUnsafe("proj-1"),
