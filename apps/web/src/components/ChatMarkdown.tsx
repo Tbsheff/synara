@@ -67,9 +67,16 @@ import { extractTableMarkdown, rehypeTableLayout } from "../lib/markdownTableLay
 import { showFileReferenceContextMenu } from "../lib/fileReferenceContextMenu";
 import {
   ChatLinkActionsContext,
+  parseGitHubItemUrl,
   resolveGitHubItemClickOpener,
   showLinkContextMenu,
+  type ChatLinkActions,
 } from "../lib/linkContextMenu";
+import { pullRequestDetailQueryOptions } from "../lib/pullRequestQueryOptions";
+import {
+  selectPullRequestPillCheckStatus,
+  type PullRequestPillCheckStatus,
+} from "../lib/pullRequestPillStatus";
 import { useTheme } from "../hooks/useTheme";
 import { useSmoothStreamedText } from "../hooks/useSmoothStreamedText";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -1131,6 +1138,60 @@ function VerifiedWorkspaceFileChip(props: {
   );
 }
 
+function GitHubPullRequestPillLink({
+  href,
+  pullRequestTarget,
+  isStreaming,
+  linkActions,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<"a"> & {
+  href: string;
+  pullRequestTarget: { readonly repository: string; readonly number: number } | null;
+  isStreaming: boolean;
+  linkActions: ChatLinkActions | null;
+}) {
+  const detailInput = pullRequestTarget
+    ? { repository: pullRequestTarget.repository, number: pullRequestTarget.number }
+    : null;
+  const checkStatusQuery = useQuery({
+    ...pullRequestDetailQueryOptions(detailInput, { pollingEnabled: false }),
+    enabled: detailInput !== null && !isStreaming,
+    retry: false,
+    select: selectPullRequestPillCheckStatus,
+  });
+  const checkStatus: PullRequestPillCheckStatus = checkStatusQuery.data ?? "neutral";
+  return (
+    <a
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-check-status={checkStatus}
+      className="chat-markdown-entity-pill chat-markdown-pr-link"
+      onClick={(event: React.MouseEvent) => {
+        if (event.metaKey || event.ctrlKey) return;
+        const openGitHubItem = resolveGitHubItemClickOpener(href, linkActions);
+        if (!openGitHubItem) return;
+        event.preventDefault();
+        openGitHubItem(href);
+      }}
+      onContextMenu={(event: React.MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void showLinkContextMenu({
+          url: href,
+          position: { x: event.clientX, y: event.clientY },
+          actions: linkActions,
+        });
+      }}
+    >
+      <GitPullRequestIcon className="chat-markdown-entity-pill__icon" aria-hidden />
+      <span className="chat-markdown-entity-pill__label">{children}</span>
+    </a>
+  );
+}
+
 function OpenableFileChip(props: {
   targetPath: string;
   theme: "light" | "dark";
@@ -1587,6 +1648,7 @@ const MARKDOWN_COMPONENTS: Components = {
     const {
       isUserVariant,
       usesAutomaticBlockDirection,
+      isStreaming,
       cwd,
       knownAbsoluteFilePaths,
       resolvedTheme,
@@ -1642,23 +1704,36 @@ const MARKDOWN_COMPONENTS: Components = {
       ? null
       : resolveChatFileChipTarget(restoredHref, cwd, knownAbsoluteFilePaths);
     if (!targetPath) {
+      const parsedGitHubItem = isExternalHttp ? parseGitHubItemUrl(restoredHref) : null;
+      const pullRequestTarget =
+        parsedGitHubItem?.kind === "pullRequest" && parsedGitHubItem.number > 0
+          ? parsedGitHubItem
+          : null;
       const isGitHubPullRequest =
-        isExternalHttp && GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref);
-      const prTitle = isGitHubPullRequest ? nodeToPlainText(children).trim() : "";
+        isExternalHttp &&
+        (pullRequestTarget !== null || GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref));
+      if (isGitHubPullRequest) {
+        const prTitle = nodeToPlainText(children).trim();
+        return (
+          <GitHubPullRequestPillLink
+            {...props}
+            href={restoredHref}
+            pullRequestTarget={pullRequestTarget}
+            isStreaming={isStreaming}
+            linkActions={linkActions}
+            {...(prTitle && !props.title ? { title: prTitle } : {})}
+          >
+            {linkedChildren}
+          </GitHubPullRequestPillLink>
+        );
+      }
       return (
         <a
           {...props}
           href={restoredHref}
           target="_blank"
           rel="noopener noreferrer"
-          {...(isGitHubPullRequest && prTitle && !props.title ? { title: prTitle } : {})}
-          className={
-            isGitHubPullRequest
-              ? "chat-markdown-entity-pill chat-markdown-pr-link"
-              : isExternalHttp
-                ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
-                : props.className
-          }
+          className={isExternalHttp ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME : props.className}
           {...(isExternalHttp
             ? {
                 onClick: (event: React.MouseEvent) => {
@@ -1680,22 +1755,10 @@ const MARKDOWN_COMPONENTS: Components = {
               }
             : {})}
         >
-          {isGitHubPullRequest ? (
-            <>
-              <GitPullRequestIcon className="chat-markdown-entity-pill__icon" aria-hidden />
-              <span className="chat-markdown-entity-pill__label">{linkedChildren}</span>
-            </>
-          ) : (
-            <>
-              {isExternalHttp ? (
-                <LinkChipIcon
-                  url={restoredHref}
-                  className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME}
-                />
-              ) : null}
-              {linkedChildren}
-            </>
-          )}
+          {isExternalHttp ? (
+            <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
+          ) : null}
+          {linkedChildren}
         </a>
       );
     }

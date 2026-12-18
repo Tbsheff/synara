@@ -1785,6 +1785,59 @@ label:has(> select#reasoning-effort) select {
   color: var(--status-open);
 }
 
+.chat-markdown .chat-markdown-pr-link[data-check-status="success"] {
+  --pr-pill-status: var(--status-success);
+}
+
+.chat-markdown .chat-markdown-pr-link[data-check-status="failure"] {
+  --pr-pill-status: var(--status-failure);
+}
+
+.chat-markdown .chat-markdown-pr-link[data-check-status="success"],
+.chat-markdown .chat-markdown-pr-link[data-check-status="failure"] {
+  background-color: color-mix(in srgb, var(--pr-pill-status) 7%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--pr-pill-status) 24%, transparent),
+    0 1px 1px 0 oklch(0 0 0 / 0.03);
+}
+
+.dark .chat-markdown .chat-markdown-pr-link[data-check-status="success"],
+.dark .chat-markdown .chat-markdown-pr-link[data-check-status="failure"] {
+  background-color: color-mix(in srgb, var(--pr-pill-status) 9.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pr-pill-status) 26%, transparent);
+}
+
+.chat-markdown .chat-markdown-pr-link[data-check-status="success"]:hover,
+.chat-markdown .chat-markdown-pr-link[data-check-status="failure"]:hover {
+  background-color: color-mix(in srgb, var(--pr-pill-status) 12%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--pr-pill-status) 34%, transparent),
+    0 1px 2px 0 oklch(0 0 0 / 0.05);
+}
+
+.dark .chat-markdown .chat-markdown-pr-link[data-check-status="success"]:hover,
+.dark .chat-markdown .chat-markdown-pr-link[data-check-status="failure"]:hover {
+  background-color: color-mix(in srgb, var(--pr-pill-status) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pr-pill-status) 38%, transparent);
+}
+
+.chat-markdown .chat-markdown-pr-link[data-check-status="success"] .chat-markdown-entity-pill__icon,
+.chat-markdown .chat-markdown-pr-link[data-check-status="failure"] .chat-markdown-entity-pill__icon,
+.chat-markdown
+  .chat-markdown-pr-link[data-check-status="success"]:hover
+  .chat-markdown-entity-pill__icon,
+.chat-markdown
+  .chat-markdown-pr-link[data-check-status="failure"]:hover
+  .chat-markdown-entity-pill__icon,
+.chat-markdown
+  .chat-markdown-pr-link[data-check-status="success"]:focus-visible
+  .chat-markdown-entity-pill__icon,
+.chat-markdown
+  .chat-markdown-pr-link[data-check-status="failure"]:focus-visible
+  .chat-markdown-entity-pill__icon {
+  color: var(--pr-pill-status);
+}
+
 .chat-markdown .chat-markdown-entity-pill__label {
   min-width: 0;
   overflow: hidden;
