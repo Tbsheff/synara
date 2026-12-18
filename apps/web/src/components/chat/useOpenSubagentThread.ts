@@ -3,9 +3,23 @@ import { useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback } from "react";
 
 import { stripDiffSearchParams } from "../../diffRouteSearch";
+import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
 import { useStore } from "../../store";
-import { useSplitViewStore } from "../../splitViewStore";
+import { resolveSplitViewThreadIds, useSplitViewStore } from "../../splitViewStore";
 import { resolveSubagentOpenPlan, type SubagentOpenPlan } from "./openSubagentThread.logic";
+import { resolveActivePullRequestPane } from "./splitPullRequest.logic";
+
+function dismissPullRequestPanes(threadIds: readonly ThreadId[]): void {
+  const store = useRightDockStore.getState();
+  for (const threadId of threadIds) {
+    const activePullRequest = resolveActivePullRequestPane(
+      selectRightDockState(threadId)(useRightDockStore.getState()),
+    );
+    if (!activePullRequest) continue;
+    store.closePane(threadId, activePullRequest.id);
+    store.setDockOpen(threadId, false);
+  }
+}
 
 export function useOpenSubagentThread(input: {
   hostThreadId: ThreadId | null;
@@ -63,10 +77,16 @@ export function useOpenSubagentThread(input: {
           });
           return plan.kind;
         case "focus-pane":
+          if (splitView) {
+            dismissPullRequestPanes(resolveSplitViewThreadIds(splitView));
+          }
           splitStore.setFocusedPane(plan.splitViewId, plan.paneId);
           showInSplit(plan.splitViewId, true);
           return plan.kind;
         case "replace-pane":
+          if (splitView) {
+            dismissPullRequestPanes(resolveSplitViewThreadIds(splitView));
+          }
           splitStore.replacePaneThread(plan.splitViewId, plan.paneId, plan.threadId);
           splitStore.setPanePanelState(plan.splitViewId, plan.paneId, {
             diffTurnId: null,
@@ -87,9 +107,13 @@ export function useOpenSubagentThread(input: {
           ) {
             return plan.kind;
           }
+          if (splitView) {
+            dismissPullRequestPanes(resolveSplitViewThreadIds(splitView));
+          }
           showInSplit(plan.splitViewId, true);
           return plan.kind;
         case "create-split": {
+          dismissPullRequestPanes([plan.sourceThreadId, plan.threadId]);
           const splitViewId = splitStore.createFromDrop({
             sourceThreadId: plan.sourceThreadId,
             ownerProjectId: plan.ownerProjectId,
