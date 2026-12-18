@@ -10,6 +10,8 @@ export function splitViewPaneScopeId(splitViewId: string, paneId: string): strin
   return `${splitViewId}:${paneId}`;
 }
 
+export const HUB_WORKER_PANE_SCOPE_ID = "hub-worker";
+
 export function hubWorkerPaneScopeId(threadId: string): string {
   return `hub-worker:${threadId}`;
 }

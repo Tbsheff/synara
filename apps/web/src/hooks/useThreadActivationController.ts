@@ -46,6 +46,7 @@ export type ThreadActivationControllerInput = {
   openTerminalThreadPage: (threadId: ThreadId) => void;
   prewarmThreadDetailForIntent: (threadId: ThreadId) => void;
   rememberLastThreadRouteNow: (nextLastThreadRoute: LastThreadRoute) => void;
+  resolveInitialHubWorkerThreadId?: ((threadId: ThreadId) => ThreadId | undefined) | undefined;
   routeSplitViewId: string | null | undefined;
   routeThreadId: ThreadId | null | undefined;
   selectedThreadCount: number;
@@ -67,6 +68,7 @@ export function activateThreadFromSidebarIntent(
     navigate,
     prewarmThreadDetailForIntent,
     rememberLastThreadRouteNow,
+    resolveInitialHubWorkerThreadId,
     routeSplitViewId,
     routeThreadId,
     selectedThreadCount,
@@ -295,12 +297,17 @@ function activateThreadSingle(input: ThreadActivationControllerInput, threadId: 
     input.openChatThreadPage(threadId);
   }
 
+  const initialHubWorkerThreadId = input.resolveInitialHubWorkerThreadId?.(threadId);
+  if (initialHubWorkerThreadId) {
+    input.prewarmThreadDetailForIntent(initialHubWorkerThreadId);
+  }
+
   void input.navigate({
     to: "/$threadId",
     params: { threadId },
     search: (previous) => ({
       ...previous,
-      hubWorker: undefined,
+      hubWorker: initialHubWorkerThreadId,
       splitViewId: undefined,
     }),
   });
@@ -319,6 +326,7 @@ export function useThreadActivationController(input: ThreadActivationControllerI
     openTerminalThreadPage,
     prewarmThreadDetailForIntent,
     rememberLastThreadRouteNow,
+    resolveInitialHubWorkerThreadId,
     routeSplitViewId,
     routeThreadId,
     selectedThreadCount,
@@ -342,6 +350,7 @@ export function useThreadActivationController(input: ThreadActivationControllerI
         openTerminalThreadPage,
         prewarmThreadDetailForIntent,
         rememberLastThreadRouteNow,
+        resolveInitialHubWorkerThreadId,
         routeSplitViewId,
         routeThreadId,
         selectedThreadCount,

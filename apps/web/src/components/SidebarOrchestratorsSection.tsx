@@ -17,6 +17,7 @@ import {
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
 import { useStore } from "../store";
+import { useHubViewStateStore } from "../hubViewStateStore";
 import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
 import type { Project } from "../types";
@@ -161,6 +162,11 @@ export function SidebarOrchestratorsSection({
     cancelHoverPrewarm();
     if (row.active) return;
     prefetchProjectAgent(row.id);
+    const rememberedWorkerId =
+      useHubViewStateStore.getState().viewStateByProjectId[row.id]?.openWorkerThreadId ?? null;
+    if (rememberedWorkerId && hasThreadDetailResumeCursor(rememberedWorkerId)) {
+      prewarmThreadDetail(rememberedWorkerId);
+    }
     if (!row.coordinatorThreadId) return;
     if (hasThreadDetailResumeCursor(row.coordinatorThreadId)) {
       prewarmThreadDetail(row.coordinatorThreadId);
@@ -177,6 +183,11 @@ export function SidebarOrchestratorsSection({
     prefetchProjectAgent(row.id);
     if (row.coordinatorThreadId && !row.active) {
       prewarmThreadDetailForActivation(row.coordinatorThreadId);
+    }
+    const rememberedWorkerId =
+      useHubViewStateStore.getState().viewStateByProjectId[row.id]?.openWorkerThreadId ?? null;
+    if (rememberedWorkerId && !row.active) {
+      prewarmThreadDetailForActivation(rememberedWorkerId);
     }
   };
 
