@@ -1,11 +1,30 @@
 import "../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ThreadId } from "@synara/contracts";
+import {
+  ThreadId,
+  type PullRequestCheckStatus,
+  type PullRequestDetail,
+  type PullRequestDetailInput,
+} from "@synara/contracts";
 import { useEffect } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+
+const pullRequestDetailMock =
+  vi.fn<(input: PullRequestDetailInput) => Promise<PullRequestDetail>>();
+
+const mockNativeApi = {
+  pullRequests: {
+    detail: pullRequestDetailMock,
+  },
+};
+
+vi.mock("~/nativeApi", () => ({
+  readNativeApi: () => mockNativeApi,
+  ensureNativeApi: () => mockNativeApi,
+}));
 
 import { useTheme } from "../hooks/useTheme";
 import ChatMarkdown from "./ChatMarkdown";
@@ -46,7 +65,79 @@ function groupPillRectsByRow(pills: ReadonlyArray<HTMLElement>): DOMRect[][] {
   return rows;
 }
 
+function makePullRequestDetail(
+  repository: string,
+  number: number,
+  checkStatuses: ReadonlyArray<PullRequestCheckStatus>,
+): PullRequestDetail {
+  return {
+    projectId: null,
+    projectTitle: null,
+    workspaceRoot: null,
+    repository,
+    number,
+    title: `PR #${number}`,
+    body: "",
+    url: `https://github.com/${repository}/pull/${number}`,
+    author: null,
+    state: "open",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    mergeability: "mergeable",
+    mergeStateStatus: "CLEAN",
+    reviewDecision: null,
+    additions: 1,
+    deletions: 0,
+    changedFiles: 1,
+    headBranch: `feat-${number}`,
+    baseBranch: "main",
+    createdAt: "2026-12-17T00:00:00.000Z",
+    updatedAt: "2026-12-17T00:00:00.000Z",
+    mergedAt: null,
+    closedAt: null,
+    maintainerCanModify: false,
+    reviewers: [],
+    labels: [],
+    checks: checkStatuses.map((status, index) => ({
+      name: `check-${index + 1}`,
+      status,
+      description: null,
+      url: null,
+      startedAt: null,
+      completedAt: null,
+    })),
+    comments: [],
+    commentsTruncated: false,
+    commentsIncomplete: false,
+    commits: [],
+    mergeCapabilities: {
+      merge: false,
+      squash: false,
+      rebase: false,
+      deleteBranchOnMerge: false,
+    },
+    stack: null,
+    stackMetadataIncomplete: false,
+  };
+}
+
+function resolveCssVarColor(variableName: string, container: HTMLElement): string {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${variableName})`;
+  container.appendChild(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}
+
 describe("ChatMarkdown inline thread and PR link pills", () => {
+  beforeEach(() => {
+    pullRequestDetailMock.mockReset();
+    pullRequestDetailMock.mockImplementation(({ repository, number }) =>
+      Promise.resolve(makePullRequestDetail(repository, number, [])),
+    );
+  });
+
   afterEach(() => {
     localStorage.removeItem("synara:theme");
     document.documentElement.classList.remove("dark");
@@ -172,4 +263,102 @@ describe("ChatMarkdown inline thread and PR link pills", () => {
       queryClient.clear();
     }
   });
+
+  for (const theme of ["dark", "light"] as const) {
+    it(`colors PR pills by check status without changing pill height in ${theme} mode`, async () => {
+      await page.viewport(960, 720);
+      let resolvePending!: (detail: PullRequestDetail) => void;
+      const pendingPromise = new Promise<PullRequestDetail>((resolve) => {
+        resolvePending = resolve;
+      });
+      pullRequestDetailMock.mockImplementation(({ repository, number }) => {
+        if (number === 19349) {
+          return Promise.resolve(makePullRequestDetail(repository, number, ["success", "success"]));
+        }
+        if (number === 19350) {
+          return Promise.resolve(makePullRequestDetail(repository, number, ["success", "failure"]));
+        }
+        if (number === 19351) {
+          return pendingPromise;
+        }
+        return Promise.resolve(makePullRequestDetail(repository, number, ["pending"]));
+      });
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const markdown = [
+        "Passing [PR #19349](https://github.com/Tbsheff/synara/pull/19349),",
+        "duplicate [PR #19349 files](https://github.com/Tbsheff/synara/pull/19349/files),",
+        "failing [PR #19350](https://github.com/Tbsheff/synara/pull/19350),",
+        "loading [PR #19351](https://github.com/Tbsheff/synara/pull/19351),",
+        "pending [PR #19352](https://github.com/Tbsheff/synara/pull/19352).",
+      ].join(" ");
+
+      const mounted = await render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeModeEffect mode={theme} />
+          <div
+            data-testid="pr-status-pane"
+            className="bg-background p-4 text-foreground"
+            style={{ width: 640 }}
+          >
+            <ChatMarkdown text={markdown} cwd={undefined} style={getChatTranscriptTextStyle(14)} />
+          </div>
+        </QueryClientProvider>,
+      );
+
+      try {
+        await vi.waitFor(() => {
+          expect(document.documentElement.classList.contains("dark")).toBe(theme === "dark");
+        });
+
+        const pane = mounted.getByTestId("pr-status-pane").element() as HTMLElement;
+        const pills = [...pane.querySelectorAll<HTMLElement>(".chat-markdown-pr-link")];
+        expect(pills).toHaveLength(5);
+        const [passPill, duplicatePassPill, failPill, loadingPill, pendingPill] = pills;
+
+        expect(loadingPill!.dataset.checkStatus).toBe("neutral");
+
+        await vi.waitFor(() => {
+          expect(passPill!.dataset.checkStatus).toBe("success");
+          expect(duplicatePassPill!.dataset.checkStatus).toBe("success");
+          expect(failPill!.dataset.checkStatus).toBe("failure");
+          expect(pendingPill!.dataset.checkStatus).toBe("neutral");
+        });
+
+        const expectedSuccessColor = resolveCssVarColor("--status-success", pane);
+        const expectedFailureColor = resolveCssVarColor("--status-failure", pane);
+        const passIcon = passPill!.querySelector<SVGElement>(".chat-markdown-entity-pill__icon")!;
+        const failIcon = failPill!.querySelector<SVGElement>(".chat-markdown-entity-pill__icon")!;
+        const pendingIcon = pendingPill!.querySelector<SVGElement>(
+          ".chat-markdown-entity-pill__icon",
+        )!;
+
+        expect(getComputedStyle(passIcon).color).toBe(expectedSuccessColor);
+        expect(getComputedStyle(failIcon).color).toBe(expectedFailureColor);
+        expect(getComputedStyle(pendingIcon).color).not.toBe(expectedSuccessColor);
+        expect(getComputedStyle(pendingIcon).color).not.toBe(expectedFailureColor);
+
+        const neutralHeight = pendingPill!.getBoundingClientRect().height;
+        expect(Math.abs(passPill!.getBoundingClientRect().height - neutralHeight)).toBeLessThan(
+          0.5,
+        );
+        expect(Math.abs(failPill!.getBoundingClientRect().height - neutralHeight)).toBeLessThan(
+          0.5,
+        );
+
+        const callsFor19349 = pullRequestDetailMock.mock.calls.filter(
+          ([input]) => input.number === 19349,
+        );
+        expect(callsFor19349).toHaveLength(1);
+
+        resolvePending(makePullRequestDetail("Tbsheff/synara", 19351, ["cancelled"]));
+        await vi.waitFor(() => {
+          expect(loadingPill!.dataset.checkStatus).toBe("failure");
+        });
+      } finally {
+        await mounted.unmount();
+        queryClient.clear();
+      }
+    });
+  }
 });
