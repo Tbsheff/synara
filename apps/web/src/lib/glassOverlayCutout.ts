@@ -2,10 +2,13 @@
 
 import { FLOATING_OVERLAY_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 
-// Hover cards appear on every row crossing; re-clipping the app for each changes compositing, so they get a dense fill in index.css.
-const HOVER_OVERLAY_SELECTOR = '[data-slot="tooltip-popup"], [data-slot="preview-card-popup"]';
+const NON_CLIPPED_OVERLAY_SELECTOR =
+  '[data-slot="tooltip-popup"], [data-slot="preview-card-popup"], [data-slot="toast-root"], [data-slot="toast-popup"]';
 
-const OVERLAY_SELECTOR = `:is(.${FLOATING_OVERLAY_SURFACE_CLASS_NAME}, .composer-picker-menu-surface, .chat-composer-surface):not(${HOVER_OVERLAY_SELECTOR})`;
+const NON_CLIPPED_PORTAL_SELECTOR =
+  '[data-slot="toast-portal"], [data-slot="toast-portal-anchored"]';
+
+const OVERLAY_SELECTOR = `:is(.${FLOATING_OVERLAY_SURFACE_CLASS_NAME}, .composer-picker-menu-surface, .chat-composer-surface):not(${NON_CLIPPED_OVERLAY_SELECTOR})`;
 
 const MIN_OVERLAY_OPACITY = 0.5;
 
@@ -213,7 +216,7 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
   ): number => {
     const overlays: HTMLElement[] = [];
     for (const child of document.body.children) {
-      if (child === root || child === svg) continue;
+      if (child === root || child === svg || child.matches(NON_CLIPPED_PORTAL_SELECTOR)) continue;
       if (child.matches(OVERLAY_SELECTOR)) overlays.push(child as HTMLElement);
       overlays.push(...child.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR));
     }
@@ -324,7 +327,14 @@ export function installGlassOverlayCutout(root: HTMLElement): () => void {
   const containerObserver = new MutationObserver(schedule);
   const observeContainers = () => {
     for (const child of document.body.children) {
-      if (child === root || child === svg || observedContainers.has(child)) continue;
+      if (
+        child === root ||
+        child === svg ||
+        observedContainers.has(child) ||
+        child.matches(NON_CLIPPED_PORTAL_SELECTOR)
+      ) {
+        continue;
+      }
       observedContainers.add(child);
       containerObserver.observe(child, { attributes: true, childList: true, subtree: true });
     }

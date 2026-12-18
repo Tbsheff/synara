@@ -4273,7 +4273,9 @@ diffs-container {
     [data-glass-backed],
     .composer-speed-menu,
     [data-slot="tooltip-popup"],
-    [data-slot="preview-card-popup"]
+    [data-slot="preview-card-popup"],
+    [data-slot="toast-root"],
+    [data-slot="toast-popup"]
   ),
 :root[data-window-material="translucent"]
   #root
