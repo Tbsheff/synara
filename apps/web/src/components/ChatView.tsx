@@ -175,7 +175,7 @@ import { splitComposerDropzoneFiles, useComposerDropzone } from "../hooks/useCom
 import { useComposerImageIntake } from "../hooks/useComposerImageIntake";
 import { useComposerSlashCommands } from "../hooks/useComposerSlashCommands";
 import { useClaudeContextCompaction } from "../hooks/useClaudeContextCompaction";
-import { useDiffRouteSearch } from "../hooks/useDiffRouteSearch";
+import { useChatViewRouteSearch } from "../hooks/useDiffRouteSearch";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useTheme } from "../hooks/useTheme";
@@ -357,6 +357,7 @@ import { ChatSurfaceHeader } from "./chat/ChatSurfaceHeader";
 import { useAsyncUserInputResponse } from "./chat/useAsyncUserInputResponse";
 import { BackgroundTaskStopContext } from "./chat/BackgroundTaskRow";
 import { ChatTranscriptPane } from "./chat/ChatTranscriptPane";
+import { MAX_SECONDARY_WARM_TIMELINES } from "./chat/WarmMessagesTimelinePool";
 import { ComposerActiveTaskListCard } from "./chat/ComposerActiveTaskListCard";
 import { ComposerBranchMismatchBanner } from "./chat/ComposerBranchMismatchBanner";
 import { ComposerCapsule, ComposerCapsuleRow } from "./chat/ComposerCapsule";
@@ -669,6 +670,7 @@ interface ChatViewProps {
   surfaceMode?: "single" | "split";
   presentationMode?: "default" | "editor";
   isFocusedPane?: boolean;
+  isPaneVisible?: boolean;
   panelState?: SplitViewPanePanelState;
   onToggleDiffPanel?: () => void;
   onToggleRightDock?: () => void;
@@ -796,6 +798,7 @@ const ChatView = memo(function ChatView({
   surfaceMode: surfaceModeProp,
   presentationMode: presentationModeProp,
   isFocusedPane: isFocusedPaneProp,
+  isPaneVisible: isPaneVisibleProp,
   panelState,
   onToggleDiffPanel,
   onToggleRightDock,
@@ -833,6 +836,7 @@ const ChatView = memo(function ChatView({
   const surfaceMode = surfaceModeProp ?? "single";
   const presentationMode = presentationModeProp ?? "default";
   const isFocusedPane = isFocusedPaneProp ?? true;
+  const isPaneVisible = isPaneVisibleProp ?? true;
   const viewModeAction = viewModeActionProp ?? null;
   const composerStatusInBar = composerStatusTargetProp !== undefined;
   const isMateChat = renderTranscript !== undefined;
@@ -860,7 +864,7 @@ const ChatView = memo(function ChatView({
   const navigate = useNavigate();
   const designCanvasAccess = useDesignCanvasAccess();
   const { continueThreadHandoff, createThreadHandoff } = useThreadHandoff();
-  const rawSearch = useDiffRouteSearch();
+  const rawSearch = useChatViewRouteSearch();
   const activeSplitView = useSplitViewStore(
     useMemo(() => selectSplitView(rawSearch.splitViewId ?? null), [rawSearch.splitViewId]),
   );
@@ -1145,12 +1149,22 @@ const ChatView = memo(function ChatView({
     if (!activeThread || activeThreadBranchAtActivation?.threadId === activeThread.id) {
       return;
     }
+    if (activeThread.settledAt == null) {
+      pendingThreadBranchActivationRef.current = null;
+      if (settledThreadBranchWarningDismissedThreadId === null) {
+        return;
+      }
+      const settle = window.setTimeout(() => {
+        setSettledThreadBranchWarningDismissedThreadId(null);
+      }, 0);
+      return () => window.clearTimeout(settle);
+    }
     // Stored post-paint: writing on the activating commit would re-render the whole chat before first paint; the ref keeps the first capture.
     if (pendingThreadBranchActivationRef.current?.threadId !== activeThread.id) {
       pendingThreadBranchActivationRef.current = {
         threadId: activeThread.id,
         branch: activeThread.branch,
-        isSettled: activeThread.settledAt != null,
+        isSettled: true,
       };
     }
     const activation = pendingThreadBranchActivationRef.current;
@@ -1165,6 +1179,7 @@ const ChatView = memo(function ChatView({
     pendingThreadBranchActivationRef,
     activeThread,
     activeThreadBranchAtActivation?.threadId,
+    settledThreadBranchWarningDismissedThreadId,
   ]);
   const settledThreadBranchAtActivation =
     activeThreadBranchAtActivation !== null &&
@@ -3398,11 +3413,6 @@ const ChatView = memo(function ChatView({
   const externalProjectPanelOpen = externalProjectPanel?.open ?? false;
   useLayoutEffect(() => {
     if (!mainContentElement) return;
-    const width = mainContentElement.clientWidth;
-    setIsNarrowChatColumn(width > 0 && width < ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX);
-  }, [mainContentElement, rightDockOpen, externalProjectPanelOpen]);
-  useLayoutEffect(() => {
-    if (!mainContentElement) return;
     const update = () => {
       const width = mainContentElement.clientWidth;
       setIsNarrowChatColumn(width > 0 && width < ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX);
@@ -4005,12 +4015,28 @@ const ChatView = memo(function ChatView({
   useEffect(() => {
     dragDepthRef.current = 0;
     const settle = window.setTimeout(() => {
-      setComposerHighlightedItemId(null);
-      setComposerCursor(
-        collapseExpandedComposerCursor(promptRef.current, promptRef.current.length),
+      const nextCursor = collapseExpandedComposerCursor(
+        promptRef.current,
+        promptRef.current.length,
       );
-      setComposerTrigger(detectComposerTrigger(promptRef.current, promptRef.current.length));
-      setIsDragOverComposer(false);
+      const nextTrigger = detectComposerTrigger(promptRef.current, promptRef.current.length);
+      setComposerHighlightedItemId((current) => (current === null ? current : null));
+      setComposerCursor((current) => (current === nextCursor ? current : nextCursor));
+      setComposerTrigger((current) => {
+        if (current === nextTrigger) return current;
+        if (
+          current &&
+          nextTrigger &&
+          current.kind === nextTrigger.kind &&
+          current.query === nextTrigger.query &&
+          current.rangeStart === nextTrigger.rangeStart &&
+          current.rangeEnd === nextTrigger.rangeEnd
+        ) {
+          return current;
+        }
+        return nextTrigger;
+      });
+      setIsDragOverComposer((current) => (current ? false : current));
     }, 0);
     return () => window.clearTimeout(settle);
   }, [
@@ -7180,6 +7206,8 @@ const ChatView = memo(function ChatView({
     shouldRenderChatPaneContent && !isCenteredEmptyLanding && !renderTranscript ? (
       <ChatTranscriptPane
         activeThreadId={activeThread.id}
+        isPaneVisible={isPaneVisible}
+        maxWarmTimelineSlots={surfaceMode === "split" ? MAX_SECONDARY_WARM_TIMELINES : undefined}
         activeTurnId={activeTurnIdForTranscript}
         agentActivityDetail={openAgentActivityDetail}
         hasMessages={timelineEntries.length > 0}

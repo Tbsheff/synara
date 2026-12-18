@@ -93,6 +93,7 @@ export interface RightDockHubConfig {
 interface RightDockProps {
   state: RightDockThreadState;
   hub?: RightDockHubConfig | undefined;
+  renderWarmHubContent?: ((context: { readonly isVisible: boolean }) => ReactNode) | undefined;
   maximized?: boolean | undefined;
   onMaximizedChange?: ((maximized: boolean) => void) | undefined;
   minWidth: number;
@@ -267,49 +268,70 @@ export function RightDock(props: RightDockProps) {
     }),
     [minWidth, resolveMaxWidth, shouldAcceptWidth, widthStorageKey],
   );
+  const shellWidthRef = useRef(0);
+  const applyOpenWidthRef = useRef<() => void>(() => {});
+  const applyOpenWidth = () => {
+    const wrapper = wrapperRef.current;
+    const shell = wrapper?.parentElement;
+    if (!wrapper || !shell) return;
+    const shellWidth = shellWidthRef.current || shell.getBoundingClientRect().width;
+    shellWidthRef.current = shellWidth;
+    const nextTooNarrow = shellWidth > 0 && shellWidth < RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX;
+    setShellTooNarrowForSplit((current) => (current === nextTooNarrow ? current : nextTooNarrow));
+    if (!props.state.open || isMobile || nextTooNarrow) {
+      return;
+    }
+    const preferredWidth = activePaneKind ? RIGHT_DOCK_PREFERRED_WIDTH[activePaneKind] : undefined;
+    const storedWidth = widthStorageKey
+      ? getLocalStorageItem(widthStorageKey, Schema.Finite)
+      : null;
+    const savedWidth = storedWidth === null ? null : Math.max(minWidth, storedWidth);
+    const acceptedStoredWidth =
+      savedWidth !== null &&
+      probeSidebarWidth(wrapper, () => shouldAcceptWidth({ nextWidth: savedWidth, wrapper }))
+        ? savedWidth
+        : null;
+    const openWidth = resolveRightDockWidthPx({
+      shellWidthPx: shellWidth,
+      minWidthPx: minWidth,
+      openWidthFraction,
+      preferredWidthPx: preferredWidth,
+      acceptedStoredWidthPx: acceptedStoredWidth,
+    });
+    if (openWidth > 0) {
+      wrapper.style.setProperty("--sidebar-width", `${openWidth}px`);
+    }
+  };
+  useLayoutEffect(() => {
+    applyOpenWidthRef.current = applyOpenWidth;
+  });
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
     const shell = wrapper?.parentElement;
     if (!wrapper || !shell) {
       return;
     }
-    const preferredWidth = activePaneKind ? RIGHT_DOCK_PREFERRED_WIDTH[activePaneKind] : undefined;
-    const readStoredWidth = () =>
-      widthStorageKey ? getLocalStorageItem(widthStorageKey, Schema.Finite) : null;
-    const updateWidth = (storedWidth: number | null) => {
+    const measureShell = () => {
       const shellWidth = shell.getBoundingClientRect().width;
+      shellWidthRef.current = shellWidth;
       const nextTooNarrow = shellWidth > 0 && shellWidth < RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX;
       setShellTooNarrowForSplit((current) => (current === nextTooNarrow ? current : nextTooNarrow));
-      if (!props.state.open || isMobile || nextTooNarrow) {
-        return;
-      }
-      const savedWidth = storedWidth === null ? null : Math.max(minWidth, storedWidth);
-      const acceptedStoredWidth =
-        savedWidth !== null &&
-        probeSidebarWidth(wrapper, () => shouldAcceptWidth({ nextWidth: savedWidth, wrapper }))
-          ? savedWidth
-          : null;
-      const openWidth = resolveRightDockWidthPx({
-        shellWidthPx: shellWidth,
-        minWidthPx: minWidth,
-        openWidthFraction,
-        preferredWidthPx: preferredWidth,
-        acceptedStoredWidthPx: acceptedStoredWidth,
-      });
-      if (openWidth > 0) {
-        wrapper.style.setProperty("--sidebar-width", `${openWidth}px`);
-      }
+      applyOpenWidthRef.current();
     };
-    const deferred = createResizeDragDeferral(() => {
-      updateWidth(readStoredWidth());
-    });
-    updateWidth(readStoredWidth());
+    const deferred = createResizeDragDeferral(measureShell);
+    measureShell();
     const observer = new ResizeObserver(deferred.run);
     observer.observe(shell);
     return () => {
       observer.disconnect();
       deferred.dispose();
     };
+  }, []);
+  useLayoutEffect(() => {
+    if (!props.state.open || isMobile) {
+      return;
+    }
+    applyOpenWidthRef.current();
   }, [
     isMobile,
     props.state.open,
@@ -326,16 +348,35 @@ export function RightDock(props: RightDockProps) {
   const [seenMaximized, setSeenMaximized] = useState(maximized);
   const [motionState, setMotionState] = useState<{
     key: RightDockProps["motionKey"];
+    open: boolean;
     allow: boolean;
-  }>(() => ({ key: props.motionKey, allow: !props.state.open && !props.suppressMotion }));
+  }>(() => ({
+    key: props.motionKey,
+    open: props.state.open,
+    allow: !props.state.open && !props.suppressMotion,
+  }));
   if (maximized !== seenMaximized) {
     setSeenMaximized(maximized);
-    if (motionState.allow) {
-      setMotionState({ key: props.motionKey, allow: false });
+    if (
+      motionState.allow ||
+      motionState.key !== props.motionKey ||
+      motionState.open !== props.state.open
+    ) {
+      setMotionState({ key: props.motionKey, open: props.state.open, allow: false });
     }
-  }
-  if (props.suppressMotion && (motionState.key !== props.motionKey || motionState.allow)) {
-    setMotionState({ key: props.motionKey, allow: false });
+  } else if (props.suppressMotion) {
+    if (
+      motionState.key !== props.motionKey ||
+      motionState.open !== props.state.open ||
+      motionState.allow
+    ) {
+      setMotionState({ key: props.motionKey, open: props.state.open, allow: false });
+    }
+  } else if (motionState.key !== props.motionKey) {
+    const nextAllow = motionState.open === props.state.open ? motionState.allow : false;
+    setMotionState({ key: props.motionKey, open: props.state.open, allow: nextAllow });
+  } else if (motionState.open !== props.state.open) {
+    setMotionState({ key: props.motionKey, open: props.state.open, allow: motionState.allow });
   }
   const shouldSuppressChromeMotion =
     props.suppressMotion === true || !(motionState.key === props.motionKey && motionState.allow);
@@ -344,10 +385,18 @@ export function RightDock(props: RightDockProps) {
     if (props.suppressMotion || !shouldSuppressChromeMotion) {
       return;
     }
-    const frameId = window.requestAnimationFrame(() => {
-      setMotionState({ key: props.motionKey, allow: true });
+    let secondFrameId: number | null = null;
+    const firstFrameId = window.requestAnimationFrame(() => {
+      secondFrameId = window.requestAnimationFrame(() => {
+        setMotionState((current) =>
+          current.key === props.motionKey && !current.allow ? { ...current, allow: true } : current,
+        );
+      });
     });
-    return () => window.cancelAnimationFrame(frameId);
+    return () => {
+      window.cancelAnimationFrame(firstFrameId);
+      if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId);
+    };
   }, [props.motionKey, props.suppressMotion, shouldSuppressChromeMotion]);
 
   const chromeMotionClass = shouldSuppressChromeMotion
@@ -530,20 +579,27 @@ export function RightDock(props: RightDockProps) {
             </IconButton>
           </div>
           <div className="relative min-h-0 flex-1">
-            {hubConfig ? (
+            {hubConfig || props.renderWarmHubContent ? (
               <div
-                data-hub-right-pane-content=""
+                data-hub-right-pane-content={hubConfig ? "" : undefined}
                 className={cn(
                   RIGHT_DOCK_PANE_SLOT_CLASS_NAME,
                   "flex-col overflow-hidden",
-                  activePane === null ? undefined : "invisible pointer-events-none",
+                  hubConfig && props.state.open && activePane === null
+                    ? "z-0 [content-visibility:visible]"
+                    : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]",
                 )}
-                aria-hidden={props.state.open && activePane === null ? undefined : true}
-                inert={props.state.open && activePane === null ? undefined : true}
+                aria-hidden={
+                  hubConfig && props.state.open && activePane === null ? undefined : true
+                }
+                inert={hubConfig && props.state.open && activePane === null ? undefined : true}
               >
-                {hubConfig.renderContent({ isVisible: props.state.open && activePane === null })}
+                {(hubConfig?.renderContent ?? props.renderWarmHubContent)!({
+                  isVisible: Boolean(hubConfig) && props.state.open && activePane === null,
+                })}
               </div>
-            ) : activePane === null && props.launcherItems ? (
+            ) : null}
+            {!hubConfig && activePane === null && props.launcherItems ? (
               <RightDockLauncher items={props.launcherItems} onOpen={props.onAddPane} />
             ) : null}
             {renderedPanes.map((pane) => {

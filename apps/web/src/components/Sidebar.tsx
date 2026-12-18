@@ -264,7 +264,7 @@ import { resolveComposerSlashRootBranch } from "../composerSlashCommands";
 import { dispatchThreadRename } from "../lib/threadRename";
 import { quotePosixShellArgument } from "../lib/shellQuote";
 import { useStableValue } from "~/hooks/useStableValue";
-import { type SidebarThreadSummary, type Thread } from "../types";
+import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import {
   useAutomationList,
   formatCadence,
@@ -273,7 +273,6 @@ import {
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { shouldRenderTerminalWorkspace } from "./ChatView.logic";
-import { isWarmTimelineThread } from "./chat/WarmMessagesTimelinePool";
 import { isModelPickerShortcutScopeActive } from "./chat/ComposerModelPicker.logic";
 import {
   APP_RAIL_GLYPH_CLASS_NAME,
@@ -511,6 +510,7 @@ import {
   resolveThreadRowAriaLabel,
   resolveThreadRowClassName,
   resolveThreadStatusPill,
+  type ThreadStatusPill,
   resolveThreadStatusTrailingIndicator,
   type SidebarDerivedProjectData,
   type SidebarProjectEntry,
@@ -581,7 +581,10 @@ import { AccountFooterControl } from "./account/AccountFooterControl";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
-import { useRightDockStore } from "../rightDockStore";
+import { useGroupPanelClosedStore } from "../groupPanelClosedStore";
+import { useHubViewStateStore } from "../hubViewStateStore";
+import { selectRightDockState, useRightDockStore } from "../rightDockStore";
+import { resolveActivePane } from "../rightDockStore.logic";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { useThreadActivationController } from "../hooks/useThreadActivationController";
 import {
@@ -1502,6 +1505,402 @@ function renderChildThreadStems(
 type SidebarProjectLastActivityAt = ReturnType<
   ReturnType<typeof createProjectLastActivityAtSelector>
 >;
+
+interface ClassicSidebarThreadRowActions {
+  readonly beginThreadDrag: (event: ReactDragEvent<HTMLElement>, threadId: ThreadId) => void;
+  readonly endThreadDrag: () => void;
+  readonly handleThreadClick: (
+    event: MouseEvent<HTMLElement>,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    topLevel: boolean,
+  ) => void;
+  readonly scheduleThreadHoverPrewarm: (threadId: ThreadId) => void;
+  readonly cancelHoverPrewarm: () => void;
+  readonly primeThreadActivation: (
+    event: ReactPointerEvent<HTMLElement>,
+    threadId: ThreadId,
+  ) => void;
+  readonly openRenameThreadDialog: (threadId: ThreadId) => void;
+  readonly handleThreadRenamePointerUp: (
+    event: ReactPointerEvent<HTMLElement>,
+    threadId: ThreadId,
+  ) => void;
+  readonly activateThreadRow: (threadId: ThreadId, row: HTMLElement) => void;
+  readonly handleRowContextMenu: (event: MouseEvent<HTMLElement>, threadId: ThreadId) => void;
+  readonly toggleChildParentCollapsed: (threadId: ThreadId) => void;
+  readonly toggleThreadPinned: (threadId: ThreadId) => void;
+  readonly archiveThreadWithUndo: (threadId: ThreadId) => void;
+  readonly openPrLink: (event: MouseEvent<HTMLElement>, url: string) => void;
+}
+
+interface MemoizedClassicSidebarThreadRowProps {
+  readonly thread: SidebarThreadSummary;
+  readonly topLevel: boolean;
+  readonly projectContextLabel: string | undefined;
+  readonly nestDepth: number;
+  readonly childCount: number;
+  readonly childrenCollapsed: boolean;
+  readonly isLastChild: boolean;
+  readonly guideContinues: readonly boolean[] | undefined;
+  readonly childThreadsTone: ReturnType<typeof resolveChildThreadsTone> | null;
+  readonly threadEntryPoint: "chat" | "terminal";
+  readonly terminalStatus: SidebarThreadTerminalStatus | null;
+  readonly terminalCount: number;
+  readonly isActive: boolean;
+  readonly isHoverCardActive: boolean;
+  readonly isPinned: boolean;
+  readonly isSelected: boolean;
+  readonly isTemporaryThread: boolean;
+  readonly threadStatus: ThreadStatusPill | null;
+  readonly pr: ThreadPullRequest | null;
+  readonly threadAutomations: readonly AutomationDefinition[] | undefined;
+  readonly threadJumpLabel: string | null;
+  readonly hoverProject: Project | null;
+  readonly childThreadCount: number;
+  readonly appSettings: ReturnType<typeof useAppSettings>["settings"];
+  readonly serverCwd: string | null;
+  readonly formatLocale: string;
+  readonly actionsRef: { readonly current: ClassicSidebarThreadRowActions };
+}
+
+function classicThreadStatusPillsEqual(
+  left: ThreadStatusPill | null,
+  right: ThreadStatusPill | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.label === right.label &&
+    left.colorClass === right.colorClass &&
+    left.dotClass === right.dotClass &&
+    left.pulse === right.pulse &&
+    left.dismissible === right.dismissible &&
+    left.dismissalKey === right.dismissalKey
+  );
+}
+
+function guideContinuesEqual(
+  left: readonly boolean[] | undefined,
+  right: readonly boolean[] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+const MemoizedClassicSidebarThreadRow = memo(
+  function MemoizedClassicSidebarThreadRow({
+    thread,
+    topLevel,
+    projectContextLabel,
+    nestDepth,
+    childCount,
+    childrenCollapsed,
+    isLastChild,
+    guideContinues,
+    childThreadsTone,
+    threadEntryPoint,
+    terminalStatus,
+    terminalCount,
+    isActive,
+    isHoverCardActive,
+    isPinned,
+    isSelected,
+    isTemporaryThread,
+    threadStatus,
+    pr,
+    threadAutomations,
+    threadJumpLabel,
+    hoverProject,
+    childThreadCount,
+    appSettings,
+    serverCwd,
+    formatLocale,
+    actionsRef,
+  }: MemoizedClassicSidebarThreadRowProps) {
+    const { t } = useTranslation();
+    const isHighlighted = isActive || isSelected;
+    const secondaryMetaClass = isHighlighted
+      ? "text-muted-foreground dark:text-muted-foreground"
+      : "text-[var(--color-text-foreground-tertiary)]";
+    const rightMetaChips = resolveThreadRowMetaChips({
+      thread,
+      includeHandoffBadge: !isTemporaryThread,
+      handoffShownInAvatar:
+        threadEntryPoint !== "terminal" &&
+        !isGenericChatThreadTitle(thread.title) &&
+        Boolean(thread.handoff?.sourceProvider),
+      threadAutomations,
+    });
+    const prChip = !thread.forkSourceThreadId && pr ? resolveThreadRowPrChip(pr) : null;
+    const hoverAnchorId = createSidebarThreadHoverAnchorId({
+      scope: topLevel ? "chat" : "project",
+      threadId: thread.id,
+    });
+    const trailingStatus = resolveThreadStatusTrailingIndicator({
+      status: threadStatus,
+      slotOccupied: Boolean(threadJumpLabel),
+    });
+    const hoverMetadata = resolveThreadHoverCardMetadata({
+      thread,
+      project: hoverProject,
+    });
+    const hoverStatus = resolveThreadStatusTrailingIndicator({
+      status: threadStatus,
+      isActive: isHoverCardActive,
+    });
+    const nesting =
+      nestDepth > 0 || childCount > 0
+        ? {
+            depth: nestDepth,
+            childCount,
+            childrenCollapsed,
+            isLastChild,
+            guideContinues: guideContinues ?? [],
+          }
+        : undefined;
+    const chipGlyphLeftPx = SIDEBAR_THREAD_ROW_PADDING_PX + nestDepth * SIDEBAR_CHILD_INDENT_PX;
+    const chipLeft = chipGlyphLeftPx - SIDEBAR_CHILD_CHIP_GAP_PX - SIDEBAR_CHILD_CHIP_WIDTH_PX;
+
+    return (
+      <SidebarMenuSubItem
+        data-thread-hover-anchor={hoverAnchorId}
+        className="group/thread-row w-full"
+        data-thread-item
+      >
+        {renderChildThreadStems(nesting, SIDEBAR_THREAD_ROW_PADDING_PX)}
+        {childCount > 0 ? (
+          <SidebarChildThreadsChip
+            count={childCount}
+            collapsed={childrenCollapsed}
+            tone={childThreadsTone ?? "quiet"}
+            onToggle={() => actionsRef.current.toggleChildParentCollapsed(thread.id)}
+            className={cn(
+              "absolute -translate-y-1/2",
+              SIDEBAR_THREAD_ROW_FIRST_LINE_CENTER_CLASS_NAME,
+            )}
+            style={{ left: chipLeft }}
+          />
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger
+            {...SIDEBAR_HOVER_CARD_TRIGGER_PROPS}
+            render={
+              <SidebarMenuSubButton
+                render={<div role="button" tabIndex={0} />}
+                data-thread-entry-point={threadEntryPoint}
+                size="sm"
+                isActive={isActive}
+                aria-label={resolveThreadRowAriaLabel(thread)}
+                aria-description={prChip?.tooltip}
+                className={cn(
+                  resolveThreadRowClassName({
+                    isActive,
+                    isSelected,
+                    isSnoozeReminder: threadStatus?.label === "Reminder",
+                  }),
+                  topLevel ? "pl-2" : null,
+                  "pr-2",
+                )}
+                style={
+                  nestDepth > 0
+                    ? {
+                        paddingLeft:
+                          SIDEBAR_THREAD_ROW_PADDING_PX + nestDepth * SIDEBAR_CHILD_INDENT_PX,
+                      }
+                    : undefined
+                }
+                draggable
+                onDragStart={(event) => actionsRef.current.beginThreadDrag(event, thread.id)}
+                onDragEnd={() => actionsRef.current.endThreadDrag()}
+                onClick={(event) => {
+                  actionsRef.current.handleThreadClick(
+                    event,
+                    thread.id,
+                    thread.projectId,
+                    topLevel,
+                  );
+                }}
+                onMouseEnter={() => actionsRef.current.scheduleThreadHoverPrewarm(thread.id)}
+                onMouseLeave={() => actionsRef.current.cancelHoverPrewarm()}
+                onPointerDown={(event) =>
+                  actionsRef.current.primeThreadActivation(event, thread.id)
+                }
+                onDoubleClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  actionsRef.current.openRenameThreadDialog(thread.id);
+                }}
+                onPointerUp={(event) =>
+                  actionsRef.current.handleThreadRenamePointerUp(event, thread.id)
+                }
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  actionsRef.current.activateThreadRow(thread.id, event.currentTarget);
+                }}
+                onContextMenu={(event) => {
+                  actionsRef.current.handleRowContextMenu(event, thread.id);
+                }}
+              />
+            }
+          >
+            <SidebarThreadRowContent
+              thread={thread}
+              terminalEntryPoint={threadEntryPoint === "terminal"}
+              terminalStatus={terminalStatus}
+              terminalCount={terminalCount}
+              isActive={isActive}
+              variant="standard"
+              pendingStatusColorClass={
+                threadStatus?.label === "Pending Approval" ? threadStatus.colorClass : null
+              }
+              suffix={
+                isTemporaryThread ? (
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-1">
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className="inline-flex shrink-0 items-center text-[var(--color-text-foreground-tertiary)]">
+                            <TemporaryThreadIcon />
+                          </span>
+                        }
+                      />
+                      <TooltipPopup side="top">{t("chat:temporaryChat_ariaLabel")}</TooltipPopup>
+                    </Tooltip>
+                  </div>
+                ) : projectContextLabel ? (
+                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-[var(--color-text-foreground-tertiary)]">
+                    {projectContextLabel}
+                  </span>
+                ) : undefined
+              }
+            />
+            <div className="flex min-w-0 items-center">
+              <div className="relative flex min-w-0 items-center justify-end gap-2 group-hover/thread-row:min-w-12 group-focus-within/thread-row:min-w-12">
+                {rightMetaChips.length > 0 ? (
+                  <div className={cn("shrink-0", THREAD_ROW_META_CHIP_HOVER_FADE_CLASS_NAME)}>
+                    <SidebarMetaChipStack chips={rightMetaChips} />
+                  </div>
+                ) : null}
+                {threadJumpLabel ? (
+                  <ShortcutKbd
+                    shortcutLabel={threadJumpLabel}
+                    title={threadJumpLabel}
+                    groupClassName={cn(THREAD_ROW_META_CHIP_HOVER_FADE_CLASS_NAME, "shrink")}
+                  />
+                ) : null}
+                {trailingStatus ? (
+                  <span
+                    title={trailingStatus.label}
+                    className={threadRowStatusSlotClassName(secondaryMetaClass)}
+                  >
+                    <SidebarStatusTrailingGlyph status={trailingStatus} />
+                  </span>
+                ) : null}
+                {prChip ? (
+                  <div className={cn("shrink-0", THREAD_ROW_META_CHIP_HOVER_FADE_CLASS_NAME)}>
+                    <SidebarMetaChipStack chips={[prChip]} />
+                  </div>
+                ) : null}
+                <SidebarRowHoverActions threadId={thread.id}>
+                  <div className="pointer-events-auto inline-flex items-center gap-2">
+                    <ThreadPinToggleButton
+                      pinned={isPinned}
+                      presentation="inline"
+                      toneClassName={secondaryMetaClass}
+                      onToggle={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        actionsRef.current.toggleThreadPinned(thread.id);
+                      }}
+                    />
+                    <ThreadArchiveActionButton
+                      threadId={thread.id}
+                      toneClassName={secondaryMetaClass}
+                      onArchive={() => actionsRef.current.archiveThreadWithUndo(thread.id)}
+                    />
+                  </div>
+                </SidebarRowHoverActions>
+              </div>
+            </div>
+          </TooltipTrigger>
+          <TooltipPopup
+            {...SIDEBAR_HOVER_CARD_POPUP_PROPS}
+            viewportClassName="[--viewport-inline-padding:0px] py-0"
+            anchor={createThreadHoverCardAnchor(hoverAnchorId)}
+            className={cn(SIDEBAR_HOVER_CARD_SURFACE_CLASS_NAME, "whitespace-normal leading-tight")}
+          >
+            <ThreadHoverCardContent
+              threadId={thread.id}
+              title={thread.title}
+              timeLabel={formatRelativeTime(
+                thread.updatedAt ?? thread.createdAt,
+                undefined,
+                formatLocale,
+              )}
+              projectName={hoverMetadata.projectName}
+              projectCwd={hoverMetadata.projectCwd}
+              projectAppearance={hoverProject?.appearance ?? null}
+              sourceProjectName={hoverMetadata.sourceProjectName}
+              branch={hoverMetadata.branch}
+              worktreeName={hoverMetadata.worktreeName}
+              pullRequest={pr}
+              onOpenPullRequest={(event, url) => actionsRef.current.openPrLink(event, url)}
+              model={thread.modelSelection}
+              modelCatalogQueryOptions={modelQueryOptionsForProviderInstance({
+                provider: thread.modelSelection.provider,
+                instanceId: thread.modelSelection.instanceId ?? thread.modelSelection.provider,
+                settings: appSettings,
+                enabled: false,
+                cwd: resolveProviderDiscoveryCwd({
+                  activeThreadWorktreePath: thread.worktreePath,
+                  activeProjectCwd: hoverProject?.cwd ?? null,
+                  serverCwd,
+                }),
+              })}
+              status={hoverStatus}
+              hostName={null}
+              childThreadCount={childThreadCount}
+            />
+          </TooltipPopup>
+        </Tooltip>
+      </SidebarMenuSubItem>
+    );
+  },
+  (previous, next) =>
+    previous.thread === next.thread &&
+    previous.topLevel === next.topLevel &&
+    previous.projectContextLabel === next.projectContextLabel &&
+    previous.nestDepth === next.nestDepth &&
+    previous.childCount === next.childCount &&
+    previous.childrenCollapsed === next.childrenCollapsed &&
+    previous.isLastChild === next.isLastChild &&
+    guideContinuesEqual(previous.guideContinues, next.guideContinues) &&
+    previous.childThreadsTone === next.childThreadsTone &&
+    previous.threadEntryPoint === next.threadEntryPoint &&
+    previous.terminalStatus === next.terminalStatus &&
+    previous.terminalCount === next.terminalCount &&
+    previous.isActive === next.isActive &&
+    previous.isHoverCardActive === next.isHoverCardActive &&
+    previous.isPinned === next.isPinned &&
+    previous.isSelected === next.isSelected &&
+    previous.isTemporaryThread === next.isTemporaryThread &&
+    classicThreadStatusPillsEqual(previous.threadStatus, next.threadStatus) &&
+    previous.pr === next.pr &&
+    previous.threadAutomations === next.threadAutomations &&
+    previous.threadJumpLabel === next.threadJumpLabel &&
+    previous.hoverProject === next.hoverProject &&
+    previous.childThreadCount === next.childThreadCount &&
+    previous.appSettings === next.appSettings &&
+    previous.serverCwd === next.serverCwd &&
+    previous.formatLocale === next.formatLocale &&
+    previous.actionsRef === next.actionsRef,
+);
 
 interface SidebarDeferredStoreProps {
   readonly sidebarThreadSummaryById: Record<string, SidebarThreadSummary>;
@@ -3538,11 +3937,8 @@ const SidebarInner = memo(function SidebarInner({
       }
       cancelHoverPrewarm();
       prewarmThreadDetailForActivation(threadId);
-      if (!isWarmTimelineThread(threadId)) {
-        setOptimisticActiveThreadId(threadId);
-      }
     },
-    [cancelHoverPrewarm, prewarmThreadDetailForActivation, setOptimisticActiveThreadId],
+    [cancelHoverPrewarm, prewarmThreadDetailForActivation],
   );
 
   const copyThreadIdToClipboard = useCopyThreadIdToClipboard();
@@ -4454,6 +4850,40 @@ const SidebarInner = memo(function SidebarInner({
         activeWorkerThreadId: activeHubWorkerThreadId,
       }
     : null;
+  const resolveInitialHubWorkerThreadId = useCallback(
+    (targetThreadId: ThreadId): ThreadId | undefined => {
+      const targetSummary = sidebarThreadSummaryById[targetThreadId];
+      const hubContext = resolveHubCoordinatorContext({
+        routeThreadId: targetThreadId,
+        projectId: targetSummary?.projectId ?? null,
+        summariesByProjectId,
+        mateProjectIds,
+      });
+      if (!hubContext) return undefined;
+      if (useGroupPanelClosedStore.getState().closedProjectIds.includes(hubContext.projectId)) {
+        return undefined;
+      }
+      const dockState = selectRightDockState(targetThreadId)(useRightDockStore.getState());
+      if (resolveActivePane(dockState) !== null) {
+        return undefined;
+      }
+      const remembered =
+        useHubViewStateStore.getState().viewStateByProjectId[hubContext.projectId]
+          ?.openWorkerThreadId ?? null;
+      if (!remembered || remembered === targetThreadId) {
+        return undefined;
+      }
+      const workerSummary = sidebarThreadSummaryById[remembered];
+      if (workerSummary) {
+        return (workerSummary.archivedAt ?? null) === null ? remembered : undefined;
+      }
+      return useComposerDraftStore.getState().draftThreadsByThreadId[remembered]
+        ? remembered
+        : undefined;
+    },
+    [mateProjectIds, sidebarThreadSummaryById, summariesByProjectId],
+  );
+  const noopSetOptimisticActiveThreadId = useCallback((_targetThreadId: ThreadId) => {}, []);
   const { activateThreadFromSidebarIntent } = useThreadActivationController({
     activeSplitView,
     clearSelection,
@@ -4468,10 +4898,11 @@ const SidebarInner = memo(function SidebarInner({
     openTerminalThreadPage,
     prewarmThreadDetailForIntent: prewarmThreadDetailForActivation,
     rememberLastThreadRouteNow,
+    resolveInitialHubWorkerThreadId,
     routeSplitViewId: routeSearch.splitViewId,
     routeThreadId,
     selectedThreadCount: selectedThreadIds.size,
-    setOptimisticActiveThreadId,
+    setOptimisticActiveThreadId: noopSetOptimisticActiveThreadId,
     setSelectionAnchor,
     setSplitFocusedPane,
     sidebarThreadSummaryById,
@@ -6590,9 +7021,94 @@ const SidebarInner = memo(function SidebarInner({
     );
   }
 
+  const classicThreadRowActionsRef = useRef<ClassicSidebarThreadRowActions>({
+    beginThreadDrag,
+    endThreadDrag,
+    handleThreadClick: (event, threadId, projectId, topLevel) => {
+      const orderedIds = topLevel
+        ? visibleChatThreadIds
+        : ((isOnGroups ? groupProjectSidebarDataById : standardProjectSidebarDataById).get(
+            projectId,
+          )?.orderedProjectThreadIds ?? []);
+      handleThreadClick(event, threadId, orderedIds);
+    },
+    scheduleThreadHoverPrewarm,
+    cancelHoverPrewarm,
+    primeThreadActivation,
+    openRenameThreadDialog,
+    handleThreadRenamePointerUp,
+    activateThreadRow,
+    handleRowContextMenu: (event, threadId) => {
+      event.preventDefault();
+      if (selectedThreadIds.size > 0 && selectedThreadIds.has(threadId)) {
+        void handleMultiSelectContextMenu({
+          x: event.clientX,
+          y: event.clientY,
+        });
+        return;
+      }
+      if (selectedThreadIds.size > 0) {
+        clearSelection();
+      }
+      void handleThreadContextMenu(threadId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+    },
+    toggleChildParentCollapsed,
+    toggleThreadPinned,
+    archiveThreadWithUndo: (threadId) => {
+      void archiveThreadWithUndo(threadId);
+    },
+    openPrLink,
+  });
+  useLayoutEffect(() => {
+    classicThreadRowActionsRef.current = {
+      beginThreadDrag,
+      endThreadDrag,
+      handleThreadClick: (event, threadId, projectId, topLevel) => {
+        const orderedIds = topLevel
+          ? visibleChatThreadIds
+          : ((isOnGroups ? groupProjectSidebarDataById : standardProjectSidebarDataById).get(
+              projectId,
+            )?.orderedProjectThreadIds ?? []);
+        handleThreadClick(event, threadId, orderedIds);
+      },
+      scheduleThreadHoverPrewarm,
+      cancelHoverPrewarm,
+      primeThreadActivation,
+      openRenameThreadDialog,
+      handleThreadRenamePointerUp,
+      activateThreadRow,
+      handleRowContextMenu: (event, threadId) => {
+        event.preventDefault();
+        if (selectedThreadIds.size > 0 && selectedThreadIds.has(threadId)) {
+          void handleMultiSelectContextMenu({
+            x: event.clientX,
+            y: event.clientY,
+          });
+          return;
+        }
+        if (selectedThreadIds.size > 0) {
+          clearSelection();
+        }
+        void handleThreadContextMenu(threadId, {
+          x: event.clientX,
+          y: event.clientY,
+        });
+      },
+      toggleChildParentCollapsed,
+      toggleThreadPinned,
+      archiveThreadWithUndo: (threadId) => {
+        void archiveThreadWithUndo(threadId);
+      },
+      openPrLink,
+    };
+  });
+
   function renderThreadRow(
     thread: SidebarThreadSummary,
-    orderedProjectThreadIds: readonly ThreadId[],
+    _orderedProjectThreadIds: readonly ThreadId[],
     topLevel = false,
     projectContextLabel?: string,
     nesting?: Pick<
@@ -6607,7 +7123,6 @@ const SidebarInner = memo(function SidebarInner({
       visualActiveSidebarThreadId === thread.id || activeHubWorkerThreadId === thread.id;
     const isPinned = pinnedThreadIdSet.has(thread.id);
     const isSelected = selectedThreadIds.has(thread.id);
-    const isHighlighted = isActive || isSelected;
     const threadStatus = resolveThreadStatusForSidebar(thread);
     const pr = prByThreadId.get(thread.id) ?? null;
     const terminalStatus = terminalStatusFromThreadState({
@@ -6618,161 +7133,51 @@ const SidebarInner = memo(function SidebarInner({
     const isTemporaryThread =
       temporaryThreadIds[thread.id] === true ||
       draftThreadsByThreadId[thread.id]?.isTemporary === true;
-    const secondaryMetaClass = isHighlighted
-      ? "text-muted-foreground dark:text-muted-foreground"
-      : "text-[var(--color-text-foreground-tertiary)]";
-    const rightMetaChips = resolveThreadRowMetaChips({
-      thread,
-      includeHandoffBadge: !isTemporaryThread,
-      handoffShownInAvatar:
-        threadEntryPoint !== "terminal" &&
-        !isGenericChatThreadTitle(thread.title) &&
-        Boolean(thread.handoff?.sourceProvider),
-      threadAutomations: automationsByThreadId.get(thread.id),
-    });
-    const prChip = !thread.forkSourceThreadId && pr ? resolveThreadRowPrChip(pr) : null;
-    const threadJumpLabel = visibleThreadJumpLabelByThreadId.get(thread.id) ?? null;
-    const hoverAnchorId = createSidebarThreadHoverAnchorId({
-      scope: topLevel ? "chat" : "project",
-      threadId: thread.id,
-    });
-
     const childCount = nesting?.childCount ?? 0;
     const childrenCollapsed = nesting?.childrenCollapsed === true;
+    const childThreadsTone =
+      childCount > 0
+        ? childrenCollapsed
+          ? resolveChildThreadsTone(
+              resolveChildThreadsTier(
+                collectAgentCreatedDescendants(thread.id, agentChildrenByThreadId),
+                (childThread) =>
+                  resolveActivityPriorityTier(resolveThreadStatusForSidebar(childThread)),
+              ),
+            )
+          : "quiet"
+        : null;
     return (
-      <SidebarMenuSubItem
+      <MemoizedClassicSidebarThreadRow
         key={thread.id}
-        data-thread-hover-anchor={hoverAnchorId}
-        className="group/thread-row w-full"
-        data-thread-item
-      >
-        {renderChildThreadStems(nesting, SIDEBAR_THREAD_ROW_PADDING_PX)}
-        {childCount > 0
-          ? renderChildThreadsChip({
-              threadId: thread.id,
-              count: childCount,
-              collapsed: childrenCollapsed,
-              glyphLeftPx: SIDEBAR_THREAD_ROW_PADDING_PX + nestDepth * SIDEBAR_CHILD_INDENT_PX,
-              overlaysGlyph: false,
-            })
-          : null}
-        <Tooltip>
-          <TooltipTrigger
-            {...SIDEBAR_HOVER_CARD_TRIGGER_PROPS}
-            render={
-              <SidebarMenuSubButton
-                render={<div role="button" tabIndex={0} />}
-                data-thread-entry-point={threadEntryPoint}
-                size="sm"
-                isActive={isActive}
-                aria-label={resolveThreadRowAriaLabel(thread)}
-                aria-description={prChip?.tooltip}
-                className={cn(
-                  resolveThreadRowClassName({
-                    isActive,
-                    isSelected,
-                    isSnoozeReminder: threadStatus?.label === "Reminder",
-                  }),
-                  topLevel ? "pl-2" : null,
-                  "pr-2",
-                )}
-                style={
-                  nestDepth > 0
-                    ? {
-                        paddingLeft:
-                          SIDEBAR_THREAD_ROW_PADDING_PX + nestDepth * SIDEBAR_CHILD_INDENT_PX,
-                      }
-                    : undefined
-                }
-                draggable
-                onDragStart={(event) => beginThreadDrag(event, thread.id)}
-                onDragEnd={endThreadDrag}
-                onClick={(event) => {
-                  handleThreadClick(event, thread.id, orderedProjectThreadIds);
-                }}
-                onMouseEnter={() => scheduleThreadHoverPrewarm(thread.id)}
-                onMouseLeave={cancelHoverPrewarm}
-                onPointerDown={(event) => primeThreadActivation(event, thread.id)}
-                onDoubleClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  openRenameThreadDialog(thread.id);
-                }}
-                onPointerUp={(event) => handleThreadRenamePointerUp(event, thread.id)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") return;
-                  event.preventDefault();
-                  activateThreadRow(thread.id, event.currentTarget);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  if (selectedThreadIds.size > 0 && selectedThreadIds.has(thread.id)) {
-                    void handleMultiSelectContextMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                    });
-                    return;
-                  }
-                  if (selectedThreadIds.size > 0) {
-                    clearSelection();
-                  }
-                  void handleThreadContextMenu(thread.id, {
-                    x: event.clientX,
-                    y: event.clientY,
-                  });
-                }}
-              />
-            }
-          >
-            <SidebarThreadRowContent
-              thread={thread}
-              terminalEntryPoint={threadEntryPoint === "terminal"}
-              terminalStatus={terminalStatus}
-              terminalCount={terminalCount}
-              isActive={isActive}
-              variant="standard"
-              pendingStatusColorClass={
-                threadStatus?.label === "Pending Approval" ? threadStatus.colorClass : null
-              }
-              suffix={
-                isTemporaryThread ? (
-                  <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-1">
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <span className="inline-flex shrink-0 items-center text-[var(--color-text-foreground-tertiary)]">
-                            <TemporaryThreadIcon />
-                          </span>
-                        }
-                      />
-                      <TooltipPopup side="top">{t("chat:temporaryChat_ariaLabel")}</TooltipPopup>
-                    </Tooltip>
-                  </div>
-                ) : projectContextLabel ? (
-                  <span className="min-w-0 max-w-[40%] shrink truncate pl-1 pr-1 text-ui-meta text-[var(--color-text-foreground-tertiary)]">
-                    {projectContextLabel}
-                  </span>
-                ) : undefined
-              }
-            />
-            <div className="flex min-w-0 items-center">
-              {renderThreadRowTrailingCluster({
-                threadJumpLabel,
-                rightMetaChips,
-                prChip,
-                threadStatus,
-                timestampToneClassName: secondaryMetaClass,
-                hoverActions: renderThreadHoverActions({
-                  threadId: thread.id,
-                  toneClassName: secondaryMetaClass,
-                  isPinned,
-                }),
-              })}
-            </div>
-          </TooltipTrigger>
-          {renderThreadHoverCardPopup(thread, hoverAnchorId, activeSidebarThreadId === thread.id)}
-        </Tooltip>
-      </SidebarMenuSubItem>
+        thread={thread}
+        topLevel={topLevel}
+        projectContextLabel={projectContextLabel}
+        nestDepth={nestDepth}
+        childCount={childCount}
+        childrenCollapsed={childrenCollapsed}
+        isLastChild={nesting?.isLastChild === true}
+        guideContinues={nesting?.guideContinues}
+        childThreadsTone={childThreadsTone}
+        threadEntryPoint={threadEntryPoint}
+        terminalStatus={terminalStatus}
+        terminalCount={terminalCount}
+        isActive={isActive}
+        isHoverCardActive={activeSidebarThreadId === thread.id}
+        isPinned={isPinned}
+        isSelected={isSelected}
+        isTemporaryThread={isTemporaryThread}
+        threadStatus={threadStatus}
+        pr={pr}
+        threadAutomations={automationsByThreadId.get(thread.id)}
+        threadJumpLabel={visibleThreadJumpLabelByThreadId.get(thread.id) ?? null}
+        hoverProject={activityProjectById.get(thread.projectId) ?? null}
+        childThreadCount={agentChildrenByThreadId?.get(thread.id)?.length ?? 0}
+        appSettings={appSettings}
+        serverCwd={serverCwd}
+        formatLocale={formatLocale}
+        actionsRef={classicThreadRowActionsRef}
+      />
     );
   }
 
@@ -8700,6 +9105,8 @@ const SidebarInner = memo(function SidebarInner({
               onChangeGroupMode={setActivityGroupMode}
               resolveThreadStatus={resolveThreadStatusForSidebar}
               onOpenThread={activateThreadFromSidebarIntent}
+              onHoverThread={scheduleThreadHoverPrewarm}
+              onPointerDownThread={primeThreadActivation}
               onOpenThreadPullRequest={openThreadPullRequest}
               onSetThreadSettled={setThreadSettledWithToast}
               onReturnSnoozedThread={(threadId) => setThreadSnoozedUntil(threadId, null)}

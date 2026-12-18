@@ -141,6 +141,7 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
   surfaceMode: "single" | "split";
   presentationMode?: "default" | "editor";
   isFocusedPane: boolean;
+  isPaneVisible?: boolean;
   panelState: SplitViewPanePanelState;
   onToggleDiff: () => void;
   onToggleRightDock?: () => void;
@@ -206,6 +207,7 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
       surfaceMode={props.surfaceMode}
       presentationMode={props.presentationMode ?? "default"}
       isFocusedPane={props.isFocusedPane}
+      {...(props.isPaneVisible !== undefined ? { isPaneVisible: props.isPaneVisible } : {})}
       panelState={props.panelState}
       onToggleDiffPanel={props.onToggleDiff}
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}

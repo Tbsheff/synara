@@ -45,16 +45,18 @@ describe("WarmMessagesTimelinePool", () => {
     for (let i = 1; i <= MAX_WARM_TIMELINES; i += 1) {
       state = retainWarmTimelineSlot(state, `t-${i}`);
     }
-    expect(state.retainedIds).toEqual(["t-1", "t-2", "t-3", "t-4", "t-5", "t-6"]);
+    const initialIds = Array.from({ length: MAX_WARM_TIMELINES }, (_, index) => `t-${index + 1}`);
+    expect(state.retainedIds).toEqual(initialIds);
 
     const beforeRevisit = state.retainedIds;
     state = retainWarmTimelineSlot(state, "t-1");
     expect(state.retainedIds).toBe(beforeRevisit);
-    expect(state.lruOrder).toEqual(["t-2", "t-3", "t-4", "t-5", "t-6", "t-1"]);
+    expect(state.lruOrder).toEqual([...initialIds.slice(1), "t-1"]);
 
-    state = retainWarmTimelineSlot(state, "t-7");
-    expect(state.retainedIds).toEqual(["t-1", "t-3", "t-4", "t-5", "t-6", "t-7"]);
-    expect(state.lruOrder).toEqual(["t-3", "t-4", "t-5", "t-6", "t-1", "t-7"]);
+    const nextId = `t-${MAX_WARM_TIMELINES + 1}`;
+    state = retainWarmTimelineSlot(state, nextId);
+    expect(state.retainedIds).toEqual(["t-1", ...initialIds.slice(2), nextId]);
+    expect(state.lruOrder).toEqual([...initialIds.slice(2), "t-1", nextId]);
   });
 
   it("treats freshly allocated equivalent maps/objects as equal so warm reactivations skip re-render", () => {
