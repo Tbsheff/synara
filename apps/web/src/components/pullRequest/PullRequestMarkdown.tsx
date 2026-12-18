@@ -51,6 +51,7 @@ function DetailsSection({
               text={body}
               cwd={cwd}
               isStreaming={false}
+              parseHtml="untrusted"
               onImageExpand={onImageExpand}
               className={className}
             />
@@ -109,6 +110,7 @@ export function PullRequestMarkdown({
             text={section.text}
             cwd={cwd}
             isStreaming={false}
+            parseHtml="untrusted"
             onImageExpand={expandImage}
             defaultWrapCode={dock}
             className={proseClassName}
