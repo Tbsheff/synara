@@ -152,7 +152,7 @@ describe("Sidebar.uiState", () => {
       lastThreadRoute: {
         threadId: "thread-123",
       },
-      activityViewEnabled: false,
+      activityViewEnabled: true,
       activityScope: null,
       activityGroupMode: "time",
     });
@@ -214,9 +214,42 @@ describe("Sidebar.uiState", () => {
       projectThreadListExtraPagesByCwd: {},
       dismissedThreadStatusKeyByThreadId: {},
       lastThreadRoute: null,
-      activityViewEnabled: false,
+      activityViewEnabled: true,
       activityScope: null,
       activityGroupMode: "time",
     });
+  });
+
+  it("defaults Activity view on for missing keys and legacy blobs without a choice flag", () => {
+    expect(readSidebarUiState()).toMatchObject({
+      activityViewEnabled: true,
+      activityScope: null,
+      activityGroupMode: "time",
+    });
+
+    window.localStorage.setItem(
+      "synara:sidebar-ui:v1",
+      JSON.stringify({ activityViewEnabled: false }),
+    );
+    expect(readSidebarUiState().activityViewEnabled).toBe(true);
+  });
+
+  it("keeps Activity view off once persisted with the choice flag", () => {
+    persistSidebarUiState({
+      ...readSidebarUiState(),
+      activityViewEnabled: false,
+    });
+
+    expect(JSON.parse(window.localStorage.getItem("synara:sidebar-ui:v1") ?? "{}")).toMatchObject({
+      activityViewEnabled: false,
+      activityViewChosen: true,
+    });
+    expect(readSidebarUiState().activityViewEnabled).toBe(false);
+
+    persistSidebarUiState({
+      ...readSidebarUiState(),
+      activityViewEnabled: true,
+    });
+    expect(readSidebarUiState().activityViewEnabled).toBe(true);
   });
 });
