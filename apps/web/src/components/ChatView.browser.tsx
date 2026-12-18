@@ -3346,6 +3346,7 @@ describe("ChatView transcript geometry (full app)", () => {
         "synara:sidebar-ui:v1",
         JSON.stringify({
           activityViewEnabled: false,
+          activityViewChosen: true,
           projectThreadListExtraPagesByCwd: { [base.projects[0]!.workspaceRoot]: 10 },
         }),
       );
@@ -3425,7 +3426,10 @@ describe("ChatView transcript geometry (full app)", () => {
       messages: [],
       session: { ...parent.session!, threadId: OTHER_THREAD_ID, updatedAt: olderIso },
     };
-    localStorage.setItem("synara:sidebar-ui:v1", JSON.stringify({ activityViewEnabled: false }));
+    localStorage.setItem(
+      "synara:sidebar-ui:v1",
+      JSON.stringify({ activityViewEnabled: false, activityViewChosen: true }),
+    );
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: { ...base, threads: [parent, ...subagents, other] },
@@ -4551,7 +4555,6 @@ describe("ChatView transcript geometry (full app)", () => {
     });
 
     try {
-      await page.getByRole("button", { name: "Switch to activity view" }).click();
       await page.getByRole("button", { name: "Activity options", exact: true }).click();
       await page.getByRole("menuitemradio", { name: "Project" }).click();
       await userEvent.keyboard("{Escape}");
@@ -4640,7 +4643,6 @@ describe("ChatView transcript geometry (full app)", () => {
         }),
       });
       try {
-        await page.getByRole("button", { name: "Switch to activity view", exact: true }).click();
         await expect.element(page.getByRole("button", { name: "Activity options" })).toBeVisible();
         const rail = page.getByRole("navigation", { name: "Primary" });
         if (destination !== "Threads") {

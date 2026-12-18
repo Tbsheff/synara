@@ -25,7 +25,7 @@ const DEFAULT_SIDEBAR_UI_STATE: SidebarUiState = {
   projectThreadListExtraPagesByCwd: {},
   dismissedThreadStatusKeyByThreadId: {},
   lastThreadRoute: null,
-  activityViewEnabled: false,
+  activityViewEnabled: true,
   activityScope: null,
   activityGroupMode: "time",
 };
@@ -89,6 +89,7 @@ export function readSidebarUiState(): SidebarUiState {
         splitViewId?: unknown;
       } | null;
       activityViewEnabled?: boolean;
+      activityViewChosen?: boolean;
       activityScope?: unknown;
       activityGroupMode?: unknown;
     };
@@ -137,7 +138,9 @@ export function readSidebarUiState(): SidebarUiState {
         ),
       ),
       lastThreadRoute,
-      activityViewEnabled: parsed.activityViewEnabled === true,
+      activityViewEnabled: !(
+        parsed.activityViewChosen === true && parsed.activityViewEnabled === false
+      ),
       activityScope: sanitizeActivityScope(parsed.activityScope),
       activityGroupMode: parsed.activityGroupMode === "project" ? "project" : "time",
     };
@@ -223,6 +226,7 @@ export function persistSidebarUiState(input: SidebarUiState): void {
             }
           : null,
         activityViewEnabled: input.activityViewEnabled,
+        activityViewChosen: true,
         activityScope: sanitizeActivityScope(input.activityScope),
         activityGroupMode: input.activityGroupMode === "project" ? "project" : "time",
       }),
