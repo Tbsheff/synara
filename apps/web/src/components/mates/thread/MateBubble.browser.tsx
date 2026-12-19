@@ -17,6 +17,8 @@ import { useMatesStore } from "~/mates/matesStore";
 vi.mock("~/lib/wsHttpUrl", { spy: true });
 vi.mock("./chatLinks", () => ({ useOpenThreadLink: () => () => {} }));
 
+import { clearInlineVisualReaderStateForTests } from "../../chat/inlineVisualBlocks.logic";
+import { InlineVisualActionsContext } from "../../chat/inlineVisualEmbedContext";
 import { MateBubble } from "./MateBubble";
 
 const THREAD = ThreadId.makeUnsafe("thread-mate");
@@ -91,6 +93,7 @@ beforeEach(() => {
 afterEach(() => {
   worker.resetHandlers();
   client.clear();
+  clearInlineVisualReaderStateForTests();
   useMatesStore.setState(useMatesStore.getInitialState(), true);
   if (previousNativeApi) Object.defineProperty(window, "nativeApi", previousNativeApi);
   else Reflect.deleteProperty(window, "nativeApi");
@@ -246,5 +249,111 @@ describe("MateBubble pictures", () => {
     await render(inThread(<MateBubble text={REPLY} threadId={THREAD} />));
     await expect.element(page.getByText("Prima")).toBeVisible();
     expect(document.querySelector(".reply-images")).toBeNull();
+  });
+});
+
+describe("MateBubble inline visual actions and streaming state", () => {
+  it("provides InlineVisualActionsContext for choices and thread links inside mate cards", async () => {
+    const onSendChoice = vi.fn();
+    const onOpenThread = vi.fn();
+    const linkedThreadId = ThreadId.makeUnsafe("thread-worker-42");
+    const visualReply =
+      `Review ready:\n\n\`\`\`synara-ui\n` +
+      `${JSON.stringify({
+        title: "Next action",
+        blocks: [
+          {
+            type: "list",
+            items: [{ title: `Inspect [Worker thread](thread://${linkedThreadId})` }],
+          },
+          {
+            type: "choices",
+            prompt: "Choose how to proceed",
+            options: [{ label: "Ship phase 1", message: "Please ship phase 1 now." }],
+          },
+        ],
+      })}\n\`\`\``;
+
+    const actions = { cwd: undefined, onSendChoice, onOpenThread };
+    await render(
+      inThread(
+        <InlineVisualActionsContext.Provider value={actions}>
+          <MateBubble text={visualReply} threadId={THREAD} messageId="mate-msg-1" />
+        </InlineVisualActionsContext.Provider>,
+      ),
+    );
+
+    const threadLink = page.getByRole("button", { name: "Worker thread" });
+    await expect.element(threadLink).toBeVisible();
+    await userEvent.click(threadLink);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(linkedThreadId);
+
+    const choiceButton = page.getByRole("button", { name: /Ship phase 1/ });
+    await expect.element(choiceButton).toBeVisible();
+    await userEvent.click(choiceButton);
+    expect(onSendChoice).toHaveBeenCalledExactlyOnceWith("Please ship phase 1 now.");
+
+    const directSendChoice = vi.fn();
+    const directOpenThread = vi.fn();
+    await render(
+      inThread(
+        <MateBubble
+          text={visualReply}
+          threadId={THREAD}
+          messageId="mate-msg-2"
+          onSendChoice={directSendChoice}
+          onOpenThread={directOpenThread}
+        />,
+      ),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Worker thread" }).last());
+    expect(directOpenThread).toHaveBeenCalledExactlyOnceWith(linkedThreadId);
+    await userEvent.click(page.getByRole("button", { name: /Ship phase 1/ }).last());
+    expect(directSendChoice).toHaveBeenCalledExactlyOnceWith("Please ship phase 1 now.");
+  });
+
+  it("keeps checklist edits across streaming settle in a mate bubble", async () => {
+    const checklistBlock = {
+      type: "list",
+      title: "Mate checklist",
+      style: "checklist",
+      items: [{ title: "Confirm choices" }, { title: "Confirm settle" }],
+    };
+    const streamingReply =
+      `Working:\n\n\`\`\`synara-ui\n` +
+      `{"title":"Mate Plan","blocks":[${JSON.stringify(checklistBlock)},{"type":"callout","text":"Still strea`;
+    const settledReply =
+      `Working:\n\n\`\`\`synara-ui\n` +
+      `${JSON.stringify({ title: "Mate Plan", blocks: [checklistBlock] })}\n\`\`\`\n\nDone.`;
+
+    const view = await render(
+      inThread(
+        <MateBubble
+          text={streamingReply}
+          threadId={THREAD}
+          messageId="mate-msg-stream"
+          streaming
+        />,
+      ),
+    );
+
+    const checkbox = page.getByRole("checkbox").first();
+    await expect.element(checkbox).toBeVisible();
+    await userEvent.click(checkbox);
+    await expect.element(checkbox).toBeChecked();
+
+    await view.rerender(
+      inThread(
+        <MateBubble
+          text={settledReply}
+          threadId={THREAD}
+          messageId="mate-msg-stream"
+          streaming={false}
+        />,
+      ),
+    );
+
+    await expect.element(page.getByText("Done.")).toBeVisible();
+    await expect.element(page.getByRole("checkbox").first()).toBeChecked();
   });
 });
