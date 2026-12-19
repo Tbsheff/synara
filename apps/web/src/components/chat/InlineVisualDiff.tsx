@@ -154,6 +154,18 @@ function computeDiffReservedMinHeight(
   return Math.min(440, Math.max(112, diffLines * 24 + 24));
 }
 
+function clearUnrenderedPierreShadowPreOnUnmount(
+  host: HTMLDivElement | null,
+): (() => void) | undefined {
+  if (host === null) return undefined;
+  return () => {
+    const pre = host.querySelector("diffs-container")?.shadowRoot?.querySelector("pre");
+    if (pre && pre.childNodes.length === 0 && pre.attributes.length === 0) {
+      pre.remove();
+    }
+  };
+}
+
 function DiffFilenameLabel({ filename }: { readonly filename: string }) {
   const { dir, name } = splitRepoRelativePath(filename);
   const trimmedDir = dir.replace(/\/+$/, "");
@@ -283,7 +295,12 @@ export function InlineVisualDiff({
       value: "diff",
       label: block.diffLabel ?? "Diff",
       content: (
-        <div data-inline-visual-diff-view="diff" style={viewportStyle} className="min-w-0">
+        <div
+          ref={clearUnrenderedPierreShadowPreOnUnmount}
+          data-inline-visual-diff-view="diff"
+          style={viewportStyle}
+          className="min-w-0"
+        >
           <FileDiff fileDiff={fileDiff} options={diffOptions} />
         </div>
       ),
@@ -292,7 +309,12 @@ export function InlineVisualDiff({
       value: "original",
       label: block.originalLabel ?? "Original",
       content: (
-        <div data-inline-visual-diff-view="original" style={viewportStyle} className="min-w-0">
+        <div
+          ref={clearUnrenderedPierreShadowPreOnUnmount}
+          data-inline-visual-diff-view="original"
+          style={viewportStyle}
+          className="min-w-0"
+        >
           <File file={originalFile} options={fileOptions} />
         </div>
       ),
@@ -301,7 +323,12 @@ export function InlineVisualDiff({
       value: "revised",
       label: block.revisedLabel ?? "Revised",
       content: (
-        <div data-inline-visual-diff-view="revised" style={viewportStyle} className="min-w-0">
+        <div
+          ref={clearUnrenderedPierreShadowPreOnUnmount}
+          data-inline-visual-diff-view="revised"
+          style={viewportStyle}
+          className="min-w-0"
+        >
           <File file={revisedFile} options={fileOptions} />
         </div>
       ),

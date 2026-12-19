@@ -1,7 +1,7 @@
 import "../../index.css";
 
 import { type InlineVisualSpec, type NativeApi, ThreadId } from "@synara/contracts";
-import { act, type CSSProperties } from "react";
+import { act, type CSSProperties, StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { userEvent } from "vitest/browser";
 import { afterEach, expect, it, vi } from "vitest";
@@ -30,6 +30,7 @@ async function mountBlocks(
   failure?: unknown,
   width = 640,
   onOpenThread?: (threadId: ThreadId) => void,
+  strictMode = false,
 ) {
   visualCount += 1;
   const visualId = `vis_${String(visualCount).padStart(32, "0")}`;
@@ -45,7 +46,7 @@ async function mountBlocks(
     },
   } as unknown as NativeApi);
   const client = new QueryClient();
-  const screen = await render(
+  const content = (
     <QueryClientProvider client={client}>
       <div style={{ width, "--app-font-size-chat": "14px" } as CSSProperties}>
         <InlineVisualBlocks
@@ -61,8 +62,9 @@ async function mountBlocks(
           actions={{ cwd: undefined, onSendChoice, ...(onOpenThread ? { onOpenThread } : {}) }}
         />
       </div>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const screen = await render(strictMode ? <StrictMode>{content}</StrictMode> : content);
   cleanup = async () => {
     await screen.unmount();
     client.clear();
@@ -1652,4 +1654,39 @@ it("stacks short LR walkthrough diagrams vertically and wraps diff lines cleanly
     ).toBe("true");
     await unmountBlocks();
   }
+});
+
+it("renders diff code under React.StrictMode on desktop widths without requiring an options change", async () => {
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "diff",
+          title: "StrictMode desktop diff",
+          filename: "apps/web/src/components/chat/streamingInlineVisual.logic.ts",
+          language: "ts",
+          original: "export const beforeValue = 1;",
+          revised: "export const afterValue = 2;",
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    720,
+    undefined,
+    true,
+  );
+
+  await expect.element(screen.getByRole("tab", { name: "Diff" })).toBeVisible();
+  await expect
+    .poll(
+      () => {
+        const host = document.querySelector(
+          '[data-inline-visual-diff-view="diff"] diffs-container',
+        );
+        return host?.shadowRoot?.querySelector("pre")?.textContent ?? "";
+      },
+      { timeout: 5_000 },
+    )
+    .toContain("afterValue");
 });
