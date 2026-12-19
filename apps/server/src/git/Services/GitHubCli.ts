@@ -14,6 +14,7 @@ import type {
   PullRequestLabel,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
+  PullRequestReviewerDetail,
   PullRequestStack,
   PullRequestStackSummary,
   PullRequestState,
@@ -164,6 +165,8 @@ export interface GitHubPullRequestDetailData {
   readonly closedAt: string | null;
   readonly maintainerCanModify: boolean;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
+  readonly reviewerDetails?: ReadonlyArray<PullRequestReviewerDetail>;
+  readonly assignees?: ReadonlyArray<PullRequestActor>;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly comments: ReadonlyArray<PullRequestComment>;

@@ -6,6 +6,7 @@ import { compileReactModule } from "~/test/reactCompiler";
 const PR_DOCK_MODULES = [
   "PullRequestDockPane.tsx",
   "PullRequestDetailPanel.tsx",
+  "PullRequestDockInfoRail.tsx",
   "GitHubItemHeader.tsx",
   "PullRequestCodeTab.tsx",
   "PullRequestSummaryTab.tsx",

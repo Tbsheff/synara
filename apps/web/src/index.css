@@ -275,7 +275,13 @@
     background: var(--color-background-button-secondary-hover, var(--accent));
   }
   .pr-dock-tab[aria-selected="true"] {
-    border-bottom-color: var(--pr-dock-accent);
+    background: var(--pr-dock-surface-raised-hover);
+    color: var(--foreground);
+    box-shadow: var(--pr-dock-ring-subtle);
+  }
+  .pr-dock-description-fade {
+    mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
   }
   .pr-dock-diff-card {
     background: var(--pr-dock-surface-code);

@@ -7,10 +7,13 @@ import type { RightDockPane } from "~/rightDockStore.logic";
 import {
   buildPullRequestReadinessSummary,
   buildPullRequestTimelineEvents,
-  pullRequestDetailInputFromPane,
-  stripHtmlComments,
   describePullRequestChecksBrief,
   describePullRequestMergeStatus,
+  formatPullRequestMergeActionLabel,
+  pullRequestDetailInputFromPane,
+  resolvePullRequestReviewerDetails,
+  stripHtmlComments,
+  summarizePullRequestCheckCounts,
 } from "./pullRequestDetail.logic";
 
 function makeCommit(overrides: Partial<PullRequestCommit> = {}): PullRequestCommit {
@@ -298,5 +301,113 @@ describe("buildPullRequestReadinessSummary", () => {
     );
     expect(result.tone).toBe("failure");
     expect(result.headline).toBe("2/2 checks passed · Conflicts with main");
+  });
+});
+
+function makeCheckForCount(
+  status: "success" | "failure" | "cancelled" | "pending" | "skipped" | "neutral",
+) {
+  return {
+    name: status,
+    status,
+    description: null,
+    url: null,
+    startedAt: null,
+    completedAt: null,
+  };
+}
+
+describe("summarizePullRequestCheckCounts", () => {
+  it("breaks down passing, failing, pending, and skipped checks", () => {
+    expect(
+      summarizePullRequestCheckCounts([
+        makeCheckForCount("success"),
+        makeCheckForCount("success"),
+        makeCheckForCount("failure"),
+        makeCheckForCount("cancelled"),
+        makeCheckForCount("pending"),
+        makeCheckForCount("skipped"),
+        makeCheckForCount("neutral"),
+      ]),
+    ).toEqual({
+      total: 7,
+      passing: 2,
+      failing: 2,
+      pending: 1,
+      skipped: 2,
+    });
+  });
+});
+
+describe("resolvePullRequestReviewerDetails", () => {
+  it("prefers explicit server reviewerDetails when present", () => {
+    const explicit = [
+      {
+        actor: { login: "team-core", name: "Core", avatarUrl: null, url: null },
+        state: "PENDING" as const,
+        isTeam: true,
+      },
+    ];
+    expect(
+      resolvePullRequestReviewerDetails({
+        reviewers: [{ login: "someone", name: null, avatarUrl: null, url: null }],
+        reviewerDetails: explicit,
+        comments: [],
+      }),
+    ).toBe(explicit);
+  });
+
+  it("derives reviewer states from reviews while preserving decisive approvals over later comments", () => {
+    const resolved = resolvePullRequestReviewerDetails({
+      reviewers: [
+        { login: "alice", name: "Alice", avatarUrl: null, url: null },
+        { login: "bob", name: "Bob", avatarUrl: null, url: null },
+        { login: "carol", name: "Carol", avatarUrl: null, url: null },
+      ],
+      reviewerDetails: undefined,
+      comments: [
+        makeComment({
+          id: "r1",
+          kind: "review",
+          author: { login: "alice", name: "Alice", avatarUrl: null, url: null },
+          reviewState: "APPROVED",
+          createdAt: "2026-07-03T10:00:00Z",
+        }),
+        makeComment({
+          id: "r2",
+          kind: "review",
+          author: { login: "alice", name: "Alice", avatarUrl: null, url: null },
+          reviewState: "COMMENTED",
+          createdAt: "2026-07-03T11:00:00Z",
+        }),
+        makeComment({
+          id: "r3",
+          kind: "review",
+          author: { login: "bob", name: "Bob", avatarUrl: null, url: null },
+          reviewState: "CHANGES_REQUESTED",
+          createdAt: "2026-07-03T12:00:00Z",
+        }),
+      ],
+    });
+    expect(resolved.map((entry) => [entry.actor.login, entry.state])).toEqual([
+      ["alice", "APPROVED"],
+      ["bob", "CHANGES_REQUESTED"],
+      ["carol", "PENDING"],
+    ]);
+  });
+});
+
+describe("formatPullRequestMergeActionLabel", () => {
+  it("formats merge method labels and stack count labels", () => {
+    expect(formatPullRequestMergeActionLabel("merge", null, "Merge stack")).toBe(
+      "Merge pull request",
+    );
+    expect(formatPullRequestMergeActionLabel("squash", null, "Merge stack")).toBe(
+      "Squash and merge",
+    );
+    expect(formatPullRequestMergeActionLabel("rebase", null, "Merge stack")).toBe(
+      "Rebase and merge",
+    );
+    expect(formatPullRequestMergeActionLabel("squash", 3, "Merge stack")).toBe("Merge stack (3)");
   });
 });

@@ -8,6 +8,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
+import { ArcCopyButton } from "~/components/chat/arc/ArcCopyButton";
 import {
   CHAT_HEADER_SPLIT_LEADING_CLASS_NAME,
   CHAT_HEADER_SPLIT_TRAILING_CLASS_NAME,
@@ -33,17 +34,19 @@ import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "~/components/ui/menu
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useContainerSize } from "~/hooks/useContainerSize";
 import { useStartGitHubItemThread } from "~/hooks/useStartGitHubItemThread";
 import { useTranslation } from "~/i18n";
 import {
   ChatBubbleIcon,
   CheckIcon,
   ChevronDownIcon,
-  Columns2Icon,
   EllipsisIcon,
+  GitHubIcon,
   GitHubMarkIcon,
   LinkIcon,
   LoaderIcon,
+  PanelRightCloseIcon,
   XIcon,
 } from "~/lib/icons";
 import {
@@ -95,6 +98,11 @@ import {
   PullRequestConfirmActionDialog,
 } from "./PullRequestConfirmActionDialog";
 import { PullRequestDiffStat } from "./PullRequestDiffStat";
+import {
+  PullRequestChecksProgressBar,
+  PullRequestDockInfoRail,
+  PullRequestReviewerRows,
+} from "./PullRequestDockInfoRail";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import { PullRequestStateGlyph } from "./PullRequestStateGlyph";
 import {
@@ -108,12 +116,15 @@ import { PullRequestWarningNote } from "./PullRequestWarningNote";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import {
   buildPullRequestReadinessSummary,
+  formatPullRequestMergeActionLabel,
+  resolvePullRequestReviewerDetails,
+  summarizePullRequestCheckCounts,
   type PullRequestReadinessSummary,
 } from "./pullRequestDetail.logic";
 import { assessPullRequestStack, pullRequestMergeBlocker } from "./pullRequestStack.logic";
 
 type DetailTab = "summary" | "timeline" | "code";
-type DockTab = "code" | "summary" | "comments" | "commits";
+type DockTab = "description" | "discussion" | "commits";
 
 const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
   merge: "Pull request merged",
@@ -138,9 +149,8 @@ const DOCK_PRIMARY_BLOCKED_CLASS_NAME =
 const PullRequestCodeTab = lazy(() => import("./PullRequestCodeTab"));
 
 function resolveInitialDockTab(initialTab: DetailTab): DockTab {
-  if (initialTab === "summary") return "summary";
   if (initialTab === "timeline") return "commits";
-  return "code";
+  return "description";
 }
 
 function readinessDotClassName(tone: PullRequestReadinessSummary["tone"]): string {
@@ -207,6 +217,7 @@ function PullRequestDockSkeleton() {
 
 function DockMergePrimaryControl({
   primaryAction,
+  selectedMergeMethod,
   detailState,
   canMutate,
   actionPending,
@@ -216,6 +227,7 @@ function DockMergePrimaryControl({
   onReopen,
 }: {
   primaryAction: PullRequestPrimaryAction | null;
+  selectedMergeMethod: PullRequestMergeMethod;
   detailState: PullRequestDetail["state"];
   canMutate: boolean;
   actionPending: boolean;
@@ -247,9 +259,11 @@ function DockMergePrimaryControl({
       ? primaryAction.stackCount !== null
         ? t("git:mergingStack")
         : t("git:merging")
-      : primaryAction.stackCount !== null
-        ? `${t("git:mergeStack")} (${primaryAction.stackCount})`
-        : "Merge PR";
+      : formatPullRequestMergeActionLabel(
+          selectedMergeMethod,
+          primaryAction.stackCount,
+          t("git:mergeStack"),
+        );
     if (primaryAction.blockedReason !== null) {
       return (
         <Tooltip>
@@ -292,7 +306,7 @@ function DockMergePrimaryControl({
             />
           }
         >
-          Merge PR
+          {formatPullRequestMergeActionLabel(selectedMergeMethod, null, t("git:mergeStack"))}
         </TooltipTrigger>
         <TooltipPopup side="bottom">
           Open on GitHub or link a local repository to merge.
@@ -313,6 +327,72 @@ function DockMergePrimaryControl({
     );
   }
   return null;
+}
+
+function DockReadOnlyMenuItems({
+  url,
+  onAsk,
+  askPending,
+}: {
+  url: string;
+  onAsk: (() => void) | undefined;
+  askPending: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <MenuItem onClick={() => copyPullRequestLink(url)}>
+        <LinkIcon className={MENU_ICON_CLASS_NAME} />
+        <span>{t("computer:panel_copyLink")}</span>
+      </MenuItem>
+      {onAsk ? (
+        <MenuItem onClick={onAsk} disabled={askPending}>
+          <ChatBubbleIcon className={MENU_ICON_CLASS_NAME} />
+          <span>{t("git:askInASideChat")}</span>
+        </MenuItem>
+      ) : null}
+    </>
+  );
+}
+
+function DockMoreActionsMenu({
+  detail,
+  canMutate,
+  actionsMenu,
+  onAsk,
+  askPending,
+}: {
+  detail: PullRequestDetail;
+  canMutate: boolean;
+  actionsMenu: ReactNode;
+  onAsk: (() => void) | undefined;
+  askPending: boolean;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("workspace:workspaceFilePreviewHeader_moreActions")}
+            title={t("workspace:workspaceFilePreviewHeader_moreActions")}
+            className="inline-visual-hit-target inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out hover:bg-foreground/6 hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          />
+        }
+      >
+        <EllipsisIcon aria-hidden="true" className="size-4" />
+      </MenuTrigger>
+      <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
+        {canMutate ? (
+          actionsMenu
+        ) : (
+          <DockReadOnlyMenuItems url={detail.url} onAsk={onAsk} askPending={askPending} />
+        )}
+      </ComposerPickerMenuPopup>
+    </Menu>
+  );
 }
 
 function DockReviewMenu({
@@ -340,7 +420,14 @@ function DockReviewMenu({
 
   return (
     <Menu>
-      <MenuTrigger render={<button type="button" className={DOCK_SECONDARY_BUTTON_CLASS_NAME} />}>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className={cn(DOCK_SECONDARY_BUTTON_CLASS_NAME, "min-h-7 px-2 text-ui-sm")}
+          />
+        }
+      >
         Review
         <ChevronDownIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
       </MenuTrigger>
@@ -365,35 +452,126 @@ function DockReviewMenu({
             {actionsMenu}
           </>
         ) : (
-          <>
-            <MenuItem onClick={() => copyPullRequestLink(detail.url)}>
-              <LinkIcon className={MENU_ICON_CLASS_NAME} />
-              <span>{t("computer:panel_copyLink")}</span>
-            </MenuItem>
-            {onAsk ? (
-              <MenuItem onClick={onAsk} disabled={askPending}>
-                <ChatBubbleIcon className={MENU_ICON_CLASS_NAME} />
-                <span>{t("git:askInASideChat")}</span>
-              </MenuItem>
-            ) : null}
-          </>
+          <DockReadOnlyMenuItems url={detail.url} onAsk={onAsk} askPending={askPending} />
         )}
       </ComposerPickerMenuPopup>
     </Menu>
   );
 }
 
-function DockReadinessStrip({
+function DockTopBar({
   detail,
-  readiness,
   canMutate,
   canApprove,
   approving,
   actionPending,
+  actionsMenu,
+  infoOpen,
+  onToggleInfo,
+  onApprove,
+  onAsk,
+  askPending,
+}: {
+  detail: PullRequestDetail;
+  canMutate: boolean;
+  canApprove: boolean;
+  approving: boolean;
+  actionPending: boolean;
+  actionsMenu: ReactNode;
+  infoOpen: boolean;
+  onToggleInfo: () => void;
+  onApprove: () => void;
+  onAsk: (() => void) | undefined;
+  askPending: boolean;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      data-testid="pr-dock-top-bar"
+      className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5 @md:px-4"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <PullRequestStateGlyph
+          state={detail.state}
+          isDraft={detail.isDraft}
+          mergeability={detail.mergeability}
+          className="size-3.5"
+        />
+        <span
+          dir="rtl"
+          className="min-w-0 max-w-44 truncate font-mono text-ui-xs font-medium tabular-nums text-muted-foreground"
+          title={`${detail.repository}#${detail.number}`}
+        >
+          <bdi dir="ltr">
+            {detail.repository}#{detail.number}
+          </bdi>
+        </span>
+        <span
+          className="hidden min-w-0 flex-1 truncate text-ui-sm font-medium text-foreground/90 @md:inline"
+          title={detail.title}
+        >
+          {detail.title}
+        </span>
+        <button
+          type="button"
+          aria-label={t("workspace:openOnGitHub")}
+          title={t("workspace:openOnGitHub")}
+          onClick={() => void ensureNativeApi().shell.openExternal(detail.url)}
+          className="inline-visual-hit-target inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out hover:bg-foreground/6 hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <GitHubIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <ArcCopyButton value={detail.url} label={t("computer:panel_copyLink")} iconOnly size={13} />
+        <DockMoreActionsMenu
+          detail={detail}
+          canMutate={canMutate}
+          actionsMenu={actionsMenu}
+          onAsk={onAsk}
+          askPending={askPending}
+        />
+        <DockReviewMenu
+          detail={detail}
+          canMutate={canMutate}
+          canApprove={canApprove}
+          approving={approving}
+          actionPending={actionPending}
+          actionsMenu={actionsMenu}
+          onApprove={onApprove}
+          onAsk={onAsk}
+          askPending={askPending}
+        />
+        <button
+          type="button"
+          aria-label="Toggle info panel"
+          title={infoOpen ? "Hide info panel" : "Show info panel"}
+          aria-pressed={infoOpen}
+          onClick={onToggleInfo}
+          className={cn(
+            "inline-visual-hit-target inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+            infoOpen
+              ? "bg-foreground/10 text-foreground"
+              : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
+          )}
+        >
+          <PanelRightCloseIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DockReadinessStrip({
+  detail,
+  readiness,
+  selectedMergeMethod,
+  canMutate,
+  actionPending,
   pendingAction,
   primaryAction,
   actionsMenu,
-  onApprove,
   onReady,
   onMerge,
   onReopen,
@@ -402,22 +580,23 @@ function DockReadinessStrip({
 }: {
   detail: PullRequestDetail;
   readiness: PullRequestReadinessSummary;
+  selectedMergeMethod: PullRequestMergeMethod;
   canMutate: boolean;
-  canApprove: boolean;
-  approving: boolean;
   actionPending: boolean;
   pendingAction: PullRequestAction | null;
   primaryAction: PullRequestPrimaryAction | null;
   actionsMenu: ReactNode;
-  onApprove: () => void;
   onReady: () => void;
   onMerge: () => void;
   onReopen: () => void;
   onAsk: (() => void) | undefined;
   askPending: boolean;
 }) {
-  const [checksOpen, setChecksOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const checkRows = detail.checks.length > 0 ? withStableCheckKeys(detail.checks) : [];
+  const checkCounts = summarizePullRequestCheckCounts(detail.checks);
+  const reviewerDetails = resolvePullRequestReviewerDetails(detail);
+  const canExpand = checkRows.length > 0 || reviewerDetails.length > 0;
   const statusContent = (
     <>
       <span
@@ -427,13 +606,13 @@ function DockReadinessStrip({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           dir="auto"
-          className="text-ui font-semibold leading-snug text-pretty wrap-anywhere tabular-nums text-foreground"
+          className="text-ui font-medium leading-snug text-pretty wrap-anywhere tabular-nums text-foreground"
         >
           {readiness.headline}
         </span>
         {readiness.subline ? (
           <span
-            className="truncate text-ui-sm tabular-nums text-muted-foreground"
+            className="truncate text-ui-xs tabular-nums text-muted-foreground"
             dir="auto"
             title={readiness.subline}
           >
@@ -446,39 +625,31 @@ function DockReadinessStrip({
 
   return (
     <div data-testid="pr-dock-readiness-strip" className="pr-dock-strip flex flex-col rounded-xl">
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5",
-          checksOpen && "sticky top-0 z-10 rounded-t-xl bg-(--pr-dock-surface-raised)",
-        )}
-      >
-        {checkRows.length > 0 ? (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+        {canExpand ? (
           <button
             type="button"
-            aria-expanded={checksOpen}
-            onClick={() => setChecksOpen((current) => !current)}
-            className="flex min-h-10 min-w-0 flex-[1_1_16rem] cursor-pointer items-center gap-2 rounded-md text-start transition-colors duration-150 hover:bg-foreground/5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen((current) => !current)}
+            className="-ms-1.5 flex min-h-9 min-w-0 flex-[1_1_13rem] cursor-pointer items-center gap-2 rounded-md px-1.5 text-start transition-colors duration-150 hover:bg-foreground/5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             {statusContent}
-            <DisclosureChevron open={checksOpen} />
+            <DisclosureChevron open={drawerOpen} />
           </button>
         ) : (
-          <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">{statusContent}</div>
+          <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2">{statusContent}</div>
         )}
-        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
-          <DockReviewMenu
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
+          <DockMoreActionsMenu
             detail={detail}
             canMutate={canMutate}
-            canApprove={canApprove}
-            approving={approving}
-            actionPending={actionPending}
             actionsMenu={actionsMenu}
-            onApprove={onApprove}
             onAsk={onAsk}
             askPending={askPending}
           />
           <DockMergePrimaryControl
             primaryAction={primaryAction}
+            selectedMergeMethod={selectedMergeMethod}
             detailState={detail.state}
             canMutate={canMutate}
             actionPending={actionPending}
@@ -489,26 +660,49 @@ function DockReadinessStrip({
           />
         </div>
       </div>
-      {checkRows.length > 0 ? (
-        <DisclosureRegion open={checksOpen}>
-          <div className="flex flex-col border-t border-border/60 p-1.5">
-            {checkRows.map(({ key, check }) => (
-              <button
-                key={key}
-                type="button"
-                disabled={!check.url}
-                onClick={() => check.url && void ensureNativeApi().shell.openExternal(check.url)}
-                className="flex min-h-10 pointer-coarse:min-h-11 min-w-0 shrink-0 scroll-mt-32 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-start text-ui-sm text-foreground transition-colors hover:bg-foreground/5 disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <PullRequestCheckStatusIcon status={check.status} />
-                <span className="min-w-0 flex-1 truncate" title={check.name}>
-                  {check.name}
-                </span>
-                <span className="shrink-0 text-muted-foreground">
-                  {PULL_REQUEST_CHECK_STATUS_LABELS[check.status]}
-                </span>
-              </button>
-            ))}
+      {canExpand ? (
+        <DisclosureRegion open={drawerOpen}>
+          <div className="flex flex-col gap-3 border-t border-border/60 p-3">
+            {reviewerDetails.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <span className="text-ui-xs font-medium text-muted-foreground">Reviewers</span>
+                <PullRequestReviewerRows reviewers={reviewerDetails} />
+              </div>
+            ) : null}
+            {checkRows.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ui-xs font-medium tabular-nums text-muted-foreground">
+                    {checkCounts.total} {checkCounts.total === 1 ? "check" : "checks"}
+                  </span>
+                  <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+                    {checkCounts.passing}/{checkCounts.total} passing
+                  </span>
+                </div>
+                <PullRequestChecksProgressBar counts={checkCounts} />
+                <div className="flex max-h-56 flex-col overflow-y-auto overscroll-contain">
+                  {checkRows.map(({ key, check }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!check.url}
+                      onClick={() =>
+                        check.url && void ensureNativeApi().shell.openExternal(check.url)
+                      }
+                      className="flex min-h-9 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-start text-ui-sm text-foreground transition-colors hover:bg-foreground/5 disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <PullRequestCheckStatusIcon status={check.status} />
+                      <span className="min-w-0 flex-1 truncate" title={check.name}>
+                        {check.name}
+                      </span>
+                      <span className="shrink-0 text-ui-xs text-muted-foreground">
+                        {PULL_REQUEST_CHECK_STATUS_LABELS[check.status]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         </DisclosureRegion>
       ) : null}
@@ -516,134 +710,66 @@ function DockReadinessStrip({
   );
 }
 
-function DockTabs({
-  children,
+function DockOverviewTabs({
   detail,
   dockTab,
-  dockDiffMode,
   onTabChange,
-  onToggleDiffMode,
 }: {
-  children: ReactNode;
   detail: PullRequestDetail;
   dockTab: DockTab;
-  dockDiffMode: "stacked" | "split";
   onTabChange: (tab: DockTab) => void;
-  onToggleDiffMode: () => void;
 }) {
   const { t } = useTranslation();
   const dockTabs: ReadonlyArray<{ value: DockTab; label: string; count?: number }> = [
-    { value: "code", label: t("git:panel_changes"), count: detail.changedFiles },
-    { value: "summary", label: t("chat:timeline_summaryLabel") },
-    { value: "comments", label: t("git:comments"), count: detail.comments.length },
+    { value: "description", label: "Description" },
+    { value: "discussion", label: "Discussion", count: detail.comments.length },
     { value: "commits", label: "Commits", count: detail.commits.length },
   ];
 
   return (
     <Tabs.Root
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex flex-col gap-3"
       value={dockTab}
       onValueChange={(value) => {
         const next = dockTabs.find((item) => item.value === value);
         if (next) onTabChange(next.value);
       }}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 @md:px-5">
-        <Tabs.List
-          aria-label={t("git:pullRequestDetailTabs")}
-          className="flex min-w-0 items-center gap-3 overflow-x-auto tabular-nums @md:gap-5"
-        >
-          {dockTabs.map((item) => (
-            <Tabs.Tab
-              key={item.value}
-              value={item.value}
-              className="pr-dock-tab inline-flex min-h-10 pointer-coarse:min-h-11 shrink-0 cursor-pointer items-center gap-1 border-b-2 aria-[selected=false]:border-transparent text-ui-sm font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-selected:text-foreground @sm:text-ui"
-            >
-              {item.label}
-              {item.count !== undefined ? (
-                <span className="text-ui-sm text-muted-foreground @max-[22rem]:sr-only">
-                  {item.count}
-                </span>
-              ) : null}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-        <div className="flex w-7 shrink-0 justify-center">
-          {dockTab === "code" ? (
-            <button
-              type="button"
-              aria-label={
-                dockDiffMode === "split" ? "Switch to unified diff" : "Switch to split diff"
-              }
-              title={dockDiffMode === "split" ? "Unified diff" : "Split diff"}
-              aria-pressed={dockDiffMode === "split"}
-              onClick={onToggleDiffMode}
-              className={cn(
-                "inline-visual-hit-target inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
-                dockDiffMode === "split"
-                  ? "bg-foreground/10 text-foreground"
-                  : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-              )}
-            >
-              <Columns2Icon aria-hidden="true" className="size-3.5" />
-            </button>
-          ) : null}
-        </div>
-      </div>
+      <Tabs.List
+        aria-label={t("git:pullRequestDetailTabs")}
+        className="flex min-w-0 items-center gap-1 overflow-x-auto tabular-nums"
+      >
+        {dockTabs.map((item) => (
+          <Tabs.Tab
+            key={item.value}
+            value={item.value}
+            className="pr-dock-tab inline-flex min-h-8 pointer-coarse:min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-ui-sm font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            <span>{item.label}</span>
+            {item.count !== undefined && item.count > 0 ? (
+              <span className="text-ui-xs text-muted-foreground">{item.count}</span>
+            ) : null}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
       <Tabs.Panel
         key={dockTab}
         value={dockTab}
-        className="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        {children}
+        {dockTab === "description" ? (
+          <PullRequestDockSummaryTab detail={detail} />
+        ) : dockTab === "discussion" ? (
+          <PullRequestDockCommentsTab detail={detail} />
+        ) : (
+          <PullRequestDockCommitsTab detail={detail} />
+        )}
       </Tabs.Panel>
     </Tabs.Root>
   );
 }
 
-function DockTabContent({
-  input,
-  detail,
-  dockTab,
-  dockDiffMode,
-  host,
-  onAskHunk,
-}: {
-  input: PullRequestDetailInput;
-  detail: PullRequestDetail;
-  dockTab: DockTab;
-  dockDiffMode: "stacked" | "split";
-  host: GitHubItemPageHost;
-  onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
-}) {
-  const { t } = useTranslation();
-  if (dockTab === "code") {
-    return (
-      <Suspense fallback={<DiffPanelLoadingState label={t("git:loadingPullRequestDiff")} />}>
-        <PullRequestCodeTab
-          input={input}
-          detail={detail}
-          layout="dock"
-          diffRenderMode={dockDiffMode}
-          onAskHunk={onAskHunk}
-        />
-      </Suspense>
-    );
-  }
-  if (dockTab === "summary") {
-    return (
-      <PullRequestDockSummaryTab
-        detail={detail}
-        threads={host.threads}
-        onOpenThread={host.onOpenThread}
-      />
-    );
-  }
-  if (dockTab === "comments") {
-    return <PullRequestDockCommentsTab detail={detail} />;
-  }
-  return <PullRequestDockCommitsTab detail={detail} />;
-}
+const WIDE_DOCK_BREAKPOINT_PX = 768;
 
 function PullRequestDockView({
   input,
@@ -657,6 +783,7 @@ function PullRequestDockView({
   renameTitle,
   mergeBlocker,
   stackLabel,
+  selectedMergeMethod,
   canMutate,
   canApprove,
   approving,
@@ -666,16 +793,25 @@ function PullRequestDockView({
   actionsMenu,
   dockTab,
   dockDiffMode,
+  infoOpen,
+  infoRailTab,
   host,
+  sendTargets,
+  preparingThread,
   confirmDialog,
   onTabChange,
   onToggleDiffMode,
+  onToggleInfo,
+  onInfoRailTabChange,
   onApprove,
   onReady,
   onMerge,
   onReopen,
   onAsk,
   askPending,
+  onFixFindings,
+  onResolveConflicts,
+  onSendToAgent,
   onAskHunk,
 }: {
   input: PullRequestDetailInput;
@@ -689,6 +825,7 @@ function PullRequestDockView({
   renameTitle: ((title: string) => void) | undefined;
   mergeBlocker: string | null;
   stackLabel: string | null;
+  selectedMergeMethod: PullRequestMergeMethod;
   canMutate: boolean;
   canApprove: boolean;
   approving: boolean;
@@ -698,19 +835,31 @@ function PullRequestDockView({
   actionsMenu: ReactNode;
   dockTab: DockTab;
   dockDiffMode: "stacked" | "split";
+  infoOpen: boolean;
+  infoRailTab: "info" | "chat";
   host: GitHubItemPageHost;
+  sendTargets: ReadonlyArray<GitHubItemSendTarget>;
+  preparingThread: PreparingThreadAction;
   confirmDialog: ReactNode;
   onTabChange: (tab: DockTab) => void;
   onToggleDiffMode: () => void;
+  onToggleInfo: () => void;
+  onInfoRailTabChange: (tab: "info" | "chat") => void;
   onApprove: () => void;
   onReady: () => void;
   onMerge: () => void;
   onReopen: () => void;
   onAsk: (() => void) | undefined;
   askPending: boolean;
+  onFixFindings: () => void;
+  onResolveConflicts: () => void;
+  onSendToAgent: (projectId: GitHubItemSendTarget["projectId"]) => void;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
   const { t } = useTranslation();
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  const rootSize = useContainerSize(rootEl);
+  const isWideDock = (rootSize?.width ?? 0) >= WIDE_DOCK_BREAKPOINT_PX;
 
   let body: ReactNode;
   if (isPending) {
@@ -734,58 +883,101 @@ function PullRequestDockView({
     );
   } else {
     const readiness = buildPullRequestReadinessSummary(detail, { mergeBlocker, stackLabel });
+    const infoRail = infoOpen ? (
+      <PullRequestDockInfoRail
+        detail={detail}
+        threads={host.threads}
+        onOpenThread={host.onOpenThread}
+        onAsk={onAsk}
+        askPending={askPending}
+        onFixFindings={onFixFindings}
+        onResolveConflicts={onResolveConflicts}
+        sendTargets={sendTargets}
+        preparingThread={preparingThread}
+        onSendToAgent={onSendToAgent}
+        activeTab={infoRailTab}
+        onTabChange={onInfoRailTabChange}
+      />
+    ) : null;
+
     body = (
       <>
-        <div className="max-h-[60%] shrink-0 overflow-y-auto overscroll-contain">
-          {banners}
-          <div className="flex flex-col gap-4 px-4 pt-4 pb-2 @md:px-5">
-            <GitHubItemHeader
-              density="dock"
-              item={{ kind: "pullRequest", ...detail }}
-              onRenameTitle={renameTitle}
-              trailingUtility={stackPopover}
-            />
-            <DockReadinessStrip
-              detail={detail}
-              readiness={readiness}
-              canMutate={canMutate}
-              canApprove={canApprove}
-              approving={approving}
-              actionPending={actionPending}
-              pendingAction={pendingAction}
-              primaryAction={primaryAction}
-              actionsMenu={actionsMenu}
-              onApprove={onApprove}
-              onReady={onReady}
-              onMerge={onMerge}
-              onReopen={onReopen}
-              onAsk={onAsk}
-              askPending={askPending}
-            />
-          </div>
-        </div>
-        <DockTabs
+        <DockTopBar
           detail={detail}
-          dockTab={dockTab}
-          dockDiffMode={dockDiffMode}
-          onTabChange={onTabChange}
-          onToggleDiffMode={onToggleDiffMode}
-        >
-          <DockTabContent
-            input={input}
-            detail={detail}
-            dockTab={dockTab}
-            dockDiffMode={dockDiffMode}
-            host={host}
-            onAskHunk={onAskHunk}
-          />
-        </DockTabs>
+          canMutate={canMutate}
+          canApprove={canApprove}
+          approving={approving}
+          actionPending={actionPending}
+          actionsMenu={actionsMenu}
+          infoOpen={infoOpen}
+          onToggleInfo={onToggleInfo}
+          onApprove={onApprove}
+          onAsk={onAsk}
+          askPending={askPending}
+        />
+        <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+            {banners}
+            <div className="flex flex-col gap-4 px-4 py-4 @md:px-5">
+              <GitHubItemHeader
+                density="dock"
+                item={{ kind: "pullRequest", ...detail }}
+                onRenameTitle={renameTitle}
+                trailingUtility={stackPopover}
+              />
+              <DockReadinessStrip
+                detail={detail}
+                readiness={readiness}
+                selectedMergeMethod={selectedMergeMethod}
+                canMutate={canMutate}
+                actionPending={actionPending}
+                pendingAction={pendingAction}
+                primaryAction={primaryAction}
+                actionsMenu={actionsMenu}
+                onReady={onReady}
+                onMerge={onMerge}
+                onReopen={onReopen}
+                onAsk={onAsk}
+                askPending={askPending}
+              />
+              {!isWideDock && infoRail ? (
+                <div className="rounded-xl border border-border/60 bg-foreground/2 p-3">
+                  {infoRail}
+                </div>
+              ) : null}
+              <DockOverviewTabs detail={detail} dockTab={dockTab} onTabChange={onTabChange} />
+              <div className="border-t border-border/60 pt-4">
+                <Suspense
+                  fallback={<DiffPanelLoadingState label={t("git:loadingPullRequestDiff")} />}
+                >
+                  <PullRequestCodeTab
+                    input={input}
+                    detail={detail}
+                    layout="dock"
+                    diffRenderMode={dockDiffMode}
+                    onToggleDiffMode={onToggleDiffMode}
+                    onAskHunk={onAskHunk}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          </div>
+          {isWideDock && infoRail ? (
+            <div className="w-64 shrink-0 overflow-y-auto overscroll-contain border-l border-border/60 px-3.5 py-3">
+              {infoRail}
+            </div>
+          ) : null}
+        </div>
       </>
     );
   }
 
   return (
-    <div className="pr-dock-root app-pane-surface @container flex h-full min-h-0 min-w-0 w-full flex-col overflow-y-auto text-foreground wrap-anywhere [&_[data-slot=empty]]:px-4 [&_[data-slot=empty-title]]:text-ui-xl">
+    <div
+      ref={setRootEl}
+      data-dock-layout={isWideDock ? "wide" : "narrow"}
+      className="pr-dock-root app-pane-surface @container flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden text-foreground wrap-anywhere [&_[data-slot=empty]]:px-4 [&_[data-slot=empty-title]]:text-ui-xl"
+    >
       {body}
       {confirmDialog}
     </div>
@@ -1270,6 +1462,8 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     tab: DetailTab;
     dockTab: DockTab;
     dockDiffMode: "stacked" | "split";
+    infoOpen: boolean;
+    infoRailTab: "info" | "chat";
     mergeMethod: PullRequestMergeMethod;
     confirmAction: "merge" | "close" | null;
   } | null>(null);
@@ -1278,6 +1472,8 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     tab?: DetailTab;
     dockTab?: DockTab;
     dockDiffMode?: "stacked" | "split";
+    infoOpen?: boolean;
+    infoRailTab?: "info" | "chat";
     mergeMethod?: PullRequestMergeMethod;
     confirmAction?: "merge" | "close" | null;
   }) =>
@@ -1289,6 +1485,8 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
             tab: initialTab,
             dockTab: initialDockTab,
             dockDiffMode: "stacked",
+            infoOpen: true,
+            infoRailTab: "info",
             mergeMethod: "merge",
             confirmAction: null,
             ...next,
@@ -1298,11 +1496,15 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     tab: current?.tab ?? initialTab,
     dockTab: current?.dockTab ?? initialDockTab,
     dockDiffMode: current?.dockDiffMode ?? "stacked",
+    infoOpen: current?.infoOpen ?? true,
+    infoRailTab: current?.infoRailTab ?? "info",
     mergeMethod: current?.mergeMethod ?? "merge",
     confirmAction: current?.confirmAction ?? null,
     setTab: (tab: DetailTab) => patch({ tab }),
     setDockTab: (dockTab: DockTab) => patch({ dockTab }),
     setDockDiffMode: (dockDiffMode: "stacked" | "split") => patch({ dockDiffMode }),
+    setInfoOpen: (infoOpen: boolean) => patch({ infoOpen }),
+    setInfoRailTab: (infoRailTab: "info" | "chat") => patch({ infoRailTab }),
     setMergeMethod: (mergeMethod: PullRequestMergeMethod) => patch({ mergeMethod }),
     setConfirmAction: (confirmAction: "merge" | "close" | null) => patch({ confirmAction }),
   };
@@ -1680,6 +1882,7 @@ export function PullRequestDetailPanel({
         renameTitle={mutations.renameTitle}
         mergeBlocker={mergeContext.mergeBlocker}
         stackLabel={stackLabel}
+        selectedMergeMethod={mergeContext.selectedMergeMethod}
         canMutate={meta.canMutate}
         canApprove={meta.canApprove}
         approving={meta.approving}
@@ -1689,18 +1892,27 @@ export function PullRequestDetailPanel({
         actionsMenu={actionsMenu}
         dockTab={state.dockTab}
         dockDiffMode={state.dockDiffMode}
+        infoOpen={state.infoOpen}
+        infoRailTab={state.infoRailTab}
         host={host}
+        sendTargets={sendTargets}
+        preparingThread={agentDispatch.preparingThread}
         confirmDialog={confirmDialog}
         onTabChange={state.setDockTab}
         onToggleDiffMode={() =>
           state.setDockDiffMode(state.dockDiffMode === "split" ? "stacked" : "split")
         }
+        onToggleInfo={() => state.setInfoOpen(!state.infoOpen)}
+        onInfoRailTabChange={state.setInfoRailTab}
         onApprove={() => mutations.runAction("approve")}
         onReady={() => void mutations.runAction("ready")}
         onMerge={() => state.setConfirmAction("merge")}
         onReopen={() => void mutations.runAction("reopen")}
         onAsk={ask}
         askPending={Boolean(askPending)}
+        onFixFindings={agentDispatch.fixFindings}
+        onResolveConflicts={agentDispatch.resolveConflicts}
+        onSendToAgent={agentDispatch.sendToAgent}
         onAskHunk={onAskHunk}
       />
     );

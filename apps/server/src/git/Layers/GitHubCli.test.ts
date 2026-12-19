@@ -1117,8 +1117,23 @@ layer("GitHubCliLive", (it) => {
                 updatedAt: "2026-07-01T03:00:00Z",
                 author: { login: "reviewer" },
               },
+              {
+                id: "approval-review",
+                body: "LGTM",
+                state: "APPROVED",
+                submittedAt: "2026-07-01T04:00:00Z",
+                author: { login: "approver", name: "Approver" },
+              },
+              {
+                id: "followup-comment",
+                body: "One small nit",
+                state: "COMMENTED",
+                submittedAt: "2026-07-01T05:00:00Z",
+                author: { login: "approver", name: "Approver" },
+              },
             ],
             reviewRequests: [{ __typename: "Team", name: "Platform", slug: "platform" }],
+            assignees: [{ login: "owner", name: "Owner" }, {}],
           }),
         ),
       );
@@ -1145,6 +1160,50 @@ layer("GitHubCliLive", (it) => {
           avatarUrl: "https://avatars.githubusercontent.com/reviewer?size=64",
           url: null,
         },
+        {
+          login: "approver",
+          name: "Approver",
+          avatarUrl: "https://avatars.githubusercontent.com/approver?size=64",
+          url: null,
+        },
+      ]);
+      assert.deepStrictEqual(detail.reviewerDetails, [
+        {
+          actor: {
+            login: "platform",
+            name: "Platform",
+            avatarUrl: null,
+            url: null,
+          },
+          state: "PENDING",
+          isTeam: true,
+        },
+        {
+          actor: {
+            login: "reviewer",
+            name: null,
+            avatarUrl: "https://avatars.githubusercontent.com/reviewer?size=64",
+            url: null,
+          },
+          state: "PENDING",
+        },
+        {
+          actor: {
+            login: "approver",
+            name: "Approver",
+            avatarUrl: "https://avatars.githubusercontent.com/approver?size=64",
+            url: null,
+          },
+          state: "APPROVED",
+        },
+      ]);
+      assert.deepStrictEqual(detail.assignees, [
+        {
+          login: "owner",
+          name: "Owner",
+          avatarUrl: "https://avatars.githubusercontent.com/owner?size=64",
+          url: null,
+        },
       ]);
       expect(detail.comments).toContainEqual(
         expect.objectContaining({
@@ -1155,10 +1214,9 @@ layer("GitHubCliLive", (it) => {
         }),
       );
       const detailFields = mockedRunProcess.mock.calls[0]?.[1]?.at(-1) ?? "";
+      expect(detailFields.split(",")).toContain("assignees");
       expect(detailFields).not.toContain("files");
-      expect(detailFields).not.toMatch(
-        /headRepository|latestReviews|milestone|assignees|autoMergeRequest/,
-      );
+      expect(detailFields).not.toMatch(/headRepository|latestReviews|milestone|autoMergeRequest/);
     }),
   );
 

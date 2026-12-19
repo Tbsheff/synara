@@ -4,6 +4,7 @@ import type { PullRequestDetail, PullRequestDetailInput } from "@synara/contract
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { ArcCopyButton } from "~/components/chat/arc/ArcCopyButton";
 import { DiffPanelPatchViewport } from "~/components/DiffPanelPatchViewport";
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
 import { DiffPanelLoadingState } from "~/components/DiffPanelShell";
@@ -11,6 +12,7 @@ import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { useTheme } from "~/hooks/useTheme";
 import { useTranslation } from "~/i18n";
+import { CheckIcon, Columns2Icon, FileIcon, FolderOpenIcon, ListChecksIcon } from "~/lib/icons";
 import {
   getRenderablePatch,
   sortFileDiffsByPath,
@@ -24,9 +26,11 @@ import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import { PullRequestWarningNote } from "./PullRequestWarningNote";
 import {
   buildInlineDiffFileModel,
+  buildPullRequestFileTree,
   type InlineDiffFileModel,
   type InlineDiffHunk,
   type InlineDiffLine,
+  type PullRequestFileTreeNode,
 } from "./pullRequestDiff.logic";
 import { PR_META_TEXT_CLASS_NAME } from "./pullRequestText";
 
@@ -216,46 +220,78 @@ function InlineDiffFileCard({
   file,
   label,
   expanded,
+  viewed,
   diffRenderMode,
   onToggle,
+  onToggleViewed,
   onAskHunk,
 }: {
   file: InlineDiffFileModel;
   label: string;
   expanded: boolean;
+  viewed: boolean;
   diffRenderMode: "stacked" | "split";
   onToggle: () => void;
+  onToggleViewed: (nextViewed: boolean) => void;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
   return (
     <section
       data-pr-diff-file={file.path}
       data-diff-mode={diffRenderMode}
+      data-viewed={viewed ? "true" : "false"}
       className={cn(
         "flex flex-col overflow-hidden rounded-[10px]",
         expanded ? "pr-dock-diff-card" : "pr-dock-diff-row",
       )}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
+      <div
         className={cn(
-          "pr-dock-diff-header flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-start transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          "pr-dock-diff-header flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5",
           expanded && "border-b border-border/70",
         )}
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <DisclosureChevron open={expanded} className="size-3 shrink-0 text-muted-foreground" />
-          <span
-            className="min-w-0 truncate font-mono text-ui-sm font-semibold text-foreground"
-            title={file.path}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={onToggle}
+            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
-            {label}
-          </span>
-        </span>
-        <InlineDiffFileStats additions={file.additions} deletions={file.deletions} />
-      </button>
+            <DisclosureChevron open={expanded} className="size-3 shrink-0 text-muted-foreground" />
+            <span className="flex min-w-0 items-baseline gap-1.5 font-mono text-ui-sm">
+              <span
+                className={cn(
+                  "shrink-0 font-semibold",
+                  viewed ? "text-muted-foreground" : "text-foreground",
+                )}
+                title={file.path}
+              >
+                {label}
+              </span>
+              {file.directory ? (
+                <span className="hidden min-w-0 truncate text-ui-xs text-muted-foreground @md:inline">
+                  {file.directory}
+                </span>
+              ) : null}
+            </span>
+          </button>
+          <ArcCopyButton value={file.path} label={`Copy path ${file.path}`} iconOnly size={12} />
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <InlineDiffFileStats additions={file.additions} deletions={file.deletions} />
+          <label className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-sm px-1 py-0.5 text-ui-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={viewed}
+              aria-label={`Mark ${file.path} as viewed`}
+              onChange={(event) => onToggleViewed(event.currentTarget.checked)}
+              className="size-3.5 cursor-pointer rounded-xs accent-primary"
+            />
+            <span className="hidden @sm:inline">Viewed</span>
+          </label>
+        </div>
+      </div>
       {!expanded ? null : file.hunks.length === 0 ? (
         <p className="m-0 px-3 py-2.5 text-ui-sm text-muted-foreground">
           {file.type === "rename-pure"
@@ -275,6 +311,154 @@ function InlineDiffFileCard({
         ))
       )}
     </section>
+  );
+}
+
+function DockFileTreeBranch({
+  nodes,
+  depth,
+  viewedFiles,
+  onSelectFile,
+}: {
+  nodes: ReadonlyArray<PullRequestFileTreeNode>;
+  depth: number;
+  viewedFiles: ReadonlySet<string>;
+  onSelectFile: (file: InlineDiffFileModel) => void;
+}) {
+  return (
+    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+      {nodes.map((node) =>
+        node.kind === "folder" ? (
+          <li key={node.id} className="flex flex-col gap-0.5">
+            <div
+              style={{ paddingInlineStart: `${depth * 12 + 8}px` }}
+              className="flex min-w-0 items-center gap-1.5 py-1 pe-2 text-ui-xs font-medium text-muted-foreground"
+            >
+              <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate font-mono">{node.name}</span>
+            </div>
+            <DockFileTreeBranch
+              nodes={node.children}
+              depth={depth + 1}
+              viewedFiles={viewedFiles}
+              onSelectFile={onSelectFile}
+            />
+          </li>
+        ) : (
+          <li key={node.id}>
+            <button
+              type="button"
+              onClick={() => onSelectFile(node.file)}
+              style={{ paddingInlineStart: `${depth * 12 + 8}px` }}
+              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md py-1 pe-2 text-start text-ui-xs transition-colors hover:bg-foreground/6 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                {viewedFiles.has(node.file.key) ? (
+                  <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-status-success" />
+                ) : (
+                  <FileIcon
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                )}
+                <span
+                  className={cn(
+                    "min-w-0 truncate font-mono",
+                    viewedFiles.has(node.file.key) ? "text-muted-foreground" : "text-foreground",
+                  )}
+                  title={node.file.path}
+                >
+                  {node.file.filename}
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-baseline gap-1 font-mono tabular-nums">
+                {node.file.additions > 0 ? (
+                  <span className="pr-dock-diff-stat-add">+{node.file.additions}</span>
+                ) : null}
+                {node.file.deletions > 0 ? (
+                  <span className="pr-dock-diff-stat-del">-{node.file.deletions}</span>
+                ) : null}
+              </span>
+            </button>
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+function DockChangesToolbar({
+  fileCount,
+  viewedCount,
+  treeOpen,
+  allExpanded,
+  diffRenderMode,
+  onToggleTree,
+  onToggleExpandAll,
+  onToggleDiffMode,
+}: {
+  fileCount: number;
+  viewedCount: number;
+  treeOpen: boolean;
+  allExpanded: boolean;
+  diffRenderMode: "stacked" | "split";
+  onToggleTree: () => void;
+  onToggleExpandAll: () => void;
+  onToggleDiffMode: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 className="m-0 text-ui-lg font-semibold tracking-tight text-foreground">Changes</h2>
+        {fileCount > 0 ? (
+          <span className="rounded-sm bg-foreground/8 px-1.5 py-0.5 text-ui-xs font-medium tabular-nums text-muted-foreground">
+            {viewedCount > 0 ? `${viewedCount}/${fileCount} viewed` : fileCount}
+          </span>
+        ) : null}
+      </div>
+      {fileCount > 0 ? (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={treeOpen}
+            onClick={onToggleTree}
+            className={cn(
+              "inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-ui-xs font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+              treeOpen
+                ? "bg-foreground/10 text-foreground"
+                : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
+            )}
+          >
+            <ListChecksIcon aria-hidden="true" className="size-3.5" />
+            <span>Files</span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleExpandAll}
+            className="inline-flex min-h-7 cursor-pointer items-center rounded-md px-2 py-1 text-ui-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-foreground/6 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {allExpanded ? "Collapse all" : "Expand all"}
+          </button>
+          <button
+            type="button"
+            aria-label={
+              diffRenderMode === "split" ? "Switch to unified diff" : "Switch to split diff"
+            }
+            title={diffRenderMode === "split" ? "Unified diff" : "Split diff"}
+            aria-pressed={diffRenderMode === "split"}
+            onClick={onToggleDiffMode}
+            className={cn(
+              "inline-visual-hit-target inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+              diffRenderMode === "split"
+                ? "bg-foreground/10 text-foreground"
+                : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
+            )}
+          >
+            <Columns2Icon aria-hidden="true" className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -298,9 +482,11 @@ function DockDiffViewportContent({
   renderablePatch,
   inlineDiffFiles,
   duplicateFilenames,
-  toggledDockFiles,
+  expandedFiles,
+  viewedFiles,
   diffRenderMode,
   onToggleDockFile,
+  onToggleViewed,
   onAskHunk,
 }: {
   isPending: boolean;
@@ -310,9 +496,11 @@ function DockDiffViewportContent({
   renderablePatch: RenderablePatch | null;
   inlineDiffFiles: ReadonlyArray<InlineDiffFileModel>;
   duplicateFilenames: ReadonlySet<string>;
-  toggledDockFiles: ReadonlySet<string>;
+  expandedFiles: ReadonlySet<string>;
+  viewedFiles: ReadonlySet<string>;
   diffRenderMode: "stacked" | "split";
   onToggleDockFile: (fileKey: string) => void;
+  onToggleViewed: (fileKey: string, nextViewed: boolean) => void;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -345,7 +533,7 @@ function DockDiffViewportContent({
   }
   if (renderablePatch.kind === "raw") {
     return (
-      <div className="flex flex-col gap-2 px-4 py-4 @md:px-5">
+      <div className="flex flex-col gap-2">
         <p className="m-0 text-ui-sm text-muted-foreground">{renderablePatch.reason}</p>
         <pre className="pr-dock-diff-card m-0 max-h-[72vh] overflow-auto rounded-[10px] p-3 font-mono text-chat-code leading-relaxed text-muted-foreground whitespace-pre-wrap wrap-break-word">
           {renderablePatch.text}
@@ -354,19 +542,168 @@ function DockDiffViewportContent({
     );
   }
   return (
-    <div className="flex shrink-0 flex-col gap-2 px-4 py-4 @md:px-5">
-      {inlineDiffFiles.map((file, index) => (
+    <div className="flex shrink-0 flex-col gap-2">
+      {inlineDiffFiles.map((file) => (
         <InlineDiffFileCard
           key={file.key}
           file={file}
           label={displayFileLabel(file, duplicateFilenames)}
-          expanded={(index === 0) !== toggledDockFiles.has(file.key)}
+          expanded={expandedFiles.has(file.key)}
+          viewed={viewedFiles.has(file.key)}
           diffRenderMode={diffRenderMode}
           onToggle={() => onToggleDockFile(file.key)}
+          onToggleViewed={(nextViewed) => onToggleViewed(file.key, nextViewed)}
           onAskHunk={onAskHunk}
         />
       ))}
     </div>
+  );
+}
+
+function resolveExpandedDockFileKeys(
+  files: ReadonlyArray<InlineDiffFileModel>,
+  overrides: ReadonlyMap<string, boolean>,
+): Set<string> {
+  const expanded = new Set<string>();
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
+    if (overrides.get(file.key) ?? index === 0) {
+      expanded.add(file.key);
+    }
+  }
+  return expanded;
+}
+
+function PullRequestDockCodeSection({
+  diffQuery,
+  renderablePatch,
+  inlineDiffFiles,
+  diffRenderMode,
+  onToggleDiffMode,
+  onAskHunk,
+}: {
+  diffQuery: {
+    readonly isPending: boolean;
+    readonly isError: boolean;
+    readonly isSuccess: boolean;
+    readonly error: unknown;
+    readonly data?: { readonly truncated: boolean } | undefined;
+  };
+  renderablePatch: RenderablePatch | null;
+  inlineDiffFiles: ReadonlyArray<InlineDiffFileModel>;
+  diffRenderMode: "stacked" | "split";
+  onToggleDiffMode: () => void;
+  onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  const [dockExpandedOverride, setDockExpandedOverride] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
+  const [viewedFiles, setViewedFiles] = useState<Set<string>>(() => new Set());
+  const [treeOpen, setTreeOpen] = useState(false);
+
+  const duplicateFilenames = useMemo(
+    () => collectDuplicateFilenames(inlineDiffFiles),
+    [inlineDiffFiles],
+  );
+  const fileTree = useMemo(() => buildPullRequestFileTree(inlineDiffFiles), [inlineDiffFiles]);
+  const expandedFiles = resolveExpandedDockFileKeys(inlineDiffFiles, dockExpandedOverride);
+  const allExpanded = inlineDiffFiles.length > 0 && expandedFiles.size === inlineDiffFiles.length;
+  const viewedCount = inlineDiffFiles.filter((file) => viewedFiles.has(file.key)).length;
+
+  const toggleDockFile = (fileKey: string) => {
+    setDockExpandedOverride((current) => {
+      const next = new Map(current);
+      next.set(fileKey, !expandedFiles.has(fileKey));
+      return next;
+    });
+  };
+
+  const toggleViewed = (fileKey: string, nextViewed: boolean) => {
+    setViewedFiles((current) => {
+      const next = new Set(current);
+      if (nextViewed) next.add(fileKey);
+      else next.delete(fileKey);
+      return next;
+    });
+    setDockExpandedOverride((current) => {
+      const next = new Map(current);
+      next.set(fileKey, !nextViewed);
+      return next;
+    });
+  };
+
+  const toggleExpandAll = () => {
+    const targetExpanded = !allExpanded;
+    const next = new Map<string, boolean>();
+    for (const file of inlineDiffFiles) {
+      next.set(file.key, targetExpanded);
+    }
+    setDockExpandedOverride(next);
+  };
+
+  const handleSelectTreeFile = (file: InlineDiffFileModel) => {
+    setDockExpandedOverride((current) => {
+      const next = new Map(current);
+      next.set(file.key, true);
+      return next;
+    });
+    const selector = `[data-pr-diff-file="${CSS.escape(file.path)}"]`;
+    document.querySelector(selector)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
+  return (
+    <section
+      aria-label={t("git:panel_changes")}
+      className="flex flex-col gap-3"
+      data-testid="pr-dock-diff-viewport"
+      data-diff-mode={diffRenderMode}
+    >
+      <DockChangesToolbar
+        fileCount={inlineDiffFiles.length}
+        viewedCount={viewedCount}
+        treeOpen={treeOpen}
+        allExpanded={allExpanded}
+        diffRenderMode={diffRenderMode}
+        onToggleTree={() => setTreeOpen((current) => !current)}
+        onToggleExpandAll={toggleExpandAll}
+        onToggleDiffMode={onToggleDiffMode}
+      />
+      {treeOpen && fileTree.length > 0 ? (
+        <nav
+          aria-label="Changed files"
+          data-testid="pr-dock-file-tree"
+          className="pr-dock-strip max-h-56 overflow-y-auto overscroll-contain rounded-lg p-1.5"
+        >
+          <DockFileTreeBranch
+            nodes={fileTree}
+            depth={0}
+            viewedFiles={viewedFiles}
+            onSelectFile={handleSelectTreeFile}
+          />
+        </nav>
+      ) : null}
+      {diffQuery.data?.truncated ? (
+        <PullRequestWarningNote shape="banner">
+          {t("git:diffExceeded8MiBAndWasTruncated")}
+        </PullRequestWarningNote>
+      ) : null}
+      <DockDiffViewportContent
+        isPending={diffQuery.isPending}
+        isError={diffQuery.isError}
+        isSuccess={diffQuery.isSuccess}
+        error={diffQuery.error}
+        renderablePatch={renderablePatch}
+        inlineDiffFiles={inlineDiffFiles}
+        duplicateFilenames={duplicateFilenames}
+        expandedFiles={expandedFiles}
+        viewedFiles={viewedFiles}
+        diffRenderMode={diffRenderMode}
+        onToggleDockFile={toggleDockFile}
+        onToggleViewed={toggleViewed}
+        onAskHunk={onAskHunk}
+      />
+    </section>
   );
 }
 
@@ -375,12 +712,14 @@ export function PullRequestCodeTab({
   detail,
   layout: layoutProp,
   diffRenderMode: diffRenderModeProp,
+  onToggleDiffMode,
   onAskHunk,
 }: {
   input: PullRequestDetailInput;
   detail: PullRequestDetail;
   layout?: "dock" | "page";
   diffRenderMode?: "stacked" | "split";
+  onToggleDiffMode?: (() => void) | undefined;
   onAskHunk?: ((target: PullRequestHunkAskTarget) => void) | undefined;
 }) {
   const { t } = useTranslation();
@@ -388,7 +727,6 @@ export function PullRequestCodeTab({
 
   const { resolvedTheme } = useTheme();
   const [collapsedFiles, setCollapsedFiles] = useState<Set<string>>(() => new Set());
-  const [toggledDockFiles, setToggledDockFiles] = useState<Set<string>>(() => new Set());
   const [diffRenderModeOverride, setDiffRenderModeOverride] = useState<"stacked" | "split" | null>(
     null,
   );
@@ -418,46 +756,21 @@ export function PullRequestCodeTab({
     () => (layout === "dock" ? renderableFiles.map(buildInlineDiffFileModel) : []),
     [layout, renderableFiles],
   );
-  const duplicateFilenames = useMemo(
-    () => collectDuplicateFilenames(inlineDiffFiles),
-    [inlineDiffFiles],
-  );
 
   if (layout === "dock") {
-    const toggleDockFile = (fileKey: string) => {
-      setToggledDockFiles((current) => {
-        const next = new Set(current);
-        if (next.has(fileKey)) next.delete(fileKey);
-        else next.add(fileKey);
-        return next;
-      });
-    };
-
     return (
-      <div
-        className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain"
-        data-testid="pr-dock-diff-viewport"
-        data-diff-mode={diffRenderMode}
-      >
-        {diffQuery.data?.truncated ? (
-          <PullRequestWarningNote shape="banner">
-            {t("git:diffExceeded8MiBAndWasTruncated")}
-          </PullRequestWarningNote>
-        ) : null}
-        <DockDiffViewportContent
-          isPending={diffQuery.isPending}
-          isError={diffQuery.isError}
-          isSuccess={diffQuery.isSuccess}
-          error={diffQuery.error}
-          renderablePatch={renderablePatch}
-          inlineDiffFiles={inlineDiffFiles}
-          duplicateFilenames={duplicateFilenames}
-          toggledDockFiles={toggledDockFiles}
-          diffRenderMode={diffRenderMode}
-          onToggleDockFile={toggleDockFile}
-          onAskHunk={onAskHunk}
-        />
-      </div>
+      <PullRequestDockCodeSection
+        diffQuery={diffQuery}
+        renderablePatch={renderablePatch}
+        inlineDiffFiles={inlineDiffFiles}
+        diffRenderMode={diffRenderMode}
+        onToggleDiffMode={() =>
+          onToggleDiffMode
+            ? onToggleDiffMode()
+            : setDiffRenderModeOverride(diffRenderMode === "split" ? "stacked" : "split")
+        }
+        onAskHunk={onAskHunk}
+      />
     );
   }
 

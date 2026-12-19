@@ -194,3 +194,82 @@ export function formatPullRequestHunkReference(input: {
   const range = formatLineRangeLabel(input.startLine, input.endLine);
   return `PR #${input.prNumber} ${mention} (${range}, \`${input.header}\`)`;
 }
+
+export type PullRequestFileTreeNode =
+  | {
+      readonly kind: "folder";
+      readonly id: string;
+      readonly name: string;
+      readonly children: ReadonlyArray<PullRequestFileTreeNode>;
+    }
+  | {
+      readonly kind: "file";
+      readonly id: string;
+      readonly file: InlineDiffFileModel;
+    };
+
+interface MutableFolderNode {
+  name: string;
+  path: string;
+  folders: Map<string, MutableFolderNode>;
+  files: InlineDiffFileModel[];
+}
+
+function compactFolderNode(node: MutableFolderNode): PullRequestFileTreeNode {
+  let current = node;
+  let label = current.name;
+  while (current.files.length === 0 && current.folders.size === 1) {
+    const onlyChild = [...current.folders.values()][0]!;
+    label = `${label}/${onlyChild.name}`;
+    current = onlyChild;
+  }
+  const folderChildren = [...current.folders.values()]
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .map(compactFolderNode);
+  const fileChildren: PullRequestFileTreeNode[] = current.files
+    .toSorted((left, right) => left.filename.localeCompare(right.filename))
+    .map((file) => ({ kind: "file", id: file.key, file }));
+  return {
+    kind: "folder",
+    id: `folder:${current.path}`,
+    name: label,
+    children: [...folderChildren, ...fileChildren],
+  };
+}
+
+export function buildPullRequestFileTree(
+  files: ReadonlyArray<InlineDiffFileModel>,
+): ReadonlyArray<PullRequestFileTreeNode> {
+  const root: MutableFolderNode = {
+    name: "",
+    path: "",
+    folders: new Map(),
+    files: [],
+  };
+  for (const file of files) {
+    const segments = file.path.split("/").filter((segment) => segment.length > 0);
+    if (segments.length <= 1) {
+      root.files.push(file);
+      continue;
+    }
+    let cursor = root;
+    for (let index = 0; index < segments.length - 1; index += 1) {
+      const segment = segments[index]!;
+      const nextPath = cursor.path ? `${cursor.path}/${segment}` : segment;
+      let folder = cursor.folders.get(segment);
+      if (!folder) {
+        folder = { name: segment, path: nextPath, folders: new Map(), files: [] };
+        cursor.folders.set(segment, folder);
+      }
+      cursor = folder;
+    }
+    cursor.files.push(file);
+  }
+  const folderNodes = [...root.folders.values()]
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .map(compactFolderNode);
+  const rootFileNodes: PullRequestFileTreeNode[] = root.files
+    .toSorted((left, right) => left.filename.localeCompare(right.filename))
+    .map((file) => ({ kind: "file", id: file.key, file }));
+  return [...folderNodes, ...rootFileNodes];
+}

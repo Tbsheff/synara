@@ -1,6 +1,9 @@
 import type {
   PullRequestDetail,
   PullRequestDetailInput,
+  PullRequestMergeMethod,
+  PullRequestReviewerDetail,
+  PullRequestReviewState,
   PullRequestState,
 } from "@synara/contracts";
 
@@ -298,4 +301,88 @@ export function buildPullRequestReadinessSummary(
     headline,
     subline: buildReadinessSubline(detail, counts, readinessPhrase, input),
   };
+}
+
+export interface PullRequestCheckCountBreakdown {
+  readonly total: number;
+  readonly passing: number;
+  readonly failing: number;
+  readonly pending: number;
+  readonly skipped: number;
+}
+
+export function summarizePullRequestCheckCounts(
+  checks: PullRequestDetail["checks"],
+): PullRequestCheckCountBreakdown {
+  let passing = 0;
+  let failing = 0;
+  let pending = 0;
+  let skipped = 0;
+  for (const check of checks) {
+    if (check.status === "success") passing += 1;
+    else if (check.status === "failure" || check.status === "cancelled") failing += 1;
+    else if (check.status === "pending") pending += 1;
+    else skipped += 1;
+  }
+  return { total: checks.length, passing, failing, pending, skipped };
+}
+
+const DECISIVE_REVIEW_STATES = new Set<PullRequestReviewState>([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+]);
+
+function parseReviewState(raw: string | null | undefined): PullRequestReviewState | null {
+  const value = raw?.trim().toUpperCase();
+  if (
+    value === "PENDING" ||
+    value === "APPROVED" ||
+    value === "CHANGES_REQUESTED" ||
+    value === "COMMENTED" ||
+    value === "DISMISSED"
+  ) {
+    return value;
+  }
+  return null;
+}
+
+export function resolvePullRequestReviewerDetails(
+  detail: Pick<PullRequestDetail, "reviewers" | "reviewerDetails" | "comments">,
+): ReadonlyArray<PullRequestReviewerDetail> {
+  if (detail.reviewerDetails) {
+    return detail.reviewerDetails;
+  }
+  const reviewStateByLogin = new Map<string, PullRequestReviewState>();
+  const reviews = detail.comments
+    .filter((comment) => comment.kind === "review" && comment.author !== null)
+    .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+  for (const review of reviews) {
+    const loginKey = review.author!.login.toLowerCase();
+    const nextState = parseReviewState(review.reviewState) ?? "COMMENTED";
+    const existing = reviewStateByLogin.get(loginKey);
+    if (
+      existing &&
+      DECISIVE_REVIEW_STATES.has(existing) &&
+      !DECISIVE_REVIEW_STATES.has(nextState)
+    ) {
+      continue;
+    }
+    reviewStateByLogin.set(loginKey, nextState);
+  }
+  return detail.reviewers.map((actor) => ({
+    actor,
+    state: reviewStateByLogin.get(actor.login.toLowerCase()) ?? "PENDING",
+  }));
+}
+
+export function formatPullRequestMergeActionLabel(
+  method: PullRequestMergeMethod,
+  stackCount: number | null,
+  mergeStackLabel: string,
+): string {
+  if (stackCount !== null) return `${mergeStackLabel} (${stackCount})`;
+  if (method === "squash") return "Squash and merge";
+  if (method === "rebase") return "Rebase and merge";
+  return "Merge pull request";
 }
