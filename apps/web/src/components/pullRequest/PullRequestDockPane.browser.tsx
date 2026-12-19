@@ -412,31 +412,9 @@ describe("PullRequestDockPane", () => {
     await expect.element(page.getByText("Looks clean!")).toBeVisible();
   });
 
-  it("keeps Open on GitHub accessible when gh authentication fails", async () => {
-    const pane = makePrPane();
-    detailMock.mockRejectedValue(
-      new PullRequestsUnavailableError({
-        reason: "gh-not-authenticated",
-        message: "Not authenticated with GitHub CLI.",
-      }),
-    );
-
-    await render(
-      <QueryClientProvider client={queryClient}>
-        <div className="flex h-[700px] w-[520px]">
-          <PullRequestDockPane pane={pane} hostThreadId={THREAD_ID} pollingEnabled={false} />
-        </div>
-      </QueryClientProvider>,
-    );
-
-    await expect.element(page.getByText("gh auth login")).toBeVisible();
-    const openButtons = page.getByRole("button", { name: "Open on GitHub" });
-    await openButtons.first().click();
-    expect(openExternalMock).toHaveBeenCalledWith("https://github.com/openai/codex/pull/99");
-  });
-
   it("includes hostThreadId when reopening a closed PR from the thread dock", async () => {
     const projectId = ProjectId.makeUnsafe("proj-reopen");
+    diffMock.mockResolvedValue({ patch: "", truncated: false });
     detailMock.mockResolvedValue(
       makeExternalDetail({
         projectId,
@@ -464,7 +442,9 @@ describe("PullRequestDockPane", () => {
       </QueryClientProvider>,
     );
 
-    await expect.element(page.getByText("Native sidebar pull request viewer")).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Native sidebar pull request viewer" }))
+      .toBeVisible();
     await page.getByRole("button", { name: "Reopen PR" }).click();
 
     await expect.poll(() => mockNativeApi.pullRequests.action.mock.calls.length).toBe(1);
@@ -475,5 +455,28 @@ describe("PullRequestDockPane", () => {
       action: "reopen",
       threadId: THREAD_ID,
     });
+  });
+
+  it("keeps Open on GitHub accessible when gh authentication fails", async () => {
+    const pane = makePrPane();
+    detailMock.mockRejectedValue(
+      new PullRequestsUnavailableError({
+        reason: "gh-not-authenticated",
+        message: "Not authenticated with GitHub CLI.",
+      }),
+    );
+
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[700px] w-[520px]">
+          <PullRequestDockPane pane={pane} hostThreadId={THREAD_ID} pollingEnabled={false} />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await expect.element(page.getByText("gh auth login")).toBeVisible();
+    const openButtons = page.getByRole("button", { name: "Open on GitHub" });
+    await openButtons.first().click();
+    expect(openExternalMock).toHaveBeenCalledWith("https://github.com/openai/codex/pull/99");
   });
 });

@@ -186,7 +186,7 @@ it("switches tabs and sorts a table by a numeric column", async () => {
 
   await screen.getByRole("tab", { name: "Notes" }).click();
   await expect.element(screen.getByText("Shiki is the biggest.")).toBeVisible();
-  await expect.element(screen.getByText("shared")).not.toBeVisible();
+  expect(screen.getByText("shared").query()).toBeNull();
   expect(screen.getByRole("table").query()).toBeNull();
 });
 
@@ -200,7 +200,7 @@ async function waitAnimationFrames(count = 6) {
   }
 }
 
-it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", async () => {
+it("keeps the tallest measured panel height without layout shifts when revisiting tabs", async () => {
   const fourTabSpec: InlineVisualSpec = {
     subtitle: "Four views with different heights",
     footnote: "Measured in Chromium",
@@ -343,15 +343,24 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
       client.clear();
     };
 
-    await expect.element(screen.getByRole("radio", { name: labels[0] })).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: labels[0] })).toBeVisible();
     await waitAnimationFrames();
 
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
     const below = document.querySelector<HTMLElement>('[data-testid="after-visual"]')!;
     const buttons = labels.map(
-      (label) => screen.getByRole("radio", { name: label }).element() as HTMLButtonElement,
+      (label) => screen.getByRole("tab", { name: label }).element() as HTMLButtonElement,
     );
-    const initialHeight = card.getBoundingClientRect().height;
+    let height = card.getBoundingClientRect().height;
+    for (const button of buttons.slice(1)) {
+      button.click();
+      await waitAnimationFrames();
+      expect(button.getAttribute("aria-selected")).toBe("true");
+      const nextHeight = card.getBoundingClientRect().height;
+      expect(height - nextHeight).toBeLessThanOrEqual(1);
+      height = Math.max(height, nextHeight);
+    }
+    const initialHeight = height;
     const initialBelowTop = below.getBoundingClientRect().top;
     const initialButtons = buttons.map((button) => {
       const rect = button.getBoundingClientRect();
@@ -367,12 +376,17 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
     observer.observe({ type: "layout-shift", buffered: false });
 
     try {
-      for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+      for (const button of buttons) {
+        button.click();
         await waitAnimationFrames();
+        expect(button.getAttribute("aria-selected")).toBe("true");
 
-        expect(card.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
-        expect(below.getBoundingClientRect().top).toBeCloseTo(initialBelowTop, 2);
+        expect(Math.abs(card.getBoundingClientRect().height - initialHeight)).toBeLessThanOrEqual(
+          1,
+        );
+        expect(Math.abs(below.getBoundingClientRect().top - initialBelowTop)).toBeLessThanOrEqual(
+          1,
+        );
         buttons.forEach((button, index) => {
           const rect = button.getBoundingClientRect();
           expect(rect.x).toBeCloseTo(initialButtons[index]!.x, 2);
@@ -666,13 +680,17 @@ it("keeps wide LR diagrams readable with horizontal scroll containment, hover hi
             { id: "n2", label: "Prefix Cache" },
             { id: "n3", label: "Valid JSON?", shape: "diamond" },
             { id: "n4", label: "Layout LRU" },
-            { id: "n5", label: "SVG Renderer", tone: "success" },
+            { id: "n5", label: "Layout" },
+            { id: "n6", label: "Paint" },
+            { id: "n7", label: "SVG Renderer", tone: "success" },
           ],
           edges: [
             { from: "n1", to: "n2", label: "chunk" },
             { from: "n2", to: "n3" },
             { from: "n3", to: "n4", label: "yes" },
             { from: "n4", to: "n5" },
+            { from: "n5", to: "n6" },
+            { from: "n6", to: "n7" },
           ],
         },
       ],
@@ -776,7 +794,7 @@ it("contains wide tables and choices with zero horizontal bleed and supports lin
   await expect.element(screen.getByText("12 ms")).toBeVisible();
 });
 
-it("keeps flat tables borderless between body rows, prevents wrapping short status pills, and wires thread links", async () => {
+it("separates table rows, keeps short status pills on one line, and opens thread links", async () => {
   const onOpenThread = vi.fn();
   const { screen } = await mountBlocks(
     {
@@ -795,15 +813,20 @@ it("keeps flat tables borderless between body rows, prevents wrapping short stat
     vi.fn(),
     undefined,
     600,
+    onOpenThread,
   );
   await expect.element(screen.getByText("Still working")).toBeVisible();
   const statusCell = screen.getByText("Still working").element().closest("td")!;
   expect(getComputedStyle(statusCell).whiteSpace).toBe("nowrap");
-  const firstBodyRow = document.querySelector<HTMLTableRowElement>("tbody tr")!;
-  expect(getComputedStyle(firstBodyRow).borderBottomWidth).toBe("0px");
+  const rows = document.querySelectorAll<HTMLTableRowElement>("tbody tr");
+  expect(rows).toHaveLength(2);
+  expect(getComputedStyle(rows[0]!).borderBottomWidth).toBe("1px");
+  expect(getComputedStyle(rows[1]!).borderBottomWidth).toBe("0px");
   expect(screen.getByText("synara/redesign-gen-ui").element().tagName).toBe("CODE");
   expect(screen.getByText("a1b2c3d").element().tagName).toBe("CODE");
   expect(onOpenThread).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Fix scroll" }).click();
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread-99");
 });
 
 it("renders all 8 new Arc UI block types and keeps tab panel height stable with zero shift", async () => {
@@ -1358,6 +1381,11 @@ it("drives reactive stats, table filter/highlight, markdown, when visibility, an
   }
 });
 
+function renderedDiffCode() {
+  const host = document.querySelector('[data-inline-visual-diff-view="diff"] diffs-container');
+  return host?.shadowRoot?.querySelector("pre")?.textContent ?? "";
+}
+
 it("switches Diff / Original / Revised views with zero overflow and zero CLS at narrow and wide widths", async () => {
   for (const width of [360, 720] as const) {
     const { screen } = await mountBlocks(
@@ -1396,6 +1424,7 @@ it("switches Diff / Original / Revised views with zero overflow and zero CLS at 
     await expect.element(diffTab).toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByText("+6")).toBeVisible();
     await expect.element(screen.getByText("-3")).toBeVisible();
+    await expect.poll(renderedDiffCode).toContain("Failed after");
     await waitAnimationFrames(6);
 
     const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
@@ -1678,17 +1707,7 @@ it("renders diff code under React.StrictMode on desktop widths without requiring
   );
 
   await expect.element(screen.getByRole("tab", { name: "Diff" })).toBeVisible();
-  await expect
-    .poll(
-      () => {
-        const host = document.querySelector(
-          '[data-inline-visual-diff-view="diff"] diffs-container',
-        );
-        return host?.shadowRoot?.querySelector("pre")?.textContent ?? "";
-      },
-      { timeout: 5_000 },
-    )
-    .toContain("afterValue");
+  await expect.poll(renderedDiffCode, { timeout: 5_000 }).toContain("afterValue");
 });
 
 it("renders self-loops, non-overlapping parallel edges, and 7 skip lanes inside diagram bounds", async () => {

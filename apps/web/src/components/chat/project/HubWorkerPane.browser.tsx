@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { ProjectGoalId, ProjectId, ProjectTask, ProjectTaskId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useStore } from "~/store";
@@ -168,7 +168,7 @@ describe("HubWorkerPane", () => {
     window.localStorage.clear();
   });
 
-  it("switches Hub threads from the header menu, expands full view, and closes via button or Escape", async () => {
+  it("switches Hub threads from the header menu, expands full view, and keeps the side-by-side pane open on Escape", async () => {
     const onSelectThread = vi.fn();
     const onOpenFullThread = vi.fn();
     const onClose = vi.fn();
@@ -212,11 +212,10 @@ describe("HubWorkerPane", () => {
     await page.getByRole("button", { name: "Open full screen" }).click();
     expect(onOpenFullThread).toHaveBeenCalledWith(WORKER_A);
 
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Close thread pane" }).click();
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("renders a click-to-close backdrop scrim in overlay fit and full width in full fit", async () => {
@@ -241,10 +240,14 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const scrim = rendered.container.querySelector('button[tabindex="-1"]');
+    const backdrop = 'button[aria-label="Close thread pane"][tabindex="-1"]';
+    const scrim = rendered.container.querySelector<HTMLButtonElement>(backdrop);
     expect(scrim).not.toBeNull();
-    (scrim as HTMLButtonElement).click();
+    scrim!.click();
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     await rendered.rerender(
       <div className="relative flex h-[600px] w-[420px]">
@@ -265,7 +268,7 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    expect(rendered.container.querySelector('button[tabindex="-1"]')).toBeNull();
+    expect(rendered.container.querySelector(backdrop)).toBeNull();
     expect(rendered.container.querySelector('[data-hub-worker-fit="full"]')).not.toBeNull();
   });
 
