@@ -115,6 +115,22 @@ describe("Codex items", () => {
     ).toBeUndefined();
   });
 
+  it("preserves trailing spaces in bare Codex update hunks", () => {
+    const diff = "@@ -1 +1 @@\n-old\n+new  \n";
+    const details = deriveWorkLogToolDetails({
+      label: "Updated",
+      requestKind: "file-change",
+      payload: {
+        data: {
+          item: {
+            changes: [{ path: "/work/a", kind: { type: "update" }, diff }],
+          },
+        },
+      },
+    });
+    expect(details?.diff?.split("\n").at(-1)).toBe("+new  ");
+  });
+
   it("reads a file change as a diff and says when it was cut", () => {
     const changes = [{ path: "/work/demo.txt", kind: { type: "add" }, diff: "alpha\n" }];
     expect(codexItem("file_change", { type: "fileChange", changes })).toEqual({

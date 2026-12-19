@@ -1,5 +1,14 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
 import { describe, expect, it } from "vitest";
 import { repairMarkdownTableDelimiters } from "./markdownTableRepair";
+
+const parseGfm = (markdown: string) =>
+  fromMarkdown(markdown, {
+    extensions: [gfmTable()],
+    mdastExtensions: [gfmTableFromMarkdown()],
+  });
 
 describe("repairMarkdownTableDelimiters", () => {
   it("drops delimiter cells beyond the header cell count", () => {
@@ -55,6 +64,49 @@ describe("repairMarkdownTableDelimiters", () => {
 
     expect(repairMarkdownTableDelimiters(source)).toBe(
       ["| a \\| b | c |", "| --- | --- |"].join("\n"),
+    );
+  });
+
+  it("tracks backslash escape parity before interior pipes", () => {
+    const twoSlashes = ["| a\\\\| b |", "|---|---|", "| 1 | 2 |"].join("\n");
+    const repairedTwoSlashes = repairMarkdownTableDelimiters(twoSlashes);
+    expect(repairedTwoSlashes).toBe(twoSlashes);
+    expect(parseGfm(repairedTwoSlashes).children[0]?.type).toBe("table");
+
+    const threeSlashes = ["| a\\\\\\| b | c |", "|---|"].join("\n");
+    const repairedThreeSlashes = repairMarkdownTableDelimiters(threeSlashes);
+    expect(repairedThreeSlashes).toBe(["| a\\\\\\| b | c |", "| --- | --- |"].join("\n"));
+    expect(parseGfm(repairedThreeSlashes).children[0]?.type).toBe("table");
+
+    const fourSlashes = ["| a\\\\\\\\| b |", "|---|---|", "| 1 | 2 |"].join("\n");
+    expect(repairMarkdownTableDelimiters(fourSlashes)).toBe(fourSlashes);
+  });
+
+  it("ignores fenced code blocks opened inside list items and blockquotes", () => {
+    const listTildeFence = ["- ~~~txt", "  a | b", "  |---|", "  ~~~"].join("\n");
+    const repairedListFence = repairMarkdownTableDelimiters(listTildeFence);
+    expect(repairedListFence).toBe(listTildeFence);
+    const listItem = parseGfm(repairedListFence).children[0];
+    expect(listItem?.type).toBe("list");
+    if (listItem?.type === "list") {
+      const code = listItem.children[0]?.children[0];
+      expect(code?.type).toBe("code");
+      if (code?.type === "code") {
+        expect(code.value).toBe("a | b\n|---|");
+      }
+    }
+
+    const orderedBacktickFence = ["1. ```txt", "   a | b", "   |---|", "   ```"].join("\n");
+    expect(repairMarkdownTableDelimiters(orderedBacktickFence)).toBe(orderedBacktickFence);
+
+    const blockquoteFence = ["> ~~~txt", "> a | b", "> |---|", "> ~~~"].join("\n");
+    expect(repairMarkdownTableDelimiters(blockquoteFence)).toBe(blockquoteFence);
+
+    const closedByContainerExit = ["- ~~~txt", "  a | b", "  |---|", "| x | y |", "|---|"].join(
+      "\n",
+    );
+    expect(repairMarkdownTableDelimiters(closedByContainerExit)).toBe(
+      ["- ~~~txt", "  a | b", "  |---|", "| x | y |", "| --- | --- |"].join("\n"),
     );
   });
 });

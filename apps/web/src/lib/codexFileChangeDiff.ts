@@ -24,7 +24,7 @@ function fileChangePatch(value: unknown): string | null {
   const movedTo = typeof kind?.move_path === "string" ? kind.move_path : null;
   const moveNote = `\n\nMoved to: ${movedTo}`;
   const hunks = movedTo && diff.endsWith(moveNote) ? diff.slice(0, -moveNote.length) : diff;
-  return `--- ${path}\n+++ ${movedTo ?? path}\n${hunks.trimEnd()}`;
+  return `--- ${path}\n+++ ${movedTo ?? path}\n${hunks.replace(/\r?\n$/, "")}`;
 }
 
 export function codexFileChangeDiff(changes: unknown): string | undefined {

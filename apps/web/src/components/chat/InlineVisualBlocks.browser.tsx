@@ -1219,3 +1219,120 @@ it("renders https and thread:// markdown links in list item titles across all fo
     .getBoundingClientRect();
   expect(detailRect.top - titleRect.bottom).toBeLessThanOrEqual(8);
 });
+
+it("renders self-loops, non-overlapping parallel edges, and 7 skip lanes inside diagram bounds", async () => {
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "diagram",
+          title: "Self loop",
+          direction: "LR",
+          nodes: [{ id: "n0", label: "State 0" }],
+          edges: [{ from: "n0", to: "n0", label: "Retry" }],
+        },
+        {
+          type: "diagram",
+          title: "Parallel edges",
+          direction: "LR",
+          nodes: [
+            { id: "n0", label: "Review" },
+            { id: "n1", label: "Done" },
+          ],
+          edges: [
+            { from: "n0", to: "n1", label: "Accept" },
+            { from: "n0", to: "n1", label: "Reject" },
+          ],
+        },
+        {
+          type: "diagram",
+          title: "Many shortcuts",
+          direction: "LR",
+          nodes: Array.from({ length: 9 }, (_, index) => ({
+            id: `n${index}`,
+            label: `State ${index}`,
+          })),
+          edges: [
+            ...Array.from({ length: 8 }, (_, index) => ({
+              from: `n${index}`,
+              to: `n${index + 1}`,
+            })),
+            ...Array.from({ length: 7 }, (_, index) => ({
+              from: "n0",
+              to: `n${index + 2}`,
+              label: `skip-${index + 1}`,
+            })),
+          ],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    720,
+  );
+
+  const retryText = screen.getByText("Retry");
+  await expect.element(retryText).toBeVisible();
+  const selfLoopSvg = retryText.element().closest("svg")!;
+  const selfLoopSvgRect = selfLoopSvg.getBoundingClientRect();
+  const retryRect = retryText.element().getBoundingClientRect();
+  expect(retryRect.top).toBeGreaterThanOrEqual(selfLoopSvgRect.top - 1);
+  expect(retryRect.bottom).toBeLessThanOrEqual(selfLoopSvgRect.bottom + 1);
+
+  const acceptText = screen.getByText("Accept");
+  const rejectText = screen.getByText("Reject");
+  await expect.element(acceptText).toBeVisible();
+  await expect.element(rejectText).toBeVisible();
+  const acceptRect = acceptText.element().getBoundingClientRect();
+  const rejectRect = rejectText.element().getBoundingClientRect();
+  const overlaps =
+    acceptRect.left < rejectRect.right &&
+    acceptRect.right > rejectRect.left &&
+    acceptRect.top < rejectRect.bottom &&
+    acceptRect.bottom > rejectRect.top;
+  expect(overlaps).toBe(false);
+
+  const lastSkipText = screen.getByText("skip-7");
+  await expect.element(lastSkipText).toBeVisible();
+  const skipSvgRect = lastSkipText.element().closest("svg")!.getBoundingClientRect();
+  const lastSkipRect = lastSkipText.element().getBoundingClientRect();
+  expect(lastSkipRect.bottom).toBeLessThanOrEqual(skipSvgRect.bottom + 1);
+});
+
+it("renders distinct axis ticks on epoch-scale line charts and stable mixed-type table sorts", async () => {
+  const { screen } = await mountBlocks(
+    {
+      blocks: [
+        {
+          type: "line-chart",
+          title: "Epoch span",
+          labels: ["A", "B"],
+          series: [{ name: "Time", values: [1700000000000, 1700000000001] }],
+        },
+        {
+          type: "table",
+          title: "Mixed order",
+          columns: [{ label: "Value" }],
+          rows: [[-2], ["-3"], [-10]],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    640,
+  );
+
+  await expect.element(screen.getByText("Epoch span")).toBeVisible();
+  await expect.element(screen.getByText("1,700,000,000,000", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("1,700,000,000,000.5", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("1,700,000,000,001", { exact: true }).first())
+    .toBeVisible();
+
+  const sortButton = screen.getByRole("button", { name: /Value/ });
+  await userEvent.click(sortButton);
+  const cells = [...document.querySelectorAll("table tbody tr td")].map((td) =>
+    td.textContent?.trim(),
+  );
+  expect(cells).toEqual(["-10", "-2", "-3"]);
+});

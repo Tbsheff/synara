@@ -88,4 +88,85 @@ describe("layoutInlineVisualDiagram", () => {
     expect(layout.connectedEdgeKeysByNode.get("b")?.size).toBe(2);
     expect(layout.connectedEdgeKeysByNode.get("c")?.size).toBe(1);
   });
+
+  it("emits self-loop edges inside the diagram bounds for both LR and TD directions", () => {
+    for (const direction of ["LR", "TD"] as const) {
+      const layout = layoutInlineVisualDiagram({
+        type: "diagram",
+        direction,
+        nodes: [{ id: "n0", label: "State 0" }],
+        edges: [{ from: "n0", to: "n0", label: "Retry" }],
+      });
+      expect(layout.edges).toHaveLength(1);
+      const [edge] = layout.edges;
+      expect(edge!.from).toBe("n0");
+      expect(edge!.to).toBe("n0");
+      expect(edge!.label).toBe("Retry");
+      expect(edge!.labelX - edge!.labelWidth / 2).toBeGreaterThanOrEqual(0);
+      expect(edge!.labelX + edge!.labelWidth / 2).toBeLessThanOrEqual(layout.width);
+      expect(edge!.labelY - 10).toBeGreaterThanOrEqual(0);
+      expect(edge!.labelY + 10).toBeLessThanOrEqual(layout.height);
+      expect(layout.connectedEdgeKeysByNode.get("n0")?.has(edge!.key)).toBe(true);
+    }
+  });
+
+  it("routes parallel edges between the same two nodes on distinct paths and labels", () => {
+    for (const direction of ["LR", "TD"] as const) {
+      const layout = layoutInlineVisualDiagram({
+        type: "diagram",
+        direction,
+        nodes: [
+          { id: "n0", label: "State 0" },
+          { id: "n1", label: "State 1" },
+        ],
+        edges: [
+          { from: "n0", to: "n1", label: "Accept" },
+          { from: "n0", to: "n1", label: "Reject" },
+        ],
+      });
+      expect(layout.edges).toHaveLength(2);
+      const uniqueGeometries = new Set(
+        layout.edges.map((edge) => `${edge.path}|${edge.labelX}|${edge.labelY}`),
+      );
+      expect(uniqueGeometries.size).toBe(2);
+      const [first, second] = layout.edges;
+      if (direction === "LR") {
+        expect(Math.abs(first!.labelY - second!.labelY)).toBeGreaterThanOrEqual(24);
+      } else {
+        expect(Math.abs(first!.labelX - second!.labelX)).toBeGreaterThanOrEqual(
+          (first!.labelWidth + second!.labelWidth) / 2,
+        );
+      }
+    }
+  });
+
+  it("grows the diagram bounds for more than four skip-edge lanes without clipping labels", () => {
+    for (const direction of ["LR", "TD"] as const) {
+      const count = 7;
+      const layout = layoutInlineVisualDiagram({
+        type: "diagram",
+        direction,
+        nodes: Array.from({ length: count + 2 }, (_, index) => ({
+          id: `n${index}`,
+          label: `State ${index}`,
+        })),
+        edges: [
+          ...Array.from({ length: count + 1 }, (_, index) => ({
+            from: `n${index}`,
+            to: `n${index + 1}`,
+          })),
+          ...Array.from({ length: count }, (_, index) => ({
+            from: "n0",
+            to: `n${index + 2}`,
+            label: "skip",
+          })),
+        ],
+      });
+      expect(layout.edges).toHaveLength(count * 2 + 1);
+      for (const edge of layout.edges) {
+        expect(edge.labelX + edge.labelWidth / 2).toBeLessThanOrEqual(layout.width);
+        expect(edge.labelY + 10).toBeLessThanOrEqual(layout.height);
+      }
+    }
+  });
 });

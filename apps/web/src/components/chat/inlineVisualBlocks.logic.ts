@@ -62,27 +62,51 @@ export function formatVisualNumber(
   return `${sign}${options.prefix ?? ""}${digits}${unit}`;
 }
 
+function computeAxisStep(
+  span: number,
+  targetCount: number,
+): { readonly step: number; readonly stepDecimals: number } {
+  const rough = span / Math.max(1, targetCount);
+  const exp = Math.floor(Math.log10(rough));
+  const magnitude = 10 ** exp;
+  const factor = [1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= rough) ?? 10;
+  return {
+    step: factor * magnitude,
+    stepDecimals: Math.max(0, -exp + (factor === 2.5 ? 1 : 0)),
+  };
+}
+
+function cleanAxisTick(raw: number, stepDecimals: number): number {
+  const cleaned =
+    stepDecimals <= 100 && Math.abs(raw) < 1e20 ? Number(raw.toFixed(stepDecimals)) : raw;
+  return cleaned === 0 ? 0 : cleaned;
+}
+
 export function niceAxisTicks(min: number, max: number, targetCount = 4): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0];
+  if (min > max) [min, max] = [max, min];
   if (min === max) {
     const pad = min === 0 ? 1 : Math.abs(min) * 0.1;
     min -= pad;
     max += pad;
   }
-  const rough = (max - min) / Math.max(1, targetCount);
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const step =
-    [1, 2, 2.5, 5, 10].map((factor) => factor * magnitude).find((value) => value >= rough) ??
-    10 * magnitude;
-  const start = Math.floor(min / step) * step;
+  const { step, stepDecimals } = computeAxisStep(max - min, targetCount);
+  const rawStart = Math.floor(min / step) * step;
+  const start = rawStart > min ? rawStart - step : rawStart;
   const ticks: number[] = [];
-  for (let value = start; value <= max + step * 1e-9; value += step) {
-    ticks.push(Number(value.toPrecision(12)));
-    if (ticks.length > 20) break;
+  for (let index = 0; index <= 20; index += 1) {
+    const value = start + step * index;
+    if (ticks.length > 0 && value > max + step * 1e-9) break;
+    const tick = cleanAxisTick(value, stepDecimals);
+    if (ticks.length > 0 && tick <= ticks[ticks.length - 1]!) break;
+    ticks.push(tick);
   }
-  if (ticks[ticks.length - 1]! < max)
-    ticks.push(Number((start + step * ticks.length).toPrecision(12)));
-  return ticks;
+  const last = ticks[ticks.length - 1];
+  if (last !== undefined && last < max) {
+    const next = cleanAxisTick(start + step * ticks.length, stepDecimals);
+    ticks.push(next > last ? next : max);
+  }
+  return ticks.length > 0 ? ticks : [min, max];
 }
 
 export interface BarDomain {
@@ -157,6 +181,21 @@ export function axisLabelIndexes(count: number, plotWidth: number, minGap: numbe
 export type TableCell = string | number | null;
 export type TableSort = { readonly column: number; readonly direction: "asc" | "desc" } | null;
 
+function compareTableCells(a: string | number, b: string | number, locale: string): number {
+  const aIsNumber = typeof a === "number";
+  const bIsNumber = typeof b === "number";
+  if (aIsNumber && bIsNumber) {
+    if (Number.isNaN(a) || Number.isNaN(b)) {
+      return Number.isNaN(a) === Number.isNaN(b) ? 0 : Number.isNaN(a) ? 1 : -1;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  if (aIsNumber !== bIsNumber) {
+    return aIsNumber ? -1 : 1;
+  }
+  return String(a).localeCompare(String(b), locale, { numeric: true });
+}
+
 export function sortTableRows(
   rows: ReadonlyArray<ReadonlyArray<TableCell>>,
   sort: TableSort,
@@ -169,10 +208,7 @@ export function sortTableRows(
     const a = left.cells[sort.column] ?? null;
     const b = right.cells[sort.column] ?? null;
     if (a === null || b === null) return a === b ? left.index - right.index : a === null ? 1 : -1;
-    const order =
-      typeof a === "number" && typeof b === "number"
-        ? a - b
-        : String(a).localeCompare(String(b), locale, { numeric: true });
+    const order = compareTableCells(a, b, locale);
     return order === 0 ? left.index - right.index : order * direction;
   });
 }
@@ -188,8 +224,16 @@ const markdownCell = (value: string | number | null | undefined): string =>
   value === null || value === undefined
     ? ""
     : String(value)
-        .replace(/\|/g, "\\|")
-        .replace(/\s*\n\s*/g, " ");
+        .replace(/\s*\n\s*/g, " ")
+        .replace(
+          /(\\*)(\|)/g,
+          (_, slashes: string, pipe: string) => `${slashes}${slashes}\\${pipe}`,
+        );
+
+const formatTableMarkdownCell = (
+  cell: TableCell | undefined,
+  format: "text" | "number" | "percent" | undefined,
+): TableCell | undefined => (typeof cell === "number" && format === "percent" ? `${cell}%` : cell);
 
 function markdownTable(
   header: ReadonlyArray<string>,
@@ -279,9 +323,10 @@ function treeTableMarkdown(block: Extract<InlineVisualBlock, { type: "tree-table
   ) => {
     const prefix = depth > 0 ? `${"  ".repeat(depth)}↳ ` : "";
     flatRows.push(
-      row.cells.map((cell, index) =>
-        index === 0 && typeof cell === "string" ? `${prefix}${cell}` : cell,
-      ),
+      row.cells.map((cell, index) => {
+        const formatted = formatTableMarkdownCell(cell, block.columns[index]?.format) ?? null;
+        return index === 0 && typeof formatted === "string" ? `${prefix}${formatted}` : formatted;
+      }),
     );
     row.children?.forEach((child) => pushRow(child, depth + 1));
   };
@@ -331,11 +376,7 @@ const BLOCK_MARKDOWN_HANDLERS: {
       markdownTable(
         block.columns.map((column) => column.label),
         block.rows.map((row) =>
-          row.map((cell, index) =>
-            typeof cell === "number" && block.columns[index]?.format === "percent"
-              ? `${cell}%`
-              : cell,
-          ),
+          row.map((cell, index) => formatTableMarkdownCell(cell, block.columns[index]?.format)),
         ),
         block.columns.map((column) => column.format === "number" || column.format === "percent"),
       ),

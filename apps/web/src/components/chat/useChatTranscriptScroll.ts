@@ -34,6 +34,26 @@ interface ChatTranscriptScrollInput {
   isInactiveSplitPane: boolean;
 }
 
+const MAX_RETAINED_THREAD_SCROLL_STATE = 24;
+
+function setLruMapEntry<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function getLruMapEntry<K, V>(map: Map<K, V>, key: K): V | undefined {
+  if (!map.has(key)) return undefined;
+  const value = map.get(key)!;
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
 export function useChatTranscriptScroll({
   activeThreadId,
   legendListRef,
@@ -484,11 +504,12 @@ export function useChatTranscriptScroll({
   useLayoutEffect(() => {
     const previousThreadId = previousScrollThreadIdRef.current;
     if (previousThreadId !== null && previousThreadId !== activeThreadId) {
-      detachedByThreadIdRef.current.set(previousThreadId, isUserScrollDetachedRef.current);
-      if (detachedByThreadIdRef.current.size > 24) {
-        const oldest = detachedByThreadIdRef.current.keys().next().value;
-        if (oldest !== undefined) detachedByThreadIdRef.current.delete(oldest);
-      }
+      setLruMapEntry(
+        detachedByThreadIdRef.current,
+        previousThreadId,
+        isUserScrollDetachedRef.current,
+        MAX_RETAINED_THREAD_SCROLL_STATE,
+      );
     }
     previousScrollThreadIdRef.current = activeThreadId;
 
@@ -501,7 +522,7 @@ export function useChatTranscriptScroll({
     const restoreDetached =
       activeThreadId !== null &&
       isWarmTimelineThread(activeThreadId) &&
-      detachedByThreadIdRef.current.get(activeThreadId) === true;
+      getLruMapEntry(detachedByThreadIdRef.current, activeThreadId) === true;
 
     if (restoreDetached) {
       isAtEndRef.current = false;
@@ -529,11 +550,12 @@ export function useChatTranscriptScroll({
     }
     if (activeThreadId !== null) {
       const previousSignal = lastAutoFollowSignalByThreadIdRef.current.get(activeThreadId);
-      lastAutoFollowSignalByThreadIdRef.current.set(activeThreadId, transcriptAutoFollowSignal);
-      if (lastAutoFollowSignalByThreadIdRef.current.size > 24) {
-        const oldest = lastAutoFollowSignalByThreadIdRef.current.keys().next().value;
-        if (oldest !== undefined) lastAutoFollowSignalByThreadIdRef.current.delete(oldest);
-      }
+      setLruMapEntry(
+        lastAutoFollowSignalByThreadIdRef.current,
+        activeThreadId,
+        transcriptAutoFollowSignal,
+        MAX_RETAINED_THREAD_SCROLL_STATE,
+      );
       if (
         !shouldFollowPendingTurn &&
         isWarmTimelineThread(activeThreadId) &&
