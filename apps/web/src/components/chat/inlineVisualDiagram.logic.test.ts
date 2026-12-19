@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { layoutInlineVisualDiagram } from "./inlineVisualDiagram.logic";
+import {
+  layoutInlineVisualDiagram,
+  shouldStackDiagramVertically,
+} from "./inlineVisualDiagram.logic";
 
 describe("layoutInlineVisualDiagram", () => {
   it("lays out a left-to-right DAG in topological layers", () => {
@@ -87,6 +90,29 @@ describe("layoutInlineVisualDiagram", () => {
     expect([...(layout.neighborIdsByNode.get("a") ?? [])]).toEqual(["b"]);
     expect(layout.connectedEdgeKeysByNode.get("b")?.size).toBe(2);
     expect(layout.connectedEdgeKeysByNode.get("c")?.size).toBe(1);
+  });
+
+  it("stacks short LR diagrams vertically when a narrow container would clip them", () => {
+    const shortLr = {
+      type: "diagram" as const,
+      direction: "LR" as const,
+      nodes: [
+        { id: "a", label: "Parse Stream" },
+        { id: "b", label: "Normalize Spec" },
+        { id: "c", label: "Render Surface" },
+      ],
+      edges: [
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+      ],
+    };
+    const layout = layoutInlineVisualDiagram(shortLr);
+    expect(shouldStackDiagramVertically(shortLr, layout.width, 380)).toBe(true);
+    expect(shouldStackDiagramVertically(shortLr, layout.width, 320)).toBe(true);
+    expect(shouldStackDiagramVertically(shortLr, layout.width, 720)).toBe(false);
+    expect(shouldStackDiagramVertically({ ...shortLr, direction: "TD" }, layout.width, 320)).toBe(
+      false,
+    );
   });
 
   it("emits self-loop edges inside the diagram bounds for both LR and TD directions", () => {
