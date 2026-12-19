@@ -1268,6 +1268,21 @@ describe("agent-created child families", () => {
     ).toEqual([1]);
     expect(resolveActivityRowPullRequests(pullRequest(1, "merged"), undefined)).toHaveLength(1);
     expect(resolveActivityRowPullRequests(null, links)).toEqual([]);
+
+    const explicit = pullRequest(1, "open");
+    const staleDiscovered = pullRequest(2, "open");
+    expect(
+      pullRequestNumbers(
+        resolveActivityRowPullRequests(explicit, [
+          { pullRequest: explicit, source: "user", linkedAt: "2026-08-01T10:00:00.000Z" },
+          {
+            pullRequest: staleDiscovered,
+            source: "discovered",
+            linkedAt: "2026-08-01T11:00:00.000Z",
+          },
+        ]),
+      ),
+    ).toEqual([1]);
   });
 
   it("shows children with news and the open one, folding quiet ones into +N done", () => {

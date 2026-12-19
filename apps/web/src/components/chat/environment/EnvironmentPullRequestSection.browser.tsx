@@ -477,7 +477,7 @@ describe("EnvironmentPullRequestSection thread links", () => {
   function seedThreadLinks(
     links: ReadonlyArray<{
       pullRequest: GitResolvedPullRequest;
-      source: "agent" | "created" | "discovered";
+      source: "agent" | "created" | "discovered" | "user";
       linkedAt: string;
       dismissedAt?: string;
     }>,
@@ -663,5 +663,156 @@ describe("EnvironmentPullRequestSection thread links", () => {
   it("stays hidden for a draft thread without a PR", async () => {
     await renderSection(createLinkedQueryClient());
     await expect.element(page.getByTestId("pr-link-row")).not.toBeInTheDocument();
+  });
+
+  it("keeps a close confirmation locked to the original PR when a newer open PR is linked", async () => {
+    const projectId = ProjectId.makeUnsafe("stack-project");
+    const pr1 = {
+      ...earlierPullRequest,
+      number: 1,
+      title: "Original PR",
+      url: "https://github.com/example/synara/pull/1",
+      mergeability: "mergeable" as const,
+      isDraft: false,
+      state: "open" as const,
+    };
+    const pr2 = {
+      ...pullRequest,
+      number: 2,
+      title: "Newer PR",
+      url: "https://github.com/example/synara/pull/2",
+      mergeability: "mergeable" as const,
+      isDraft: false,
+      state: "open" as const,
+    };
+    const queryClient = createLinkedQueryClient();
+    queryClient.setQueryData(
+      gitPullRequestSnapshotQueryOptions({ cwd, reference: pr1.url, enabled: true }).queryKey,
+      {
+        pullRequest: pr1,
+        checks: [],
+        comments: [],
+        commentsTruncated: false,
+        commentsError: null,
+      } satisfies GitPullRequestSnapshotResult,
+    );
+    queryClient.setQueryData(
+      gitPullRequestSnapshotQueryOptions({ cwd, reference: pr2.url, enabled: true }).queryKey,
+      {
+        pullRequest: pr2,
+        checks: [],
+        comments: [],
+        commentsTruncated: false,
+        commentsError: null,
+      } satisfies GitPullRequestSnapshotResult,
+    );
+    getPullRequestDetail.mockResolvedValue({
+      mergeCapabilities: { merge: true, squash: true, rebase: true, deleteBranchOnMerge: false },
+      stack: null,
+      mergeability: "mergeable",
+      mergeStateStatus: "CLEAN",
+    } as never);
+    runPullRequestAction.mockResolvedValue({
+      projectId,
+      repository: "example/synara",
+      number: 1,
+      action: "close",
+      mergeOutcome: null,
+    } as never);
+    seedThreadLinks([{ pullRequest: pr1, source: "user", linkedAt: "2026-11-13T09:00:00.000Z" }]);
+    await render(section(queryClient, vi.fn(), { projectId }));
+
+    await page.getByText("#1 Original PR", { exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Status/ }).hover();
+    await page.getByRole("menuitemradio", { name: "Closed", exact: true }).click();
+    await expect.element(page.getByRole("alertdialog")).toHaveTextContent("#1");
+
+    seedThreadLinks([
+      { pullRequest: pr1, source: "user", linkedAt: "2026-11-13T09:00:00.000Z" },
+      { pullRequest: pr2, source: "user", linkedAt: "2026-11-13T10:00:00.000Z" },
+    ]);
+    await expect.element(page.getByRole("alertdialog")).toHaveTextContent("#1");
+
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => runPullRequestAction.mock.calls.length).toBe(1);
+    expect(runPullRequestAction).toHaveBeenCalledWith({
+      projectId,
+      repository: "example/synara",
+      number: 1,
+      action: "close",
+    });
+  });
+
+  it("blocks merge confirmation if the PR turns into a draft while the dialog is open", async () => {
+    const projectId = ProjectId.makeUnsafe("stack-project");
+    const mergeablePr = {
+      ...pullRequest,
+      number: 10,
+      title: "Ready PR",
+      url: "https://github.com/example/synara/pull/10",
+      mergeability: "mergeable" as const,
+      isDraft: false,
+      state: "open" as const,
+    };
+    const queryClient = createLinkedQueryClient();
+    const snapshotKey = gitPullRequestSnapshotQueryOptions({
+      cwd,
+      reference: mergeablePr.url,
+      enabled: true,
+    }).queryKey;
+    queryClient.setQueryData(snapshotKey, {
+      pullRequest: mergeablePr,
+      checks: [],
+      comments: [],
+      commentsTruncated: false,
+      commentsError: null,
+    } satisfies GitPullRequestSnapshotResult);
+    queryClient.setQueryData(
+      pullRequestQueryKeys.detail({ projectId, repository: "example/synara", number: 10 }),
+      {
+        mergeCapabilities: {
+          merge: true,
+          squash: false,
+          rebase: false,
+          deleteBranchOnMerge: false,
+        },
+        stack: null,
+        mergeability: "mergeable",
+        mergeStateStatus: "CLEAN",
+        stackMetadataIncomplete: false,
+      },
+    );
+    getPullRequestDetail.mockResolvedValue(
+      queryClient.getQueryData(
+        pullRequestQueryKeys.detail({ projectId, repository: "example/synara", number: 10 }),
+      ) as never,
+    );
+    seedThreadLinks([
+      { pullRequest: mergeablePr, source: "user", linkedAt: "2026-11-13T09:00:00.000Z" },
+    ]);
+    await render(section(queryClient, vi.fn(), { projectId }));
+
+    await page.getByText("#10 Ready PR", { exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Merge/ }).hover();
+    await page.getByRole("menuitem", { name: "Merge commit", exact: true }).click();
+    const confirmButton = page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Merge", exact: true });
+    await expect.element(confirmButton).toBeEnabled();
+
+    const draftPr = { ...mergeablePr, isDraft: true };
+    seedThreadLinks([
+      { pullRequest: draftPr, source: "user", linkedAt: "2026-11-13T09:00:00.000Z" },
+    ]);
+    queryClient.setQueryData(snapshotKey, {
+      pullRequest: draftPr,
+      checks: [],
+      comments: [],
+      commentsTruncated: false,
+      commentsError: null,
+    } satisfies GitPullRequestSnapshotResult);
+
+    await expect.element(confirmButton).toBeDisabled();
+    expect(runPullRequestAction).not.toHaveBeenCalled();
   });
 });

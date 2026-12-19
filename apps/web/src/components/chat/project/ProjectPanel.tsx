@@ -37,6 +37,7 @@ import {
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useAutomations } from "~/routes/-automations.shared";
 import { useStore } from "~/store";
@@ -1058,33 +1059,45 @@ function ProjectContextFile({
   const focusedRef = useRef(false);
   // Saves run one at a time per document: overlapping writes with the same expectedRevision would cause a false conflict.
   const saveQueueRef = useRef<Promise<void>>(SETTLED_SAVE_QUEUE);
+  const savingRef = useRef(false);
   const lastRequestedRef = useRef<string | null>(initialCached?.document.content ?? null);
   const lastSavedRef = useRef<string | null>(initialCached?.document.content ?? null);
+  const pendingReadRef = useRef<{
+    generation: number;
+    read: NonNullable<Awaited<ReturnType<typeof agent.readDocument>>>;
+  } | null>(null);
   const readDocument = agent.readDocument;
 
   useEffect(() => {
     revisionRef.current = revision;
   }, [revision]);
 
+  const applyRead = (read: NonNullable<Awaited<ReturnType<typeof agent.readDocument>>>) => {
+    setBody(read.document.content);
+    revisionRef.current = read.document.revision;
+    setRevision(read.document.revision);
+    lastRequestedRef.current = read.document.content;
+    lastSavedRef.current = read.document.content;
+    setConflict(
+      read.head.conflictPending
+        ? "This file changed outside Synara. Keep typing to overwrite, or reopen the panel."
+        : null,
+    );
+  };
+
   useEffect(() => {
     if (!enabled || !projectId) return;
     const generation = ++generationRef.current;
+    pendingReadRef.current = null;
     void (async () => {
       try {
         const read = await readDocument(logicalPath);
         if (generationRef.current !== generation || !read) return;
-        if (!focusedRef.current) {
-          setBody(read.document.content);
+        if (focusedRef.current) {
+          pendingReadRef.current = { generation, read };
+          return;
         }
-        revisionRef.current = read.document.revision;
-        setRevision(read.document.revision);
-        lastRequestedRef.current = read.document.content;
-        lastSavedRef.current = read.document.content;
-        setConflict(
-          read.head.conflictPending
-            ? "This file changed outside Synara. Keep typing to overwrite, or reopen the panel."
-            : null,
-        );
+        applyRead(read);
       } catch (cause) {
         if (generationRef.current !== generation) return;
         setConflict(cause instanceof Error ? cause.message : "Failed to load this file.");
@@ -1100,23 +1113,36 @@ function ProjectContextFile({
 
   const save = (content: string) => {
     lastRequestedRef.current = content;
-    if (lastSavedRef.current === content) return;
+    if (savingRef.current || lastSavedRef.current === content) return;
+    savingRef.current = true;
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      const pending = lastRequestedRef.current;
-      if (pending === null || pending === lastSavedRef.current) return;
-      try {
-        const saved = await agent.writeDocument({
-          logicalPath,
-          content: pending,
-          expectedRevision: revisionRef.current,
-        });
-        revisionRef.current = saved.revision;
-        setRevision(saved.revision);
-        lastSavedRef.current = pending;
-        setConflict(null);
-      } catch (cause) {
-        setConflict(cause instanceof Error ? cause.message : "Could not save this file.");
-      }
+      await settleAttempt(
+        async () => {
+          while (
+            lastRequestedRef.current !== null &&
+            lastRequestedRef.current !== lastSavedRef.current
+          ) {
+            const pending = lastRequestedRef.current;
+            ++generationRef.current;
+            pendingReadRef.current = null;
+            const saved = await agent.writeDocument({
+              logicalPath,
+              content: pending,
+              expectedRevision: revisionRef.current,
+            });
+            revisionRef.current = saved.revision;
+            setRevision(saved.revision);
+            lastSavedRef.current = pending;
+            setConflict(null);
+          }
+        },
+        (cause) => {
+          setConflict(cause instanceof Error ? cause.message : "Could not save this file.");
+        },
+        () => {
+          savingRef.current = false;
+        },
+      );
     });
   };
 
@@ -1147,10 +1173,23 @@ function ProjectContextFile({
               window.clearTimeout(debounceRef.current);
               debounceRef.current = null;
             }
+            const pendingRead = pendingReadRef.current;
+            pendingReadRef.current = null;
+            if (
+              pendingRead &&
+              pendingRead.generation === generationRef.current &&
+              !savingRef.current &&
+              body === lastSavedRef.current
+            ) {
+              applyRead(pendingRead.read);
+              return;
+            }
             save(body);
           }}
           onChange={(event) => {
             const next = event.target.value;
+            ++generationRef.current;
+            pendingReadRef.current = null;
             setBody(next);
             if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
             debounceRef.current = window.setTimeout(() => {

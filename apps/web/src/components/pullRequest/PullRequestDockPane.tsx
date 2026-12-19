@@ -90,6 +90,7 @@ export function PullRequestDockPane({
         input={input}
         initialTab={pane.pullRequestInitialTab ?? "code"}
         pollingEnabled={pollingEnabled}
+        hostThreadId={hostThreadId}
         onAsk={hostSidechat.ask}
         askPending={hostSidechat.pending}
         onAskHunk={handleAskHunk}

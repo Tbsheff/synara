@@ -4,6 +4,7 @@ import type {
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestMergeMethod,
+  ThreadId,
 } from "@synara/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
@@ -1348,6 +1349,7 @@ function usePullRequestMutations(
   input: PullRequestDetailInput,
   detail: PullRequestDetail | undefined,
   effectiveProjectId: PullRequestDetail["projectId"],
+  hostThreadId?: ThreadId | undefined,
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1365,6 +1367,7 @@ function usePullRequestMutations(
         number: input.number,
         action,
         ...(method ? { mergeMethod: method } : {}),
+        ...(action === "reopen" && hostThreadId ? { threadId: hostThreadId } : {}),
       })
       .then((result) => {
         const title = resolveActionSuccessTitle(
@@ -1568,6 +1571,7 @@ export function PullRequestDetailPanel({
   input,
   initialTab: initialTabProp,
   layout: layoutProp,
+  hostThreadId,
   onClose,
   onBack,
   onSelectPullRequest,
@@ -1581,6 +1585,7 @@ export function PullRequestDetailPanel({
   input: PullRequestDetailInput;
   initialTab?: DetailTab;
   layout?: "dock" | "page";
+  hostThreadId?: ThreadId | undefined;
   onClose?: () => void;
   onBack?: () => void;
   onSelectPullRequest?: (number: number) => void;
@@ -1604,6 +1609,7 @@ export function PullRequestDetailPanel({
     input,
     detail,
     detail?.projectId ?? input.projectId ?? null,
+    hostThreadId,
   );
   const meta = resolvePanelDerivedMeta(input, detail, mutations.pendingAction);
   const agentDispatch = usePullRequestAgentDispatch(detail);
@@ -1647,6 +1653,16 @@ export function PullRequestDetailPanel({
       hasBackgroundError={Boolean(detailErrorState.backgroundError)}
     />
   ) : null;
+  const confirmDisabled =
+    state.confirmAction === "merge"
+      ? !detail ||
+        detail.state !== "open" ||
+        detail.isDraft ||
+        mergeContext.mergeBlocker !== null ||
+        !mergeContext.allowedMethods.includes(mergeContext.selectedMergeMethod)
+      : state.confirmAction === "close"
+        ? !detail || detail.state !== "open"
+        : false;
   const confirmDialog = (
     <PullRequestConfirmActionDialog
       action={resolveConfirmAction(state.confirmAction, mergeContext.selectedMergeMethod)}
@@ -1655,8 +1671,10 @@ export function PullRequestDetailPanel({
       stack={meta.stack}
       stackMergeTargetCount={stackMergeTargetCount}
       pending={mutations.actionPending}
+      confirmDisabled={confirmDisabled}
       onDismiss={() => state.setConfirmAction(null)}
       onConfirm={(action) => {
+        if (confirmDisabled) return;
         if (action.kind === "merge") void mutations.runAction("merge", action.method);
         else void mutations.runAction("close");
       }}
