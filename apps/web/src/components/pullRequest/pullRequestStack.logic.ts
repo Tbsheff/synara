@@ -106,7 +106,8 @@ export function assessPullRequestStack(stack: PullRequestStack): PullRequestStac
 }
 
 export function pullRequestMergeBlocker(
-  detail: Pick<PullRequestDetail, "mergeability" | "stackMetadataIncomplete">,
+  detail: Pick<PullRequestDetail, "mergeability" | "stackMetadataIncomplete"> &
+    Partial<Pick<PullRequestDetail, "mergeStateStatus">>,
   stackAssessment: PullRequestStackAssessment | null,
 ): string | null {
   if (detail.stackMetadataIncomplete === true) {
@@ -115,5 +116,11 @@ export function pullRequestMergeBlocker(
   if (stackAssessment?.canAttemptMerge === false) {
     return stackAssessment.blocker ?? "This stack is not ready to merge.";
   }
-  return detail.mergeability === "conflicting" ? "Resolve merge conflicts before merging" : null;
+  if (detail.mergeability === "conflicting") {
+    return "Resolve merge conflicts before merging";
+  }
+  if (detail.mergeStateStatus === "BLOCKED") {
+    return "Merging is blocked by repository rules or required checks";
+  }
+  return null;
 }

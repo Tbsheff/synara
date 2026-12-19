@@ -8,6 +8,7 @@ import type {
 } from "@synara/contracts";
 import {
   compareLinkedPullRequests,
+  isExplicitPullRequestLinkSource,
   pullRequestLinkKey,
   visiblePullRequestLinks,
 } from "@synara/shared/threadPullRequestLinks";
@@ -388,7 +389,11 @@ export function resolveActivityRowPullRequests(
   if (rowPullRequest === null) return [];
   const rowKey = pullRequestLinkKey(rowPullRequest.url);
   const others = visiblePullRequestLinks(links)
-    .filter((link) => pullRequestLinkKey(link.pullRequest.url) !== rowKey)
+    .filter(
+      (link) =>
+        pullRequestLinkKey(link.pullRequest.url) !== rowKey &&
+        (isExplicitPullRequestLinkSource(link.source) || link.pullRequest.state !== "open"),
+    )
     .toSorted(compareLinkedPullRequests)
     .map((link) => link.pullRequest);
   return [rowPullRequest, ...others];

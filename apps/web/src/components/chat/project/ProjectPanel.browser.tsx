@@ -10,6 +10,7 @@ import type {
 import { page } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 
 import type { SidebarThreadSummary } from "~/types";
 
@@ -35,7 +36,7 @@ const harness = vi.hoisted(() => {
         };
       }),
       configure: vi.fn(),
-      readDocument: vi.fn(async () => ({
+      readDocument: vi.fn(async (_input?: { logicalPath: string }) => ({
         head: {
           projectId: "project-group-1",
           logicalPath: "instructions.md",
@@ -541,5 +542,138 @@ describe("ProjectPanel polished sections", () => {
     await page.getByRole("tab", { name: "Context" }).click();
     await page.getByTestId("hub-panel-new-thread").click();
     expect(onCreateThread).toHaveBeenCalledTimes(2);
+  });
+
+  function makeDocumentRead(content: string, revision: number) {
+    return {
+      head: {
+        projectId: PROJECT_ID,
+        logicalPath: "instructions.md",
+        revision,
+        contentHash: `h-${revision}`,
+        diskHash: `h-${revision}`,
+        conflictPending: false,
+        updatedAt: "2026-09-01T00:00:00.000Z",
+      },
+      document: { logicalPath: "instructions.md", content, revision },
+      history: [],
+    };
+  }
+
+  it("does not overwrite newer server instructions when focusing and blurring before a refresh finishes", async () => {
+    const delayedRefresh = deferred<ReturnType<typeof makeDocumentRead>>();
+    let reads = 0;
+    harness.api.projectAgent.readDocument.mockImplementation((input?: { logicalPath: string }) => {
+      if (input?.logicalPath !== "instructions.md") {
+        return Promise.resolve(makeDocumentRead("", 1));
+      }
+      reads += 1;
+      return reads === 1 ? Promise.resolve(makeDocumentRead("A", 1)) : delayedRefresh.promise;
+    });
+
+    await renderPanel();
+    await page.getByRole("tab", { name: "Context" }).click();
+    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    await expect.element(textarea).toHaveValue("A");
+
+    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: "Context" }).click();
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    (textarea.element() as HTMLTextAreaElement).focus();
+    delayedRefresh.resolve(makeDocumentRead("B", 2));
+    await delayedRefresh.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    (textarea.element() as HTMLTextAreaElement).blur();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.api.projectAgent.writeDocument).not.toHaveBeenCalled();
+    await expect.element(textarea).toHaveValue("B");
+  });
+
+  it("persists an undo back to original text while an earlier save is still in flight", async () => {
+    const firstWrite = deferred<{ logicalPath: string; content: string; revision: number }>();
+    const writes: Array<{ content: string; expectedRevision: number | undefined }> = [];
+    harness.api.projectAgent.readDocument.mockImplementation(
+      async (input?: { logicalPath: string }) =>
+        input?.logicalPath === "instructions.md"
+          ? makeDocumentRead("A", 1)
+          : makeDocumentRead("", 1),
+    );
+    harness.api.projectAgent.writeDocument.mockImplementation(
+      (input: { logicalPath: string; content: string; expectedRevision?: number }) => {
+        writes.push({ content: input.content, expectedRevision: input.expectedRevision });
+        if (writes.length === 1) return firstWrite.promise;
+        return Promise.resolve({
+          logicalPath: input.logicalPath,
+          content: input.content,
+          revision: (input.expectedRevision ?? 1) + 1,
+        });
+      },
+    );
+
+    await renderPanel();
+    await page.getByRole("tab", { name: "Context" }).click();
+    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    await expect.element(textarea).toHaveValue("A");
+
+    await textarea.fill("B");
+    (textarea.element() as HTMLTextAreaElement).blur();
+    await vi.waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0]).toEqual({ content: "B", expectedRevision: 1 });
+
+    await textarea.fill("A");
+    (textarea.element() as HTMLTextAreaElement).blur();
+    firstWrite.resolve({ logicalPath: "instructions.md", content: "B", revision: 2 });
+
+    await vi.waitFor(() => expect(writes.length).toBe(2));
+    expect(writes[1]).toEqual({ content: "A", expectedRevision: 2 });
+  });
+
+  it("ignores a late read that resolves after a newer local save completed", async () => {
+    const lateRead = deferred<ReturnType<typeof makeDocumentRead>>();
+    let reads = 0;
+    const writes: Array<{ content: string; expectedRevision: number | undefined }> = [];
+    harness.api.projectAgent.readDocument.mockImplementation((input?: { logicalPath: string }) => {
+      if (input?.logicalPath !== "instructions.md") {
+        return Promise.resolve(makeDocumentRead("", 1));
+      }
+      reads += 1;
+      return reads === 1 ? Promise.resolve(makeDocumentRead("A", 1)) : lateRead.promise;
+    });
+    harness.api.projectAgent.writeDocument.mockImplementation(
+      async (input: { logicalPath: string; content: string; expectedRevision?: number }) => {
+        writes.push({ content: input.content, expectedRevision: input.expectedRevision });
+        return {
+          logicalPath: input.logicalPath,
+          content: input.content,
+          revision: (input.expectedRevision ?? 1) + 1,
+        };
+      },
+    );
+
+    await renderPanel();
+    await page.getByRole("tab", { name: "Context" }).click();
+    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    await expect.element(textarea).toHaveValue("A");
+
+    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: "Context" }).click();
+    await vi.waitFor(() => expect(reads).toBe(2));
+
+    await textarea.fill("B");
+    (textarea.element() as HTMLTextAreaElement).blur();
+    await vi.waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0]).toEqual({ content: "B", expectedRevision: 1 });
+
+    lateRead.resolve(makeDocumentRead("A", 1));
+    await lateRead.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect.element(textarea).toHaveValue("B");
+
+    await textarea.fill("C");
+    (textarea.element() as HTMLTextAreaElement).blur();
+    await vi.waitFor(() => expect(writes.length).toBe(2));
+    expect(writes[1]).toEqual({ content: "C", expectedRevision: 2 });
   });
 });

@@ -23,6 +23,18 @@ describe("preparePullRequestMarkdown", () => {
     const fenced = "```html\n<sub>kept</sub>\n```";
     expect(preparePullRequestMarkdown(fenced)).toBe(fenced);
   });
+
+  it("keeps formatting tags inside fenced code intact when earlier <br> replacements shorten text", () => {
+    const code = "~~~html\n<kbd>X</kbd>\n~~~";
+    expect(preparePullRequestMarkdown(`<br><br><br>${code}`)).toBe(code);
+  });
+
+  it("preserves <br> and formatting tags inside inline code spans", () => {
+    expect(preparePullRequestMarkdown("Use `<br>` here")).toBe("Use `<br>` here");
+    expect(preparePullRequestMarkdown("Use `<kbd>Esc</kbd>` and ``a<br/>b`` here")).toBe(
+      "Use `<kbd>Esc</kbd>` and ``a<br/>b`` here",
+    );
+  });
 });
 
 describe("pullRequestMarkdownPreview", () => {
@@ -43,6 +55,12 @@ describe("pullRequestMarkdownPreview", () => {
   it("collapses fenced code to a marker", () => {
     expect(pullRequestMarkdownPreview("Before\n\n```ts\nconst x = 1;\n```\n\nAfter")).toBe(
       "Before\n[code]\nAfter",
+    );
+  });
+
+  it("keeps word-internal underscores while flattening standalone emphasis", () => {
+    expect(pullRequestMarkdownPreview("Fix user_id and _emphasize_ __this__")).toBe(
+      "Fix user_id and emphasize this",
     );
   });
 });
@@ -77,5 +95,17 @@ describe("splitPullRequestMarkdownSections", () => {
   it("treats details markup inside code fences as content", () => {
     const body = "```\n<details>sample</details>\n```";
     expect(splitPullRequestMarkdownSections(body)).toEqual([{ kind: "markdown", text: body }]);
+  });
+
+  it("keeps nested details blocks inside a single outer disclosure section", () => {
+    const body =
+      "<details><summary>A</summary><details><summary>B</summary>inside</details>outer tail</details>";
+    expect(splitPullRequestMarkdownSections(preparePullRequestMarkdown(body))).toEqual([
+      {
+        kind: "details",
+        summary: "A",
+        body: "<details><summary>B</summary>inside</details>outer tail",
+      },
+    ]);
   });
 });

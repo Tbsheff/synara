@@ -382,7 +382,9 @@ describe("list membership race regressions", () => {
           memberThreadIds: [coordinatorThreadId],
         }),
       ]);
-      listSummaries.mockReturnValueOnce(response);
+      listSummaries.mockReturnValueOnce(response).mockResolvedValueOnce({
+        summaries: [{ ...incoming, memberThreadIds: [coordinatorThreadId, memberThreadId] }],
+      });
       pending = loadProjectAgentSummaries();
       state().applyEvent({
         type: "thread-index-upserted",
@@ -459,5 +461,146 @@ describe("list membership race regressions", () => {
     state().setSummaries([], requestBaseline);
     expect(state().summariesByProjectId.has(groupId)).toBe(true);
     expect(state().membersLoaded).toBe(false);
+  });
+
+  it("runs a follow-up refresh when a document event fires while a stale list read is pending", async () => {
+    vi.useFakeTimers();
+    let resolveFirst!: (result: { summaries: ProjectAgentSummary[] }) => void;
+    const firstResponse = new Promise<{ summaries: ProjectAgentSummary[] }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const staleSummary = makeSummary({
+      revision: 2,
+      needsYouThreadIds: [],
+      linkedProjectIds: [],
+      instructionsConfigured: false,
+      memberThreadIds: [coordinatorThreadId],
+    });
+    const updatedSummary = { ...staleSummary, instructionsConfigured: true };
+    let pending: Promise<void> | undefined;
+    try {
+      state().setSummaries([staleSummary]);
+      listSummaries
+        .mockReturnValueOnce(firstResponse)
+        .mockResolvedValueOnce({ summaries: [updatedSummary] });
+      pending = loadProjectAgentSummaries();
+      state().applyEvent({
+        type: "document-head-updated",
+        head: {
+          projectId: groupId,
+          logicalPath: "instructions.md",
+          revision: 2,
+          contentHash: "hash",
+          diskHash: "hash",
+          conflictPending: false,
+          updatedAt: now,
+        },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(listSummaries).toHaveBeenCalledTimes(1);
+      resolveFirst({ summaries: [staleSummary] });
+      await pending;
+      expect(listSummaries).toHaveBeenCalledTimes(2);
+      expect(state().summariesByProjectId.get(groupId)?.instructionsConfigured).toBe(true);
+    } finally {
+      resolveFirst({ summaries: [staleSummary] });
+      await pending;
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts list-only instructionsConfigured when an equivalent overview snapshot arrives mid-request", async () => {
+    let resolveResponse!: (result: { summaries: ProjectAgentSummary[] }) => void;
+    const response = new Promise<{ summaries: ProjectAgentSummary[] }>((resolve) => {
+      resolveResponse = resolve;
+    });
+    const initial = makeSummary({
+      revision: 2,
+      needsYouThreadIds: [],
+      linkedProjectIds: [],
+      hasGoal: false,
+      instructionsConfigured: false,
+      memberThreadIds: [coordinatorThreadId],
+    });
+    state().setSummaries([initial]);
+    listSummaries.mockReturnValueOnce(response);
+    const pending = loadProjectAgentSummaries();
+    state().applyEvent({
+      type: "snapshot",
+      overview: {
+        projectId: groupId,
+        configured: true,
+        config: {
+          projectId: groupId,
+          coordinatorThreadId,
+          coordinatorName: "Astra Bot",
+          coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+          limits,
+          captureEnabled: true,
+          enabled: true,
+          automationId: null,
+          revision: 2,
+          pausedAt: null,
+          archivedAt: null,
+          createdAt: now,
+          updatedAt: now,
+          disabledAt: null,
+        },
+        linkedProjectIds: [],
+        goal: null,
+        digest: null,
+        blockers: [],
+        recentOutcomes: [],
+        workers: [],
+        coordinatorStatus: "idle",
+      },
+    });
+    resolveResponse({ summaries: [{ ...initial, instructionsConfigured: true }] });
+    await pending;
+    expect(state().summariesByProjectId.get(groupId)?.instructionsConfigured).toBe(true);
+  });
+
+  it("ignores a delayed lower-revision overview after a newer pause config event", () => {
+    const baseConfig: ProjectAgentConfig = {
+      projectId: groupId,
+      coordinatorThreadId,
+      coordinatorName: "Astra Bot",
+      coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+      limits,
+      captureEnabled: true,
+      enabled: true,
+      automationId: null,
+      revision: 2,
+      pausedAt: null,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      disabledAt: null,
+    };
+    state().setSummaries([makeSummary({ revision: 2, coordinatorStatus: "idle" })]);
+    state().applyEvent({
+      type: "config-upserted",
+      config: { ...baseConfig, revision: 3, pausedAt: "2026-12-19T12:00:00Z" },
+    });
+    expect(state().summariesByProjectId.get(groupId)).toMatchObject({
+      revision: 3,
+      coordinatorStatus: "paused",
+    });
+
+    state().applyOverview({
+      projectId: groupId,
+      configured: true,
+      config: baseConfig,
+      linkedProjectIds: [],
+      goal: null,
+      digest: null,
+      blockers: [],
+      recentOutcomes: [],
+      coordinatorStatus: "idle",
+    });
+    expect(state().summariesByProjectId.get(groupId)).toMatchObject({
+      revision: 3,
+      coordinatorStatus: "paused",
+    });
   });
 });

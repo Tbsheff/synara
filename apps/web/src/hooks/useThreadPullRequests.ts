@@ -10,6 +10,7 @@ import {
   isExplicitPullRequestLinkSource,
   isPullRequestDismissed,
   resolveCurrentPullRequestLink,
+  visiblePullRequestLinks,
 } from "@synara/shared/threadPullRequestLinks";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -31,6 +32,14 @@ function hasExplicitCurrentPullRequest(
 ): boolean {
   const current = resolveCurrentPullRequestLink(links);
   return current !== null && isExplicitPullRequestLinkSource(current.source);
+}
+
+function resolveCurrentExplicitPullRequestLink(
+  links: ReadonlyArray<OrchestrationThreadPullRequestLink> | null | undefined,
+): OrchestrationThreadPullRequestLink | null {
+  return resolveCurrentPullRequestLink(
+    visiblePullRequestLinks(links).filter((link) => isExplicitPullRequestLinkSource(link.source)),
+  );
 }
 
 const THREAD_PR_STALE_TIME_MS = 30_000;
@@ -78,7 +87,7 @@ export function resolveThreadPullRequestFallback(input: {
   if (input.lastKnownPr && hasExplicitCurrentPullRequest(input.pullRequests)) {
     return toThreadPullRequest(input.lastKnownPr);
   }
-  return resolveSidebarThreadPullRequest({
+  const resolved = resolveSidebarThreadPullRequest({
     threadBranch: input.branch,
     liveBranch: null,
     hasLiveStatus: false,
@@ -86,6 +95,9 @@ export function resolveThreadPullRequestFallback(input: {
     livePullRequest: null,
     persistedPullRequest: input.lastKnownPr ? toThreadPullRequest(input.lastKnownPr) : null,
   });
+  if (resolved !== null) return resolved;
+  const explicitFallback = resolveCurrentExplicitPullRequestLink(input.pullRequests);
+  return explicitFallback ? toThreadPullRequest(explicitFallback.pullRequest) : null;
 }
 
 export function useThreadPullRequests(input: {
@@ -101,6 +113,8 @@ export function useThreadPullRequests(input: {
         branch: thread.branch,
         lastKnownPr: thread.lastKnownPr ?? null,
         hasExplicitPullRequest: hasExplicitCurrentPullRequest(thread.pullRequests),
+        explicitFallbackPullRequest:
+          resolveCurrentExplicitPullRequestLink(thread.pullRequests)?.pullRequest ?? null,
         pullRequests: thread.pullRequests,
         hasDedicatedWorktree: thread.worktreePath !== null,
         cwd: resolveThreadWorkspaceCwd({
@@ -192,19 +206,23 @@ export function useThreadPullRequests(input: {
         continue;
       }
       const livePullRequest = status?.pr ?? null;
+      const resolved = resolveSidebarThreadPullRequest({
+        threadBranch: target.branch,
+        liveBranch: status?.branch ?? null,
+        hasLiveStatus: status !== undefined,
+        hasDedicatedWorktree: target.hasDedicatedWorktree,
+        livePullRequest:
+          livePullRequest && !isPullRequestDismissed(target.pullRequests, livePullRequest.url)
+            ? livePullRequest
+            : null,
+        persistedPullRequest: persistedPr,
+      });
       map.set(
         target.threadId,
-        resolveSidebarThreadPullRequest({
-          threadBranch: target.branch,
-          liveBranch: status?.branch ?? null,
-          hasLiveStatus: status !== undefined,
-          hasDedicatedWorktree: target.hasDedicatedWorktree,
-          livePullRequest:
-            livePullRequest && !isPullRequestDismissed(target.pullRequests, livePullRequest.url)
-              ? livePullRequest
-              : null,
-          persistedPullRequest: persistedPr,
-        }),
+        resolved ??
+          (!requireLiveStatus && target.explicitFallbackPullRequest
+            ? toThreadPullRequest(target.explicitFallbackPullRequest)
+            : null),
       );
     }
     return map;
