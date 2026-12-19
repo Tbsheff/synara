@@ -489,6 +489,11 @@ const READER_STATE_MAX = 2_000;
 const readerState = new Map<string, unknown>();
 const readerListeners = new Map<string, Set<() => void>>();
 
+export function clearInlineVisualReaderStateForTests(): void {
+  readerState.clear();
+  readerListeners.clear();
+}
+
 function pruneReaderState(): void {
   if (readerState.size <= READER_STATE_MAX) return;
   for (const key of readerState.keys()) {

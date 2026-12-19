@@ -12,6 +12,16 @@ export interface ParsedStreamingInlineVisual {
   readonly partial: boolean;
 }
 
+export function buildStreamingInlineVisualKey(input: {
+  readonly threadId?: string | null | undefined;
+  readonly messageId?: string | null | undefined;
+  readonly fenceOffset?: number | undefined;
+}): string | undefined {
+  if (!input.messageId || input.fenceOffset === undefined) return undefined;
+  const scope = input.threadId ? `${input.threadId}:${input.messageId}` : input.messageId;
+  return `${scope}:${input.fenceOffset}`;
+}
+
 const KNOWN_BLOCK_TYPES: ReadonlySet<string> = new Set(INLINE_VISUAL_BLOCK_TYPES);
 
 type BlockTypeAliasResolution = {

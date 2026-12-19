@@ -1,6 +1,6 @@
 import { ThreadId } from "@synara/contracts";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import {
   composerMentionPathNeedsQuoting,
   formatComposerMentionToken,
@@ -17,6 +17,7 @@ import {
   extendReplacementRangeForTrailingSpace,
 } from "../../composerTriggerInsertion";
 import { setPendingUserInputCustomAnswer } from "../../pendingUserInput";
+import { registerInlineVisualComposerBridge } from "./inlineVisualChoiceBridge";
 import { useChatComposerDraft } from "./useChatComposerDraft";
 import { useChatPendingInteractions } from "./useChatPendingInteractions";
 
@@ -281,6 +282,15 @@ export function useChatComposerEditing({
     setRestoredQueuedSourceProposedPlan,
     threadId,
   ]);
+  useEffect(
+    () =>
+      registerInlineVisualComposerBridge(threadId, {
+        readDraft: () => composerEditorRef.current?.readSnapshot()?.value ?? promptRef.current,
+        setPrompt: setComposerPromptValue,
+      }),
+    [composerEditorRef, promptRef, setComposerPromptValue, threadId],
+  );
+
   return {
     applyPromptReplacement,
     resolveActiveComposerTrigger,

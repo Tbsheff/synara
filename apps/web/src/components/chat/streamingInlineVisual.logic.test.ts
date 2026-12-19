@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseStreamingInlineVisual } from "./streamingInlineVisual.logic";
+import {
+  buildStreamingInlineVisualKey,
+  parseStreamingInlineVisual,
+} from "./streamingInlineVisual.logic";
 
 describe("parseStreamingInlineVisual", () => {
   it("decodes a complete canonical synara-ui JSON payload and normalizes string table columns + numeric stats", () => {
@@ -506,5 +509,34 @@ describe("parseStreamingInlineVisual", () => {
         text: "Follow-up notes",
       },
     ]);
+  });
+});
+
+describe("buildStreamingInlineVisualKey", () => {
+  it("builds a deterministic key from threadId, messageId, and fence offset (including 0)", () => {
+    expect(
+      buildStreamingInlineVisualKey({
+        threadId: "thread-1",
+        messageId: "msg-1",
+        fenceOffset: 0,
+      }),
+    ).toBe("thread-1:msg-1:0");
+    expect(
+      buildStreamingInlineVisualKey({
+        threadId: "thread-1",
+        messageId: "msg-1",
+        fenceOffset: 128,
+      }),
+    ).toBe("thread-1:msg-1:128");
+  });
+
+  it("omits threadId cleanly when absent and returns undefined without messageId or fenceOffset", () => {
+    expect(buildStreamingInlineVisualKey({ messageId: "msg-2", fenceOffset: 42 })).toBe("msg-2:42");
+    expect(
+      buildStreamingInlineVisualKey({ threadId: "thread-1", fenceOffset: 10 }),
+    ).toBeUndefined();
+    expect(
+      buildStreamingInlineVisualKey({ threadId: "thread-1", messageId: "msg-1" }),
+    ).toBeUndefined();
   });
 });
