@@ -193,3 +193,40 @@ it.effect("tells the model when the mate waits for the user's Start", () =>
     assert.match(textOf(result), /This mate asks before starting/u);
   }),
 );
+
+it.effect("synara_mate_request_pr documents open/update behavior and returns updated status", () =>
+  Effect.gen(function* () {
+    const calls: string[] = [];
+    const mates = {
+      resolveCaller: () => Effect.succeed({ mate: { id: "mate-main" } }),
+      requestTaskPr: ({ threadId }: { threadId: string }) =>
+        Effect.sync(() => {
+          calls.push(threadId);
+          return {
+            status: "updated" as const,
+            url: "https://github.com/o/r/pull/53",
+            number: 53,
+            state: "open",
+            branch: "fix-picker",
+            headSha: "def5678",
+          };
+        }),
+    } as unknown as MateServiceShape;
+    const tool = makeMateTools({ mates }).find(
+      (entry) => entry.definition.name === "synara_mate_request_pr",
+    )!;
+    assert.match(tool.definition.description ?? "", /open or update a PR/u);
+    assert.match(tool.definition.description ?? "", /Never starts a task or force-pushes/u);
+    const result = yield* tool.handler({ threadId: "worker-53" }, turnContext);
+    assert.isUndefined(result.isError);
+    assert.deepStrictEqual(calls, ["worker-53"]);
+    assert.deepStrictEqual(JSON.parse(textOf(result)), {
+      status: "updated",
+      url: "https://github.com/o/r/pull/53",
+      number: 53,
+      state: "open",
+      branch: "fix-picker",
+      headSha: "def5678",
+    });
+  }),
+);

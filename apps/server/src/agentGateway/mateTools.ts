@@ -110,7 +110,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_request_pr",
       description:
-        "When the user asks for a PR from a finished Mate task, use its existing worker thread. Returns the linked PR or requests the user's approval in the owning mate's chat. This call never pushes, opens a PR by itself or starts a task. On refusal report the blocker.",
+        "When the user asks to open or update a PR from a finished Mate task, use its existing worker thread. Returns the linked PR if up to date, opens or pushes fast-forward updates when the user's approval mode and explicit request permit, or asks for the user's approval in the owning mate's chat. Never starts a task or force-pushes. On refusal report the blocker.",
       inputSchema: {
         type: "object",
         properties: {
@@ -119,7 +119,7 @@ export function makeMateTools(dependencies: {
         required: ["threadId"],
         additionalProperties: false,
       },
-      annotations: { title: "Request task PR approval", ...WRITE_TOOL_ANNOTATIONS },
+      annotations: { title: "Open or update a task PR", ...WRITE_TOOL_ANNOTATIONS },
     },
     handler: (args, context) =>
       run(context, (caller) =>

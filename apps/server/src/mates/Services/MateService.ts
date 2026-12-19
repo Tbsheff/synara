@@ -119,7 +119,28 @@ export interface MateServiceShape {
     readonly threadId: ThreadId;
   }) => Effect.Effect<
     | { readonly status: "linked"; readonly url: string; readonly state: string }
-    | { readonly status: "awaiting-approval"; readonly mateName: string; readonly branch: string },
+    | {
+        readonly status: "opened";
+        readonly url: string;
+        readonly number: number;
+        readonly state: string;
+        readonly branch: string;
+      }
+    | {
+        readonly status: "updated";
+        readonly url: string;
+        readonly number: number;
+        readonly state: string;
+        readonly branch: string;
+        readonly headSha: string;
+      }
+    | {
+        readonly status: "awaiting-approval";
+        readonly mateName: string;
+        readonly branch: string;
+        readonly url?: string;
+        readonly number?: number;
+      },
     MateServiceError
   >;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
