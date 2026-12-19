@@ -55,6 +55,7 @@ export const StreamingInlineVisual = memo(function StreamingInlineVisual({
         title={parsed.title}
         spec={parsed.spec}
         actions={actions}
+        isStreaming={isStreaming}
       />
     </div>
   );

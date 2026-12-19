@@ -305,7 +305,10 @@ const BLOCK_MARKDOWN_HANDLERS: {
   markdown: (block) => block.text,
   stats: (block) =>
     block.items
-      .map((item) => `- **${item.label}:** ${item.value}${item.detail ? ` (${item.detail})` : ""}`)
+      .map(
+        (item) =>
+          `- **${item.label}:** ${item.value ?? item.valueExpr ?? "—"}${item.detail ? ` (${item.detail})` : ""}`,
+      )
       .join("\n"),
   "bar-chart": barChartMarkdown,
   "line-chart": (block) =>
@@ -451,6 +454,17 @@ const BLOCK_MARKDOWN_HANDLERS: {
       `- **${block.before.label ?? labels.before}:** ${block.before.alt ?? block.before.src}\n- **${block.after.label ?? labels.after}:** ${block.after.alt ?? block.after.src}`,
     ),
   "tree-table": treeTableMarkdown,
+  controls: () => "",
+  diff: (block) => {
+    const lang = block.language ?? "";
+    const heading = block.title ?? block.filename;
+    return titled(heading, `\`\`\`${lang}\n${block.revised}\n\`\`\``);
+  },
+  grid: (block, labels) =>
+    block.blocks
+      .map((child) => blockMarkdown(child, labels))
+      .filter(Boolean)
+      .join("\n\n"),
   tabs: (block, labels) =>
     block.tabs
       .map((tab) =>

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { compileInlineVisualFormula } from "./inlineVisualFormula";
+import {
+  compileInlineVisualExpression,
+  compileInlineVisualFormula,
+  interpolateInlineVisualTemplate,
+  isInlineVisualTruthy,
+} from "./inlineVisualFormula";
 
 const inputs = new Set(["total", "people", "tip"]);
 
@@ -8,6 +13,16 @@ function evaluate(source: string, values: Record<string, number> = {}) {
   const compiled = compileInlineVisualFormula(source, inputs);
   if (!compiled.ok) throw new Error(compiled.error);
   return compiled.formula.evaluate(values);
+}
+
+function evalExpr(
+  source: string,
+  values: Record<string, number | string | boolean> = {},
+  variables?: ReadonlySet<string>,
+) {
+  const compiled = compileInlineVisualExpression(source, variables);
+  if (!compiled.ok) throw new Error(compiled.error);
+  return compiled.expression.evaluate(values);
 }
 
 describe("compileInlineVisualFormula", () => {
@@ -45,5 +60,61 @@ describe("compileInlineVisualFormula", () => {
     expect(error("(1")).toBe('expected ")"');
     expect(error("1 2")).toBe('unexpected "2"');
     expect(error("total; alert(1)")).toBe('unexpected ";"');
+  });
+});
+
+describe("compileInlineVisualExpression", () => {
+  it("evaluates comparisons, boolean operators, negation, and nested ternaries", () => {
+    expect(evalExpr("score >= 80 && !blocked", { score: 92, blocked: false })).toBe(true);
+    expect(evalExpr("score >= 80 && !blocked", { score: 92, blocked: true })).toBe(false);
+    expect(evalExpr("region == 'all' || region == c1", { region: "us", c1: "us" })).toBe(true);
+    expect(evalExpr("region != 'eu' && latency < 100", { region: "us", latency: 42 })).toBe(true);
+    expect(evalExpr("step == 0 ? 'ingest' : step == 1 ? 'parse' : 'render'", { step: 1 })).toBe(
+      "parse",
+    );
+    expect(evalExpr("enabled ? count * 2 : 0", { enabled: true, count: 6 })).toBe(12);
+  });
+
+  it("supports string helpers and safe prototype isolation", () => {
+    expect(
+      evalExpr("includes(lower(name), lower(query))", { name: "Synara Web", query: "WEB" }),
+    ).toBe(true);
+    expect(evalExpr("upper(tag) + ' (' + str(count) + ')'", { tag: "ok", count: 3 })).toBe(
+      "OK (3)",
+    );
+    expect(evalExpr("len('abc')")).toBe(3);
+    expect(evalExpr("constructor", {})).toBe("");
+    expect(isInlineVisualTruthy(0)).toBe(false);
+    expect(isInlineVisualTruthy("")).toBe(false);
+    expect(isInlineVisualTruthy("ok")).toBe(true);
+  });
+
+  it("rejects invalid syntax, unknown functions, and unknown variables when validated", () => {
+    const error = (source: string, vars?: ReadonlySet<string>) => {
+      const compiled = compileInlineVisualExpression(source, vars);
+      return compiled.ok ? null : compiled.error;
+    };
+    expect(error("eval('1')")).toBe('unknown function "eval"');
+    expect(error("'unterminated")).toBe("unterminated string");
+    expect(error("foo > 1", new Set(["bar"]))).toBe('unknown input "foo"');
+    expect(error("a ? b")).toBe('expected ":"');
+  });
+});
+
+describe("interpolateInlineVisualTemplate", () => {
+  it("interpolates expressions inside {{...}} safely and preserves plain text", () => {
+    expect(interpolateInlineVisualTemplate("No placeholders here.", { x: 1 })).toBe(
+      "No placeholders here.",
+    );
+    expect(
+      interpolateInlineVisualTemplate(
+        "Running **{{workers}}** workers ({{workers * rate}} req/s, mode: {{fast ? 'turbo' : 'std'}}).",
+        { workers: 4, rate: 25, fast: true },
+      ),
+    ).toBe("Running **4** workers (100 req/s, mode: turbo).");
+    expect(
+      interpolateInlineVisualTemplate("Value: {{a == 'x}}' ? 'matched' : 'other'}}", { a: "x}}" }),
+    ).toBe("Value: matched");
+    expect(interpolateInlineVisualTemplate("Broken: {{1 +}}", {})).toBe("Broken: {{1 +}}");
   });
 });
