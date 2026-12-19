@@ -786,11 +786,13 @@ function normalizeListItem(item: unknown): Record<string, unknown> | null {
   );
   const status = normalizeListStatus(item.status ?? item.state, item.checked);
   const tone = normalizeTone(item.tone ?? item.color ?? item.variant);
+  const nodeId = firstOptionalText([item.nodeId, item.diagramNodeId, item.node], 48);
   return {
     title,
     ...(detail !== undefined ? { detail } : {}),
     ...(status !== undefined ? { status } : {}),
     ...(tone !== undefined ? { tone } : {}),
+    ...(nodeId !== undefined ? { nodeId } : {}),
   };
 }
 
@@ -807,10 +809,12 @@ function normalizeListBlock(
   if (items.length === 0) return null;
   const title = toOptionalText(raw.title, 120);
   const style = lookupLower(LIST_STYLE_MAP, raw.style) ?? styleFallback;
+  const stepBind = normalizeStateKey(raw.stepBind ?? raw.bindStep);
   return {
     type: "list",
     ...(title !== undefined ? { title } : {}),
     ...(style !== undefined ? { style } : {}),
+    ...(stepBind !== undefined ? { stepBind } : {}),
     items,
   };
 }
@@ -1024,6 +1028,7 @@ function normalizeDiagramBlock(raw: Record<string, unknown>): Record<string, unk
   const direction =
     typeof rawDir === "string" ? DIAGRAM_DIRECTION_MAP[rawDir.trim().toUpperCase()] : undefined;
   const activeNodeExpr = toOptionalText(raw.activeNodeExpr, 300);
+  const stepBind = normalizeStateKey(raw.stepBind ?? raw.bindStep);
   return {
     type: "diagram",
     ...(title !== undefined ? { title } : {}),
@@ -1031,6 +1036,7 @@ function normalizeDiagramBlock(raw: Record<string, unknown>): Record<string, unk
     nodes,
     edges,
     ...(activeNodeExpr !== undefined ? { activeNodeExpr } : {}),
+    ...(stepBind !== undefined ? { stepBind } : {}),
   };
 }
 
@@ -1179,6 +1185,7 @@ function normalizeTimelineItem(entry: unknown): Record<string, unknown> | null {
   const status = normalizeListStatus(entry.status ?? entry.state);
   const tone = normalizeTone(entry.tone ?? entry.color ?? entry.variant);
   const meta = firstOptionalText([entry.meta, entry.tag, entry.actor, entry.duration], 80);
+  const nodeId = firstOptionalText([entry.nodeId, entry.diagramNodeId, entry.node], 48);
   return {
     title,
     ...(timestamp !== undefined ? { timestamp } : {}),
@@ -1186,6 +1193,7 @@ function normalizeTimelineItem(entry: unknown): Record<string, unknown> | null {
     ...(status !== undefined ? { status } : {}),
     ...(tone !== undefined ? { tone } : {}),
     ...(meta !== undefined ? { meta } : {}),
+    ...(nodeId !== undefined ? { nodeId } : {}),
   };
 }
 
@@ -1198,9 +1206,11 @@ function normalizeTimelineBlock(raw: Record<string, unknown>): Record<string, un
     .filter((entry): entry is Record<string, unknown> => entry !== null);
   if (items.length === 0) return null;
   const title = toOptionalText(raw.title, 120);
+  const stepBind = normalizeStateKey(raw.stepBind ?? raw.bindStep);
   return {
     type: "timeline",
     ...(title !== undefined ? { title } : {}),
+    ...(stepBind !== undefined ? { stepBind } : {}),
     items,
   };
 }
@@ -1448,6 +1458,36 @@ function normalizeControlsBlock(raw: Record<string, unknown>): Record<string, un
   };
 }
 
+function normalizeDiffBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const rawOriginal = raw.original ?? raw.before ?? raw.old;
+  const rawRevised = raw.revised ?? raw.after ?? raw.updated ?? raw.new;
+  if (typeof rawOriginal !== "string" || typeof rawRevised !== "string") return null;
+  const original = rawOriginal.slice(0, 20_000);
+  const revised = rawRevised.slice(0, 20_000);
+  const title = toOptionalText(raw.title, 120);
+  const filename = firstOptionalText([raw.filename, raw.file, raw.path], 160);
+  const language = firstOptionalText([raw.language, raw.lang], 32);
+  const originalLabel = toOptionalText(raw.originalLabel, 32);
+  const revisedLabel = toOptionalText(raw.revisedLabel, 32);
+  const diffLabel = toOptionalText(raw.diffLabel, 32);
+  const defaultView =
+    raw.defaultView === "diff" || raw.defaultView === "original" || raw.defaultView === "revised"
+      ? raw.defaultView
+      : undefined;
+  return {
+    type: "diff",
+    ...(title !== undefined ? { title } : {}),
+    ...(filename !== undefined ? { filename } : {}),
+    ...(language !== undefined ? { language } : {}),
+    original,
+    revised,
+    ...(originalLabel !== undefined ? { originalLabel } : {}),
+    ...(revisedLabel !== undefined ? { revisedLabel } : {}),
+    ...(diffLabel !== undefined ? { diffLabel } : {}),
+    ...(defaultView !== undefined ? { defaultView } : {}),
+  };
+}
+
 const LEAF_NORMALIZERS: Readonly<
   Record<
     Exclude<(typeof INLINE_VISUAL_BLOCK_TYPES)[number], "tabs" | "grid">,
@@ -1481,6 +1521,7 @@ const LEAF_NORMALIZERS: Readonly<
   "image-compare": normalizeImageCompareBlock,
   "tree-table": normalizeTreeTableBlock,
   controls: normalizeControlsBlock,
+  diff: normalizeDiffBlock,
 };
 
 function attachOptionalWhen(

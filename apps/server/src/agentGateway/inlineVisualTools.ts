@@ -57,7 +57,8 @@ const DESCRIPTION = [
     "compare {options:[{title, subtitle?, highlight?, points:[{label, value}]}]} 2-4 options side by side; use the same point labels in each and highlight the recommended one. " +
     "calculator {title?, inputs:[{id, label, value, min?, max?, step?, unit?}], outputs:[{id?, label, formula, prefix?, unit?, decimals?, emphasis?}]} live results as the reader edits inputs; formulas use input ids and the ids of outputs above them, + - * / % ^, parentheses, and min max round floor ceil abs sqrt. " +
     "choices {prompt?, options:[{label, description?, message?}]} 1-6 next steps; a click sends message (default label) as the reader's next message. " +
-    "controls {title?, items:[{kind: slider|segmented|toggle|stepper, bind, ...}]} interactive controls bound to top-level state keys; pair with when expressions on blocks, stats valueExpr, diagram activeNodeExpr, table filterExpr/highlightRowExpr, and {{expr}} interpolation in markdown/callout/stats. " +
+    "diff {title?, filename?, language?, original, revised, defaultView?: diff|original|revised} interactive Diff / Original / Revised code or text comparison. " +
+    "controls {title?, items:[{kind: slider|segmented|toggle|stepper, bind, ...}]} interactive controls bound to top-level state keys; pair with when expressions on blocks, stats valueExpr, diagram activeNodeExpr or stepBind (synchronized with list style=steps / timeline stepBind + item nodeId), table filterExpr/highlightRowExpr, and {{expr}} interpolation in markdown/callout/stats. " +
     "grid {columns?: 2|3, blocks:[...]} responsive side-by-side leaf blocks (diagrams stay unframed). " +
     "tabs {tabs:[{label, blocks:[...]}]} 2-6 views of the same subject; tabs hold any leaf block.",
   "tone is neutral, accent, success, warning, or danger: accent marks the one thing that matters, the rest are statuses. Keep every label, value, detail, and table cell to a few words; sentences belong in your reply, not in the visual. Put units in unit instead of every value. Show the fewest blocks that answer the question, in the order the reader should read them: the answer first (a lead stat), then detail.",
@@ -364,6 +365,11 @@ function estimateLeafBlockHeight(
     "image-compare": () => titled + 300,
     "tree-table": (entry) => titled + 40 + Math.min(entry.rows.length, 12) * 36,
     controls: (entry) => titled + Math.max(56, Math.ceil(entry.items.length / 2) * 56),
+    diff: (entry) =>
+      titled +
+      72 +
+      Math.min(20, Math.max(entry.original.split("\n").length, entry.revised.split("\n").length)) *
+        20,
   };
   return (estimators[block.type] as (entry: typeof block) => number)(block);
 }

@@ -21,7 +21,7 @@ import {
 
 import { useTheme } from "~/hooks/useTheme";
 import { useTranslation } from "~/i18n";
-import { CheckIcon, Maximize2, XIcon } from "~/lib/icons";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2, XIcon } from "~/lib/icons";
 import { inlineVisualQueryOptions } from "~/lib/providerReactQuery";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -47,6 +47,7 @@ import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
 import { InlineVisualControls } from "./InlineVisualControls";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
+import { InlineVisualDiff } from "./InlineVisualDiff";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualCellContent, InlineVisualTable } from "./InlineVisualTable";
 import {
@@ -56,17 +57,21 @@ import {
 } from "./inlineVisualBlocks.logic";
 import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
 import {
-  evaluateActiveDiagramNode,
+  collectStepNodeIdsByBind,
   evaluateInlineVisualWhen,
   interpolateReactiveText,
   mergeInlineVisualReactiveState,
+  resolveDiagramActiveNodeId,
   resolveReactiveStatItems,
+  resolveSynchronizedStepIndex,
+  resolveSynchronizedStepStatus,
   type InlineVisualReactiveScope,
 } from "./inlineVisualReactive.logic";
 
 interface InlineVisualReactiveBinding {
   readonly state: InlineVisualReactiveScope;
   readonly defaults: Readonly<Record<string, InlineVisualStateValue>> | undefined;
+  readonly stepNodeIdsByBind: ReadonlyMap<string, ReadonlyArray<string | undefined>>;
   readonly setValue: (key: string, value: InlineVisualStateValue) => void;
   readonly resetKeys: (keys: ReadonlyArray<string>) => void;
 }
@@ -128,14 +133,16 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
     },
     [setStateOverrides],
   );
+  const stepNodeIdsByBind = useMemo(() => collectStepNodeIdsByBind(spec.blocks), [spec.blocks]);
   const reactive = useMemo<InlineVisualReactiveBinding>(
     () => ({
       state: reactiveState,
       defaults: spec.state,
+      stepNodeIdsByBind,
       setValue: setReactiveValue,
       resetKeys: resetReactiveKeys,
     }),
-    [reactiveState, spec.state, setReactiveValue, resetReactiveKeys],
+    [reactiveState, spec.state, stepNodeIdsByBind, setReactiveValue, resetReactiveKeys],
   );
   const isPanelled = spec.blocks.some(isBlockPanelled);
   return (
@@ -234,7 +241,7 @@ function VisualFigure({
 }) {
   return (
     <figure
-      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-5 text-chat"
+      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-5 overflow-x-clip text-chat"
       style={style}
       aria-label={title}
       data-inline-visual-blocks=""
@@ -526,12 +533,103 @@ type ArcExtendedBlock = Extract<
   }
 >;
 
+function StepNavAside({
+  activeStep,
+  totalSteps,
+  onStepChange,
+}: {
+  readonly activeStep: number;
+  readonly totalSteps: number;
+  readonly onStepChange: (next: number) => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <span className="text-ui-xs text-muted-foreground tabular-nums">
+        {activeStep + 1} / {totalSteps}
+      </span>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={activeStep <= 0}
+        aria-label="Previous step"
+        onClick={() => onStepChange(Math.max(0, activeStep - 1))}
+        className="inline-visual-press gap-0.5 px-2 text-ui-xs"
+      >
+        <ChevronLeftIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        <span>Prev</span>
+      </Button>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={activeStep >= totalSteps - 1}
+        aria-label="Next step"
+        onClick={() => onStepChange(Math.min(totalSteps - 1, activeStep + 1))}
+        className="inline-visual-press gap-0.5 px-2 text-ui-xs"
+      >
+        <span>Next</span>
+        <ChevronRightIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
+
+function TimelineVisualBlock({
+  block,
+  actions,
+  reactive,
+}: {
+  readonly block: BlockOf<"timeline">;
+  readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
+}) {
+  const activeStep = resolveSynchronizedStepIndex(
+    block.stepBind,
+    block.items.length,
+    reactive.state,
+  );
+  const items =
+    activeStep === null
+      ? block.items
+      : block.items.map((item, index) => ({
+          ...item,
+          status: resolveSynchronizedStepStatus(index, activeStep, item.status),
+        }));
+  const stepBind = block.stepBind;
+  return (
+    <InlineVisualSurface
+      title={block.title}
+      aside={
+        activeStep !== null && stepBind !== undefined ? (
+          <StepNavAside
+            activeStep={activeStep}
+            totalSteps={block.items.length}
+            onStepChange={(next) => reactive.setValue(stepBind, next)}
+          />
+        ) : null
+      }
+    >
+      <ArcTimeline
+        items={items}
+        activeIndex={activeStep ?? undefined}
+        onSelectIndex={
+          stepBind !== undefined ? (index) => reactive.setValue(stepBind, index) : undefined
+        }
+        renderDetail={(text) => <InlineVisualDetail text={text} actions={actions} />}
+      />
+    </InlineVisualSurface>
+  );
+}
+
 function ArcExtendedLeafBlock({
   block,
   actions,
+  reactive,
 }: {
   readonly block: ArcExtendedBlock;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { formatLocale } = useTranslation();
   switch (block.type) {
@@ -585,14 +683,7 @@ function ArcExtendedLeafBlock({
         </InlineVisualSurface>
       );
     case "timeline":
-      return (
-        <InlineVisualSurface title={block.title}>
-          <ArcTimeline
-            items={block.items}
-            renderDetail={(text) => <InlineVisualDetail text={text} actions={actions} />}
-          />
-        </InlineVisualSurface>
-      );
+      return <TimelineVisualBlock block={block} actions={actions} reactive={reactive} />;
     case "json-viewer":
       return (
         <InlineVisualSurface title={block.title}>
@@ -674,7 +765,7 @@ function LeafBlock({
         />
       );
     case "list":
-      return <ListBlock block={block} stateKey={stateKey} actions={actions} />;
+      return <ListBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
     case "callout":
       return (
         <ArcAlert
@@ -697,7 +788,11 @@ function LeafBlock({
       return (
         <InlineVisualDiagram
           block={block}
-          activeNodeId={evaluateActiveDiagramNode(block.activeNodeExpr, reactive.state)}
+          activeNodeId={resolveDiagramActiveNodeId(
+            block,
+            reactive.state,
+            reactive.stepNodeIdsByBind,
+          )}
         />
       );
     case "controls":
@@ -710,8 +805,10 @@ function LeafBlock({
           onResetKeys={reactive.resetKeys}
         />
       );
+    case "diff":
+      return <InlineVisualDiff block={block} stateKey={stateKey} />;
     default:
-      return <ArcExtendedLeafBlock block={block} actions={actions} />;
+      return <ArcExtendedLeafBlock block={block} actions={actions} reactive={reactive} />;
   }
 }
 
@@ -739,14 +836,88 @@ function InlineVisualDetail({
   );
 }
 
+function StepsListContent({
+  block,
+  activeStep,
+  actions,
+  onSelectStep,
+}: {
+  readonly block: BlockOf<"list">;
+  readonly activeStep: number | null;
+  readonly actions: InlineVisualBlocksActions;
+  readonly onSelectStep: ((index: number) => void) | undefined;
+}) {
+  return (
+    <ol className="m-0 flex list-none flex-col p-0">
+      {block.items.map((item, index) => {
+        const status =
+          activeStep === null
+            ? item.status
+            : resolveSynchronizedStepStatus(index, activeStep, item.status);
+        const body = (
+          <>
+            <div
+              className={cn(
+                "leading-snug text-pretty",
+                status === "current"
+                  ? onSelectStep
+                    ? "font-medium text-foreground"
+                    : "font-semibold text-foreground"
+                  : status === "pending"
+                    ? "font-medium text-muted-foreground"
+                    : "font-medium text-foreground",
+              )}
+            >
+              <InlineVisualDetail text={item.title} actions={actions} />
+            </div>
+            {item.detail ? (
+              <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
+                <InlineVisualDetail text={item.detail} actions={actions} />
+              </div>
+            ) : null}
+          </>
+        );
+        return (
+          <li
+            key={index}
+            aria-current={activeStep === index ? "step" : undefined}
+            className="relative flex gap-3 pb-4 last:pb-0"
+          >
+            {index < block.items.length - 1 ? (
+              <span
+                aria-hidden
+                className="absolute top-6 bottom-0.5 left-[0.6875rem] w-px bg-[var(--rule)]"
+              />
+            ) : null}
+            <StepMarker status={status} />
+            {onSelectStep ? (
+              <button
+                type="button"
+                onClick={() => onSelectStep(index)}
+                className="-my-1 min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-1 text-left transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                {body}
+              </button>
+            ) : (
+              <div className="min-w-0 pt-0.5">{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function ListBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: BlockOf<"list">;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { t } = useTranslation();
 
@@ -758,40 +929,21 @@ function ListBlock({
     checkedOverrides[index] ?? block.items[index]?.status === "done";
   const doneCount =
     style === "checklist" ? block.items.filter((_, index) => isItemChecked(index)).length : 0;
+  const activeStep =
+    style === "steps"
+      ? resolveSynchronizedStepIndex(block.stepBind, block.items.length, reactive.state)
+      : null;
+  const stepBind = block.stepBind;
   const content =
     style === "steps" ? (
-      <ol className="m-0 flex list-none flex-col p-0">
-        {block.items.map((item, index) => (
-          <li key={index} className="relative flex gap-3 pb-4 last:pb-0">
-            {index < block.items.length - 1 ? (
-              <span
-                aria-hidden
-                className="absolute top-6 bottom-0.5 left-[0.6875rem] w-px bg-[var(--rule)]"
-              />
-            ) : null}
-            <StepMarker status={item.status} />
-            <div className="min-w-0 pt-0.5">
-              <div
-                className={cn(
-                  "leading-snug text-pretty",
-                  item.status === "current"
-                    ? "font-semibold text-foreground"
-                    : item.status === "pending"
-                      ? "text-muted-foreground"
-                      : "font-medium text-foreground",
-                )}
-              >
-                <InlineVisualDetail text={item.title} actions={actions} />
-              </div>
-              {item.detail ? (
-                <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
-                  <InlineVisualDetail text={item.detail} actions={actions} />
-                </div>
-              ) : null}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <StepsListContent
+        block={block}
+        activeStep={activeStep}
+        actions={actions}
+        onSelectStep={
+          stepBind !== undefined ? (index) => reactive.setValue(stepBind, index) : undefined
+        }
+      />
     ) : style === "checklist" ? (
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {block.items.map((item, index) => (
@@ -864,30 +1016,33 @@ function ListBlock({
         ))}
       </ListTag>
     );
+  const aside =
+    style === "steps" && activeStep !== null && stepBind !== undefined ? (
+      <StepNavAside
+        activeStep={activeStep}
+        totalSteps={block.items.length}
+        onStepChange={(next) => reactive.setValue(stepBind, next)}
+      />
+    ) : style === "checklist" && block.title !== undefined ? (
+      <span className="flex items-center gap-2 text-chat-sm text-muted-foreground tabular-nums">
+        <span
+          aria-hidden
+          className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--chart-grid)]"
+        >
+          <span
+            className="block h-full rounded-full bg-[var(--chart-accent)] transition-[width] duration-200 motion-reduce:transition-none"
+            style={{
+              width: `${block.items.length > 0 ? Math.round((doneCount / block.items.length) * 100) : 0}%`,
+            }}
+          />
+        </span>
+        <span>
+          {doneCount}/{block.items.length}
+        </span>
+      </span>
+    ) : null;
   return block.title !== undefined || style === "steps" || style === "checklist" ? (
-    <InlineVisualSurface
-      title={block.title}
-      aside={
-        style === "checklist" && block.title !== undefined ? (
-          <span className="flex items-center gap-2 text-chat-sm text-muted-foreground tabular-nums">
-            <span
-              aria-hidden
-              className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--chart-grid)]"
-            >
-              <span
-                className="block h-full rounded-full bg-[var(--chart-accent)] transition-[width] duration-200 motion-reduce:transition-none"
-                style={{
-                  width: `${block.items.length > 0 ? Math.round((doneCount / block.items.length) * 100) : 0}%`,
-                }}
-              />
-            </span>
-            <span>
-              {doneCount}/{block.items.length}
-            </span>
-          </span>
-        ) : null
-      }
-    >
+    <InlineVisualSurface title={block.title} aside={aside}>
       {content}
     </InlineVisualSurface>
   ) : (

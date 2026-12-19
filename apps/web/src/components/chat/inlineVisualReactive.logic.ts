@@ -115,6 +115,83 @@ export function evaluateActiveDiagramNode(
   return null;
 }
 
+export function resolveSynchronizedStepIndex(
+  stepBind: string | undefined,
+  itemCount: number,
+  state: InlineVisualReactiveScope,
+): number | null {
+  if (stepBind === undefined || itemCount <= 0) return null;
+  const raw = state[stepBind];
+  const numeric = typeof raw === "number" && Number.isFinite(raw) ? Math.trunc(raw) : 0;
+  return Math.min(itemCount - 1, Math.max(0, numeric));
+}
+
+export function resolveSynchronizedStepStatus(
+  index: number,
+  activeStep: number,
+  rawStatus: "done" | "current" | "pending" | "failed" | undefined,
+): "done" | "current" | "pending" | "failed" {
+  if (index < activeStep) return rawStatus === "failed" ? "failed" : "done";
+  if (index === activeStep) return rawStatus === "failed" ? "failed" : "current";
+  return "pending";
+}
+
+function collectLeafStepNodeIds(
+  block: InlineVisualBlock,
+  map: Map<string, ReadonlyArray<string | undefined>>,
+): void {
+  if (block.type === "list" && block.stepBind !== undefined) {
+    if (!map.has(block.stepBind)) {
+      map.set(
+        block.stepBind,
+        block.items.map((item) => item.nodeId),
+      );
+    }
+    return;
+  }
+  if (block.type === "timeline" && block.stepBind !== undefined) {
+    if (!map.has(block.stepBind)) {
+      map.set(
+        block.stepBind,
+        block.items.map((item) => item.nodeId),
+      );
+    }
+    return;
+  }
+  if (block.type === "grid") {
+    block.blocks.forEach((child) => collectLeafStepNodeIds(child, map));
+    return;
+  }
+  if (block.type === "tabs") {
+    block.tabs.forEach((tab) => tab.blocks.forEach((child) => collectLeafStepNodeIds(child, map)));
+  }
+}
+
+export function collectStepNodeIdsByBind(
+  blocks: ReadonlyArray<InlineVisualBlock>,
+): ReadonlyMap<string, ReadonlyArray<string | undefined>> {
+  const map = new Map<string, ReadonlyArray<string | undefined>>();
+  blocks.forEach((block) => collectLeafStepNodeIds(block, map));
+  return map;
+}
+
+export function resolveDiagramActiveNodeId(
+  block: Extract<InlineVisualBlock, { type: "diagram" }>,
+  state: InlineVisualReactiveScope,
+  stepNodeIdsByBind: ReadonlyMap<string, ReadonlyArray<string | undefined>>,
+): string | null {
+  const exprNode = evaluateActiveDiagramNode(block.activeNodeExpr, state);
+  if (exprNode !== null) return exprNode;
+  if (block.stepBind === undefined) return null;
+  const boundNodeIds = stepNodeIdsByBind.get(block.stepBind);
+  const totalSteps = boundNodeIds?.length ?? block.nodes.length;
+  const stepIndex = resolveSynchronizedStepIndex(block.stepBind, totalSteps, state);
+  if (stepIndex === null) return null;
+  const mappedNodeId = boundNodeIds?.[stepIndex];
+  if (mappedNodeId !== undefined) return mappedNodeId;
+  return block.nodes[stepIndex]?.id ?? null;
+}
+
 type TableBlock = Extract<InlineVisualBlock, { type: "table" }>;
 
 function normalizeColumnIdentifier(label: string): string | null {

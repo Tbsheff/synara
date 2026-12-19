@@ -128,12 +128,14 @@ const ListBlock = Schema.Struct({
   type: Schema.Literal("list"),
   title: OptionalText(120),
   style: Schema.optional(Schema.Literals(["bullets", "numbered", "checklist", "steps"])),
+  stepBind: Schema.optional(InlineVisualStateKey),
   items: List(
     Schema.Struct({
       title: Text(200),
       detail: OptionalText(400),
       status: Schema.optional(Schema.Literals(["done", "current", "pending", "failed"])),
       tone: Schema.optional(InlineVisualTone),
+      nodeId: OptionalText(48),
     }),
     1,
     40,
@@ -242,6 +244,7 @@ const DiagramBlock = Schema.Struct({
   nodes: List(DiagramNode, 1, 20),
   edges: List(DiagramEdge, 0, 40),
   activeNodeExpr: OptionalText(300),
+  stepBind: Schema.optional(InlineVisualStateKey),
   ...ConditionalBlockFields,
 });
 
@@ -321,6 +324,7 @@ const ActivityHeatmapBlock = Schema.Struct({
 const TimelineBlock = Schema.Struct({
   type: Schema.Literal("timeline"),
   title: OptionalText(120),
+  stepBind: Schema.optional(InlineVisualStateKey),
   items: List(
     Schema.Struct({
       title: Text(160),
@@ -329,6 +333,7 @@ const TimelineBlock = Schema.Struct({
       status: Schema.optional(Schema.Literals(["done", "current", "pending", "failed"])),
       tone: Schema.optional(InlineVisualTone),
       meta: OptionalText(80),
+      nodeId: OptionalText(48),
     }),
     1,
     30,
@@ -452,6 +457,20 @@ const ControlsBlock = Schema.Struct({
   ...ConditionalBlockFields,
 });
 
+const DiffBlock = Schema.Struct({
+  type: Schema.Literal("diff"),
+  title: OptionalText(120),
+  filename: OptionalText(160),
+  language: OptionalText(32),
+  original: Schema.String.check(Schema.isMaxLength(20_000)),
+  revised: Schema.String.check(Schema.isMaxLength(20_000)),
+  originalLabel: OptionalText(32),
+  revisedLabel: OptionalText(32),
+  diffLabel: OptionalText(32),
+  defaultView: Schema.optional(Schema.Literals(["diff", "original", "revised"])),
+  ...ConditionalBlockFields,
+});
+
 export const InlineVisualLeafBlock = Schema.Union([
   MarkdownBlock,
   StatsBlock,
@@ -473,6 +492,7 @@ export const InlineVisualLeafBlock = Schema.Union([
   ImageCompareBlock,
   TreeTableBlock,
   ControlsBlock,
+  DiffBlock,
 ]);
 export type InlineVisualLeafBlock = typeof InlineVisualLeafBlock.Type;
 
@@ -528,6 +548,7 @@ export const INLINE_VISUAL_BLOCK_TYPES = [
   "image-compare",
   "tree-table",
   "controls",
+  "diff",
   "grid",
   "tabs",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;
@@ -549,5 +570,6 @@ export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "image-compare",
   "tree-table",
   "controls",
+  "diff",
   "grid",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

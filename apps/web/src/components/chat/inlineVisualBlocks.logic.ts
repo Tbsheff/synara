@@ -455,6 +455,11 @@ const BLOCK_MARKDOWN_HANDLERS: {
     ),
   "tree-table": treeTableMarkdown,
   controls: () => "",
+  diff: (block) => {
+    const lang = block.language ?? "";
+    const heading = block.title ?? block.filename;
+    return titled(heading, `\`\`\`${lang}\n${block.revised}\n\`\`\``);
+  },
   grid: (block, labels) =>
     block.blocks
       .map((child) => blockMarkdown(child, labels))

@@ -702,6 +702,63 @@ describe("parseStreamingInlineVisual", () => {
     expect(partialParsed?.spec.state).toEqual({ workers: 4, tier: "all", verbose: true });
     expect(partialParsed?.spec.blocks[0]?.type).toBe("controls");
   });
+
+  it("normalizes diff blocks and synchronized stepBind/nodeId fields", () => {
+    const parsed = parseStreamingInlineVisual(
+      JSON.stringify({
+        title: "Refactor walkthrough",
+        state: { step: 0 },
+        blocks: [
+          {
+            type: "diff",
+            title: "Cache key",
+            file: "cache.ts",
+            before: "const key = id;",
+            after: "const key = `${ns}:${id}`;",
+          },
+          {
+            type: "list",
+            style: "steps",
+            stepBind: "step",
+            items: [
+              { title: "Read", nodeId: "read" },
+              { title: "Write", nodeId: "write" },
+            ],
+          },
+          {
+            type: "diagram",
+            stepBind: "step",
+            nodes: [
+              { id: "read", label: "Read" },
+              { id: "write", label: "Write" },
+            ],
+            edges: [{ from: "read", to: "write" }],
+          },
+        ],
+      }),
+      false,
+    );
+    expect(parsed?.spec.blocks[0]).toEqual({
+      type: "diff",
+      title: "Cache key",
+      filename: "cache.ts",
+      original: "const key = id;",
+      revised: "const key = `${ns}:${id}`;",
+    });
+    expect(parsed?.spec.blocks[1]).toMatchObject({
+      type: "list",
+      style: "steps",
+      stepBind: "step",
+      items: [
+        { title: "Read", nodeId: "read" },
+        { title: "Write", nodeId: "write" },
+      ],
+    });
+    expect(parsed?.spec.blocks[2]).toMatchObject({
+      type: "diagram",
+      stepBind: "step",
+    });
+  });
 });
 
 describe("buildStreamingInlineVisualKey", () => {

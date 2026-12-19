@@ -10,12 +10,16 @@ import {
   sortTableRows,
 } from "./inlineVisualBlocks.logic";
 import {
+  collectStepNodeIdsByBind,
   evaluateActiveDiagramNode,
   evaluateInlineVisualWhen,
   interpolateReactiveText,
   mergeInlineVisualReactiveState,
+  resolveDiagramActiveNodeId,
   resolveReactiveStatItems,
   resolveReactiveTableRows,
+  resolveSynchronizedStepIndex,
+  resolveSynchronizedStepStatus,
 } from "./inlineVisualReactive.logic";
 
 describe("decodeInlineVisualSpec", () => {
@@ -226,5 +230,58 @@ describe("inlineVisualReactive.logic", () => {
     );
     expect(filtered.rows.map((entry) => entry.index)).toEqual([0, 2]);
     expect([...filtered.highlightedIndexes]).toEqual([0]);
+  });
+
+  it("synchronizes stepBind across steps/timeline and diagram nodes and exports diff blocks to markdown", () => {
+    const blocks = [
+      {
+        type: "list" as const,
+        style: "steps" as const,
+        stepBind: "phase",
+        items: [
+          { title: "Ingest", nodeId: "n-in" },
+          { title: "Transform", nodeId: "n-tx" },
+          { title: "Emit", nodeId: "n-out" },
+        ],
+      },
+      {
+        type: "diagram" as const,
+        stepBind: "phase",
+        nodes: [
+          { id: "n-in", label: "Ingest" },
+          { id: "n-tx", label: "Transform" },
+          { id: "n-out", label: "Emit" },
+        ],
+        edges: [
+          { from: "n-in", to: "n-tx" },
+          { from: "n-tx", to: "n-out" },
+        ],
+      },
+    ];
+    const stepMap = collectStepNodeIdsByBind(blocks);
+    expect(resolveSynchronizedStepIndex("phase", 3, { phase: 1 })).toBe(1);
+    expect(resolveSynchronizedStepIndex("phase", 3, { phase: 99 })).toBe(2);
+    expect(resolveSynchronizedStepStatus(0, 1, undefined)).toBe("done");
+    expect(resolveSynchronizedStepStatus(1, 1, undefined)).toBe("current");
+    expect(resolveSynchronizedStepStatus(2, 1, undefined)).toBe("pending");
+    expect(resolveDiagramActiveNodeId(blocks[1]!, { phase: 1 }, stepMap)).toBe("n-tx");
+
+    const md = inlineVisualToMarkdown(
+      {
+        blocks: [
+          {
+            type: "diff",
+            title: "Retry guard",
+            language: "ts",
+            original: "return fetch(url);",
+            revised: "return fetchWithRetry(url, 3);",
+          },
+        ],
+      },
+      "Patch",
+      { before: "Before", after: "After", value: "Value", change: "Change" },
+    );
+    expect(md).toContain("**Retry guard**");
+    expect(md).toContain("```ts\nreturn fetchWithRetry(url, 3);\n```");
   });
 });

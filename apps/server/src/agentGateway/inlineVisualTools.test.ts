@@ -465,6 +465,38 @@ it.effect("stores reactive state, controls, and grid specs and rejects invalid e
       });
       assert.isTrue(badExpr.isError);
       assert.include(text(badExpr), 'unknown function "eval"');
+
+      const diffAndStep = yield* call({
+        title: "Code Revision & Trace",
+        state: { step: 0 },
+        blocks: [
+          {
+            type: "diff",
+            filename: "retry.ts",
+            original: "return run();",
+            revised: "return retry(run, 3);",
+          },
+          {
+            type: "list",
+            style: "steps",
+            stepBind: "step",
+            items: [
+              { title: "Attempt", nodeId: "try" },
+              { title: "Backoff", nodeId: "wait" },
+            ],
+          },
+          {
+            type: "diagram",
+            stepBind: "step",
+            nodes: [
+              { id: "try", label: "Try" },
+              { id: "wait", label: "Wait" },
+            ],
+            edges: [{ from: "try", to: "wait" }],
+          },
+        ],
+      });
+      assert.isNotTrue(diffAndStep.isError, text(diffAndStep));
     }),
   ),
 );

@@ -1355,3 +1355,201 @@ it("drives reactive stats, table filter/highlight, markdown, when visibility, an
     observer.disconnect();
   }
 });
+
+it("switches Diff / Original / Revised views with zero overflow and zero CLS at narrow and wide widths", async () => {
+  for (const width of [360, 720] as const) {
+    const { screen } = await mountBlocks(
+      {
+        blocks: [
+          {
+            type: "diff",
+            title: "Retry wrapper",
+            filename: "src/retry.ts",
+            original: [
+              "export async function fetchData(url: string) {",
+              "  const response = await fetch(url);",
+              "  return response.json();",
+              "}",
+            ].join("\n"),
+            revised: [
+              "export async function fetchData(url: string, attempts = 3) {",
+              "  for (let i = 0; i < attempts; i += 1) {",
+              "    const response = await fetch(url);",
+              "    if (response.ok) return response.json();",
+              "  }",
+              "  throw new Error(`Failed after ${attempts} attempts`);",
+              "}",
+            ].join("\n"),
+          },
+        ],
+      },
+      vi.fn(),
+      undefined,
+      width,
+    );
+
+    const diffTab = screen.getByRole("tab", { name: "Diff" });
+    const origTab = screen.getByRole("tab", { name: "Original" });
+    const revTab = screen.getByRole("tab", { name: "Revised" });
+    await expect.element(diffTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("+6")).toBeVisible();
+    await expect.element(screen.getByText("-3")).toBeVisible();
+    await waitAnimationFrames(6);
+
+    const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+    const initialHeight = figure.getBoundingClientRect().height;
+    expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth + 1);
+
+    const shifts: Array<LayoutShiftPerformanceEntry & { readonly hadRecentInput?: boolean }> = [];
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        shifts.push(entry as LayoutShiftPerformanceEntry & { readonly hadRecentInput?: boolean });
+      }
+    });
+    observer.observe({ type: "layout-shift", buffered: false });
+
+    try {
+      await userEvent.click(origTab);
+      await waitAnimationFrames(6);
+      await expect.element(origTab).toHaveAttribute("aria-selected", "true");
+      await expect
+        .poll(() =>
+          document
+            .querySelector('[data-inline-visual-diff-view="original"]')
+            ?.closest('[role="tabpanel"]')
+            ?.hasAttribute("hidden"),
+        )
+        .toBe(false);
+      expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth + 1);
+      expect(figure.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
+
+      await userEvent.click(revTab);
+      await waitAnimationFrames(6);
+      await expect.element(revTab).toHaveAttribute("aria-selected", "true");
+      await expect
+        .poll(() =>
+          document
+            .querySelector('[data-inline-visual-diff-view="revised"]')
+            ?.closest('[role="tabpanel"]')
+            ?.hasAttribute("hidden"),
+        )
+        .toBe(false);
+      expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth + 1);
+      expect(figure.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
+
+      await userEvent.click(diffTab);
+      await waitAnimationFrames(6);
+      await expect.element(diffTab).toHaveAttribute("aria-selected", "true");
+      expect(figure.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
+      expect(shifts.reduce((sum, entry) => sum + entry.value, 0)).toBe(0);
+    } finally {
+      observer.disconnect();
+    }
+
+    await unmountBlocks();
+  }
+});
+
+it("synchronizes steps and timeline progression with a flat unframed diagram with zero overflow and zero CLS", async () => {
+  const { screen } = await mountBlocks(
+    {
+      state: { step: 0 },
+      blocks: [
+        {
+          type: "grid",
+          columns: 2,
+          blocks: [
+            {
+              type: "list",
+              title: "Streaming pipeline",
+              style: "steps",
+              stepBind: "step",
+              items: [
+                { title: "Receive chunk", detail: "Append token delta", nodeId: "chunk" },
+                { title: "Auto-close JSON", detail: "Balance brackets safely", nodeId: "parse" },
+                { title: "Render visual", detail: "Commit React update", nodeId: "render" },
+              ],
+            },
+            {
+              type: "diagram",
+              direction: "TD",
+              stepBind: "step",
+              nodes: [
+                { id: "chunk", label: "Receive chunk" },
+                { id: "parse", label: "Auto-close JSON" },
+                { id: "render", label: "Render visual" },
+              ],
+              edges: [
+                { from: "chunk", to: "parse" },
+                { from: "parse", to: "render" },
+              ],
+            },
+          ],
+        },
+        {
+          type: "timeline",
+          title: "Trace milestones",
+          stepBind: "step",
+          items: [
+            { title: "T0 Chunk", timestamp: "0ms", nodeId: "chunk" },
+            { title: "T1 Parse", timestamp: "2ms", nodeId: "parse" },
+            { title: "T2 Paint", timestamp: "6ms", nodeId: "render" },
+          ],
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    720,
+  );
+
+  await expect.element(screen.getByText("1 / 3").first()).toBeVisible();
+  expect(
+    document.querySelector('[data-diagram-node-id="chunk"]')?.getAttribute("data-active"),
+  ).toBe("true");
+  expect(
+    document
+      .querySelector(".inline-visual-diagram-svg")
+      ?.closest(".inline-visual-card, .inline-visual-panel"),
+  ).toBeNull();
+  await waitAnimationFrames(6);
+
+  const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+  const figureRight = figure.getBoundingClientRect().right;
+  for (const child of figure.querySelectorAll<HTMLElement>("[data-inline-visual-grid] > *")) {
+    expect(child.getBoundingClientRect().right).toBeLessThanOrEqual(figureRight + 1);
+  }
+
+  const shifts: LayoutShiftPerformanceEntry[] = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) shifts.push(entry as LayoutShiftPerformanceEntry);
+  });
+  observer.observe({ type: "layout-shift", buffered: false });
+
+  try {
+    await userEvent.click(screen.getByRole("button", { name: "Next step" }).first());
+    await waitAnimationFrames(4);
+    await expect.element(screen.getByText("2 / 3").first()).toBeVisible();
+    expect(
+      document.querySelector('[data-diagram-node-id="parse"]')?.getAttribute("data-active"),
+    ).toBe("true");
+
+    await userEvent.click(screen.getByRole("button", { name: /T2 Paint/ }));
+    await waitAnimationFrames(4);
+    await expect.element(screen.getByText("3 / 3").first()).toBeVisible();
+    expect(
+      document.querySelector('[data-diagram-node-id="render"]')?.getAttribute("data-active"),
+    ).toBe("true");
+    expect(screen.getByRole("button", { name: "Next step" }).first()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Previous step" }).first());
+    await waitAnimationFrames(4);
+    await expect.element(screen.getByText("2 / 3").first()).toBeVisible();
+    expect(
+      document.querySelector('[data-diagram-node-id="parse"]')?.getAttribute("data-active"),
+    ).toBe("true");
+    expect(shifts.reduce((sum, entry) => sum + entry.value, 0)).toBe(0);
+  } finally {
+    observer.disconnect();
+  }
+});
