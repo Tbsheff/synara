@@ -16,7 +16,8 @@ import { cn } from "~/lib/utils";
 import { MessagesTimeline, type MessagesTimelineController } from "./MessagesTimeline";
 import type { ActiveTrailSnapshot } from "./messageTrail.logic";
 
-export const MAX_WARM_TIMELINES = 6;
+export const MAX_WARM_TIMELINES = 8;
+export const MAX_SECONDARY_WARM_TIMELINES = 4;
 
 export interface WarmTimelinePoolState {
   readonly retainedIds: readonly string[];
@@ -457,16 +458,22 @@ const WarmTimelineSlot = memo(
 export function WarmMessagesTimelinePool({
   activeThreadId,
   canRetainActive,
+  isPaneVisible: isPaneVisibleProp,
+  maxSlots: maxSlotsProp,
   timelineProps,
   listRef,
   controllerRef,
 }: {
   readonly activeThreadId: string;
   readonly canRetainActive: boolean;
+  readonly isPaneVisible?: boolean | undefined;
+  readonly maxSlots?: number | undefined;
   readonly timelineProps: WarmMessagesTimelineProps;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly controllerRef?: RefObject<MessagesTimelineController | null> | undefined;
 }) {
+  const isPaneVisible = isPaneVisibleProp ?? true;
+  const maxSlots = maxSlotsProp ?? MAX_WARM_TIMELINES;
   const [pool, setPool] = useState<WarmTimelinePoolState>(() => ({
     retainedIds: canRetainActive ? [activeThreadId] : [],
     lruOrder: canRetainActive ? [activeThreadId] : [],
@@ -477,7 +484,7 @@ export function WarmMessagesTimelinePool({
       return;
     }
     setPool((previous) => {
-      const next = retainWarmTimelineSlot(previous, activeThreadId);
+      const next = retainWarmTimelineSlot(previous, activeThreadId, maxSlots);
       if (
         next.retainedIds === previous.retainedIds &&
         next.lruOrder.length === previous.lruOrder.length &&
@@ -487,7 +494,7 @@ export function WarmMessagesTimelinePool({
       }
       return next;
     });
-  }, [activeThreadId, canRetainActive]);
+  }, [activeThreadId, canRetainActive, maxSlots]);
 
   useEffect(() => {
     return subscribeThreadDetailEvictions((evictedThreadId: ThreadId) => {
@@ -512,7 +519,7 @@ export function WarmMessagesTimelinePool({
   return (
     <>
       {renderedIds.map((slotThreadId) => {
-        const isActive = slotThreadId === activeThreadId;
+        const isActive = isPaneVisible && slotThreadId === activeThreadId;
         return (
           <WarmTimelineSlot
             key={slotThreadId}

@@ -50,6 +50,11 @@ import type { RightDockPaneKind } from "../../rightDockStore.logic";
 import { SubagentsDockPane } from "./SubagentsDockPane";
 import { BackgroundTasksDockPane } from "./BackgroundTasksDockPane";
 import { DockPaneHeader } from "./DockPaneHeader";
+import {
+  collectSplitPullRequestHostThreadIds,
+  resolveActivePullRequestPane,
+  resolveActiveSplitPullRequestHostThreadId,
+} from "./splitPullRequest.logic";
 import { resolveActiveSplitView } from "../../splitViewRoute";
 import { canSubdividePane, collectLeaves, findLeafPaneById } from "../../splitView.logic";
 import {
@@ -92,15 +97,10 @@ const SINGLE_PANEL_MIN_WIDTH = 26 * 16;
 const BROWSER_PANEL_MIN_WIDTH = 21 * 16;
 const RIGHT_PANEL_SIDEBAR_WIDTH_STORAGE_KEY = "chat_right_panel_width";
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
-const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
+const SplitPullRequestPanel = lazy(() => import("./SplitPullRequestPanel"));
 
 function isSplitDockOverlayPaneKind(kind: RightDockPaneKind): boolean {
-  return (
-    kind === "terminal" ||
-    kind === "subagents" ||
-    kind === "backgroundTasks" ||
-    kind === "pullRequest"
-  );
+  return kind === "terminal" || kind === "subagents" || kind === "backgroundTasks";
 }
 // Split panes cannot reuse the desktop Sidebar primitive because it positions the panel against the viewport.
 function SplitPaneEmbeddedPanel(props: {
@@ -135,13 +135,7 @@ function SplitPaneEmbeddedPanel(props: {
         (pane) => pane.id === dockState.activePaneId && pane.kind === "backgroundTasks",
       )
     : undefined;
-  const pullRequestPane = dockState.open
-    ? dockState.panes.find(
-        (pane) => pane.id === dockState.activePaneId && pane.kind === "pullRequest",
-      )
-    : undefined;
-  const panel =
-    terminalPane || subagentsPane || backgroundTasksPane || pullRequestPane ? null : props.panel;
+  const panel = terminalPane || subagentsPane || backgroundTasksPane ? null : props.panel;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const abortResizeRef = useRef<(() => void) | null>(null);
   useEffect(() => () => abortResizeRef.current?.(), []);
@@ -237,7 +231,7 @@ function SplitPaneEmbeddedPanel(props: {
   };
 
   const panelVisible =
-    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane || pullRequestPane) &&
+    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane) &&
     Boolean(props.threadId);
   const [useOverlay, setUseOverlay] = useState(false);
   useLayoutEffect(() => {
@@ -313,25 +307,6 @@ function SplitPaneEmbeddedPanel(props: {
             onClose={props.onClosePanel}
           />
           <BackgroundTasksDockPane hostThreadId={props.threadId} />
-        </div>
-      ) : pullRequestPane ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Suspense
-            fallback={<PanelStateMessage>{t("chat:loadingPullRequest")}</PanelStateMessage>}
-          >
-            <PullRequestDockPane
-              pane={pullRequestPane}
-              hostThreadId={props.threadId}
-              pollingEnabled={props.isFocused}
-              onClose={props.onClosePanel}
-              onSelectPullRequest={(number) =>
-                useRightDockStore.getState().updatePane(props.threadId!, pullRequestPane.id, {
-                  pullRequestNumber: number,
-                  pullRequestInitialTab: "summary",
-                })
-              }
-            />
-          </Suspense>
         </div>
       ) : terminalPane ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -622,6 +597,24 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
     splitView,
     routeThreadId: props.routeThreadId,
   });
+  const activeSplitPullRequestHostThreadId = useRightDockStore((store) =>
+    activeSplitView
+      ? resolveActiveSplitPullRequestHostThreadId({
+          splitView: activeSplitView,
+          dockStateByThreadId: store.dockStateByThreadId,
+        })
+      : null,
+  );
+  const activeSplitPullRequestDockState = useRightDockStore(
+    useMemo(
+      () => selectRightDockState(activeSplitPullRequestHostThreadId),
+      [activeSplitPullRequestHostThreadId],
+    ),
+  );
+  const activeSplitPullRequestPane =
+    activeSplitPullRequestHostThreadId !== null
+      ? resolveActivePullRequestPane(activeSplitPullRequestDockState)
+      : null;
 
   useEffect(() => {
     if (!activeSplitView) {
@@ -1036,13 +1029,53 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
     );
   };
 
+  const closeSplitPullRequest = () => {
+    if (!activeSplitView) return;
+    const store = useRightDockStore.getState();
+    const hostThreadIds = collectSplitPullRequestHostThreadIds({
+      splitView: activeSplitView,
+      dockStateByThreadId: store.dockStateByThreadId,
+    });
+    for (const hostThreadId of hostThreadIds) {
+      const activePane = resolveActivePullRequestPane(
+        selectRightDockState(hostThreadId)(useRightDockStore.getState()),
+      );
+      if (activePane) {
+        store.closePane(hostThreadId, activePane.id);
+      }
+      store.setDockOpen(hostThreadId, false);
+    }
+  };
+
+  const isHorizontalRootSplit =
+    activeSplitView.root.kind === "split" && activeSplitView.root.direction === "horizontal";
+  const splitPullRequestPanel =
+    activeSplitPullRequestHostThreadId && activeSplitPullRequestPane ? (
+      <Suspense fallback={null}>
+        <SplitPullRequestPanel
+          hostThreadId={activeSplitPullRequestHostThreadId}
+          pane={activeSplitPullRequestPane}
+          onClose={closeSplitPullRequest}
+        />
+      </Suspense>
+    ) : null;
+
   return (
     <div className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}>
       <SplitPaneLayout
         pane={activeSplitView.root}
         renderLeaf={renderLeaf}
         onSetRatio={handleSetRatio}
+        rightOverlay={isHorizontalRootSplit ? splitPullRequestPanel : undefined}
       />
+      {splitPullRequestPanel && !isHorizontalRootSplit ? (
+        <div
+          data-testid="split-pull-request-dock"
+          className="flex h-full min-h-0 w-[max(26rem,min(42rem,45%))] shrink-0 border-l border-[var(--app-surface-divider)]"
+        >
+          {splitPullRequestPanel}
+        </div>
+      ) : null}
     </div>
   );
 }

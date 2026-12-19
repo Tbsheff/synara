@@ -13,13 +13,48 @@ function createSidebarEdgeRowAnchor(rowSelector: string) {
   };
 }
 
+const MAX_CACHED_ANCHORS = 512;
+const threadHoverCardAnchorCache = new Map<string, ReturnType<typeof createSidebarEdgeRowAnchor>>();
+const projectHoverCardAnchorCache = new Map<
+  string,
+  ReturnType<typeof createSidebarEdgeRowAnchor>
+>();
+
+function getOrCreateCachedAnchor(
+  cache: Map<string, ReturnType<typeof createSidebarEdgeRowAnchor>>,
+  key: string,
+  selector: string,
+) {
+  const existing = cache.get(key);
+  if (existing) {
+    return existing;
+  }
+  if (cache.size >= MAX_CACHED_ANCHORS) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  const anchor = createSidebarEdgeRowAnchor(selector);
+  cache.set(key, anchor);
+  return anchor;
+}
+
 // Ids are escaped: a remote chat's id carries quotes and brackets (`workspace:["env","id"]`) that would break the selector.
 export function createThreadHoverCardAnchor(anchorId: string) {
-  return createSidebarEdgeRowAnchor(`[data-thread-hover-anchor="${CSS.escape(anchorId)}"]`);
+  return getOrCreateCachedAnchor(
+    threadHoverCardAnchorCache,
+    anchorId,
+    `[data-thread-hover-anchor="${CSS.escape(anchorId)}"]`,
+  );
 }
 
 export function createProjectHoverCardAnchor(projectId: string) {
-  return createSidebarEdgeRowAnchor(`[data-project-hover-anchor="${CSS.escape(projectId)}"]`);
+  return getOrCreateCachedAnchor(
+    projectHoverCardAnchorCache,
+    projectId,
+    `[data-project-hover-anchor="${CSS.escape(projectId)}"]`,
+  );
 }
 
 function isWindowsPath(value: string): boolean {

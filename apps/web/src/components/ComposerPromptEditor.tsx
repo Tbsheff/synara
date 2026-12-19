@@ -1124,17 +1124,17 @@ function ComposerPromptEditorInner({
   const claimFocusAtEnd = useCallback(() => {
     const rootElement = editor.getRootElement();
     if (!rootElement) return;
-    const endCursor = collapseExpandedComposerCursor(
-      snapshotRef.current.value,
-      snapshotRef.current.value.length,
-    );
     const alreadyFocused = document.activeElement === rootElement;
     if (!alreadyFocused) {
       rootElement.focus({ preventScroll: true });
     }
-    if (alreadyFocused && snapshotRef.current.value.length === 0) {
+    if (snapshotRef.current.value.length === 0) {
       return;
     }
+    const endCursor = collapseExpandedComposerCursor(
+      snapshotRef.current.value,
+      snapshotRef.current.value.length,
+    );
     isApplyingControlledUpdateRef.current = true;
     editor.update(() => {
       $setSelectionAtComposerOffset(endCursor);

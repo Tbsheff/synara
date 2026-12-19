@@ -15,7 +15,7 @@ import {
   type ThreadPullRequest,
 } from "~/hooks/useThreadPullRequests";
 import { useTranslation } from "~/i18n";
-import { hubWorkerPaneScopeId } from "~/lib/chatPaneScope";
+import { HUB_WORKER_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import {
   ArrowUpRightIcon,
@@ -34,6 +34,9 @@ import {
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
+import type { SidebarThreadSummary } from "~/types";
+
+const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 import { useStore } from "~/store";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
@@ -191,7 +194,9 @@ export function HubWorkerPane({
   }, [fit, isActive, onClose, onToggleZoom, zoomed]);
 
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
-  const sidebarThreads = useStore(selectSidebarThreads);
+  const sidebarThreads = useStore((state) =>
+    isActive ? selectSidebarThreads(state) : EMPTY_SIDEBAR_THREADS,
+  );
   const allProjects = useStore((state) => state.projects);
   const projectNameById = useMemo(
     () => new Map(allProjects.map((project) => [project.id, project.name] as const)),
@@ -478,10 +483,11 @@ export function HubWorkerPane({
         <DeferredChatView
           threadId={workerThreadId}
           hideHeader
-          paneScopeId={hubWorkerPaneScopeId(workerThreadId)}
+          paneScopeId={HUB_WORKER_PANE_SCOPE_ID}
           deferMount={false}
           surfaceMode="split"
           isFocusedPane={isActive && isFocused}
+          isPaneVisible={isActive}
           composerPlaceholder={
             activeState === "resolved"
               ? t("workspace:hubReplyToReopenThread")

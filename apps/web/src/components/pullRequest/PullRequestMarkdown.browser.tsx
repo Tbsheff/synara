@@ -7,7 +7,7 @@ import { render } from "vitest-browser-react";
 
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 
-const IMAGE = `${window.location.origin}/synara.png`;
+const IMAGE = "https://static.example.invalid/synara.png";
 const BODY = [
   `![Before](${IMAGE}#before)`,
   "",
@@ -16,7 +16,55 @@ const BODY = [
   `[![Badge](${IMAGE}#badge)](https://example.com)`,
 ].join("\n");
 
+const DATADOG_COMMENT = [
+  "<a target='_blank' href='https://app.datadoghq.com/ci/pipeline-executions?query=ci_level%3Ajob&referrer=pr-comment'>",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.datadoghq.com/static/images/pr_comments/software_delivery/badges_header/pipelines-warning.svg"/>',
+  '<img src="https://static.datadoghq.com/static/images/pr_comments/software_delivery/badges_header/pipelines-warning-light.svg" alt="Pipelines" align="center" />',
+  "</picture>",
+  "</a> ",
+  "<a target='_blank' href='https://app.datadoghq.com/ci/code-analysis/library-vulnerabilities?referrer=code-annotation'>",
+  "<picture>",
+  '<source media="(prefers-color-scheme: dark)" srcset="https://static.datadoghq.com/static/images/pr_comments/software_delivery/badges_header/library-vulnerabilities-ok.svg"/>',
+  '<img src="https://static.datadoghq.com/static/images/pr_comments/software_delivery/badges_header/library-vulnerabilities-ok-light.svg" alt="Library Vulnerabilities" align="center" />',
+  "</picture>",
+  "</a>",
+  "<script>window.__xssRan = true;</script>",
+].join("");
+
 describe("PullRequestMarkdown images", () => {
+  it("renders Datadog HTML picture badges as clickable links without raw tag source or scripts", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const screen = await render(
+      <QueryClientProvider client={queryClient}>
+        <PullRequestMarkdown text={DATADOG_COMMENT} fallback="" cwd="/repo" appearance="dock" />
+      </QueryClientProvider>,
+    );
+    try {
+      const pipelinesLink = page.getByRole("link", { name: "Pipelines" });
+      await expect.element(pipelinesLink).toBeInTheDocument();
+      await expect
+        .element(page.getByRole("link", { name: "Library Vulnerabilities" }))
+        .toBeInTheDocument();
+      const pipelinesImg = document.querySelector<HTMLImageElement>('img[alt="Pipelines"]')!;
+      expect(pipelinesImg).not.toBeNull();
+      expect(pipelinesImg.closest("picture")?.querySelector("source")?.getAttribute("srcset")).toBe(
+        "https://static.datadoghq.com/static/images/pr_comments/software_delivery/badges_header/pipelines-warning.svg",
+      );
+      const pipelinesLinkEl = pipelinesImg.closest("a");
+      expect(pipelinesLinkEl?.getAttribute("href")).toBe(
+        "https://app.datadoghq.com/ci/pipeline-executions?query=ci_level%3Ajob&referrer=pr-comment",
+      );
+      expect(pipelinesLinkEl ? getComputedStyle(pipelinesLinkEl).display : "").toBe("inline-flex");
+      expect(screen.container.textContent ?? "").not.toContain("<a target=");
+      expect(screen.container.textContent ?? "").not.toContain("<picture>");
+      expect(screen.container.querySelector("script")).toBeNull();
+      expect((window as unknown as { __xssRan?: boolean }).__xssRan).toBeUndefined();
+    } finally {
+      await screen.unmount();
+      queryClient.clear();
+    }
+  });
   it("keeps linked badges as one keyboard link without a nested preview button", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(

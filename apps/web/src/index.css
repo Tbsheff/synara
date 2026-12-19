@@ -1702,6 +1702,20 @@ label:has(> select#reasoning-effort) select {
   text-underline-offset: 0.18em;
 }
 
+.chat-markdown a.chat-markdown-image-link {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-block: 0.125rem;
+  margin-inline-end: 0.25rem;
+  text-decoration: none;
+}
+
+.chat-markdown a.chat-markdown-image-link:hover,
+.chat-markdown a.chat-markdown-image-link:focus-visible {
+  text-decoration: none;
+}
+
 .chat-markdown .chat-markdown-entity-pill {
   display: inline-flex;
   align-items: center;
@@ -4051,6 +4065,17 @@ diffs-container {
 .pull-request-prose {
   line-height: 1.7;
 }
+.pull-request-prose picture {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.pull-request-prose img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
 .chat-markdown img[data-expandable-image] {
   cursor: zoom-in;
 }
@@ -4119,7 +4144,7 @@ diffs-container {
   border-color: color-mix(in srgb, var(--foreground) 25%, transparent);
   color: color-mix(in srgb, var(--foreground) 78%, transparent);
 }
-.pull-request-prose--dock a:not(.chat-markdown-entity-pill) {
+.pull-request-prose--dock a:not(.chat-markdown-entity-pill):not(.chat-markdown-image-link) {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
@@ -4273,7 +4298,9 @@ diffs-container {
     [data-glass-backed],
     .composer-speed-menu,
     [data-slot="tooltip-popup"],
-    [data-slot="preview-card-popup"]
+    [data-slot="preview-card-popup"],
+    [data-slot="toast-root"],
+    [data-slot="toast-popup"]
   ),
 :root[data-window-material="translucent"]
   #root

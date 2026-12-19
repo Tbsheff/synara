@@ -156,6 +156,8 @@ interface ChatTranscriptPaneProps {
   >["worktreeSetupPendingAction"];
   onResolveWorktreeSetup?: ComponentProps<typeof MessagesTimeline>["onResolveWorktreeSetup"];
   findHighlightStore?: ThreadFindHighlightStore | null;
+  isPaneVisible?: boolean | undefined;
+  maxWarmTimelineSlots?: number | undefined;
 }
 
 export const ChatTranscriptPane = memo(function ChatTranscriptPane({
@@ -257,6 +259,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
   worktreeSetupPendingAction,
   onResolveWorktreeSetup,
   findHighlightStore: findHighlightStoreProp,
+  isPaneVisible: isPaneVisibleProp,
+  maxWarmTimelineSlots,
 }: ChatTranscriptPaneProps) {
   const scrollButtonFrameStyle: CSSProperties | undefined =
     contentInsetRightPx || contentInsetBottomPx
@@ -485,6 +489,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
             <WarmMessagesTimelinePool
               activeThreadId={activeThreadId}
               canRetainActive={hasMessages || visibleTimelineEntries.length > 0}
+              isPaneVisible={isPaneVisibleProp}
+              maxSlots={maxWarmTimelineSlots}
               timelineProps={timelineProps}
               listRef={listRef}
               controllerRef={timelineControllerRef}

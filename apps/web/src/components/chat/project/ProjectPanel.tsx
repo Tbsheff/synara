@@ -249,7 +249,9 @@ export function ProjectPanel({
   });
   const { summariesByProjectId } = useProjectAgentSummaries();
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
-  const sidebarThreads = useStore(selectSidebarThreads);
+  const sidebarThreads = useStore((state) =>
+    open ? selectSidebarThreads(state) : EMPTY_SIDEBAR_THREADS,
+  );
   const allProjects = useStore((state) => state.projects);
   const projectNameById = useMemo(
     () => new Map(allProjects.map((project) => [project.id, project.name] as const)),

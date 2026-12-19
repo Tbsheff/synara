@@ -1,7 +1,9 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -165,6 +167,8 @@ export function ActivityThreadRow({
   status,
   threadJumpLabel,
   onOpen,
+  onHover,
+  onPointerDown,
   onOpenPullRequest,
   onSetSettled,
   onReturnSnoozed,
@@ -190,6 +194,8 @@ export function ActivityThreadRow({
   status: ThreadStatusPill | null;
   threadJumpLabel: string | null;
   onOpen: () => void;
+  onHover?: (() => void) | undefined;
+  onPointerDown?: ((event: ReactPointerEvent<HTMLElement>) => void) | undefined;
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, pr: OrchestrationThreadPullRequest) => void;
   onSetSettled: (settled: boolean) => void;
   onReturnSnoozed: () => void;
@@ -322,6 +328,8 @@ export function ActivityThreadRow({
         aria-current={isActive ? "page" : undefined}
         type="button"
         onClick={onOpen}
+        onPointerEnter={onHover}
+        onPointerDown={onPointerDown}
         title={external ? `${thread.title} — ${external.hostName}` : undefined}
         aria-label={external ? `${thread.title}, ${external.hostName}` : thread.title}
         draggable={!external}
@@ -978,6 +986,138 @@ function ActivityFilterMenu({
   );
 }
 
+interface ActivityRowActionBridge {
+  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onHoverThread?: ((threadId: ThreadId) => void) | undefined;
+  readonly onPointerDownThread?:
+    | ((event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => void)
+    | undefined;
+  readonly onOpenThreadPullRequest: (
+    event: MouseEvent<HTMLElement>,
+    thread: SidebarThreadSummary,
+    pr: OrchestrationThreadPullRequest,
+  ) => void;
+  readonly onSetThreadSettled: (threadId: ThreadId, settled: boolean) => void;
+  readonly onReturnSnoozedThread: (threadId: ThreadId) => void;
+  readonly onToggleThreadPinned: (threadId: ThreadId) => void;
+  readonly onArchiveThread: (threadId: ThreadId) => void;
+  readonly onMarkThreadRead: (threadId: ThreadId, readAt?: string) => void;
+  readonly onRenameThread: (threadId: ThreadId) => void;
+  readonly onThreadRenamePointerUp: (
+    event: ReactPointerEvent<HTMLElement>,
+    threadId: ThreadId,
+  ) => void;
+  readonly onThreadContextMenu: (
+    threadId: ThreadId,
+    position: SidebarRowContextMenuPosition,
+  ) => void;
+  readonly renderThreadHoverCard: (thread: SidebarThreadSummary, anchorId: string) => ReactNode;
+}
+
+function threadStatusPillsEqual(
+  left: ThreadStatusPill | null,
+  right: ThreadStatusPill | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.label === right.label &&
+    left.colorClass === right.colorClass &&
+    left.dotClass === right.dotClass &&
+    left.pulse === right.pulse
+  );
+}
+
+interface MemoizedActivityThreadRowProps {
+  readonly thread: SidebarThreadSummary;
+  readonly project: Project | undefined;
+  readonly external: ExternalActivityRow | undefined;
+  readonly isActive: boolean;
+  readonly isOpen: boolean;
+  readonly isSettled: boolean;
+  readonly isPinned: boolean;
+  readonly pr: OrchestrationThreadPullRequest | null;
+  readonly status: ThreadStatusPill | null;
+  readonly threadJumpLabel: string | null;
+  readonly rowRef: Ref<HTMLButtonElement> | undefined;
+  readonly hasChildTray: boolean;
+  readonly actionsRef: { readonly current: ActivityRowActionBridge };
+}
+
+const MemoizedActivityThreadRow = memo(
+  function MemoizedActivityThreadRow({
+    thread,
+    project,
+    external,
+    isActive,
+    isOpen,
+    isSettled,
+    isPinned,
+    pr,
+    status,
+    threadJumpLabel,
+    rowRef,
+    hasChildTray,
+    actionsRef,
+  }: MemoizedActivityThreadRowProps) {
+    return (
+      <ActivityThreadRow
+        thread={thread}
+        project={project}
+        external={external}
+        {...(rowRef ? { rowRef } : {})}
+        isActive={isActive}
+        isOpen={isOpen}
+        isSettled={isSettled}
+        isPinned={isPinned}
+        {...(external ? { hasPendingDraft: false } : {})}
+        threadJumpLabel={threadJumpLabel}
+        pr={pr}
+        status={status}
+        onOpen={external?.onOpen ?? (() => actionsRef.current.onOpenThread(thread.id))}
+        onHover={external ? undefined : () => actionsRef.current.onHoverThread?.(thread.id)}
+        onPointerDown={
+          external
+            ? undefined
+            : (event) => actionsRef.current.onPointerDownThread?.(event, thread.id)
+        }
+        onOpenPullRequest={(event, pullRequest) =>
+          actionsRef.current.onOpenThreadPullRequest(event, thread, pullRequest)
+        }
+        onSetSettled={(settled) => {
+          if (settled) {
+            actionsRef.current.onMarkThreadRead(thread.id, resolveActivityThreadReadAt(thread));
+          }
+          actionsRef.current.onSetThreadSettled(thread.id, settled);
+        }}
+        onReturnSnoozed={() => actionsRef.current.onReturnSnoozedThread(thread.id)}
+        onTogglePinned={() => actionsRef.current.onToggleThreadPinned(thread.id)}
+        onArchive={() => actionsRef.current.onArchiveThread(thread.id)}
+        onRename={(id) => actionsRef.current.onRenameThread(id)}
+        onRenamePointerUp={(event, id) => actionsRef.current.onThreadRenamePointerUp(event, id)}
+        onContextMenu={(id, position) => actionsRef.current.onThreadContextMenu(id, position)}
+        renderHoverCard={(anchorId) => actionsRef.current.renderThreadHoverCard(thread, anchorId)}
+        inCard
+        hasChildTray={hasChildTray}
+      />
+    );
+  },
+  (previous, next) =>
+    previous.thread === next.thread &&
+    previous.project === next.project &&
+    previous.external === next.external &&
+    previous.isActive === next.isActive &&
+    previous.isOpen === next.isOpen &&
+    previous.isSettled === next.isSettled &&
+    previous.isPinned === next.isPinned &&
+    previous.pr === next.pr &&
+    threadStatusPillsEqual(previous.status, next.status) &&
+    previous.threadJumpLabel === next.threadJumpLabel &&
+    previous.rowRef === next.rowRef &&
+    previous.hasChildTray === next.hasChildTray &&
+    previous.actionsRef === next.actionsRef,
+);
+
 export function SidebarActivityView({
   threads,
   projectById,
@@ -991,6 +1131,8 @@ export function SidebarActivityView({
   onScopeSelectionChange,
   resolveThreadStatus,
   onOpenThread,
+  onHoverThread,
+  onPointerDownThread,
   onOpenThreadPullRequest,
   onSetThreadSettled,
   onReturnSnoozedThread,
@@ -1029,6 +1171,10 @@ export function SidebarActivityView({
   onChangeGroupMode: (mode: ActivityGroupMode) => void;
   resolveThreadStatus: (thread: SidebarThreadSummary) => ThreadStatusPill | null;
   onOpenThread: (threadId: ThreadId) => void;
+  onHoverThread?: ((threadId: ThreadId) => void) | undefined;
+  onPointerDownThread?:
+    | ((event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => void)
+    | undefined;
   onOpenThreadPullRequest: (
     event: MouseEvent<HTMLElement>,
     thread: SidebarThreadSummary,
@@ -1158,12 +1304,10 @@ export function SidebarActivityView({
         pinnedThreadIdSet,
         draftThreadIdSet,
         preparingThreadIdSet,
-        activeThreadId,
         settledOverrideByThreadId,
         projectFilterIds,
       }),
     [
-      activeThreadId,
       draftThreadIdSet,
       feedThreads,
       preparingThreadIdSet,
@@ -1249,23 +1393,27 @@ export function SidebarActivityView({
     pageSize: ACTIVITY_LIST_PAGE_SIZE,
     requestedExtraPages: settledExtraPages,
   });
-  const pagedProjectGroups = projectGroups.map((group) => {
-    const paging = resolveSidebarThreadListPaging({
-      totalCount: group.threads.length,
-      baseLimit: ACTIVITY_LIST_BASE_LIMIT,
-      pageSize: ACTIVITY_LIST_PAGE_SIZE,
-      requestedExtraPages: projectExtraPagesByKey.get(group.key) ?? 0,
-    });
-    return {
-      group,
-      paging,
-      threads: resolveActivitySectionRows(group.threads, {
-        open: true,
-        previewLimit: paging.previewLimit,
-        activeThreadId: activeSectionThreadId,
-      }).visible,
-    };
-  });
+  const pagedProjectGroups = useMemo(
+    () =>
+      projectGroups.map((group) => {
+        const paging = resolveSidebarThreadListPaging({
+          totalCount: group.threads.length,
+          baseLimit: ACTIVITY_LIST_BASE_LIMIT,
+          pageSize: ACTIVITY_LIST_PAGE_SIZE,
+          requestedExtraPages: projectExtraPagesByKey.get(group.key) ?? 0,
+        });
+        return {
+          group,
+          paging,
+          threads: resolveActivitySectionRows(group.threads, {
+            open: true,
+            previewLimit: paging.previewLimit,
+            activeThreadId: activeSectionThreadId,
+          }).visible,
+        };
+      }),
+    [activeSectionThreadId, projectExtraPagesByKey, projectGroups],
+  );
   const pinnedRows = useMemo(
     () =>
       resolveActivitySectionRows(scopedPinnedThreads, {
@@ -1489,6 +1637,39 @@ export function SidebarActivityView({
     );
   };
 
+  const rowActionsRef = useRef<ActivityRowActionBridge>({
+    onOpenThread,
+    onHoverThread,
+    onPointerDownThread,
+    onOpenThreadPullRequest,
+    onSetThreadSettled,
+    onReturnSnoozedThread,
+    onToggleThreadPinned,
+    onArchiveThread,
+    onMarkThreadRead,
+    onRenameThread,
+    onThreadRenamePointerUp,
+    onThreadContextMenu,
+    renderThreadHoverCard,
+  });
+  useLayoutEffect(() => {
+    rowActionsRef.current = {
+      onOpenThread,
+      onHoverThread,
+      onPointerDownThread,
+      onOpenThreadPullRequest,
+      onSetThreadSettled,
+      onReturnSnoozedThread,
+      onToggleThreadPinned,
+      onArchiveThread,
+      onMarkThreadRead,
+      onRenameThread,
+      onThreadRenamePointerUp,
+      onThreadContextMenu,
+      renderThreadHoverCard,
+    };
+  });
+
   const renderRow = (
     thread: SidebarThreadSummary,
     isSettled: boolean,
@@ -1498,17 +1679,15 @@ export function SidebarActivityView({
     const childThreads = external ? undefined : resolveRowChildThreads(thread);
     const isRowActive = visualActiveThreadId === thread.id;
     const row = (
-      <ActivityThreadRow
-        key={thread.id}
+      <MemoizedActivityThreadRow
         thread={thread}
         project={projectById.get(thread.projectId)}
         external={external}
-        {...(registerActiveRow && isRowActive ? { rowRef: activeRowRef } : {})}
+        rowRef={registerActiveRow && isRowActive ? activeRowRef : undefined}
         isActive={isRowActive}
         isOpen={activeThreadId === thread.id}
         isSettled={isSettled}
         isPinned={pinnedThreadIdSet.has(thread.id)}
-        {...(external ? { hasPendingDraft: false } : {})}
         threadJumpLabel={threadJumpLabelByThreadId.get(thread.id) ?? null}
         pr={
           external
@@ -1524,21 +1703,8 @@ export function SidebarActivityView({
                 })
         }
         status={external ? external.status : resolveThreadStatus(thread)}
-        onOpen={external?.onOpen ?? (() => onOpenThread(thread.id))}
-        onOpenPullRequest={(event, pr) => onOpenThreadPullRequest(event, thread, pr)}
-        onSetSettled={(settled) => {
-          if (settled) onMarkThreadRead(thread.id, resolveActivityThreadReadAt(thread));
-          onSetThreadSettled(thread.id, settled);
-        }}
-        onReturnSnoozed={() => onReturnSnoozedThread(thread.id)}
-        onTogglePinned={() => onToggleThreadPinned(thread.id)}
-        onArchive={() => onArchiveThread(thread.id)}
-        onRename={onRenameThread}
-        onRenamePointerUp={onThreadRenamePointerUp}
-        onContextMenu={onThreadContextMenu}
-        renderHoverCard={(anchorId) => renderThreadHoverCard(thread, anchorId)}
-        inCard
         hasChildTray={Boolean(childThreads)}
+        actionsRef={rowActionsRef}
       />
     );
     return (
