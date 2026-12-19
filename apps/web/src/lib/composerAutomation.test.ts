@@ -1,11 +1,16 @@
 import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createInputFromForm } from "./automationForm";
 import {
   automationClarificationPrompt,
   buildComposerAutomationDraft,
   resolveComposerAutomationRequest,
 } from "./composerAutomation";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const PROJECT_ID = "project-composer-automation" as ProjectId;
 const THREAD_ID = "thread-composer-automation" as ThreadId;
@@ -813,6 +818,79 @@ describe("composerAutomation", () => {
           schedule: { type: "daily", timeOfDay: "09:00" },
         },
       },
+    });
+  });
+
+  it("builds accurate drafts for explicit timezone, large run cap, invalid minutes, and DST fold reminders (S1-77, S1-80, S1-81, S1-82)", async () => {
+    vi.stubEnv("TZ", "America/Denver");
+    const offline = vi.fn(async () => null as never);
+
+    const invalidMinute = await resolveComposerAutomationRequest({
+      message: "/automation daily at 10:99 check builds",
+      cwd: "/tmp/project",
+      nowIso: "2027-11-07T08:00:00.000Z",
+      generateIntent: offline,
+    });
+    expect(invalidMinute.type).toBe("needs-clarification");
+
+    const capped = await resolveComposerAutomationRequest({
+      message: "/automation every 5 minutes check tests for 10000 runs",
+      cwd: "/tmp/project",
+      nowIso: "2027-11-07T08:00:00.000Z",
+      generateIntent: offline,
+    });
+    expect(capped.type).toBe("automation");
+    if (capped.type !== "automation") throw new Error("Expected automation");
+    const cappedDraft = buildComposerAutomationDraft({
+      resolution: capped.resolution,
+      projectId: PROJECT_ID,
+      projectModelSelection: MODEL_SELECTION,
+      selectedModelSelection: MODEL_SELECTION,
+      targetThreadId: THREAD_ID,
+      hasEphemeralContext: false,
+    });
+    expect(createInputFromForm(cappedDraft.form).maxIterations).toBe(10_000);
+
+    const utcDaily = await resolveComposerAutomationRequest({
+      message: "/automation daily at 17:00 UTC check tests",
+      cwd: "/tmp/project",
+      nowIso: "2027-11-07T08:00:00.000Z",
+      generateIntent: offline,
+    });
+    expect(utcDaily.type).toBe("automation");
+    if (utcDaily.type !== "automation") throw new Error("Expected automation");
+    const utcDraft = buildComposerAutomationDraft({
+      resolution: utcDaily.resolution,
+      projectId: PROJECT_ID,
+      projectModelSelection: MODEL_SELECTION,
+      selectedModelSelection: MODEL_SELECTION,
+      targetThreadId: THREAD_ID,
+      hasEphemeralContext: false,
+    });
+    expect(createInputFromForm(utcDraft.form)).toMatchObject({
+      prompt: "check tests",
+      schedule: { type: "daily", timeOfDay: "17:00", timezone: "UTC" },
+    });
+
+    const foldReminder = await resolveComposerAutomationRequest({
+      message: "/automation in 30 minutes check builds",
+      cwd: "/tmp/project",
+      nowIso: "2027-11-07T08:00:00.000Z",
+      generateIntent: offline,
+    });
+    expect(foldReminder.type).toBe("automation");
+    if (foldReminder.type !== "automation") throw new Error("Expected automation");
+    const foldDraft = buildComposerAutomationDraft({
+      resolution: foldReminder.resolution,
+      projectId: PROJECT_ID,
+      projectModelSelection: MODEL_SELECTION,
+      selectedModelSelection: MODEL_SELECTION,
+      targetThreadId: THREAD_ID,
+      hasEphemeralContext: false,
+    });
+    expect(createInputFromForm(foldDraft.form).schedule).toEqual({
+      type: "once",
+      runAt: "2027-11-07T08:30:00.000Z",
     });
   });
 });

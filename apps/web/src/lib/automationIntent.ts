@@ -37,7 +37,8 @@ interface ParsedSchedule {
 }
 
 interface ParsedIterationLimit {
-  readonly maxIterations: number;
+  readonly maxIterations: number | null;
+  readonly invalid?: boolean;
   readonly textWithoutIterationLimit: string;
 }
 
@@ -110,7 +111,12 @@ const WEEKDAY_STRIP_PATTERN = [
   "venerdì",
 ].join("|");
 
-const TIME_PATTERN = "((?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\s*(?:am|pm)?)";
+const TIME_PATTERN = "((?:[01]?\\d|2[0-3])(?::[0-5]\\d)?(?:\\s*(?:am|pm))?)";
+const TIME_END_BOUNDARY = "\\b(?!:\\d)";
+const SCHEDULE_TIMEZONE_TOKEN_PATTERN = "(?:utc|gmt|[a-z_]+(?:/[a-z0-9_+-]+)+)";
+const OPTIONAL_SCHEDULE_TIMEZONE_PATTERN = `(?:\\s+(?:in\\s+)?(${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?`;
+const EN_CONNECTOR_PATTERN = "(?:(?:and|to|then)\\b|,)";
+const IT_CONNECTOR_PATTERN = "(?:(?:e|poi|per)\\b|,)";
 const INTERVAL_UNIT_PATTERN =
   "(?:seconds|second|secs|sec|secondi|secondo|minutes|minute|mins|minuti|minuto|min|hours|hour|hrs|hr|ore|ora|days|day|giorni|giorno|s|m|h|d|g)";
 const BARE_INTERVAL_UNIT_PATTERN =
@@ -231,9 +237,18 @@ function extractExecutionScope(value: string): ParsedExecutionScope | null {
     {
       executionScope: "standalone",
       pattern:
-        /\b(?:run|create|make|start|save|crea|fai|avvia)\s+(?:it\s+)?(?:as\s+)?(?:a\s+|un\s+)?standalone(?:\s+automation)?\b/i,
+        /\b(?:run|create|make|start|save|crea|fai|avvia)\s+(?:it\s+)?(?:as\s+)?(?:a\s+|un\s+)?standalone(?:\s+(?:automation|run|task|job))?\b/i,
     },
-    { executionScope: "standalone", pattern: /\bstandalone(?:\s+automation)?\b/i },
+    {
+      executionScope: "standalone",
+      pattern: /\b(?:as|in)\s+(?:a\s+|un\s+)?standalone(?:\s+(?:automation|run|task|job))?\b/i,
+    },
+    { executionScope: "standalone", pattern: /\bstandalone\s+(?:automation|run|task|job)\b/i },
+    {
+      executionScope: "standalone",
+      pattern:
+        /^standalone(?=\s*[,:]|\s+(?:every|each|ogni|daily|every\s+day|ogni\s+giorno|tutti\s+i\s+giorni|weekdays|every\s+weekday|workdays|giorni\s+lavorativi|in|tra|fra|cron)\b|$)/i,
+    },
     { executionScope: "standalone", pattern: /\bseparate\s+(?:run|automation|task)\b/i },
     {
       executionScope: "standalone",
@@ -306,20 +321,28 @@ function extractStopClause(value: string): ParsedStopClause | null {
 
 function extractIterationLimit(value: string): ParsedIterationLimit | null {
   const patterns: readonly RegExp[] = [
-    /\bfor\s+(\d{1,4})\s+(?:times?|runs?|iterations?|turns?)(?:\s+(?:in\s+)?total)?\b/i,
-    /\b(?:a\s+)?total\s+of\s+(\d{1,4})\s+(?:times?|runs?|iterations?|turns?)\b/i,
-    /\b(\d{1,4})\s+(?:times?|runs?|iterations?|turns?)\s+(?:(?:in\s+)?total|overall)\b/i,
-    /\bper\s+(\d{1,4})\s+(?:volte|iterazioni|run|giri)(?:\s+in\s+totale)?\b/i,
-    /\b(?:per\s+)?un\s+totale\s+di\s+(\d{1,4})\s+(?:volte|iterazioni|run|giri)\b/i,
-    /\b(\d{1,4})\s+(?:volte|iterazioni|run|giri)\s+in\s+totale\b/i,
+    /\bfor\s+(\d+)\s+(?:times?|runs?|iterations?|turns?)(?:\s+(?:in\s+)?total)?\b/i,
+    /\b(?:a\s+)?total\s+of\s+(\d+)\s+(?:times?|runs?|iterations?|turns?)\b/i,
+    /\b(\d+)\s+(?:times?|runs?|iterations?|turns?)\s+(?:(?:in\s+)?total|overall)\b/i,
+    /\bper\s+(\d+)\s+(?:volte|iterazioni|run|giri)(?:\s+in\s+totale)?\b/i,
+    /\b(?:per\s+)?un\s+totale\s+di\s+(\d+)\s+(?:volte|iterazioni|run|giri)\b/i,
+    /\b(\d+)\s+(?:volte|iterazioni|run|giri)\s+in\s+totale\b/i,
   ];
   for (const pattern of patterns) {
     const match = pattern.exec(value);
-    const amount = Number.parseInt(match?.[1] ?? "", 10);
-    if (!match || !Number.isFinite(amount) || amount <= 0) {
+    if (!match) {
       continue;
     }
+    const rawAmount = match[1] ?? "";
+    const amount = Number(rawAmount);
     const textWithoutIterationLimit = removeMatchedText(value, match).replace(/(?:,\s*)$/g, "");
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return {
+        maxIterations: null,
+        invalid: true,
+        textWithoutIterationLimit,
+      };
+    }
     return {
       maxIterations: amount,
       textWithoutIterationLimit,
@@ -495,10 +518,28 @@ function parseIntervalSchedule(searchText: string): ParsedSchedule | null {
   };
 }
 
+function parseExplicitScheduleTimezone(token: string | undefined): string | null {
+  const trimmed = token?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!new RegExp(`^${SCHEDULE_TIMEZONE_TOKEN_PATTERN}$`, "i").test(trimmed)) {
+    return null;
+  }
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: trimmed }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 function parseOnceSchedule(searchText: string, nowIso: string): ParsedSchedule | null {
   const match =
-    searchText.match(new RegExp(`\\bin\\s+${INTERVAL_PATTERN}\\b`)) ??
-    searchText.match(new RegExp(`\\b(?:tra|fra)\\s+${INTERVAL_PATTERN}\\b`));
+    searchText.match(
+      new RegExp(
+        `(?<!\\b(?:due|expiring|expires|expire|ending|ends|starting|starts)\\s+)\\bin\\s+${INTERVAL_PATTERN}\\b`,
+      ),
+    ) ?? searchText.match(new RegExp(`\\b(?:tra|fra)\\s+${INTERVAL_PATTERN}\\b`));
   if (!match) {
     return null;
   }
@@ -526,14 +567,16 @@ function parseOnceSchedule(searchText: string, nowIso: string): ParsedSchedule |
 function parseCronSchedule(searchText: string): ParsedSchedule | null {
   const match = searchText.match(
     new RegExp(
-      `\\bcron\\s+(${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN})(?=\\s|$)`,
+      `\\bcron\\s+(${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN})(?=\\s|$)${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
     ),
   );
   if (!match?.[1]) {
     return null;
   }
   const expression = match[1].trim();
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const timezone =
+    parseExplicitScheduleTimezone(match[2]) ??
+    (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   return {
     schedule: { type: "cron", expression, timezone },
     cadenceLabel: `Cron ${expression}`,
@@ -542,15 +585,24 @@ function parseCronSchedule(searchText: string): ParsedSchedule | null {
 
 function parseDailySchedule(searchText: string): ParsedSchedule | null {
   const timedDailyMatch =
-    searchText.match(new RegExp(`\\b(?:daily|every day)\\s+at\\s+${TIME_PATTERN}\\b`)) ??
     searchText.match(
-      new RegExp(`\\b(?:ogni giorno|tutti i giorni)\\s+(?:alle|a)\\s+${TIME_PATTERN}\\b`),
+      new RegExp(
+        `\\b(?:daily|every day)\\s+at\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
+      ),
+    ) ??
+    searchText.match(
+      new RegExp(
+        `\\b(?:ogni giorno|tutti i giorni)\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
+      ),
     );
   if (timedDailyMatch) {
     const timeOfDay = parseTimeOfDay(timedDailyMatch[1]);
+    const timezone = parseExplicitScheduleTimezone(timedDailyMatch[2]);
     return timeOfDay
       ? {
-          schedule: { type: "daily", timeOfDay },
+          schedule: timezone
+            ? { type: "daily", timeOfDay, timezone }
+            : { type: "daily", timeOfDay },
           cadenceLabel: t("automation:intentDailyAt", { time: timeOfDay }),
         }
       : null;
@@ -580,18 +632,23 @@ function parseDailySchedule(searchText: string): ParsedSchedule | null {
 function parseWeekdaysSchedule(searchText: string): ParsedSchedule | null {
   const timedWeekdaysMatch =
     searchText.match(
-      new RegExp(`\\b(?:weekdays|every weekday|workdays)\\s+at\\s+${TIME_PATTERN}\\b`),
+      new RegExp(
+        `\\b(?:weekdays|every weekday|workdays)\\s+at\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
+      ),
     ) ??
     searchText.match(
       new RegExp(
-        `\\b(?:giorni lavorativi|ogni giorno lavorativo)\\s+(?:alle|a)\\s+${TIME_PATTERN}\\b`,
+        `\\b(?:giorni lavorativi|ogni giorno lavorativo)\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
       ),
     );
   if (timedWeekdaysMatch) {
     const timeOfDay = parseTimeOfDay(timedWeekdaysMatch[1]);
+    const timezone = parseExplicitScheduleTimezone(timedWeekdaysMatch[2]);
     return timeOfDay
       ? {
-          schedule: { type: "weekdays", timeOfDay },
+          schedule: timezone
+            ? { type: "weekdays", timeOfDay, timezone }
+            : { type: "weekdays", timeOfDay },
           cadenceLabel: t("automation:intentWeekdaysAt", { time: timeOfDay }),
         }
       : null;
@@ -621,16 +678,25 @@ function parseWeekdaysSchedule(searchText: string): ParsedSchedule | null {
 function parseWeeklySchedule(searchText: string): ParsedSchedule | null {
   const weekdayTokens = Object.keys(WEEKDAY_BY_TOKEN).join("|");
   const timedWeeklyMatch =
-    searchText.match(new RegExp(`\\bevery\\s+(${weekdayTokens})\\s+at\\s+${TIME_PATTERN}\\b`)) ??
     searchText.match(
-      new RegExp(`\\bogni\\s+(${weekdayTokens})\\s+(?:alle|a)\\s+${TIME_PATTERN}\\b`),
+      new RegExp(
+        `\\bevery\\s+(${weekdayTokens})\\s+at\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
+      ),
+    ) ??
+    searchText.match(
+      new RegExp(
+        `\\bogni\\s+(${weekdayTokens})\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}${OPTIONAL_SCHEDULE_TIMEZONE_PATTERN}`,
+      ),
     );
   if (timedWeeklyMatch) {
     const dayOfWeek = WEEKDAY_BY_TOKEN[timedWeeklyMatch[1] ?? ""];
     const timeOfDay = parseTimeOfDay(timedWeeklyMatch[2]);
+    const timezone = parseExplicitScheduleTimezone(timedWeeklyMatch[3]);
     return dayOfWeek !== undefined && timeOfDay
       ? {
-          schedule: { type: "weekly", dayOfWeek, timeOfDay },
+          schedule: timezone
+            ? { type: "weekly", dayOfWeek, timeOfDay, timezone }
+            : { type: "weekly", dayOfWeek, timeOfDay },
           cadenceLabel: t("automation:intentWeeklyAt", { time: timeOfDay }),
         }
       : null;
@@ -662,128 +728,202 @@ function parseWeeklySchedule(searchText: string): ParsedSchedule | null {
   };
 }
 
+function hasExplicitTimedClause(searchText: string): boolean {
+  const weekdayTokens = Object.keys(WEEKDAY_BY_TOKEN).join("|");
+  return (
+    /\b(?:daily|every day)\s+at\b/.test(searchText) ||
+    /\b(?:ogni giorno|tutti i giorni)\s+(?:alle|a)\b/.test(searchText) ||
+    /\b(?:weekdays|every weekday|workdays)\s+at\b/.test(searchText) ||
+    /\b(?:giorni lavorativi|ogni giorno lavorativo)\s+(?:alle|a)\b/.test(searchText) ||
+    new RegExp(`\\bevery\\s+(?:${weekdayTokens})\\s+at\\b`).test(searchText) ||
+    new RegExp(`\\bogni\\s+(?:${weekdayTokens})\\s+(?:alle|a)\\b`).test(searchText)
+  );
+}
+
 function parseSchedule(searchText: string, nowIso: string): ParsedSchedule | null {
   if (/\b(?:between|around|circa|verso)\b/.test(searchText)) {
     return null;
   }
-  return (
+  const recurring =
     parseCronSchedule(searchText) ??
-    parseOnceSchedule(searchText, nowIso) ??
     parseIntervalSchedule(searchText) ??
     parseWeekdaysSchedule(searchText) ??
     parseWeeklySchedule(searchText) ??
-    parseDailySchedule(searchText)
-  );
+    parseDailySchedule(searchText);
+  if (recurring) {
+    if (
+      recurring.schedule.type === "daily" &&
+      !hasExplicitTimedClause(searchText) &&
+      new RegExp(`^(?:in|tra|fra)\\s+${INTERVAL_PATTERN}\\b`).test(searchText)
+    ) {
+      return parseOnceSchedule(searchText, nowIso) ?? recurring;
+    }
+    return recurring;
+  }
+  if (hasExplicitTimedClause(searchText)) {
+    return null;
+  }
+  return parseOnceSchedule(searchText, nowIso);
 }
 
-function stripAutomationScaffold(value: string): string {
+function stripTimedScheduleClause(input: string, clauseRegex: RegExp): string {
+  return input.replace(clauseRegex, (...args) => {
+    const groups = args.at(-1) as { tzGroup?: string; tzToken?: string; tail?: string } | undefined;
+    if (groups?.tzGroup) {
+      if (parseExplicitScheduleTimezone(groups.tzToken) !== null) {
+        return "";
+      }
+      return `${groups.tzGroup.trimStart()}${groups.tail ?? ""}`;
+    }
+    return "";
+  });
+}
+
+function stripAutomationScaffold(value: string, scheduleType?: AutomationSchedule["type"]): string {
   let cleaned = normalizeInlineText(value);
   cleaned = cleaned
     .replace(
-      /^(?:please\s+)?(?:make|create|set up|setup|add|start|build)\s+(?:an?\s+)?automation\s*(?:for\s+(?:me|myself)\b\s*)?(?:where|that|to|which)?\s*/i,
+      /^(?:please\s+)?(?:make|create|set up|setup|add|start|build)\s+(?:an?\s+)?automation\s*(?:for\s+(?:me|myself)\b\s*)?(?:(?:where|that|to|which)\b)?\s*/i,
       "",
     )
     .replace(
-      /^(?:please\s+)?(?:crea|creare|aggiungi|imposta|fai)\s+(?:un[' ]?)?(?:automazione|task|controllo|monitoraggio)\s*(?:per\s+(?:me|noi)\b\s*)?(?:che|per|dove)?\s*/i,
+      /^(?:please\s+)?(?:crea|creare|aggiungi|imposta|fai)\s+(?:un[' ]?)?(?:automazione|task|controllo|monitoraggio)\s*(?:per\s+(?:me|noi)\b\s*)?(?:(?:che|per|dove)\b)?\s*/i,
       "",
     )
     .replace(
-      /^(?:please\s+)?schedule\s+(?:an?\s+)?(?:automation|task|job|check|monitor|reminder)\s*(?:for\s+(?:me|myself)\b\s*)?(?:to|that)?\s*/i,
+      /^(?:please\s+)?schedule\s+(?:an?\s+)?(?:automation|task|job|check|monitor|reminder)\s*(?:for\s+(?:me|myself)\b\s*)?(?:(?:to|that)\b)?\s*/i,
       "",
     )
-    .replace(/^(?:please\s+)?automate\s+(?:this|that|it)?\s*/i, "")
+    .replace(/^(?:please\s+)?automate\s+(?:(?:this|that|it)\b)?\s*/i, "")
     .replace(/^(?:where|that|to|for|che|per|dove)\s+/i, "");
 
+  const stripAll = scheduleType === undefined || scheduleType === "manual";
+
+  if (stripAll || scheduleType === "interval") {
+    cleaned = cleaned
+      .replace(
+        new RegExp(
+          `\\b(?:you\\s+)?wake\\s+up\\s+(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*`,
+          "i",
+        ),
+        "",
+      )
+      .replace(
+        new RegExp(
+          `\\b(?:you\\s+)?run\\s+(?:it|this)?\\s*(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*`,
+          "i",
+        ),
+        "",
+      )
+      .replace(
+        new RegExp(
+          `\\b(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*`,
+          "i",
+        ),
+        "",
+      )
+      .replace(
+        new RegExp(
+          `^(?:every|each)\\s+${BARE_INTERVAL_UNIT_PATTERN}\\b\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*${BARE_INTERVAL_LEADING_REMAINDER_PATTERN}`,
+          "i",
+        ),
+        "",
+      )
+      .replace(new RegExp(`\\b(?:every|each)\\s+${BARE_INTERVAL_UNIT_PATTERN}$`, "i"), "")
+      .replace(
+        new RegExp(`\\bogni\\s+${INTERVAL_PATTERN}\\b\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*`, "i"),
+        "",
+      )
+      .replace(
+        new RegExp(
+          `^ogni\\s+${BARE_INTERVAL_UNIT_PATTERN}\\b\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*${BARE_INTERVAL_LEADING_REMAINDER_PATTERN}`,
+          "i",
+        ),
+        "",
+      )
+      .replace(new RegExp(`\\bogni\\s+${BARE_INTERVAL_UNIT_PATTERN}$`, "i"), "");
+  }
+
+  if (stripAll || scheduleType === "once") {
+    cleaned = cleaned
+      .replace(
+        new RegExp(
+          `(?<!\\b(?:due|expiring|expires|expire|ending|ends|starting|starts)\\s+)\\bin\\s+${INTERVAL_PATTERN}\\b\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*`,
+          "i",
+        ),
+        "",
+      )
+      .replace(
+        new RegExp(
+          `\\b(?:tra|fra)\\s+${INTERVAL_PATTERN}\\b\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*`,
+          "i",
+        ),
+        "",
+      );
+  }
+
+  if (stripAll || scheduleType === "cron") {
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\bcron\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?(?<tail>\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+  }
+
+  if (stripAll || scheduleType === "daily") {
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\b(?:daily|every day)(?:\\s+(?:at|around)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\b(?:ogni giorno|tutti i giorni)(?:\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+  }
+
+  if (stripAll || scheduleType === "weekdays") {
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\b(?:weekdays|every weekday|workdays)(?:\\s+at\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\b(?:giorni lavorativi|ogni giorno lavorativo)(?:\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+  }
+
+  if (stripAll || scheduleType === "weekly") {
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\bevery\\s+(?:${WEEKDAY_STRIP_PATTERN})(?:\\s+at\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${EN_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+    cleaned = stripTimedScheduleClause(
+      cleaned,
+      new RegExp(
+        `\\bogni\\s+(?:${WEEKDAY_STRIP_PATTERN})(?:\\s+(?:alle|a)\\s+${TIME_PATTERN}${TIME_END_BOUNDARY}(?<tzGroup>\\s+(?:in\\s+)?(?<tzToken>${SCHEDULE_TIMEZONE_TOKEN_PATTERN})\\b)?)?(?<tail>\\s*(?:${IT_CONNECTOR_PATTERN})?\\s*)`,
+        "i",
+      ),
+    );
+  }
+
   cleaned = cleaned
-    .replace(
-      new RegExp(
-        `\\b(?:you\\s+)?wake\\s+up\\s+(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\b(?:you\\s+)?run\\s+(?:it|this)?\\s*(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(`\\b(?:every|each)\\s+${INTERVAL_PATTERN}\\b\\s*(?:and|to|then|,)?\\s*`, "i"),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `^(?:every|each)\\s+${BARE_INTERVAL_UNIT_PATTERN}\\b\\s*(?:and|to|then|,)?\\s*${BARE_INTERVAL_LEADING_REMAINDER_PATTERN}`,
-        "i",
-      ),
-      "",
-    )
-    .replace(new RegExp(`\\b(?:every|each)\\s+${BARE_INTERVAL_UNIT_PATTERN}$`, "i"), "")
-    .replace(new RegExp(`\\bogni\\s+${INTERVAL_PATTERN}\\b\\s*(?:e|poi|per|,)?\\s*`, "i"), "")
-    .replace(
-      new RegExp(
-        `^ogni\\s+${BARE_INTERVAL_UNIT_PATTERN}\\b\\s*(?:e|poi|per|,)?\\s*${BARE_INTERVAL_LEADING_REMAINDER_PATTERN}`,
-        "i",
-      ),
-      "",
-    )
-    .replace(new RegExp(`\\bogni\\s+${BARE_INTERVAL_UNIT_PATTERN}$`, "i"), "")
-    .replace(new RegExp(`\\bin\\s+${INTERVAL_PATTERN}\\b\\s*(?:and|to|then|,)?\\s*`, "i"), "")
-    .replace(
-      new RegExp(`\\b(?:tra|fra)\\s+${INTERVAL_PATTERN}\\b\\s*(?:e|poi|per|,)?\\s*`, "i"),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\bcron\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s+${CRON_FIELD_PATTERN}\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\b(?:daily|every day)(?:\\s+(?:at|around)\\s+${TIME_PATTERN})?\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\b(?:ogni giorno|tutti i giorni)(?:\\s+(?:alle|a)\\s+${TIME_PATTERN})?\\s*(?:e|poi|per|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\b(?:weekdays|every weekday|workdays)(?:\\s+at\\s+${TIME_PATTERN})?\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\b(?:giorni lavorativi|ogni giorno lavorativo)(?:\\s+(?:alle|a)\\s+${TIME_PATTERN})?\\s*(?:e|poi|per|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\bevery\\s+(?:${WEEKDAY_STRIP_PATTERN})(?:\\s+at\\s+${TIME_PATTERN})?\\s*(?:and|to|then|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
-    .replace(
-      new RegExp(
-        `\\bogni\\s+(?:${WEEKDAY_STRIP_PATTERN})(?:\\s+(?:alle|a)\\s+${TIME_PATTERN})?\\s*(?:e|poi|per|,)?\\s*`,
-        "i",
-      ),
-      "",
-    )
     .replace(/^(?:please)\s+/i, "")
     .replace(/^(?:and|then|to|e|poi|che|di|per)\s+/i, "");
 
@@ -844,15 +984,19 @@ export function parseChatAutomationInvocation(
   }
 
   const iterationLimit = extractIterationLimit(scopedInvocation);
+  if (iterationLimit?.invalid) {
+    return null;
+  }
   const prompt = stripAutomationScaffold(
     iterationLimit?.textWithoutIterationLimit ?? scopedInvocation,
+    parsedSchedule.schedule.type,
   );
   if (!prompt) {
     return null;
   }
   const stopClause = extractStopClause(prompt);
   const taskPrompt = stopClause?.textWithoutStopClause
-    ? stripAutomationScaffold(stopClause.textWithoutStopClause)
+    ? stripAutomationScaffold(stopClause.textWithoutStopClause, parsedSchedule.schedule.type)
     : prompt;
   if (!taskPrompt) {
     return null;

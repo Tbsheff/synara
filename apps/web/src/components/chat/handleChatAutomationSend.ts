@@ -94,6 +94,9 @@ export async function handleChatAutomationSend({
   const messageForAutomation = conversation
     ? `${conversation.accumulatedMessage}\n${trimmedPromptForSend}`
     : trimmedPromptForSend;
+  const originalMessage = conversation
+    ? `${conversation.originalMessage ?? conversation.accumulatedMessage}\n${trimmedPromptForSend}`
+    : trimmedPromptForSend;
   const automationRequest = await resolveComposerAutomationRequest({
     message: messageForAutomation,
     cwd: threadWorkspaceCwd ?? activeProject.cwd,
@@ -136,6 +139,7 @@ export async function handleChatAutomationSend({
       setPendingAutomationConversation({
         threadId: activeThread.id,
         accumulatedMessage: automationRequest.automationMessage,
+        originalMessage,
         bubbles: [
           ...priorBubbles,
           makeAutomationSetupBubble("user", trimmedPromptForSend),
@@ -164,13 +168,14 @@ export async function handleChatAutomationSend({
         const leftover = liveDraft.startsWith(trimmedPromptForSend)
           ? liveDraft.slice(trimmedPromptForSend.length).trimStart()
           : liveDraft;
-        const restoredPrompt = leftover
-          ? `${messageForAutomation}\n${leftover}`
-          : messageForAutomation;
+        const restoredPrompt = leftover ? `${originalMessage}\n${leftover}` : originalMessage;
         promptRef.current = restoredPrompt;
         setComposerDraftPrompt(activeThread.id, restoredPrompt);
       }
-      setAutomationDraftWarningContext(automationDraft.warningContext);
+      setAutomationDraftWarningContext({
+        ...automationDraft.warningContext,
+        submittedPrompt: originalMessage,
+      });
       setAutomationDraftForm(automationDraft.form);
       setAutomationDraftWarnings(automationDraft.warnings);
       setAcknowledgedAutomationWarnings(automationDraft.acknowledgedWarningIds);
@@ -186,6 +191,7 @@ export async function handleChatAutomationSend({
       warnings: automationDraft.warnings,
       acknowledgedWarningIds: automationDraft.acknowledgedWarningIds,
       activityThreadId: preparedAutomation.activityThreadId,
+      submittedPrompt: trimmedPromptForSend,
       ...(providerOptionsForDispatchForSend
         ? { providerOptions: providerOptionsForDispatchForSend }
         : {}),

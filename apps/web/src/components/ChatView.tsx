@@ -4806,6 +4806,8 @@ const ChatView = memo(function ChatView({
     providerOptionsForDispatch,
     setIsAutomationDraftSubmitting,
     queryClient,
+    promptRef,
+    activeThreadIdRef: automationState.activeThreadIdRef,
     clearComposerInput,
     resetAutomationDraftState,
     activeThreadAssociatedWorktree,
@@ -4815,6 +4817,7 @@ const ChatView = memo(function ChatView({
     interactionMode,
     automationDraftForm,
     automationDraftWarnings,
+    automationDraftWarningContext: automationState.automationDraftWarningContext,
     acknowledgedAutomationWarnings,
   });
   const { submitAutomationDraft } = automationCreation;

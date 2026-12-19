@@ -157,10 +157,31 @@ describe("computeNextAutomationRunAt", () => {
     ).toBe("2026-12-31T09:00:00.000Z");
   });
 
-  it("returns null quickly when no cron occurrence exists within the constrained window", () => {
+  it("advances leap-day cron schedules across multi-year leap gaps (S1-01)", () => {
     expect(
       computeNextAutomationRunAt(
         { type: "cron", expression: "0 9 29 2 *", timezone: "UTC" },
+        "2026-03-01T00:00:00.000Z",
+      ),
+    ).toBe("2028-02-29T09:00:00.000Z");
+    expect(
+      computeNextAutomationRunAt(
+        { type: "cron", expression: "0 0 29 2 *", timezone: "UTC" },
+        "2028-02-29T00:00:00.000Z",
+      ),
+    ).toBe("2032-02-29T00:00:00.000Z");
+    expect(
+      computeNextAutomationRunAt(
+        { type: "cron", expression: "0 0 29 2 *", timezone: "UTC" },
+        "2096-02-29T00:00:00.000Z",
+      ),
+    ).toBe("2104-02-29T00:00:00.000Z");
+  });
+
+  it("returns null quickly when no calendar date matches a cron schedule", () => {
+    expect(
+      computeNextAutomationRunAt(
+        { type: "cron", expression: "0 9 31 2 *", timezone: "UTC" },
         "2026-03-01T00:00:00.000Z",
       ),
     ).toBeNull();
@@ -278,6 +299,24 @@ describe("computeAutomationScheduleSpacingSeconds", () => {
         "2026-06-16T10:00:00.000Z",
       ),
     ).toBe(60);
+    expect(
+      computeAutomationScheduleSpacingSeconds(
+        { type: "cron", expression: "0,10,11 * * * *", timezone: "UTC" },
+        "2026-12-19T09:59:00.000Z",
+      ),
+    ).toBe(60);
+    expect(
+      computeAutomationScheduleSpacingSeconds(
+        { type: "cron", expression: "0,59 0,23 * * *", timezone: "UTC" },
+        "2026-12-19T10:00:00.000Z",
+      ),
+    ).toBe(60);
+    expect(
+      computeAutomationScheduleSpacingSeconds(
+        { type: "weekdays", timeOfDay: "09:30" },
+        "2026-06-19T08:00:00.000Z",
+      ),
+    ).toBe(86_400);
   });
 });
 

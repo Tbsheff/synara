@@ -4958,6 +4958,50 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect(
+    "rejects cron schedules whose shortest spacing violates minimumIntervalSeconds even when the first pair is wider (S1-02)",
+    () =>
+      Effect.gen(function* () {
+        resetHarness();
+        const service = yield* AutomationService;
+
+        const error = yield* service
+          .create({
+            ...createInput("local"),
+            schedule: {
+              type: "cron",
+              expression: "0,10,11 * * * *",
+              timezone: "UTC",
+            },
+            minimumIntervalSeconds: 300,
+          })
+          .pipe(Effect.flip);
+
+        assert.match(error.message, /300 seconds apart/);
+      }),
+  );
+
+  it.effect(
+    "accepts leap-day cron schedules whose next occurrence is multiple years away (S1-01)",
+    () =>
+      Effect.gen(function* () {
+        resetHarness();
+        const service = yield* AutomationService;
+
+        const definition = yield* service.create({
+          ...createInput("local"),
+          schedule: {
+            type: "cron",
+            expression: "0 0 29 2 *",
+            timezone: "UTC",
+          },
+        });
+
+        assert.ok(definition.nextRunAt !== null);
+        assert.match(definition.nextRunAt, /-02-29T00:/);
+      }),
+  );
+
   it.effect("rejects acknowledged fast recurring intervals above the hard iteration cap", () =>
     Effect.gen(function* () {
       resetHarness();
