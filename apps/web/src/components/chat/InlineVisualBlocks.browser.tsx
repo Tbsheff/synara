@@ -1219,3 +1219,139 @@ it("renders https and thread:// markdown links in list item titles across all fo
     .getBoundingClientRect();
   expect(detailRect.top - titleRect.bottom).toBeLessThanOrEqual(8);
 });
+
+it("drives reactive stats, table filter/highlight, markdown, when visibility, and diagram highlight from controls in a grid with zero CLS", async () => {
+  const { screen } = await mountBlocks(
+    {
+      state: { workers: 4, tier: "all", showAlert: false },
+      blocks: [
+        {
+          type: "controls",
+          title: "Simulation",
+          items: [
+            { kind: "slider", bind: "workers", label: "Workers", min: 1, max: 10, step: 1 },
+            {
+              kind: "segmented",
+              bind: "tier",
+              label: "Tier",
+              options: [
+                { label: "All", value: "all" },
+                { label: "Edge", value: "edge" },
+                { label: "Core", value: "core" },
+              ],
+            },
+            { kind: "toggle", bind: "showAlert", label: "Show note" },
+          ],
+        },
+        {
+          type: "grid",
+          columns: 2,
+          blocks: [
+            {
+              type: "stats",
+              items: [
+                {
+                  label: "Capacity",
+                  valueExpr: "workers * 25",
+                  unit: "req/s",
+                  detail: "{{workers}} workers · {{tier}}",
+                },
+              ],
+            },
+            {
+              type: "diagram",
+              direction: "LR",
+              nodes: [
+                { id: "edge", label: "Edge" },
+                { id: "core", label: "Core" },
+              ],
+              edges: [{ from: "edge", to: "core" }],
+              activeNodeExpr: "tier == 'core' ? 'core' : 'edge'",
+            },
+          ],
+        },
+        {
+          type: "markdown",
+          text: "Active tier: **{{tier}}** at **{{workers * 25}} req/s**.",
+        },
+        {
+          type: "callout",
+          when: "showAlert",
+          tone: "info",
+          title: "Live note",
+          text: "Running {{workers}} workers.",
+        },
+        {
+          type: "table",
+          columns: [{ label: "Service" }, { label: "Tier" }, { label: "Cost", format: "number" }],
+          rows: [
+            ["CDN", "edge", 10],
+            ["API", "core", 40],
+            ["Queue", "core", 80],
+          ],
+          filterExpr: "tier == 'all' || tier == c1",
+          highlightRowExpr: "c2 >= workers * 10",
+        },
+      ],
+    },
+    vi.fn(),
+    undefined,
+    720,
+  );
+
+  await expect.element(screen.getByText("100 req/s").first()).toBeVisible();
+  await expect.element(screen.getByText("4 workers · all")).toBeVisible();
+  await expect.element(screen.getByText("CDN")).toBeVisible();
+  await expect.element(screen.getByText("API")).toBeVisible();
+  expect(screen.getByText("Live note").query()).toBeNull();
+  expect(document.querySelector('[data-diagram-node-id="edge"]')?.getAttribute("data-active")).toBe(
+    "true",
+  );
+  await waitAnimationFrames(6);
+
+  const shifts: Array<LayoutShiftPerformanceEntry & { readonly hadRecentInput?: boolean }> = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      shifts.push(entry as LayoutShiftPerformanceEntry & { readonly hadRecentInput?: boolean });
+    }
+  });
+  observer.observe({ type: "layout-shift", buffered: false });
+
+  try {
+    const slider = screen.getByRole("slider", { name: "Workers" }).element() as HTMLInputElement;
+    slider.focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await expect.poll(() => Number(slider.value)).toBe(6);
+    await waitAnimationFrames(4);
+    await expect.element(screen.getByText("150 req/s").first()).toBeVisible();
+    await expect.element(screen.getByText("6 workers · all")).toBeVisible();
+    expect(document.querySelectorAll('tbody tr[data-highlighted="true"]')).toHaveLength(1);
+    expect(shifts.reduce((sum, entry) => sum + entry.value, 0)).toBe(0);
+
+    await userEvent.click(screen.getByRole("radio", { name: "Core" }));
+    await waitAnimationFrames(4);
+
+    await expect.element(screen.getByText("API")).toBeVisible();
+    expect(screen.getByText("CDN").query()).toBeNull();
+    expect(
+      document.querySelector('[data-diagram-node-id="core"]')?.getAttribute("data-active"),
+    ).toBe("true");
+    expect(
+      document.querySelector('[data-diagram-node-id="edge"]')?.getAttribute("data-active"),
+    ).toBeNull();
+    expect(
+      shifts.filter((entry) => !entry.hadRecentInput).reduce((sum, entry) => sum + entry.value, 0),
+    ).toBe(0);
+
+    await userEvent.click(screen.getByRole("switch", { name: "Show note" }));
+    await expect.element(screen.getByText("Live note")).toBeVisible();
+    await expect.element(screen.getByText("Running 6 workers.")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await expect.element(screen.getByText("100 req/s").first()).toBeVisible();
+    await expect.element(screen.getByText("CDN")).toBeVisible();
+    expect(screen.getByText("Live note").query()).toBeNull();
+  } finally {
+    observer.disconnect();
+  }
+});

@@ -18,9 +18,27 @@ export const InlineVisualTone = Schema.Literals([
 ]);
 export type InlineVisualTone = typeof InlineVisualTone.Type;
 
+export const InlineVisualStateKey = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,31}$/),
+);
+export const InlineVisualStateValue = Schema.Union([
+  Schema.Finite,
+  Schema.String.check(Schema.isMaxLength(200)),
+  Schema.Boolean,
+]);
+export type InlineVisualStateValue = typeof InlineVisualStateValue.Type;
+
+export const InlineVisualState = Schema.Record(InlineVisualStateKey, InlineVisualStateValue);
+export type InlineVisualState = typeof InlineVisualState.Type;
+
+const ConditionalBlockFields = {
+  when: OptionalText(300),
+};
+
 const MarkdownBlock = Schema.Struct({
   type: Schema.Literal("markdown"),
   text: Text(8_000),
+  ...ConditionalBlockFields,
 });
 
 const StatsBlock = Schema.Struct({
@@ -28,7 +46,11 @@ const StatsBlock = Schema.Struct({
   items: List(
     Schema.Struct({
       label: Text(60),
-      value: Text(40),
+      value: OptionalText(40),
+      valueExpr: OptionalText(300),
+      prefix: OptionalText(4),
+      unit: OptionalText(12),
+      decimals: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
       detail: OptionalText(80),
       trend: Schema.optional(Schema.Literals(["up", "down", "flat"])),
       tone: Schema.optional(InlineVisualTone),
@@ -38,6 +60,7 @@ const StatsBlock = Schema.Struct({
     1,
     6,
   ),
+  ...ConditionalBlockFields,
 });
 
 const BarChartBlock = Schema.Struct({
@@ -59,6 +82,7 @@ const BarChartBlock = Schema.Struct({
   baselineLabel: OptionalText(24),
   valueLabel: OptionalText(24),
   better: Schema.optional(Schema.Literals(["lower", "higher"])),
+  ...ConditionalBlockFields,
 });
 
 const LineChartBlock = Schema.Struct({
@@ -74,6 +98,7 @@ const LineChartBlock = Schema.Struct({
     1,
     6,
   ),
+  ...ConditionalBlockFields,
 });
 
 const TableCell = Schema.NullOr(
@@ -94,6 +119,9 @@ const TableBlock = Schema.Struct({
   ),
   rows: List(List(TableCell, 1, 10), 1, 200),
   highlightRow: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  filterExpr: OptionalText(300),
+  highlightRowExpr: OptionalText(300),
+  ...ConditionalBlockFields,
 });
 
 const ListBlock = Schema.Struct({
@@ -110,6 +138,7 @@ const ListBlock = Schema.Struct({
     1,
     40,
   ),
+  ...ConditionalBlockFields,
 });
 
 const CalloutBlock = Schema.Struct({
@@ -117,6 +146,7 @@ const CalloutBlock = Schema.Struct({
   tone: Schema.optional(Schema.Literals(["info", "success", "warning", "danger"])),
   title: OptionalText(120),
   text: Text(1_000),
+  ...ConditionalBlockFields,
 });
 
 const CompareBlock = Schema.Struct({
@@ -138,9 +168,10 @@ const CompareBlock = Schema.Struct({
     2,
     4,
   ),
+  ...ConditionalBlockFields,
 });
 
-const CalculatorId = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,31}$/));
+const CalculatorId = InlineVisualStateKey;
 
 const CalculatorBlock = Schema.Struct({
   type: Schema.Literal("calculator"),
@@ -171,6 +202,7 @@ const CalculatorBlock = Schema.Struct({
     0,
     8,
   ),
+  ...ConditionalBlockFields,
 });
 
 const ChoicesBlock = Schema.Struct({
@@ -185,6 +217,7 @@ const ChoicesBlock = Schema.Struct({
     1,
     6,
   ),
+  ...ConditionalBlockFields,
 });
 
 const DiagramNode = Schema.Struct({
@@ -208,6 +241,8 @@ const DiagramBlock = Schema.Struct({
   direction: Schema.optional(Schema.Literals(["LR", "TD"])),
   nodes: List(DiagramNode, 1, 20),
   edges: List(DiagramEdge, 0, 40),
+  activeNodeExpr: OptionalText(300),
+  ...ConditionalBlockFields,
 });
 
 const DonutChartBlock = Schema.Struct({
@@ -225,6 +260,7 @@ const DonutChartBlock = Schema.Struct({
     2,
     12,
   ),
+  ...ConditionalBlockFields,
 });
 
 const SlopeChartBlock = Schema.Struct({
@@ -244,6 +280,7 @@ const SlopeChartBlock = Schema.Struct({
     2,
     12,
   ),
+  ...ConditionalBlockFields,
 });
 
 const GaugeBlock = Schema.Struct({
@@ -262,6 +299,7 @@ const GaugeBlock = Schema.Struct({
       danger: Schema.optional(Schema.Finite),
     }),
   ),
+  ...ConditionalBlockFields,
 });
 
 const ActivityHeatmapBlock = Schema.Struct({
@@ -277,6 +315,7 @@ const ActivityHeatmapBlock = Schema.Struct({
     7,
     371,
   ),
+  ...ConditionalBlockFields,
 });
 
 const TimelineBlock = Schema.Struct({
@@ -294,6 +333,7 @@ const TimelineBlock = Schema.Struct({
     1,
     30,
   ),
+  ...ConditionalBlockFields,
 });
 
 const JsonViewerBlock = Schema.Struct({
@@ -303,6 +343,7 @@ const JsonViewerBlock = Schema.Struct({
   defaultExpandDepth: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
   ),
+  ...ConditionalBlockFields,
 });
 
 const ImageCompareSide = Schema.Struct({
@@ -319,6 +360,7 @@ const ImageCompareBlock = Schema.Struct({
   initialPosition: Schema.optional(
     Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   ),
+  ...ConditionalBlockFields,
 });
 
 const TreeTableLeafRow = Schema.Struct({
@@ -353,6 +395,61 @@ const TreeTableBlock = Schema.Struct({
     8,
   ),
   rows: List(TreeTableRootRow, 1, 100),
+  ...ConditionalBlockFields,
+});
+
+const SliderControlItem = Schema.Struct({
+  kind: Schema.Literal("slider"),
+  bind: InlineVisualStateKey,
+  label: Text(60),
+  min: Schema.optional(Schema.Finite),
+  max: Schema.optional(Schema.Finite),
+  step: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+  unit: OptionalText(12),
+});
+
+const SegmentedControlOption = Schema.Struct({
+  label: Text(40),
+  value: Schema.Union([Schema.String.check(Schema.isMaxLength(100)), Schema.Finite]),
+});
+
+const SegmentedControlItem = Schema.Struct({
+  kind: Schema.Literal("segmented"),
+  bind: InlineVisualStateKey,
+  label: OptionalText(60),
+  options: List(SegmentedControlOption, 2, 6),
+});
+
+const ToggleControlItem = Schema.Struct({
+  kind: Schema.Literal("toggle"),
+  bind: InlineVisualStateKey,
+  label: Text(60),
+  detail: OptionalText(120),
+});
+
+const StepperControlItem = Schema.Struct({
+  kind: Schema.Literal("stepper"),
+  bind: InlineVisualStateKey,
+  label: OptionalText(60),
+  min: Schema.optional(Schema.Int),
+  max: Schema.optional(Schema.Int),
+  step: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
+  labels: Schema.optional(List(Text(60), 1, 20)),
+});
+
+export const InlineVisualControlItem = Schema.Union([
+  SliderControlItem,
+  SegmentedControlItem,
+  ToggleControlItem,
+  StepperControlItem,
+]);
+export type InlineVisualControlItem = typeof InlineVisualControlItem.Type;
+
+const ControlsBlock = Schema.Struct({
+  type: Schema.Literal("controls"),
+  title: OptionalText(120),
+  items: List(InlineVisualControlItem, 1, 12),
+  ...ConditionalBlockFields,
 });
 
 export const InlineVisualLeafBlock = Schema.Union([
@@ -375,8 +472,16 @@ export const InlineVisualLeafBlock = Schema.Union([
   JsonViewerBlock,
   ImageCompareBlock,
   TreeTableBlock,
+  ControlsBlock,
 ]);
 export type InlineVisualLeafBlock = typeof InlineVisualLeafBlock.Type;
+
+const GridBlock = Schema.Struct({
+  type: Schema.Literal("grid"),
+  columns: Schema.optional(Schema.Literals([2, 3])),
+  blocks: List(InlineVisualLeafBlock, 1, 6),
+  ...ConditionalBlockFields,
+});
 
 const TabsBlock = Schema.Struct({
   type: Schema.Literal("tabs"),
@@ -388,12 +493,14 @@ const TabsBlock = Schema.Struct({
     2,
     6,
   ),
+  ...ConditionalBlockFields,
 });
 
-export const InlineVisualBlock = Schema.Union([InlineVisualLeafBlock, TabsBlock]);
+export const InlineVisualBlock = Schema.Union([InlineVisualLeafBlock, GridBlock, TabsBlock]);
 export type InlineVisualBlock = typeof InlineVisualBlock.Type;
 
 export const InlineVisualSpec = Schema.Struct({
+  state: Schema.optional(InlineVisualState),
   blocks: List(InlineVisualBlock, 1, INLINE_VISUAL_MAX_BLOCKS),
   subtitle: OptionalText(160),
   footnote: OptionalText(200),
@@ -420,6 +527,8 @@ export const INLINE_VISUAL_BLOCK_TYPES = [
   "json-viewer",
   "image-compare",
   "tree-table",
+  "controls",
+  "grid",
   "tabs",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;
 
@@ -439,4 +548,6 @@ export const INLINE_VISUAL_UNFRAMED_BLOCK_TYPES = [
   "json-viewer",
   "image-compare",
   "tree-table",
+  "controls",
+  "grid",
 ] as const satisfies ReadonlyArray<InlineVisualBlock["type"]>;

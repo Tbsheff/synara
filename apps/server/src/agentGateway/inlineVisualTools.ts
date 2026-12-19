@@ -16,8 +16,12 @@ import {
   type InlineVisualActivityPayload,
   type InlineVisualBlock,
   type InlineVisualFormat,
+  type InlineVisualState,
 } from "@synara/contracts";
-import { compileInlineVisualFormula } from "@synara/shared/inlineVisualFormula";
+import {
+  compileInlineVisualExpression,
+  compileInlineVisualFormula,
+} from "@synara/shared/inlineVisualFormula";
 import { Effect, Schema, Semaphore } from "effect";
 
 import { writeInlineVisual } from "../inlineVisualStore.ts";
@@ -53,7 +57,9 @@ const DESCRIPTION = [
     "compare {options:[{title, subtitle?, highlight?, points:[{label, value}]}]} 2-4 options side by side; use the same point labels in each and highlight the recommended one. " +
     "calculator {title?, inputs:[{id, label, value, min?, max?, step?, unit?}], outputs:[{id?, label, formula, prefix?, unit?, decimals?, emphasis?}]} live results as the reader edits inputs; formulas use input ids and the ids of outputs above them, + - * / % ^, parentheses, and min max round floor ceil abs sqrt. " +
     "choices {prompt?, options:[{label, description?, message?}]} 1-6 next steps; a click sends message (default label) as the reader's next message. " +
-    "tabs {tabs:[{label, blocks:[...]}]} 2-6 views of the same subject; tabs hold any block except tabs.",
+    "controls {title?, items:[{kind: slider|segmented|toggle|stepper, bind, ...}]} interactive controls bound to top-level state keys; pair with when expressions on blocks, stats valueExpr, diagram activeNodeExpr, table filterExpr/highlightRowExpr, and {{expr}} interpolation in markdown/callout/stats. " +
+    "grid {columns?: 2|3, blocks:[...]} responsive side-by-side leaf blocks (diagrams stay unframed). " +
+    "tabs {tabs:[{label, blocks:[...]}]} 2-6 views of the same subject; tabs hold any leaf block.",
   "tone is neutral, accent, success, warning, or danger: accent marks the one thing that matters, the rest are statuses. Keep every label, value, detail, and table cell to a few words; sentences belong in your reply, not in the visual. Put units in unit instead of every value. Show the fewest blocks that answer the question, in the order the reader should read them: the answer first (a lead stat), then detail.",
   "Send html instead of blocks only for what blocks cannot draw, such as a diagram, a map, or a custom interactive view: one complete, self-contained HTML document with inline <style> and <script>.",
   "Network loads are blocked: fetch, remote URLs, external scripts, fonts, and images do not load. Draw with inline SVG, canvas, or HTML, and embed images as data: URIs.",
@@ -145,13 +151,22 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   }
   const subtitle = readSpecLine(args, "subtitle", 160);
   const footnote = readSpecLine(args, "footnote", 200);
+  const hasState = args.state !== undefined && args.state !== null;
   if (hasHtml && (subtitle !== undefined || footnote !== undefined)) {
     throw new ToolInputError('"subtitle" and "footnote" go with blocks; put them in the HTML.');
   }
+  if (hasHtml && hasState) {
+    throw new ToolInputError('"state" goes with blocks; put state in the HTML.');
+  }
   if (!hasBlocks) return readInlineVisualHtmlDraft(args, title);
 
-  const blocks = readSpecBlocks(args.blocks);
-  const source = JSON.stringify({ blocks, subtitle, footnote });
+  const { blocks, state } = readSpecBlocks(args.blocks, args.state);
+  const source = JSON.stringify({
+    ...(state !== undefined ? { state } : {}),
+    blocks,
+    subtitle,
+    footnote,
+  });
   const byteLength = Buffer.byteLength(source, "utf8");
   if (byteLength > INLINE_VISUAL_MAX_SPEC_BYTES) {
     throw new ToolInputError(
@@ -193,77 +208,119 @@ function readSpecLine(
   return line;
 }
 
-function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
-  let blocks: ReadonlyArray<InlineVisualBlock>;
+function assertExpressionValid(
+  source: string | undefined,
+  label: string,
+  fail: (message: string) => never,
+): void {
+  if (source === undefined) return;
+  const compiled = compileInlineVisualExpression(source);
+  if (!compiled.ok) fail(`${label}: ${compiled.error}`);
+}
+
+function validateCalculatorBlock(
+  block: Extract<InlineVisualBlock, { type: "calculator" }>,
+  fail: (message: string) => never,
+): void {
+  if (block.outputs.length === 0) fail("calculator requires at least one output");
+  const ids = new Set<string>();
+  for (const input of block.inputs) {
+    if (ids.has(input.id)) fail(`id "${input.id}" is used twice`);
+    ids.add(input.id);
+    if (input.min !== undefined && input.max !== undefined && input.min > input.max) {
+      fail(`input "${input.id}" has min above max`);
+    }
+  }
+  block.outputs.forEach((output) => {
+    const compiled = compileInlineVisualFormula(output.formula, ids);
+    if (!compiled.ok) fail(`formula of "${output.label}": ${compiled.error}`);
+    if (output.id !== undefined) {
+      if (ids.has(output.id)) fail(`id "${output.id}" is used twice`);
+      ids.add(output.id);
+    }
+  });
+}
+
+function validateBlock(block: InlineVisualBlock, path: string): void {
+  const fail = (message: string): never => {
+    throw new ToolInputError(`Invalid blocks: ${message}\n  at ${path}`);
+  };
+  assertExpressionValid(block.when, "when expression", fail);
+  switch (block.type) {
+    case "stats":
+      if (block.items.filter((item) => item.lead).length > 1) {
+        fail("only one stats item can be lead");
+      }
+      block.items.forEach((item) => {
+        if (item.value === undefined && item.valueExpr === undefined) {
+          fail(`stats item "${item.label}" requires value or valueExpr`);
+        }
+        assertExpressionValid(item.valueExpr, `valueExpr of "${item.label}"`, fail);
+      });
+      break;
+    case "line-chart":
+      block.series.forEach((series, index) => {
+        if (series.values.length !== block.labels.length) {
+          fail(
+            `series ${index} "${series.name}" has ${series.values.length} values for ${block.labels.length} labels`,
+          );
+        }
+      });
+      break;
+    case "table":
+      block.rows.forEach((row, index) => {
+        if (row.length !== block.columns.length) {
+          fail(`row ${index} has ${row.length} cells for ${block.columns.length} columns`);
+        }
+      });
+      if (block.highlightRow !== undefined && block.highlightRow >= block.rows.length) {
+        fail(`highlightRow ${block.highlightRow} is past the last row`);
+      }
+      assertExpressionValid(block.filterExpr, "filterExpr", fail);
+      assertExpressionValid(block.highlightRowExpr, "highlightRowExpr", fail);
+      break;
+    case "diagram":
+      assertExpressionValid(block.activeNodeExpr, "activeNodeExpr", fail);
+      break;
+    case "calculator":
+      validateCalculatorBlock(block, fail);
+      break;
+    case "grid":
+      block.blocks.forEach((child, index) => validateBlock(child, `${path}.blocks[${index}]`));
+      break;
+    case "tabs":
+      block.tabs.forEach((tab, tabIndex) =>
+        tab.blocks.forEach((child, index) =>
+          validateBlock(child, `${path}.tabs[${tabIndex}].blocks[${index}]`),
+        ),
+      );
+      break;
+  }
+}
+
+function readSpecBlocks(
+  rawBlocks: unknown,
+  rawState?: unknown,
+): {
+  readonly blocks: ReadonlyArray<InlineVisualBlock>;
+  readonly state: InlineVisualState | undefined;
+} {
+  let decoded: {
+    readonly blocks: ReadonlyArray<InlineVisualBlock>;
+    readonly state?: InlineVisualState | undefined;
+  };
   try {
-    blocks = decodeSpec({ blocks: raw }).blocks;
+    decoded = decodeSpec({
+      blocks: rawBlocks,
+      ...(rawState !== undefined && rawState !== null ? { state: rawState } : {}),
+    });
   } catch (error) {
     throw new ToolInputError(
       `Invalid blocks: ${errorText(error)}\nBlock types: ${INLINE_VISUAL_BLOCK_TYPES.join(", ")}.`,
     );
   }
-  const check = (block: InlineVisualBlock, path: string) => {
-    const fail = (message: string): never => {
-      throw new ToolInputError(`Invalid blocks: ${message}\n  at ${path}`);
-    };
-    switch (block.type) {
-      case "stats":
-        if (block.items.filter((item) => item.lead).length > 1) {
-          fail("only one stats item can be lead");
-        }
-        break;
-      case "line-chart":
-        block.series.forEach((series, index) => {
-          if (series.values.length !== block.labels.length) {
-            fail(
-              `series ${index} "${series.name}" has ${series.values.length} values for ${block.labels.length} labels`,
-            );
-          }
-        });
-        break;
-      case "table":
-        block.rows.forEach((row, index) => {
-          if (row.length !== block.columns.length) {
-            fail(`row ${index} has ${row.length} cells for ${block.columns.length} columns`);
-          }
-        });
-        if (block.highlightRow !== undefined && block.highlightRow >= block.rows.length) {
-          fail(`highlightRow ${block.highlightRow} is past the last row`);
-        }
-        break;
-      case "calculator": {
-        if (block.outputs.length === 0) {
-          fail("calculator requires at least one output");
-        }
-        const ids = new Set<string>();
-        for (const input of block.inputs) {
-          if (ids.has(input.id)) fail(`id "${input.id}" is used twice`);
-          ids.add(input.id);
-          if (input.min !== undefined && input.max !== undefined && input.min > input.max) {
-            fail(`input "${input.id}" has min above max`);
-          }
-        }
-        block.outputs.forEach((output) => {
-          const compiled = compileInlineVisualFormula(output.formula, ids);
-          if (!compiled.ok) fail(`formula of "${output.label}": ${compiled.error}`);
-          if (output.id !== undefined) {
-            if (ids.has(output.id)) fail(`id "${output.id}" is used twice`);
-            ids.add(output.id);
-          }
-        });
-        break;
-      }
-      case "tabs":
-        block.tabs.forEach((tab, tabIndex) =>
-          tab.blocks.forEach((child, index) =>
-            check(child, `${path}.tabs[${tabIndex}].blocks[${index}]`),
-          ),
-        );
-        break;
-    }
-  };
-  blocks.forEach((block, index) => check(block, `blocks[${index}]`));
-  return blocks;
+  decoded.blocks.forEach((block, index) => validateBlock(block, `blocks[${index}]`));
+  return { blocks: decoded.blocks, state: decoded.state };
 }
 
 const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
@@ -272,7 +329,9 @@ const UNFRAMED_BLOCK_TYPES: ReadonlySet<InlineVisualBlock["type"]> = new Set(
 
 const ESTIMATE_GAP = 16;
 
-function estimateLeafBlockHeight(block: Exclude<InlineVisualBlock, { type: "tabs" }>): number {
+function estimateLeafBlockHeight(
+  block: Exclude<InlineVisualBlock, { type: "tabs" | "grid" }>,
+): number {
   const titled = "title" in block && block.title !== undefined ? 28 : 0;
   const estimators: {
     [K in typeof block.type]: (entry: Extract<typeof block, { type: K }>) => number;
@@ -304,11 +363,21 @@ function estimateLeafBlockHeight(block: Exclude<InlineVisualBlock, { type: "tabs
     "json-viewer": () => titled + 220,
     "image-compare": () => titled + 300,
     "tree-table": (entry) => titled + 40 + Math.min(entry.rows.length, 12) * 36,
+    controls: (entry) => titled + Math.max(56, Math.ceil(entry.items.length / 2) * 56),
   };
   return (estimators[block.type] as (entry: typeof block) => number)(block);
 }
 
 function estimateBlockHeight(block: InlineVisualBlock): number {
+  if (block.type === "grid") {
+    const cols = block.columns ?? 2;
+    const heights = block.blocks.map(estimateLeafBlockHeight);
+    let total = 0;
+    for (let i = 0; i < heights.length; i += cols) {
+      total += Math.max(...heights.slice(i, i + cols)) + (i > 0 ? ESTIMATE_GAP : 0);
+    }
+    return total;
+  }
   if (block.type !== "tabs") return estimateLeafBlockHeight(block);
   return (
     44 +
@@ -401,6 +470,14 @@ export function makeAgentGatewayInlineVisualTools(
               type: "object",
               properties: { type: { type: "string", enum: [...INLINE_VISUAL_BLOCK_TYPES] } },
               required: ["type"],
+            },
+          },
+          state: {
+            type: "object",
+            description:
+              "blocks only: initial reactive state map (number, string, or boolean values) shared by controls and block expressions.",
+            additionalProperties: {
+              type: ["number", "string", "boolean"],
             },
           },
           subtitle: {

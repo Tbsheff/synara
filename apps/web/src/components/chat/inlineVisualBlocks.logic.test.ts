@@ -9,6 +9,14 @@ import {
   niceAxisTicks,
   sortTableRows,
 } from "./inlineVisualBlocks.logic";
+import {
+  evaluateActiveDiagramNode,
+  evaluateInlineVisualWhen,
+  interpolateReactiveText,
+  mergeInlineVisualReactiveState,
+  resolveReactiveStatItems,
+  resolveReactiveTableRows,
+} from "./inlineVisualReactive.logic";
 
 describe("decodeInlineVisualSpec", () => {
   it("reads a stored spec, caches identical payloads, and rejects one this client cannot draw", () => {
@@ -166,5 +174,57 @@ describe("sortTableRows", () => {
     expect(order(1, "desc")).toEqual([2, 0, 1]);
     expect(order(0, "desc")).toEqual([2, 0, 1]);
     expect(sortTableRows(rows, null).map((row) => row.index)).toEqual([0, 1, 2]);
+  });
+});
+
+describe("inlineVisualReactive.logic", () => {
+  it("merges defaults with overrides, evaluates when, stats valueExpr, activeNodeExpr, table filter/highlight, and interpolation", () => {
+    const state = mergeInlineVisualReactiveState(
+      { workers: 2, env: "staging", showAlert: false },
+      { workers: 5, showAlert: true },
+    );
+    expect(state).toEqual({ workers: 5, env: "staging", showAlert: true });
+    expect(evaluateInlineVisualWhen("workers >= 4 && showAlert", state)).toBe(true);
+    expect(evaluateInlineVisualWhen("env == 'prod'", state)).toBe(false);
+
+    const stats = resolveReactiveStatItems(
+      [
+        {
+          label: "Throughput ({{env}})",
+          valueExpr: "workers * 20",
+          unit: "req/s",
+          detail: "{{workers}} active",
+        },
+      ],
+      state,
+      "en-US",
+    );
+    expect(stats[0]).toMatchObject({
+      label: "Throughput (staging)",
+      value: "100 req/s",
+      detail: "5 active",
+    });
+
+    expect(evaluateActiveDiagramNode("env == 'staging' ? 'stage' : 'prod'", state)).toBe("stage");
+    expect(interpolateReactiveText("Using **{{workers}}** workers", state, "en-US")).toBe(
+      "Using **5** workers",
+    );
+
+    const filtered = resolveReactiveTableRows(
+      {
+        type: "table",
+        columns: [{ label: "Service" }, { label: "Env" }, { label: "RPS", format: "number" }],
+        rows: [
+          ["api", "staging", 120],
+          ["web", "prod", 240],
+          ["worker", "staging", 40],
+        ],
+        filterExpr: "env == c1",
+        highlightRowExpr: "rps >= 100",
+      },
+      state,
+    );
+    expect(filtered.rows.map((entry) => entry.index)).toEqual([0, 2]);
+    expect([...filtered.highlightedIndexes]).toEqual([0]);
   });
 });

@@ -634,6 +634,74 @@ describe("parseStreamingInlineVisual", () => {
       },
     ]);
   });
+
+  it("normalizes reactive state, controls, grid, when, and expression bindings during streaming and settle", () => {
+    const payload = {
+      title: "Rollout Explorer",
+      state: { workers: 4, tier: "all", verbose: true },
+      blocks: [
+        {
+          type: "controls",
+          items: [
+            { kind: "slider", bind: "workers", label: "Workers", min: 1, max: 16, step: 1 },
+            {
+              kind: "segmented",
+              bind: "tier",
+              label: "Tier",
+              options: ["all", { label: "Core", value: "core" }],
+            },
+            { kind: "toggle", bind: "verbose", label: "Verbose" },
+          ],
+        },
+        {
+          type: "grid",
+          columns: 2,
+          blocks: [
+            {
+              type: "stats",
+              items: [{ label: "Capacity", valueExpr: "workers * 25", unit: "req/s" }],
+            },
+            {
+              type: "diagram",
+              nodes: [
+                { id: "ingress", label: "Ingress" },
+                { id: "core", label: "Core" },
+              ],
+              edges: [{ from: "ingress", to: "core" }],
+              activeNodeExpr: "tier == 'core' ? 'core' : 'ingress'",
+            },
+          ],
+        },
+        {
+          type: "table",
+          columns: ["Service", "Tier"],
+          rows: [
+            ["gateway", "edge"],
+            ["engine", "core"],
+          ],
+          filterExpr: "tier == 'all' || c1 == tier",
+          when: "verbose",
+        },
+      ],
+    };
+
+    const settled = parseStreamingInlineVisual(JSON.stringify(payload), false);
+    expect(settled?.spec.state).toEqual({ workers: 4, tier: "all", verbose: true });
+    expect(settled?.spec.blocks).toHaveLength(3);
+    expect(settled?.spec.blocks[0]?.type).toBe("controls");
+    expect(settled?.spec.blocks[1]?.type).toBe("grid");
+    expect(settled?.spec.blocks[2]).toMatchObject({
+      type: "table",
+      filterExpr: "tier == 'all' || c1 == tier",
+      when: "verbose",
+    });
+
+    const partial = JSON.stringify(payload).slice(0, 260);
+    const partialParsed = parseStreamingInlineVisual(partial, true);
+    expect(partialParsed?.partial).toBe(true);
+    expect(partialParsed?.spec.state).toEqual({ workers: 4, tier: "all", verbose: true });
+    expect(partialParsed?.spec.blocks[0]?.type).toBe("controls");
+  });
 });
 
 describe("buildStreamingInlineVisualKey", () => {

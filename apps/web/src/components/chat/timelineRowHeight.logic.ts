@@ -126,6 +126,7 @@ function estimateStaticSynaraUiHeight(blockText: string): number {
   let total = 0;
   if (/"type"\s*:\s*"(line-chart|compare|tabs)"/.test(blockText)) total += 260;
   if (/"type"\s*:\s*"stats"/.test(blockText)) total += 110;
+  if (/"type"\s*:\s*"controls"/.test(blockText)) total += 86;
   if (/"type"\s*:\s*"choices"/.test(blockText)) total += 150;
   if (/"type"\s*:\s*"callout"/.test(blockText)) total += 96;
   return total;

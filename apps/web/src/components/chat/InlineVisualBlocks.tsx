@@ -4,11 +4,20 @@ import {
   type InlineVisualBlock,
   type InlineVisualLeafBlock,
   type InlineVisualSpec,
+  type InlineVisualStateValue,
   type ThreadId,
 } from "@synara/contracts";
 import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
-import { memo, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 import { useTranslation } from "~/i18n";
@@ -36,6 +45,7 @@ import { ArcTimeline } from "./arc/ArcTimeline";
 import { ArcTreeTable } from "./arc/ArcTreeTable";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
+import { InlineVisualControls } from "./InlineVisualControls";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualCellContent, InlineVisualTable } from "./InlineVisualTable";
@@ -45,6 +55,21 @@ import {
   useInlineVisualState,
 } from "./inlineVisualBlocks.logic";
 import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
+import {
+  evaluateActiveDiagramNode,
+  evaluateInlineVisualWhen,
+  interpolateReactiveText,
+  mergeInlineVisualReactiveState,
+  resolveReactiveStatItems,
+  type InlineVisualReactiveScope,
+} from "./inlineVisualReactive.logic";
+
+interface InlineVisualReactiveBinding {
+  readonly state: InlineVisualReactiveScope;
+  readonly defaults: Readonly<Record<string, InlineVisualStateValue>> | undefined;
+  readonly setValue: (key: string, value: InlineVisualStateValue) => void;
+  readonly resetKeys: (keys: ReadonlyArray<string>) => void;
+}
 
 export interface InlineVisualBlocksActions {
   readonly cwd: string | undefined;
@@ -60,6 +85,13 @@ const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> =
     INLINE_VISUAL_SERIES_COLORS.dark.map((color, index) => [`--series-${index + 2}`, color]),
   ) as CSSProperties,
 };
+function isBlockPanelled(block: InlineVisualBlock): boolean {
+  if (block.type === "grid") {
+    return block.blocks.some((child) => !UNFRAMED_BLOCK_TYPES.has(child.type));
+  }
+  return !UNFRAMED_BLOCK_TYPES.has(block.type);
+}
+
 export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   visualId,
   title,
@@ -73,7 +105,39 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
 }) {
   const { resolvedTheme } = useTheme();
   const seriesStyle = SERIES_STYLE_BY_THEME[resolvedTheme];
-  const isPanelled = spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type));
+  const [stateOverrides, setStateOverrides] = useInlineVisualState<
+    Readonly<Record<string, InlineVisualStateValue>>
+  >(`${visualId}:state`, () => ({}));
+  const reactiveState = useMemo(
+    () => mergeInlineVisualReactiveState(spec.state, stateOverrides),
+    [spec.state, stateOverrides],
+  );
+  const setReactiveValue = useCallback(
+    (key: string, value: InlineVisualStateValue) => {
+      setStateOverrides((previous) => ({ ...previous, [key]: value }));
+    },
+    [setStateOverrides],
+  );
+  const resetReactiveKeys = useCallback(
+    (keys: ReadonlyArray<string>) => {
+      setStateOverrides((previous) => {
+        const next: Record<string, InlineVisualStateValue> = { ...previous };
+        for (const key of keys) delete next[key];
+        return next;
+      });
+    },
+    [setStateOverrides],
+  );
+  const reactive = useMemo<InlineVisualReactiveBinding>(
+    () => ({
+      state: reactiveState,
+      defaults: spec.state,
+      setValue: setReactiveValue,
+      resetKeys: resetReactiveKeys,
+    }),
+    [reactiveState, spec.state, setReactiveValue, resetReactiveKeys],
+  );
+  const isPanelled = spec.blocks.some(isBlockPanelled);
   return (
     <VisualFigure title={title} style={seriesStyle}>
       {isPanelled ? (
@@ -82,6 +146,7 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
           title={title}
           spec={spec}
           actions={actions}
+          reactive={reactive}
           seriesStyle={seriesStyle}
         />
       ) : (
@@ -90,7 +155,13 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
             <p className="m-0 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
           ) : null}
           {spec.blocks.map((block, index) => (
-            <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+            <Block
+              key={index}
+              block={block}
+              stateKey={`${visualId}:${index}`}
+              actions={actions}
+              reactive={reactive}
+            />
           ))}
           {spec.footnote ? (
             <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground/85">
@@ -182,12 +253,14 @@ function PanelledVisual({
   title,
   spec,
   actions,
+  reactive,
   seriesStyle,
 }: {
   readonly visualId: string;
   readonly title: string;
   readonly spec: InlineVisualSpec;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
   readonly seriesStyle: CSSProperties;
 }) {
   const { t } = useTranslation();
@@ -208,6 +281,7 @@ function PanelledVisual({
           block={block}
           stateKey={`${visualId}:${index}`}
           actions={actions}
+          reactive={reactive}
         />
       ))}
     </VisualPanel>
@@ -218,7 +292,13 @@ function PanelledVisual({
       {indexed
         .filter((entry) => entry.block.type === "choices")
         .map(({ block, index }) => (
-          <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+          <Block
+            key={index}
+            block={block}
+            stateKey={`${visualId}:${index}`}
+            actions={actions}
+            reactive={reactive}
+          />
         ))}
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
@@ -321,23 +401,32 @@ function PanelSection({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
-  if (block.type === "stats") return <ArcMetricStrip items={block.items} />;
+  const { formatLocale } = useTranslation();
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
+  if (block.type === "stats") {
+    return (
+      <ArcMetricStrip items={resolveReactiveStatItems(block.items, reactive.state, formatLocale)} />
+    );
+  }
   if (block.type === "table") {
     return (
       <InlineVisualTable
         block={block}
         stateKey={stateKey}
         edgeToEdge
+        reactiveState={reactive.state}
         onOpenThread={actions.onOpenThread}
       />
     );
   }
-  return <Block block={block} stateKey={stateKey} actions={actions} />;
+  return <Block block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
 }
 
 function BlocksNotice(props: {
@@ -363,19 +452,63 @@ function BlocksNotice(props: {
   );
 }
 
+function GridBlock({
+  block,
+  stateKey,
+  actions,
+  reactive,
+}: {
+  readonly block: BlockOf<"grid">;
+  readonly stateKey: string;
+  readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
+}) {
+  const cols = block.columns ?? 2;
+  const visibleChildren = block.blocks
+    .map((child, childIndex) => ({ child, childIndex }))
+    .filter(({ child }) => evaluateInlineVisualWhen(child.when, reactive.state));
+  if (visibleChildren.length === 0) return null;
+  return (
+    <div
+      data-inline-visual-grid={cols}
+      className={cn(
+        "grid min-w-0 items-start gap-5",
+        cols === 3 ? "@md/visual:grid-cols-2 @2xl/visual:grid-cols-3" : "@lg/visual:grid-cols-2",
+      )}
+    >
+      {visibleChildren.map(({ child, childIndex }) => (
+        <div key={childIndex} className="min-w-0">
+          <LeafBlock
+            block={child}
+            stateKey={`${stateKey}:g:${childIndex}`}
+            actions={actions}
+            reactive={reactive}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Block({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
   if (block.type === "tabs") {
-    return <TabsBlock block={block} stateKey={stateKey} actions={actions} />;
+    return <TabsBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
   }
-  return <LeafBlock block={block} stateKey={stateKey} actions={actions} />;
+  if (block.type === "grid") {
+    return <GridBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
+  }
+  return <LeafBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
 }
 
 type ArcExtendedBlock = Extract<
@@ -500,17 +633,21 @@ function LeafBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualLeafBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
+  const { formatLocale } = useTranslation();
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
   switch (block.type) {
     case "markdown":
       return (
         <div className="inline-visual-markdown">
           <ChatMarkdown
-            text={block.text}
+            text={interpolateReactiveText(block.text, reactive.state, formatLocale)}
             cwd={actions.cwd}
             isStreaming={false}
             {...(actions.onOpenThread ? { onOpenThread: actions.onOpenThread } : {})}
@@ -518,19 +655,38 @@ function LeafBlock({
         </div>
       );
     case "stats":
-      return <ArcMetricStrip items={block.items} />;
+      return (
+        <ArcMetricStrip
+          items={resolveReactiveStatItems(block.items, reactive.state, formatLocale)}
+        />
+      );
     case "bar-chart":
       return <InlineVisualBarChart block={block} />;
     case "line-chart":
       return <InlineVisualLineChart block={block} />;
     case "table":
       return (
-        <InlineVisualTable block={block} stateKey={stateKey} onOpenThread={actions.onOpenThread} />
+        <InlineVisualTable
+          block={block}
+          stateKey={stateKey}
+          reactiveState={reactive.state}
+          onOpenThread={actions.onOpenThread}
+        />
       );
     case "list":
       return <ListBlock block={block} stateKey={stateKey} actions={actions} />;
     case "callout":
-      return <ArcAlert tone={block.tone ?? "info"} title={block.title} text={block.text} />;
+      return (
+        <ArcAlert
+          tone={block.tone ?? "info"}
+          title={
+            block.title !== undefined
+              ? interpolateReactiveText(block.title, reactive.state, formatLocale)
+              : undefined
+          }
+          text={interpolateReactiveText(block.text, reactive.state, formatLocale)}
+        />
+      );
     case "compare":
       return <ArcComparisonTable options={block.options} />;
     case "calculator":
@@ -538,7 +694,22 @@ function LeafBlock({
     case "choices":
       return <ChoicesBlock block={block} stateKey={stateKey} onSendChoice={actions.onSendChoice} />;
     case "diagram":
-      return <InlineVisualDiagram block={block} />;
+      return (
+        <InlineVisualDiagram
+          block={block}
+          activeNodeId={evaluateActiveDiagramNode(block.activeNodeExpr, reactive.state)}
+        />
+      );
+    case "controls":
+      return (
+        <InlineVisualControls
+          block={block}
+          state={reactive.state}
+          defaults={reactive.defaults}
+          onSetValue={reactive.setValue}
+          onResetKeys={reactive.resetKeys}
+        />
+      );
     default:
       return <ArcExtendedLeafBlock block={block} actions={actions} />;
   }
@@ -814,10 +985,12 @@ function TabsBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: BlockOf<"tabs">;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { t } = useTranslation();
   const [active, setActive] = useInlineVisualState(stateKey, "0");
@@ -833,6 +1006,7 @@ function TabsBlock({
           block={child}
           stateKey={`${stateKey}:${value}:${blockIndex}`}
           actions={actions}
+          reactive={reactive}
         />
       )),
     };

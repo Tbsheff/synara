@@ -405,3 +405,66 @@ it.effect("keeps a successful visual when an identical overlapping retry fails",
     }),
   ),
 );
+
+it.effect("stores reactive state, controls, and grid specs and rejects invalid expressions", () =>
+  withTools(({ call, appended }) =>
+    Effect.gen(function* () {
+      const valid = yield* call({
+        title: "Reactive Architecture",
+        state: { workers: 4, tier: "core" },
+        blocks: [
+          {
+            type: "controls",
+            items: [
+              { kind: "slider", bind: "workers", label: "Workers", min: 1, max: 16, step: 1 },
+              {
+                kind: "segmented",
+                bind: "tier",
+                options: [
+                  { label: "All", value: "all" },
+                  { label: "Core", value: "core" },
+                ],
+              },
+            ],
+          },
+          {
+            type: "grid",
+            columns: 2,
+            blocks: [
+              {
+                type: "stats",
+                items: [{ label: "Throughput", valueExpr: "workers * 10", unit: "req/s" }],
+              },
+              {
+                type: "diagram",
+                nodes: [
+                  { id: "edge", label: "Edge" },
+                  { id: "core", label: "Core" },
+                ],
+                edges: [{ from: "edge", to: "core" }],
+                activeNodeExpr: "tier == 'core' ? 'core' : 'edge'",
+              },
+            ],
+          },
+        ],
+      });
+      assert.isNotTrue(valid.isError, text(valid));
+      assert.lengthOf(appended, 1);
+
+      const badExpr = yield* call({
+        title: "Broken expr",
+        state: { workers: 4 },
+        blocks: [
+          {
+            type: "table",
+            columns: [{ label: "Name" }],
+            rows: [["a"]],
+            filterExpr: "eval('1')",
+          },
+        ],
+      });
+      assert.isTrue(badExpr.isError);
+      assert.include(text(badExpr), 'unknown function "eval"');
+    }),
+  ),
+);
