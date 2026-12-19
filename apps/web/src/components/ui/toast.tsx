@@ -728,6 +728,7 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 "data-ending-style:pointer-events-none data-limited:pointer-events-none",
               )}
               data-position={position}
+              data-slot="toast-root"
               key={toast.id}
               style={
                 {

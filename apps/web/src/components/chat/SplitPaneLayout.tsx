@@ -22,6 +22,7 @@ import {
   removePanelResizeOverlay,
 } from "../../lib/panelResize";
 import { cn } from "~/lib/utils";
+import { collectRightOverlayCoveredIds } from "./splitPullRequest.logic";
 
 const SPLIT_RATIO_MIN = 0.25;
 const SPLIT_RATIO_MAX = 0.75;
@@ -46,15 +47,21 @@ interface CachedSplitDomNodes {
   readonly leaves: ReadonlyMap<string, HTMLElement>;
   readonly splits: ReadonlyMap<string, HTMLElement>;
   readonly dividers: ReadonlyMap<string, HTMLElement>;
+  readonly rightOverlay: HTMLElement | null;
 }
 
 function collectSplitDomNodes(container: HTMLElement): CachedSplitDomNodes {
   const leaves = new Map<string, HTMLElement>();
   const splits = new Map<string, HTMLElement>();
   const dividers = new Map<string, HTMLElement>();
+  let rightOverlay: HTMLElement | null = null;
 
   for (const child of container.children) {
     if (!(child instanceof HTMLElement)) continue;
+    if (child.dataset.splitRightOverlay === "true") {
+      rightOverlay = child;
+      continue;
+    }
     const leafId = child.dataset.splitLeafId;
     if (leafId) {
       leaves.set(leafId, child);
@@ -70,7 +77,7 @@ function collectSplitDomNodes(container: HTMLElement): CachedSplitDomNodes {
     }
   }
 
-  return { leaves, splits, dividers };
+  return { leaves, splits, dividers, rightOverlay };
 }
 
 function applyLayoutToCachedNodes(
@@ -96,6 +103,14 @@ function applyLayoutToCachedNodes(
         divider.style.top = `${node.ratio * 100}%`;
       }
     }
+  }
+  const rootSplit = layout.splits[0]?.node;
+  if (nodes.rightOverlay && rootSplit?.direction === "horizontal") {
+    applyRectToElement(
+      nodes.rightOverlay,
+      { left: rootSplit.ratio, top: 0, width: 1 - rootSplit.ratio, height: 1 },
+      true,
+    );
   }
 }
 
@@ -214,6 +229,7 @@ export function SplitPaneLayout(props: {
   pane: Pane;
   renderLeaf: (input: { leaf: LeafPane }) => ReactNode;
   onSetRatio: (nodeId: PaneId, ratio: number) => void;
+  rightOverlay?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cachedDomNodesRef = useRef<CachedSplitDomNodes | null>(null);
@@ -224,6 +240,14 @@ export function SplitPaneLayout(props: {
     () => new Map(committedLayout.leaves.map(({ leaf }) => [leaf.id, renderLeaf({ leaf })])),
     [committedLayout, renderLeaf],
   );
+  const rightOverlayCovered = useMemo(
+    () => (props.rightOverlay ? collectRightOverlayCoveredIds(props.pane) : null),
+    [props.pane, props.rightOverlay],
+  );
+  const rightOverlayRect: PaneRect | null =
+    rightOverlayCovered && props.pane.kind === "split"
+      ? { left: props.pane.ratio, top: 0, width: 1 - props.pane.ratio, height: 1 }
+      : null;
 
   const handleStartResize = () => {
     const container = containerRef.current;
@@ -265,37 +289,62 @@ export function SplitPaneLayout(props: {
       data-split-container="true"
       className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
     >
-      {committedLayout.leaves.map(({ leaf, rect }) => (
+      {committedLayout.leaves.map(({ leaf, rect }) => {
+        const coveredByRightOverlay = rightOverlayCovered?.leafIds.has(leaf.id) === true;
+        return (
+          <div
+            key={leaf.id}
+            data-split-leaf-id={leaf.id}
+            aria-hidden={coveredByRightOverlay || undefined}
+            inert={coveredByRightOverlay || undefined}
+            className={cn(
+              "absolute flex min-h-0 min-w-0 overflow-hidden",
+              coveredByRightOverlay && "pointer-events-none invisible",
+            )}
+            style={{
+              ...paneRectStyle(rect),
+              paddingLeft: rect.left > 0 ? 1 : 0,
+              paddingTop: rect.top > 0 ? 1 : 0,
+            }}
+          >
+            {contentByPaneId.get(leaf.id)}
+          </div>
+        );
+      })}
+      {rightOverlayRect ? (
         <div
-          key={leaf.id}
-          data-split-leaf-id={leaf.id}
-          className="absolute flex min-h-0 min-w-0 overflow-hidden"
+          data-split-right-overlay="true"
+          className="absolute z-[5] flex min-h-0 min-w-0 overflow-hidden"
           style={{
-            ...paneRectStyle(rect),
-            paddingLeft: rect.left > 0 ? 1 : 0,
-            paddingTop: rect.top > 0 ? 1 : 0,
+            ...paneRectStyle(rightOverlayRect),
+            paddingLeft: 1,
+            paddingTop: 0,
           }}
         >
-          {contentByPaneId.get(leaf.id)}
+          {props.rightOverlay}
         </div>
-      ))}
-      {committedLayout.splits.map(({ node, rect }) => (
-        <div
-          key={node.id}
-          data-split-wrapper-id={node.id}
-          className="pointer-events-none absolute"
-          style={paneRectStyle(rect)}
-        >
-          <SplitDivider
-            splitNodeId={node.id}
-            direction={node.direction}
-            ratio={node.ratio}
-            onStartResize={handleStartResize}
-            onPreviewRatio={handlePreviewRatio}
-            onFinishResize={handleFinishResize}
-          />
-        </div>
-      ))}
+      ) : null}
+      {committedLayout.splits.map(({ node, rect }) => {
+        const coveredByRightOverlay = rightOverlayCovered?.splitIds.has(node.id) === true;
+        return (
+          <div
+            key={node.id}
+            data-split-wrapper-id={node.id}
+            aria-hidden={coveredByRightOverlay || undefined}
+            className={cn("pointer-events-none absolute", coveredByRightOverlay && "hidden")}
+            style={paneRectStyle(rect)}
+          >
+            <SplitDivider
+              splitNodeId={node.id}
+              direction={node.direction}
+              ratio={node.ratio}
+              onStartResize={handleStartResize}
+              onPreviewRatio={handlePreviewRatio}
+              onFinishResize={handleFinishResize}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }

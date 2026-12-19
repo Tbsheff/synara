@@ -41,6 +41,8 @@ import {
 } from "../sidebarRowStyles";
 import { resolveThreadPullRequestFallback } from "../hooks/useThreadPullRequests";
 import { useThreadHasPendingDraft, useThreadIdsWithPendingDraft } from "../composerDraftStore";
+import { useWindowedList } from "~/hooks/useWindowedList";
+import { setsEqual, useStableValue } from "~/hooks/useStableValue";
 import { useNowMs } from "../hooks/useNowMs";
 import type { Project, SidebarThreadSummary } from "../types";
 import type { WorkspaceThreadEntry } from "../lib/hosts/workspaceSidebar";
@@ -122,6 +124,9 @@ import {
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 
+const ACTIVITY_CONTENT =
+  "pointer-events-none relative flex min-w-0 flex-col gap-1 overflow-hidden px-3 py-2.5 select-none";
+const ACTIVITY_REPLY = "line-clamp-2 text-ui-xs leading-snug text-pretty wrap-break-word";
 const ACTIVITY_ROW_STATUS_SLOT_CLASS_NAME = "absolute top-2.5 end-2.5";
 const ACTIVITY_ROW_ACTIONS_SLOT_CLASS_NAME = "absolute top-2 end-1.5";
 const ACTIVITY_ROW_ACTIONS_REVEAL_CLASS_NAME =
@@ -241,7 +246,7 @@ export function ActivityThreadRow({
   const reply = replyPreview ? (
     <p
       className={cn(
-        "line-clamp-2 text-ui-xs leading-snug text-pretty wrap-break-word",
+        ACTIVITY_REPLY,
         emphasis.replySeen
           ? "text-[var(--color-text-foreground-tertiary)]"
           : "text-muted-foreground",
@@ -351,12 +356,7 @@ export function ActivityThreadRow({
           status?.label === "Reminder" && !isActive && SIDEBAR_ROW_SNOOZE_REMINDER_CLASS_NAME,
         )}
       />
-      <div
-        className={cn(
-          "pointer-events-none relative flex min-w-0 flex-col gap-1 overflow-hidden px-3 py-2.5 select-none",
-          settledClassName,
-        )}
-      >
+      <div className={cn(ACTIVITY_CONTENT, settledClassName)}>
         <span
           data-activity-title-row=""
           data-has-actions={hasQuickActions ? "true" : undefined}
@@ -1118,6 +1118,11 @@ const MemoizedActivityThreadRow = memo(
     previous.actionsRef === next.actionsRef,
 );
 
+function ActivityFooterPlaceholder({ hasPr }: { hasPr: boolean }) {
+  // Offscreen rows lose their live Git query after the placeholder mounts.
+  const [hadChip] = useState(hasPr);
+  return <span className={cn("min-h-3 text-ui-xs", hadChip && "min-h-5")}>&nbsp;</span>;
+}
 export function SidebarActivityView({
   threads,
   projectById,
@@ -1147,6 +1152,7 @@ export function SidebarActivityView({
   prByThreadId,
   threadJumpLabelByThreadId,
   onVisibleThreadIdsChange,
+  onOffscreenThreadIdsChange,
   groupMode,
   onChangeGroupMode,
   onCreateChat,
@@ -1167,6 +1173,7 @@ export function SidebarActivityView({
   prByThreadId: ReadonlyMap<ThreadId, OrchestrationThreadPullRequest | null>;
   threadJumpLabelByThreadId: ReadonlyMap<ThreadId, string>;
   onVisibleThreadIdsChange: (threadIds: readonly ThreadId[]) => void;
+  onOffscreenThreadIdsChange?: (ids: ReadonlySet<ThreadId>) => void;
   groupMode: ActivityGroupMode;
   onChangeGroupMode: (mode: ActivityGroupMode) => void;
   resolveThreadStatus: (thread: SidebarThreadSummary) => ThreadStatusPill | null;
@@ -1481,6 +1488,30 @@ export function SidebarActivityView({
     resolveOwnTier,
     visualActiveThreadId,
   ]);
+  const candidates =
+    groupMode === "project"
+      ? pagedProjectGroups.flatMap((group) => group.threads)
+      : [...priorityThreads, ...draftThreads, ...dateBuckets.today, ...dateBuckets.yesterday];
+  const rows = useWindowedList(candidates.map((thread) => thread.id));
+  const offscreenIds = useStableValue(
+    new Set(
+      candidates
+        .filter(
+          (thread) =>
+            rows.mounted &&
+            !rows.mounted.has(thread.id) &&
+            thread.id !== visualActiveThreadId &&
+            !externalRows?.has(thread.id) &&
+            !familyChildRowsByRootId.has(thread.id) &&
+            thread.snoozedUntil == null,
+        )
+        .map((thread) => thread.id),
+    ),
+    setsEqual,
+  );
+  useEffect(() => {
+    onOffscreenThreadIdsChange?.(offscreenIds);
+  }, [offscreenIds, onOffscreenThreadIdsChange]);
   const visibleThreadIds = useMemo(
     () => [
       ...expandActivityFamilyThreadIds(
@@ -1670,6 +1701,16 @@ export function SidebarActivityView({
     };
   });
 
+  const resolveRowPr = (thread: SidebarThreadSummary) =>
+    prByThreadId.has(thread.id)
+      ? (prByThreadId.get(thread.id) ?? null)
+      : resolveThreadPullRequestFallback({
+          branch: thread.branch,
+          hasDedicatedWorktree: thread.worktreePath !== null,
+          lastKnownPr: thread.lastKnownPr ?? null,
+          pullRequests: thread.pullRequests,
+        });
+
   const renderRow = (
     thread: SidebarThreadSummary,
     isSettled: boolean,
@@ -1689,19 +1730,7 @@ export function SidebarActivityView({
         isSettled={isSettled}
         isPinned={pinnedThreadIdSet.has(thread.id)}
         threadJumpLabel={threadJumpLabelByThreadId.get(thread.id) ?? null}
-        pr={
-          external
-            ? null
-            : // An explicit null from the resolver means the PR was ruled out (checkout moved on); raw lastKnownPr would resurrect a stale badge.
-              prByThreadId.has(thread.id)
-              ? (prByThreadId.get(thread.id) ?? null)
-              : resolveThreadPullRequestFallback({
-                  branch: thread.branch,
-                  hasDedicatedWorktree: thread.worktreePath !== null,
-                  lastKnownPr: thread.lastKnownPr ?? null,
-                  pullRequests: thread.pullRequests,
-                })
-        }
+        pr={external ? null : resolveRowPr(thread)}
         status={external ? external.status : resolveThreadStatus(thread)}
         hasChildTray={Boolean(childThreads)}
         actionsRef={rowActionsRef}
@@ -1723,6 +1752,30 @@ export function SidebarActivityView({
   const renderActiveRow = (thread: SidebarThreadSummary) =>
     renderRow(thread, isThreadSettledForActivity(thread, settledOverrideByThreadId));
 
+  const renderWindowedRow = (thread: SidebarThreadSummary) => {
+    if (!rows.mounted) return renderActiveRow(thread);
+    const hidden = offscreenIds.has(thread.id);
+    return (
+      <div
+        key={thread.id}
+        data-window-key={thread.id}
+        ref={rows.slotRef}
+        aria-hidden={hidden ? true : undefined}
+      >
+        {hidden ? (
+          <div className={cn(ACTIVITY_CONTENT, "invisible")}>
+            <span className="h-5" />
+            {thread.latestReplyPreview ? (
+              <p className={ACTIVITY_REPLY}>{thread.latestReplyPreview}</p>
+            ) : null}
+            <ActivityFooterPlaceholder hasPr={resolveRowPr(thread) !== null} />
+          </div>
+        ) : (
+          renderActiveRow(thread)
+        )}
+      </div>
+    );
+  };
   const isEmpty =
     model.active.length === 0 &&
     model.settled.length === 0 &&
@@ -1737,7 +1790,7 @@ export function SidebarActivityView({
         : t("workspace:noActivityForThisProject");
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" {...rows.handlers}>
       {scopedPinnedThreads.length > 0 ? (
         <SidebarCollapsibleSection
           label={t("common:app_pinned")}
@@ -1813,7 +1866,7 @@ export function SidebarActivityView({
                 : {})}
             />
             <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
-              {visibleThreads.map(renderActiveRow)}
+              {visibleThreads.map(renderWindowedRow)}
               <SidebarShowMoreRow
                 canShowMore={paging.canShowMore}
                 canShowLess={paging.canShowLess}
@@ -1856,7 +1909,7 @@ export function SidebarActivityView({
                 }
               />
               <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
-                {priorityThreads.map(renderActiveRow)}
+                {priorityThreads.map(renderWindowedRow)}
               </div>
             </div>
           ) : null}
@@ -1864,7 +1917,7 @@ export function SidebarActivityView({
             <div>
               <SidebarSectionLabel label={t("workspace:drafts")} />
               <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
-                {draftThreads.map(renderActiveRow)}
+                {draftThreads.map(renderWindowedRow)}
               </div>
             </div>
           ) : null}
@@ -1872,7 +1925,7 @@ export function SidebarActivityView({
             <div>
               <SidebarSectionLabel label={t("workspace:today")} />
               <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
-                {dateBuckets.today.map(renderActiveRow)}
+                {dateBuckets.today.map(renderWindowedRow)}
               </div>
             </div>
           ) : null}
@@ -1880,7 +1933,7 @@ export function SidebarActivityView({
             <div>
               <SidebarSectionLabel label={t("workspace:yesterday")} />
               <div className={ACTIVITY_CARD_LIST_CLASS_NAME}>
-                {dateBuckets.yesterday.map(renderActiveRow)}
+                {dateBuckets.yesterday.map(renderWindowedRow)}
               </div>
             </div>
           ) : null}

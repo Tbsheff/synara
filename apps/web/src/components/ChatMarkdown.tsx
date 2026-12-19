@@ -64,6 +64,10 @@ import {
 import { repairMarkdownTableDelimiters } from "../lib/markdownTableRepair";
 import { resolveMarkdownTextDirection, scriptDirection } from "../lib/markdownDirection";
 import { extractTableMarkdown, rehypeTableLayout } from "../lib/markdownTableLayout";
+import {
+  buildUntrustedHtmlSanitizeSchema,
+  rehypeEnforceUntrustedUrls,
+} from "../lib/untrustedHtmlSanitize";
 import { showFileReferenceContextMenu } from "../lib/fileReferenceContextMenu";
 import {
   ChatLinkActionsContext,
@@ -207,7 +211,7 @@ interface ChatMarkdownProps {
   findActiveRange?: ThreadFindRange | null | undefined;
   variant?: "assistant" | "user";
   mentionReferences?: ReadonlyArray<ProviderMentionReference> | undefined;
-  parseHtml?: boolean | undefined;
+  parseHtml?: boolean | "untrusted" | undefined;
   shareParse?: boolean | undefined;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
   renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;
@@ -364,7 +368,8 @@ type MathPluginsBundle = {
   readonly rehypeKatex: MarkdownRehypePlugins[number];
 };
 type AuthoredHtmlPluginsBundle = {
-  readonly plugins: MarkdownRehypePlugins;
+  readonly authored: MarkdownRehypePlugins;
+  readonly untrusted: MarkdownRehypePlugins;
 };
 
 let cachedMathPlugins: MathPluginsBundle | null = null;
@@ -397,10 +402,22 @@ function buildAuthoredHtmlPlugins(
       href: [...(baseSchema.protocols?.href ?? []), "file", "thread", "synara"],
     },
   };
+  const untrustedHtmlSchema = buildUntrustedHtmlSanitizeSchema(baseSchema, {
+    findTextTagName: CHAT_FIND_TEXT_TAG_NAME,
+    imageRowClassName: MARKDOWN_IMAGE_ROW_CLASS_NAME,
+  });
   return {
-    plugins: [
+    authored: [
       rehypeRawPlugin as MarkdownRehypePlugins[number],
       [rehypeSanitizePlugin, authoredHtmlSchema] as MarkdownRehypePlugins[number],
+    ],
+    untrusted: [
+      rehypeRawPlugin as MarkdownRehypePlugins[number],
+      [rehypeSanitizePlugin, untrustedHtmlSchema] as MarkdownRehypePlugins[number],
+      [
+        rehypeEnforceUntrustedUrls,
+        restoreLiteralDollarPlaceholders,
+      ] as MarkdownRehypePlugins[number],
     ],
   };
 }
@@ -527,6 +544,48 @@ function rehypeRestoreLiteralDollars() {
   return (tree: unknown) => {
     restoreLiteralDollarsInNode(tree);
   };
+}
+
+const UNTRUSTED_URL_ENFORCEMENT_REHYPE_PLUGINS: MarkdownRehypePlugins = [
+  [rehypeEnforceUntrustedUrls, restoreLiteralDollarPlaceholders] as MarkdownRehypePlugins[number],
+];
+
+function isWhitespaceOnlyHastNode(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const candidate = node as BidiHastNode;
+  if (candidate.type === "text") {
+    return (candidate.value ?? "").trim().length === 0;
+  }
+  if (candidate.type === "element" && candidate.tagName === CHAT_FIND_TEXT_TAG_NAME) {
+    return (candidate.children ?? []).every(isWhitespaceOnlyHastNode);
+  }
+  return false;
+}
+
+function isImageHastNode(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const candidate = node as BidiHastNode;
+  if (candidate.type !== "element") return false;
+  if (candidate.tagName === "img") return true;
+  if (candidate.tagName === "picture") {
+    return (candidate.children ?? []).some(
+      (child) => child.type === "element" && child.tagName === "img",
+    );
+  }
+  return false;
+}
+
+function isImageOnlyLinkNode(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const children = (node as BidiHastNode).children;
+  if (!Array.isArray(children) || children.length === 0) return false;
+  let hasImage = false;
+  for (const child of children) {
+    if (isWhitespaceOnlyHastNode(child)) continue;
+    if (!isImageHastNode(child)) return false;
+    hasImage = true;
+  }
+  return hasImage;
 }
 
 const BASE_MARKDOWN_REHYPE_PLUGINS: MarkdownRehypePlugins = [
@@ -1643,7 +1702,7 @@ const MARKDOWN_COMPONENTS: Components = {
       </blockquote>
     );
   },
-  a: function MarkdownLink({ node: _node, href, children, ...props }) {
+  a: function MarkdownLink({ node, href, children, ...props }) {
     const context = useContext(MarkdownRenderContext)!;
     const {
       isUserVariant,
@@ -1704,13 +1763,16 @@ const MARKDOWN_COMPONENTS: Components = {
       ? null
       : resolveChatFileChipTarget(restoredHref, cwd, knownAbsoluteFilePaths);
     if (!targetPath) {
-      const parsedGitHubItem = isExternalHttp ? parseGitHubItemUrl(restoredHref) : null;
+      const isImageOnlyLink = isImageOnlyLinkNode(node);
+      const parsedGitHubItem =
+        isExternalHttp && !isImageOnlyLink ? parseGitHubItemUrl(restoredHref) : null;
       const pullRequestTarget =
         parsedGitHubItem?.kind === "pullRequest" && parsedGitHubItem.number > 0
           ? parsedGitHubItem
           : null;
       const isGitHubPullRequest =
         isExternalHttp &&
+        !isImageOnlyLink &&
         (pullRequestTarget !== null || GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref));
       if (isGitHubPullRequest) {
         const prTitle = nodeToPlainText(children).trim();
@@ -1731,9 +1793,14 @@ const MARKDOWN_COMPONENTS: Components = {
         <a
           {...props}
           href={restoredHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={isExternalHttp ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME : props.className}
+          {...(restoredHref ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          className={
+            isImageOnlyLink
+              ? "chat-markdown-image-link"
+              : isExternalHttp
+                ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
+                : props.className
+          }
           {...(isExternalHttp
             ? {
                 onClick: (event: React.MouseEvent) => {
@@ -1755,7 +1822,7 @@ const MARKDOWN_COMPONENTS: Components = {
               }
             : {})}
         >
-          {isExternalHttp ? (
+          {isExternalHttp && !isImageOnlyLink ? (
             <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
           ) : null}
           {linkedChildren}
@@ -1987,7 +2054,10 @@ const MARKDOWN_COMPONENTS: Components = {
         />
       );
     }
-    if (!onImageExpand || !restoredSrc) {
+    if (!restoredSrc) {
+      return null;
+    }
+    if (!onImageExpand) {
       return <img {...props} src={restoredSrc} alt={alt} loading="lazy" />;
     }
     const expandImage = (event: SyntheticEvent<HTMLImageElement>) => {
@@ -2237,6 +2307,7 @@ function ChatMarkdown({
     [hasCustomComposerChips, mentionReferences, terminalContexts],
   );
   const activeMathPlugin = needsMathPlugins ? mathPlugins : null;
+  const isUntrustedHtml = parseHtml === "untrusted";
   const remarkPlugins = useMemo<MarkdownRemarkPlugins>(() => {
     if (isUserVariant) {
       if (composerChipsRemarkPlugin) {
@@ -2254,12 +2325,25 @@ function ChatMarkdown({
             remarkImageRows,
           ]
         : BASE_MARKDOWN_REMARK_PLUGINS),
-      [remarkWikiLinks, { root: wikiLinkRoot ?? cwd }],
+      ...(isUntrustedHtml
+        ? []
+        : ([[remarkWikiLinks, { root: wikiLinkRoot ?? cwd }]] as MarkdownRemarkPlugins)),
       remarkFindableText,
     ];
-  }, [isUserVariant, composerChipsRemarkPlugin, activeMathPlugin, wikiLinkRoot, cwd]);
+  }, [
+    isUserVariant,
+    isUntrustedHtml,
+    composerChipsRemarkPlugin,
+    activeMathPlugin,
+    wikiLinkRoot,
+    cwd,
+  ]);
   const activeAuthoredHtmlPlugins =
-    !isUserVariant && parseHtml ? (authoredHtmlPlugins?.plugins ?? null) : null;
+    !isUserVariant && parseHtml
+      ? isUntrustedHtml
+        ? (authoredHtmlPlugins?.untrusted ?? UNTRUSTED_URL_ENFORCEMENT_REHYPE_PLUGINS)
+        : (authoredHtmlPlugins?.authored ?? null)
+      : null;
   const rehypePlugins = useMemo<MarkdownRehypePlugins>(() => {
     // Sanitize immediately after parsing so scripts, event handlers and unsafe URL schemes never reach React.
     const mathAndLiteralRehype: MarkdownRehypePlugins = activeMathPlugin
@@ -2276,12 +2360,22 @@ function ChatMarkdown({
         : mathAndLiteralRehype;
     return usesAutomaticBlockDirection ? [...basePlugins, rehypeBidiBlockDirection] : basePlugins;
   }, [isUserVariant, activeAuthoredHtmlPlugins, activeMathPlugin, usesAutomaticBlockDirection]);
+  const htmlCacheScopeKey =
+    !isUserVariant && parseHtml
+      ? isUntrustedHtml
+        ? authoredHtmlPlugins
+          ? 2
+          : 3
+        : authoredHtmlPlugins
+          ? 1
+          : 0
+      : 0;
   const parseCacheScope =
     !shareParseProp || isStreaming || hasCustomComposerChips
       ? null
       : isUserVariant
         ? `u:${usesAutomaticBlockDirection ? 1 : 0}`
-        : `${activeAuthoredHtmlPlugins ? 1 : 0}${activeMathPlugin ? 1 : 0}${usesAutomaticBlockDirection ? 1 : 0}:${wikiLinkRoot ?? cwd ?? ""}`;
+        : `${htmlCacheScopeKey}${activeMathPlugin ? 1 : 0}${usesAutomaticBlockDirection ? 1 : 0}:${wikiLinkRoot ?? cwd ?? ""}`;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hadFindHighlightRef = useRef(false);
   useLayoutEffect(() => {

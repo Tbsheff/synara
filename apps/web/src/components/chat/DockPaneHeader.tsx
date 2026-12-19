@@ -16,6 +16,7 @@ export function DockPaneHeader(props: {
   onClose?: (() => void) | undefined;
   closeLabel?: string;
   variant?: "standalone" | "embedded";
+  className?: string;
 }) {
   const { t } = useTranslation();
 
@@ -26,6 +27,7 @@ export function DockPaneHeader(props: {
         props.variant === "embedded"
           ? "flex h-full w-full items-center"
           : cn(CHAT_SURFACE_HEADER_ROW_CLASS_NAME, "px-4"),
+        props.className,
       )}
     >
       {props.leadingIcon ? (
