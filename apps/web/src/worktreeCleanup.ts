@@ -26,7 +26,7 @@ export function getOrphanedWorktreePathForThread(
     if (thread.id === threadId) {
       return false;
     }
-    return normalizeWorktreePath(thread.worktreePath) === targetWorktreePath;
+    return isThreadAssociatedWithWorktree(thread, targetWorktreePath);
   });
 
   return isShared ? null : targetWorktreePath;
@@ -49,7 +49,11 @@ export function isThreadAssociatedWithWorktree(
   thread: WorktreeAssociation,
   worktreePath: string,
 ): boolean {
-  return associatedPaths(thread).includes(worktreePath);
+  const normalizedTarget = normalizeWorktreePath(worktreePath);
+  if (!normalizedTarget) {
+    return false;
+  }
+  return associatedPaths(thread).includes(normalizedTarget);
 }
 
 export function indexThreadsByWorktree<T extends WorktreeAssociation>(threads: readonly T[]) {

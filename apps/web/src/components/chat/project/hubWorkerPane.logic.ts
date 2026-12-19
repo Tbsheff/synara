@@ -136,31 +136,87 @@ export function resolveHubCoordinatorContext(input: {
   };
 }
 
+type HubWorkerThreadLookup =
+  | ReadonlyMap<ThreadId, HubWorkerCandidateThread>
+  | Readonly<Record<string, HubWorkerCandidateThread | undefined>>;
+
+function lookupHubWorkerCandidate(
+  threadsById: HubWorkerThreadLookup,
+  threadId: ThreadId,
+): HubWorkerCandidateThread | undefined {
+  if ("get" in threadsById && typeof threadsById.get === "function") {
+    return (threadsById as ReadonlyMap<ThreadId, HubWorkerCandidateThread>).get(threadId);
+  }
+  return (threadsById as Readonly<Record<string, HubWorkerCandidateThread | undefined>>)[threadId];
+}
+
+function isDirectHubWorkerMatch(
+  candidate: HubWorkerCandidateThread,
+  input: {
+    readonly coordinatorThreadId: ThreadId;
+    readonly hubProjectId: ProjectId;
+    readonly memberThreadIds: ReadonlySet<ThreadId>;
+  },
+): boolean {
+  return (
+    candidate.projectId === input.hubProjectId ||
+    candidate.parentThreadId === input.coordinatorThreadId ||
+    candidate.sourceThreadId === input.coordinatorThreadId ||
+    (candidate.parentThreadId != null && input.memberThreadIds.has(candidate.parentThreadId)) ||
+    (candidate.sourceThreadId != null && input.memberThreadIds.has(candidate.sourceThreadId))
+  );
+}
+
+function hasHubWorkerAncestor(input: {
+  readonly targetThreadId: ThreadId;
+  readonly thread: HubWorkerCandidateThread;
+  readonly coordinatorThreadId: ThreadId;
+  readonly hubProjectId: ProjectId;
+  readonly memberThreadIds: ReadonlySet<ThreadId>;
+  readonly threadsById: HubWorkerThreadLookup;
+}): boolean {
+  const visited = new Set<ThreadId>([input.targetThreadId]);
+  const queue: ThreadId[] = [];
+  if (input.thread.parentThreadId) queue.push(input.thread.parentThreadId);
+  if (input.thread.sourceThreadId) queue.push(input.thread.sourceThreadId);
+  while (queue.length > 0) {
+    const ancestorId = queue.shift()!;
+    if (visited.has(ancestorId)) continue;
+    visited.add(ancestorId);
+    if (ancestorId === input.coordinatorThreadId || input.memberThreadIds.has(ancestorId)) {
+      return true;
+    }
+    const ancestor = lookupHubWorkerCandidate(input.threadsById, ancestorId);
+    if (!ancestor || isSidechatThread(ancestor)) continue;
+    if (isDirectHubWorkerMatch(ancestor, input)) return true;
+    if (ancestor.parentThreadId) queue.push(ancestor.parentThreadId);
+    if (ancestor.sourceThreadId) queue.push(ancestor.sourceThreadId);
+  }
+  return false;
+}
+
 export function isHubWorkerThread(input: {
   readonly targetThreadId: ThreadId;
   readonly coordinatorThreadId: ThreadId;
   readonly hubProjectId: ProjectId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly targetThread?: HubWorkerCandidateThread | null | undefined;
+  readonly threadsById?: HubWorkerThreadLookup | null | undefined;
 }): boolean {
-  if (input.targetThreadId === input.coordinatorThreadId) {
-    return false;
-  }
-  if (input.targetThread && isSidechatThread(input.targetThread)) {
-    return false;
-  }
-  if (input.memberThreadIds.has(input.targetThreadId)) {
-    return true;
-  }
-  const thread = input.targetThread;
-  if (!thread) {
-    return false;
-  }
-  return (
-    thread.projectId === input.hubProjectId ||
-    thread.parentThreadId === input.coordinatorThreadId ||
-    thread.sourceThreadId === input.coordinatorThreadId
-  );
+  if (input.targetThreadId === input.coordinatorThreadId) return false;
+  if (input.targetThread && isSidechatThread(input.targetThread)) return false;
+  if (input.memberThreadIds.has(input.targetThreadId)) return true;
+  if (!input.targetThread) return false;
+  if (isDirectHubWorkerMatch(input.targetThread, input)) return true;
+  if (!input.threadsById) return false;
+  return hasHubWorkerAncestor({
+    targetThreadId: input.targetThreadId,
+    thread: input.targetThread,
+    coordinatorThreadId: input.coordinatorThreadId,
+    hubProjectId: input.hubProjectId,
+    memberThreadIds: input.memberThreadIds,
+    threadsById: input.threadsById,
+  });
 }
 
 export function resolveHubWorkerFit(
@@ -209,6 +265,7 @@ export function resolveHubWorkerLinkedThreadAction(input: {
   readonly hubProjectId: ProjectId;
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly targetThread?: HubWorkerCandidateThread | null | undefined;
+  readonly threadsById?: HubWorkerThreadLookup | null | undefined;
 }): HubWorkerLinkedAction {
   if (input.targetThreadId === input.coordinatorThreadId) {
     return { kind: "close" };

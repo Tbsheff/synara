@@ -26,7 +26,10 @@ const harness = vi.hoisted(() => {
     api: {
       projectAgent: {
         getOverview: vi.fn(),
-        listTasks: vi.fn(async () => ({ tasks: [] })),
+        listTasks: vi.fn(async (_input?: { cursor?: string }) => ({
+          tasks: [] as ProjectTask[],
+          nextCursor: null as string | null,
+        })),
         listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
         listDocuments: vi.fn(async () => ({ documents: [] as ProjectDocumentHead[] })),
         listThreadIndex: vi.fn(async () => ({ threads: [] as ProjectThreadIndexEntry[] })),
@@ -288,5 +291,62 @@ describe("useProjectAgent", () => {
     await first.unmount();
     expect(harness.api.projectAgent.unsubscribe).toHaveBeenCalledTimes(2);
     expect(harness.listeners.size).toBe(0);
+  });
+
+  it("keeps a task-list error visible after a stream snapshot arrives", async () => {
+    const api = harness.api.projectAgent;
+    const configuredOverview = overview({
+      configured: true,
+      config: configPayload(),
+      coordinatorStatus: "idle",
+    });
+    api.getOverview.mockResolvedValue(configuredOverview);
+    api.listTasks.mockRejectedValueOnce(new Error("task list failed"));
+
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"error":"task list failed"');
+
+    emitProjectAgentEvent({ type: "snapshot", overview: configuredOverview });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await expect.element(output).toHaveTextContent('"error":"task list failed"');
+
+    await screen.unmount();
+  });
+
+  it("paginates through all task pages so assignments beyond the first 50 rows load", async () => {
+    const api = harness.api.projectAgent;
+    api.getOverview.mockResolvedValue(
+      overview({ configured: true, config: configPayload(), coordinatorStatus: "idle" }),
+    );
+    const allTasks = Array.from({ length: 51 }, (_, index) =>
+      ProjectTask.makeUnsafe({
+        id: ProjectTaskId.makeUnsafe(`task-${index}`),
+        projectId: PROJECT_ID,
+        goalId: ProjectGoalId.makeUnsafe("goal-1"),
+        title: `Task ${index}`,
+        description: null,
+        acceptanceCriteria: null,
+        status: "ready",
+        dependsOnTaskIds: [],
+        assignedThreadId: ThreadId.makeUnsafe(`worker-${index}`),
+        repairCount: 0,
+        archivedAt: null,
+        revision: 1,
+        createdAt: "2026-09-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T00:00:00.000Z",
+      }),
+    );
+    api.listTasks.mockImplementation(async (input?: { cursor?: string }) =>
+      input?.cursor
+        ? { tasks: allTasks.slice(50), nextCursor: null }
+        : { tasks: allTasks.slice(0, 50), nextCursor: "page-2" },
+    );
+
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"tasks":51');
+    expect(api.listTasks).toHaveBeenCalledTimes(2);
+    await screen.unmount();
   });
 });

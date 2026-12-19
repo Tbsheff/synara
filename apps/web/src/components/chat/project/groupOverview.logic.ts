@@ -124,6 +124,17 @@ export interface GroupThreadRow {
   readonly pullRequest: ThreadPullRequest;
   readonly projectName: string | null;
   readonly taskLine: string | null;
+  readonly indexArchived?: boolean | undefined;
+}
+
+export function buildTaskByThreadIdMap(tasks: readonly ProjectTask[]): Map<ThreadId, ProjectTask> {
+  const map = new Map<ThreadId, ProjectTask>();
+  for (const task of tasks) {
+    if (task.assignedThreadId) {
+      map.set(task.assignedThreadId, task);
+    }
+  }
+  return map;
 }
 
 export function firstLineOf(text: string | null | undefined): string | null {
@@ -146,6 +157,7 @@ export function buildGroupThreadRows(input: {
   for (const thread of input.threads) {
     const task = input.taskByThreadId.get(thread.id) ?? null;
     const pullRequest = input.pullRequests.get(thread.id) ?? null;
+    const indexArchived = input.indexArchivedThreadIds.has(thread.id);
     const state = resolveGroupThreadState({
       thread: {
         ...thread,
@@ -153,7 +165,7 @@ export function buildGroupThreadRows(input: {
         isQueued: input.queuedThreadIds?.has(thread.id) === true,
       },
       task,
-      indexArchived: input.indexArchivedThreadIds.has(thread.id),
+      indexArchived,
       pullRequest,
     });
     const projectName =
@@ -170,6 +182,7 @@ export function buildGroupThreadRows(input: {
           ? null
           : projectName,
       taskLine: task === null ? null : firstLineOf(task.description),
+      indexArchived,
     });
   }
   return rows;
@@ -316,6 +329,7 @@ export interface GroupNeedsAttentionGroup {
 function memberNeedsAttention(summary: SidebarThreadSummary, group: GroupNeedsAttentionGroup) {
   return (
     summary.id !== group.coordinatorThreadId &&
+    !isSidechatThread(summary) &&
     (summary.projectId === group.projectId || group.memberThreadIds?.has(summary.id) === true) &&
     groupThreadNeedsAttention({
       ...summary,

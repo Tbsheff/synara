@@ -5702,6 +5702,7 @@ const ChatView = memo(function ChatView({
         hubProjectId: activeThread.projectId,
         memberThreadIds: hubMembers,
         targetThread,
+        threadsById: storeState.sidebarThreadSummaryById,
       });
       if (!isWorker) {
         return onNavigateToThread(id);

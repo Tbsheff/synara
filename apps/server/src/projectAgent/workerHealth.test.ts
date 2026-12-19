@@ -110,6 +110,10 @@ describe("worker health", () => {
     expect(summarizeWorkerReply("## Redesigned sidebar Orchestrators as big bot icon tiles")).toBe(
       "Redesigned sidebar Orchestrators as big bot icon tiles",
     );
+    expect(summarizeWorkerReply("Area 2 * 3 * 4")).toBe("Area 2 * 3 * 4");
+    expect(summarizeWorkerReply("Check *italic* and **bold** terms")).toBe(
+      "Check italic and bold terms",
+    );
     expect(
       summarizeWorkerReply(
         "Redesigned the sidebar orchestrators as big bot icon tiles. Verified layout, hover states, dark mode contrast, and ran the full web unit test suite across all packages.",

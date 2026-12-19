@@ -320,17 +320,38 @@ export function useProjectAgent(input: {
           if (next.configured || changes.has("snapshot")) {
             const indexRequest = ++indexGeneration.current;
             const results = await Promise.allSettled([
-              api.listTasks({ projectId, includeArchived: true }).then((list) => {
+              (async () => {
+                const loadedTasks = new Map<ProjectTask["id"], ProjectTask>();
+                const seenCursors = new Set<string>();
+                let cursor: string | undefined;
+                while (true) {
+                  const list = await api.listTasks({
+                    projectId,
+                    includeArchived: true,
+                    ...(cursor !== undefined ? { cursor } : {}),
+                  });
+                  if (!current()) return;
+                  for (const task of list.tasks) {
+                    const existing = loadedTasks.get(task.id);
+                    if (!existing || existing.revision < task.revision) {
+                      loadedTasks.set(task.id, task);
+                    }
+                  }
+                  const nextCursor = list.nextCursor ?? null;
+                  if (!nextCursor || seenCursors.has(nextCursor)) break;
+                  seenCursors.add(nextCursor);
+                  cursor = nextCursor;
+                }
                 if (current())
                   setTasks((previous) => {
-                    if (!changes.has("task-upserted")) return list.tasks;
-                    const tasks = new Map(list.tasks.map((task) => [task.id, task]));
+                    if (!changes.has("task-upserted")) return [...loadedTasks.values()];
+                    const merged = new Map(loadedTasks);
                     for (const task of previous)
-                      if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
-                        tasks.set(task.id, task);
-                    return [...tasks.values()];
+                      if ((merged.get(task.id)?.revision ?? -1) < task.revision)
+                        merged.set(task.id, task);
+                    return [...merged.values()];
                   });
-              }),
+              })(),
               api.listActivity({ projectId }).then((page) => {
                 if (!current()) return;
                 setActivity((previous) =>
@@ -437,7 +458,6 @@ export function useProjectAgent(input: {
         if (event.overview.projectId === current) {
           pendingLoad.current?.add(event.type);
           applyOverview(event.overview);
-          reportError(null);
         }
         return;
       }

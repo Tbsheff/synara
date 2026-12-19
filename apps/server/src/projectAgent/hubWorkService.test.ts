@@ -888,4 +888,62 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       assert.equal(current?.admissionCommandId, commandId);
     }),
   );
+
+  it.effect("clears a prior completed result summary when a follow-up fails after admission", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("stale-result-summary");
+      yield* h.service.submit(h.input);
+      const claimed = yield* h.service.claimNext(h.projectId);
+      yield* h.service.attachWorker({ workItemId: claimed!.id, workerThreadId: h.workerId });
+      yield* h.service.setState({
+        workItemId: claimed!.id,
+        state: "completed",
+        resultSummary: "Build passed",
+      });
+      const commandId = CommandId.makeUnsafe("stale-result:command");
+      const messageId = MessageId.makeUnsafe("stale-result:message");
+      const admission = yield* h.service.admitFollowup({
+        threadId: h.workerId,
+        commandId,
+        messageId,
+      });
+      yield* h.commandReceipts.insert({
+        commandId,
+        aggregateKind: "thread",
+        aggregateId: h.workerId,
+        acceptedAt: admission!.admittedAt!,
+        resultSequence: 1,
+        status: "accepted",
+        error: null,
+        fingerprintVersion: 1,
+        commandFingerprint: "d".repeat(64),
+      });
+      const failedAt = new Date(Date.parse(admission!.admittedAt!) + 1_000).toISOString();
+      h.setShells([
+        {
+          id: h.workerId,
+          archivedAt: null,
+          session: {
+            status: "error",
+            updatedAt: failedAt,
+            activeTurnId: null,
+            lastError: "Follow-up failed",
+          },
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("followup-turn"),
+            state: "error",
+            requestedAt: failedAt,
+            startedAt: failedAt,
+            completedAt: failedAt,
+            assistantMessageId: null,
+          },
+        } as unknown as OrchestrationThreadShell,
+      ]);
+      yield* h.service.reconcile(h.projectId);
+      const updated = yield* h.repository.get(claimed!.id);
+      assert.equal(updated?.state, "failed");
+      assert.equal(updated?.slotHeld, false);
+      assert.equal(updated?.resultSummary, null);
+    }),
+  );
 });

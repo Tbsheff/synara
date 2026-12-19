@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectGoalId, ProjectId, ProjectTask, ProjectTaskId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -452,5 +452,121 @@ describe("HubWorkerPane", () => {
     });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByTestId("hub-worker-reopen")).toBeVisible();
+  });
+
+  it("reflects completed task status in the worker status pill and switcher", async () => {
+    const idleWorker = ThreadId.makeUnsafe("thread-worker-done");
+    const doneTask = ProjectTask.makeUnsafe({
+      id: ProjectTaskId.makeUnsafe("task-done"),
+      projectId: HUB_PROJECT_ID,
+      goalId: ProjectGoalId.makeUnsafe("goal-1"),
+      title: "Build",
+      description: null,
+      acceptanceCriteria: null,
+      status: "done",
+      dependsOnTaskIds: [],
+      assignedThreadId: idleWorker,
+      repairCount: 0,
+      archivedAt: null,
+      revision: 2,
+      createdAt: "2026-12-14T10:00:00.000Z",
+      updatedAt: "2026-12-14T10:00:00.000Z",
+    });
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), idleWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [idleWorker]: makeSidebarThread({
+          id: idleWorker,
+          title: "Build",
+        }),
+      },
+    }));
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={idleWorker}
+          memberThreadIds={new Set([WORKER_A, WORKER_B, idleWorker])}
+          needsYouThreadIds={new Set()}
+          taskByThreadId={new Map([[idleWorker, doneTask]])}
+          indexArchivedThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect.element(page.getByTestId("hub-worker-status-pill")).toHaveTextContent("Resolved");
+    await page.getByRole("button", { name: "Switch Hub thread" }).click();
+    await expect
+      .element(
+        page.getByRole("group", { name: "Resolved" }).getByRole("menuitem", { name: /Build/ }),
+      )
+      .toBeVisible();
+  });
+
+  it("hides reopen for an unarchived merged-PR worker without a task", async () => {
+    const mergedPr = {
+      number: 99,
+      title: "Shipped PR",
+      url: "https://github.com/Tbsheff/synara/pull/99",
+      baseBranch: "main",
+      headBranch: "synara/shipped",
+      state: "merged" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+    };
+    const mergedWorker = ThreadId.makeUnsafe("thread-worker-merged");
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), mergedWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [mergedWorker]: makeSidebarThread({
+          id: mergedWorker,
+          title: "Shipped worker",
+          lastKnownPr: mergedPr,
+          pullRequests: [
+            {
+              pullRequest: mergedPr,
+              source: "agent",
+              linkedAt: "2026-12-15T10:00:00.000Z",
+            },
+          ],
+        }),
+      },
+    }));
+
+    const rendered = await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={mergedWorker}
+          memberThreadIds={new Set([mergedWorker])}
+          needsYouThreadIds={new Set()}
+          taskByThreadId={new Map()}
+          indexArchivedThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect.element(page.getByTestId("hub-worker-status-pill")).toHaveTextContent("Resolved");
+    expect(rendered.container.querySelector('[data-testid="hub-worker-reopen"]')).toBeNull();
+    expect(rendered.container.querySelector('[data-testid="hub-worker-resolve"]')).toBeNull();
   });
 });

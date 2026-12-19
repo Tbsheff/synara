@@ -150,6 +150,17 @@ const HUB_THREAD_DATE_BUCKETS: ReadonlyArray<{
   { id: "earlier", label: "Earlier" },
 ];
 
+export function startOfLocalDayMs(nowMs: number = Date.now()): number {
+  const now = new Date(nowMs);
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
+export function msUntilNextLocalMidnight(nowMs: number = Date.now()): number {
+  const now = new Date(nowMs);
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  return Math.max(1_000, nextMidnight.getTime() - nowMs + 50);
+}
+
 export function resolveHubThreadDateBucket(
   iso: string | null | undefined,
   nowMs: number,

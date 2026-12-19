@@ -41,6 +41,41 @@ function admissionHasSettled(input: HubWorkLifecycleInput): boolean {
   return Boolean(terminalSession || steeredTurn);
 }
 
+function resolveSettledHubWorkLifecycle(
+  shell: OrchestrationThreadShell,
+  worker: ProjectManagedWorker | null,
+  preserveFailureSummary: boolean,
+): Partial<HubWorkRecord> {
+  const update: Partial<HubWorkRecord> = {
+    slotHeld: false,
+    admittedAt: null,
+    admissionCommandId: null,
+    admissionMessageId: null,
+    admissionPreviousState: null,
+    admissionPreviousSlotHeld: false,
+  };
+  if (worker?.needsYou) return { ...update, state: "waiting", resultSummary: null };
+  if (shell.session?.status === "error" || shell.latestTurn?.state === "error") {
+    return {
+      ...update,
+      state: "failed",
+      ...(preserveFailureSummary ? {} : { resultSummary: null }),
+    };
+  }
+  if (
+    shell.latestTurn?.state === "completed" &&
+    worker?.resultAt &&
+    worker.resultAt >= shell.latestTurn.requestedAt
+  ) {
+    return {
+      ...update,
+      state: "completed",
+      resultSummary: worker.resultSummary?.slice(0, 4_000) ?? null,
+    };
+  }
+  return { ...update, state: "idle", resultSummary: null };
+}
+
 export function resolveHubWorkLifecycle(
   input: HubWorkLifecycleInput,
 ): Partial<HubWorkRecord> | null {
@@ -52,39 +87,33 @@ export function resolveHubWorkLifecycle(
   const busy =
     shell && shell.archivedAt === null && (hasPendingTurn || waiting || hasLiveWork(shell));
   if (record.state === "cancelled") return { state: "cancelled", slotHeld: Boolean(busy) };
-  if (!shell) return { state: "failed", slotHeld: false };
-  if (shell.archivedAt !== null) return { state: "cancelled", slotHeld: false };
-  if (hasPendingTurn) return { state: "working", slotHeld: true };
-  if (waiting) return { state: "waiting", slotHeld: true };
-  if (hasLiveWork(shell))
-    return { state: worker?.needsYou ? "waiting" : "working", slotHeld: true };
+  const preserveFailureSummary = record.state === "failed" && record.admittedAt === null;
+  if (!shell) {
+    return {
+      state: "failed",
+      slotHeld: false,
+      ...(preserveFailureSummary ? {} : { resultSummary: null }),
+    };
+  }
+  if (shell.archivedAt !== null) {
+    return { state: "cancelled", slotHeld: false, resultSummary: null };
+  }
+  if (hasPendingTurn) return { state: "working", slotHeld: true, resultSummary: null };
+  if (waiting) return { state: "waiting", slotHeld: true, resultSummary: null };
+  if (hasLiveWork(shell)) {
+    return {
+      state: worker?.needsYou ? "waiting" : "working",
+      slotHeld: true,
+      resultSummary: null,
+    };
+  }
   if (
     record.slotHeld &&
     record.admittedAt &&
     (!shell.latestTurn || shell.latestTurn.requestedAt < record.admittedAt) &&
     !admissionHasSettled(input)
-  )
+  ) {
     return null;
-  const update: Partial<HubWorkRecord> = {
-    slotHeld: false,
-    admittedAt: null,
-    admissionCommandId: null,
-    admissionMessageId: null,
-    admissionPreviousState: null,
-    admissionPreviousSlotHeld: false,
-  };
-  if (worker?.needsYou) return { ...update, state: "waiting" };
-  if (shell.session?.status === "error" || shell.latestTurn?.state === "error")
-    return { ...update, state: "failed" };
-  if (
-    shell.latestTurn?.state === "completed" &&
-    worker?.resultAt &&
-    worker.resultAt >= shell.latestTurn.requestedAt
-  )
-    return {
-      ...update,
-      state: "completed",
-      resultSummary: worker.resultSummary?.slice(0, 4_000) ?? null,
-    };
-  return { ...update, state: "idle" };
+  }
+  return resolveSettledHubWorkLifecycle(shell, worker, preserveFailureSummary);
 }

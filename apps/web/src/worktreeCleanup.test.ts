@@ -68,6 +68,22 @@ describe("getOrphanedWorktreePathForThread", () => {
     expect(result).toBeNull();
   });
 
+  it("returns null when another thread retains the worktree via associatedWorktreePath", () => {
+    const threads = [
+      makeThread({
+        id: ThreadId.makeUnsafe("thread-1"),
+        worktreePath: "/tmp/repo/worktrees/feature-a",
+      }),
+      makeThread({
+        id: ThreadId.makeUnsafe("thread-2"),
+        worktreePath: null,
+        associatedWorktreePath: "/tmp/repo/worktrees/feature-a",
+      }),
+    ];
+    const result = getOrphanedWorktreePathForThread(threads, ThreadId.makeUnsafe("thread-1"));
+    expect(result).toBeNull();
+  });
+
   it("ignores threads linked to different worktrees", () => {
     const threads = [
       makeThread({

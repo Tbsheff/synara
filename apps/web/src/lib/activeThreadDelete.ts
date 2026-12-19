@@ -108,7 +108,6 @@ export async function deleteActiveThreadFromClient<TPrepared = undefined>(input:
   if (!shouldPromptForWorktree || !orphanedWorktreePath || !project) return;
   const removeWorktree = async () => {
     if (
-      input.deferredWorktreeRemovals &&
       getThreadsFromState(useStore.getState()).some(
         (candidate) =>
           !deletedThreadIds.has(candidate.id) &&
