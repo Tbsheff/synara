@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { getRenderablePatch } from "~/lib/diffRendering";
-import { buildInlineDiffFileModel, formatPullRequestHunkReference } from "./pullRequestDiff.logic";
+import {
+  buildInlineDiffFileModel,
+  buildPullRequestFileTree,
+  formatPullRequestHunkReference,
+  type InlineDiffFileModel,
+} from "./pullRequestDiff.logic";
 
 describe("buildInlineDiffFileModel", () => {
   it("parses hunks into unified lines and paired split rows with line numbers", () => {
@@ -66,5 +71,45 @@ describe("formatPullRequestHunkReference", () => {
     ).toBe(
       "PR #42 @apps/web/src/PullRequestDockPane.tsx (lines 42-55, `@@ -42,6 +42,14 @@ PullRequestDockPane`)",
     );
+  });
+});
+
+function makeTreeFile(path: string, additions = 1, deletions = 0): InlineDiffFileModel {
+  const slash = path.lastIndexOf("/");
+  return {
+    key: path,
+    path,
+    directory: slash > 0 ? path.slice(0, slash) : null,
+    filename: slash > 0 ? path.slice(slash + 1) : path,
+    additions,
+    deletions,
+    type: "change",
+    hunks: [],
+  };
+}
+
+describe("buildPullRequestFileTree", () => {
+  it("compacts single-child folders and sorts folders before files", () => {
+    const tree = buildPullRequestFileTree([
+      makeTreeFile("README.md", 2, 0),
+      makeTreeFile("apps/dashboard/database/helpers/create-feature-flags.ts", 13, 0),
+      makeTreeFile("apps/dashboard/lib/a.ts", 4, 1),
+    ]);
+    expect(tree).toHaveLength(2);
+    expect(tree[0]).toMatchObject({
+      kind: "folder",
+      name: "apps/dashboard",
+    });
+    if (tree[0]?.kind === "folder") {
+      expect(
+        tree[0].children.map((child) =>
+          child.kind === "folder" ? child.name : child.file.filename,
+        ),
+      ).toEqual(["database/helpers", "lib"]);
+    }
+    expect(tree[1]).toMatchObject({
+      kind: "file",
+      file: { path: "README.md" },
+    });
   });
 });

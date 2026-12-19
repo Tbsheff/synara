@@ -6,15 +6,14 @@ import {
 } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 
+import { ArcCopyButton } from "~/components/chat/arc/ArcCopyButton";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { IconButton } from "~/components/ui/icon-button";
 import { Menu, MenuTrigger } from "~/components/ui/menu";
 import { useCommitDraft, useCommitDraftBlurHandlers } from "~/lib/automationInlineDraft";
-import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, LinkIcon, PencilIcon } from "~/lib/icons";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, PencilIcon } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
-import { ensureNativeApi } from "~/nativeApi";
-import { GitHubLabelChips } from "./GitHubLabelChips";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMetaLine } from "./PullRequestMetaLine";
 import {
@@ -76,7 +75,7 @@ const TITLE_TEXT_CLASS_NAME =
   "text-[1.5rem] leading-[1.25] font-semibold tracking-tight text-balance break-words";
 
 const DOCK_TITLE_TEXT_CLASS_NAME =
-  "m-0 text-ui-xl leading-snug font-semibold tracking-[-0.015em] text-foreground text-balance wrap-anywhere";
+  "m-0 text-ui-xl leading-snug font-semibold tracking-tight text-foreground text-pretty wrap-anywhere";
 
 const trimTitle = (value: string) => value.trim();
 const titleError = (value: string) => (value.length === 0 ? "empty" : null);
@@ -154,25 +153,6 @@ export function GitHubItemBackButton({
   );
 }
 
-function dockStatusPresentation(item: Extract<GitHubItemHeaderItem, { kind: "pullRequest" }>): {
-  label: string;
-  dotClassName: string;
-} {
-  if (item.state === "merged") {
-    return { label: "Merged", dotClassName: "bg-status-merged" };
-  }
-  if (item.state === "closed") {
-    return { label: "Closed", dotClassName: "bg-status-neutral" };
-  }
-  if (item.isDraft) {
-    return { label: "Draft", dotClassName: "bg-status-neutral" };
-  }
-  if (item.mergeability === "conflicting") {
-    return { label: "Conflicts", dotClassName: "bg-status-failure" };
-  }
-  return { label: "Open", dotClassName: "bg-status-open" };
-}
-
 function DockMetaSeparator() {
   return (
     <span aria-hidden="true" className="text-muted-foreground/50">
@@ -194,7 +174,8 @@ function DockPullRequestHeader({
 }) {
   const { t, formatLocale } = useTranslation();
   const [editingTitle, setEditingTitle] = useState(false);
-  const status = dockStatusPresentation(item);
+  const status = resolvePrStatePresentation(item);
+  const statusLabel = pullRequestStateLabel(item.state, item.isDraft, item.mergeability);
   const authorLabel = item.author?.login?.trim() || item.author?.name?.trim() || null;
   const relativeAge = formatRelativeTimeAgo(item.createdAt, undefined, formatLocale, t);
   const fileCountLabel =
@@ -204,41 +185,7 @@ function DockPullRequestHeader({
   const hasDiffStats = item.additions !== undefined && item.deletions !== undefined;
 
   return (
-    <header className={cn("flex min-w-0 shrink-0 flex-col gap-1.5", className)}>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <span
-          dir="rtl"
-          className="col-start-1 row-start-1 min-w-0 truncate text-left font-mono text-ui-sm font-medium tabular-nums text-muted-foreground"
-          title={`${item.repository}#${item.number}`}
-        >
-          <bdi dir="ltr">
-            {item.repository}#{item.number}
-          </bdi>
-        </span>
-        <span
-          dir="ltr"
-          className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 overflow-hidden font-mono text-ui-sm text-muted-foreground @sm:col-span-1 @sm:col-start-2 @sm:row-start-1 @sm:justify-end-safe"
-          title={`${item.baseBranch} ← ${item.headBranch}`}
-        >
-          <span className="max-w-2/5 shrink-0 truncate">{item.baseBranch}</span>
-          <span aria-hidden="true" className="shrink-0">
-            ←
-          </span>
-          <MiddleTruncatedText text={item.headBranch} />
-        </span>
-        <div className="col-start-2 row-start-1 flex items-center gap-3 @sm:col-start-3">
-          {trailingUtility}
-          <button
-            type="button"
-            aria-label={t("workspace:openOnGitHub")}
-            title={t("workspace:openOnGitHub")}
-            onClick={() => void ensureNativeApi().shell.openExternal(item.url)}
-            className="inline-visual-hit-target inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-[color,scale] duration-150 ease-out hover:bg-foreground/5 hover:text-foreground motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <LinkIcon aria-hidden="true" className="size-3.5" />
-          </button>
-        </div>
-      </div>
+    <header className={cn("flex min-w-0 shrink-0 flex-col gap-2", className)}>
       <div className="group flex min-w-0 items-start gap-2">
         {onRenameTitle && editingTitle ? (
           <GitHubItemTitleField
@@ -266,48 +213,72 @@ function DockPullRequestHeader({
           </IconButton>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ui-sm tabular-nums text-muted-foreground">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
-            <span aria-hidden="true" className={cn("size-1.5 rounded-full", status.dotClassName)} />
-            {status.label}
-          </span>
-          {authorLabel ? (
-            <>
-              <DockMetaSeparator />
-              <span className="truncate" title={authorLabel}>
-                {authorLabel}
-              </span>
-            </>
-          ) : null}
-          <DockMetaSeparator />
-          <span
-            className="whitespace-nowrap"
-            title={new Date(item.createdAt).toLocaleString(formatLocale)}
-          >
-            {relativeAge}
-          </span>
+
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm tabular-nums text-muted-foreground">
+        <span
+          className={cn("inline-flex shrink-0 items-center gap-1 font-medium", status.colorClass)}
+        >
+          <PullRequestStateGlyph
+            state={item.state}
+            isDraft={item.isDraft}
+            mergeability={item.mergeability}
+            className="size-3.5"
+          />
+          {statusLabel}
         </span>
-        <span className="inline-flex flex-wrap items-baseline gap-x-2 font-medium">
-          {fileCountLabel ? <span>{fileCountLabel}</span> : null}
-          {hasDiffStats ? (
-            <span dir="ltr" className="inline-flex gap-1.5 font-mono">
-              <span className="pr-dock-diff-stat-add">
-                +{item.additions!.toLocaleString("en-US")}
-              </span>
-              <span className="pr-dock-diff-stat-del">
-                -{item.deletions!.toLocaleString("en-US")}
-              </span>
+        {authorLabel ? (
+          <>
+            <DockMetaSeparator />
+            <PullRequestActorLabel actor={item.author} className="max-w-full text-foreground/90" />
+          </>
+        ) : null}
+        <DockMetaSeparator />
+        <span
+          className="whitespace-nowrap"
+          title={new Date(item.createdAt).toLocaleString(formatLocale)}
+        >
+          Created {relativeAge}
+        </span>
+        {fileCountLabel || hasDiffStats ? (
+          <>
+            <DockMetaSeparator />
+            <span className="inline-flex flex-wrap items-baseline gap-x-1.5 font-medium">
+              {fileCountLabel ? <span>{fileCountLabel}</span> : null}
+              {hasDiffStats ? (
+                <span dir="ltr" className="inline-flex gap-1 font-mono">
+                  <span className="pr-dock-diff-stat-add">
+                    +{item.additions!.toLocaleString("en-US")}
+                  </span>
+                  <span className="pr-dock-diff-stat-del">
+                    -{item.deletions!.toLocaleString("en-US")}
+                  </span>
+                </span>
+              ) : null}
             </span>
-          ) : null}
-        </span>
+          </>
+        ) : null}
       </div>
-      {item.labels.length > 0 ? (
-        <div className="mt-1">
-          <span className="sr-only">{t("git:labels")}</span>
-          <GitHubLabelChips labels={item.labels} wrap />
-        </div>
-      ) : null}
+
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-ui-sm text-muted-foreground">
+        <span
+          dir="ltr"
+          className="flex min-w-0 max-w-full items-center gap-1 font-mono"
+          title={`${item.baseBranch} ← ${item.headBranch}`}
+        >
+          <span className="inline-flex max-w-40 shrink-0 items-center gap-0.5 rounded-md bg-foreground/6 px-1.5 py-0.5 text-foreground/85">
+            <span className="min-w-0 truncate">{item.baseBranch}</span>
+            <ArcCopyButton value={item.baseBranch} label="Copy base branch" iconOnly size={12} />
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/70">
+            ←
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-0.5 rounded-md bg-foreground/6 px-1.5 py-0.5 text-foreground/85">
+            <MiddleTruncatedText text={item.headBranch} />
+            <ArcCopyButton value={item.headBranch} label="Copy branch name" iconOnly size={12} />
+          </span>
+        </span>
+        {trailingUtility}
+      </div>
     </header>
   );
 }

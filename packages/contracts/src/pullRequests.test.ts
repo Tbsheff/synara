@@ -134,6 +134,22 @@ describe("PullRequestDetail", () => {
     expect(decoded.mergeability).toBe("unknown");
     expect(decoded.stack).toBeNull();
     expect(decoded.stackMetadataIncomplete).toBe(false);
+    expect(decoded.assignees).toBeUndefined();
+    expect(decoded.reviewerDetails).toBeUndefined();
+    const assignees = [{ login: "owner", name: "Owner", avatarUrl: null, url: null }];
+    const reviewerDetails = [
+      {
+        actor: { login: "alice", name: "Alice", avatarUrl: null, url: null },
+        state: "APPROVED" as const,
+      },
+      {
+        actor: { login: "platform", name: "Platform", avatarUrl: null, url: null },
+        state: "PENDING" as const,
+        isTeam: true,
+      },
+    ];
+    expect(decodeDetail({ ...decoded, assignees }).assignees).toEqual(assignees);
+    expect(decodeDetail({ ...decoded, reviewerDetails }).reviewerDetails).toEqual(reviewerDetails);
     expect(
       decodeDetail({ ...decoded, stackMetadataIncomplete: true }).stackMetadataIncomplete,
     ).toBe(true);

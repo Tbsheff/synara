@@ -15,6 +15,8 @@ import {
   type PullRequestCommitAuthor,
   type PullRequestLabel,
   type PullRequestMergeCapabilities,
+  type PullRequestReviewerDetail,
+  type PullRequestReviewState,
   type PullRequestStack,
 } from "@synara/contracts";
 import { githubAvatarUrlForLogin } from "@synara/shared/githubAvatar";
@@ -51,7 +53,7 @@ const PULL_REQUEST_DIFF_MAX_BYTES = 8 * 1024 * 1024;
 const GITHUB_HOST = "github.com";
 
 export const PULL_REQUEST_DETAIL_JSON_FIELDS =
-  "number,title,body,url,author,state,isDraft,mergeable,mergeStateStatus,additions,deletions,changedFiles,headRefName,baseRefName,reviewDecision,reviewRequests,reviews,comments,statusCheckRollup,commits,labels,maintainerCanModify,createdAt,updatedAt,mergedAt,closedAt";
+  "number,title,body,url,author,state,isDraft,mergeable,mergeStateStatus,additions,deletions,changedFiles,headRefName,baseRefName,reviewDecision,reviewRequests,reviews,assignees,comments,statusCheckRollup,commits,labels,maintainerCanModify,createdAt,updatedAt,mergedAt,closedAt";
 
 /** Match phrases, not the bare word, so a command line echoed into the message (e.g. a GraphQL `rateLimit` selection) cannot trigger it. */
 export function isGitHubRateLimitMessage(message: string): boolean {
@@ -300,6 +302,7 @@ const RawPullRequestListItemSchema = Schema.Struct({
 
 const RawPullRequestDetailSchema = Schema.Struct({
   ...RawPullRequestListItemSchema.fields,
+  assignees: Schema.optional(Schema.NullOr(Schema.Array(RawActorSchema))),
   body: Schema.optional(Schema.NullOr(Schema.String)),
   mergeable: Schema.optional(Schema.NullOr(Schema.String)),
   mergeStateStatus: Schema.optional(Schema.NullOr(Schema.String)),
@@ -754,6 +757,75 @@ function normalizeDetailComments(
   return [...issueComments, ...reviews];
 }
 
+const DECISIVE_REVIEW_STATES = new Set<PullRequestReviewState>([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "DISMISSED",
+]);
+
+function normalizeReviewState(raw: string | null | undefined): PullRequestReviewState | null {
+  const value = raw?.trim().toUpperCase();
+  if (
+    value === "PENDING" ||
+    value === "APPROVED" ||
+    value === "CHANGES_REQUESTED" ||
+    value === "COMMENTED" ||
+    value === "DISMISSED"
+  ) {
+    return value;
+  }
+  return null;
+}
+
+function isTeamActor(raw: Schema.Schema.Type<typeof RawActorSchema>): boolean {
+  return raw.__typename === "Team" || (!raw.login?.trim() && Boolean(raw.slug?.trim()));
+}
+
+function normalizeReviewerDetails(
+  raw: Pick<Schema.Schema.Type<typeof RawPullRequestDetailSchema>, "reviewRequests" | "reviews">,
+): PullRequestReviewerDetail[] {
+  const byLogin = new Map<string, PullRequestReviewerDetail>();
+  for (const request of raw.reviewRequests ?? []) {
+    const actor = normalizeActor(request);
+    if (!actor) continue;
+    const isTeam = isTeamActor(request);
+    byLogin.set(actor.login.toLowerCase(), {
+      actor,
+      state: "PENDING",
+      ...(isTeam ? { isTeam: true } : {}),
+    });
+  }
+  const sortedReviews = [...(raw.reviews ?? [])].toSorted((left, right) => {
+    const leftAt = left.submittedAt?.trim() || left.updatedAt?.trim() || "";
+    const rightAt = right.submittedAt?.trim() || right.updatedAt?.trim() || "";
+    return leftAt.localeCompare(rightAt);
+  });
+  const requestedKeys = new Set(byLogin.keys());
+  for (const review of sortedReviews) {
+    const actor = normalizeActor(review.author);
+    if (!actor) continue;
+    const key = actor.login.toLowerCase();
+    const nextState = normalizeReviewState(review.state) ?? "COMMENTED";
+    const existing = byLogin.get(key);
+    if (requestedKeys.has(key)) {
+      byLogin.set(key, {
+        actor,
+        state: "PENDING",
+        ...(existing?.isTeam ? { isTeam: true } : {}),
+      });
+      continue;
+    }
+    const state =
+      existing &&
+      DECISIVE_REVIEW_STATES.has(existing.state) &&
+      !DECISIVE_REVIEW_STATES.has(nextState)
+        ? existing.state
+        : nextState;
+    byLogin.set(key, { actor, state });
+  }
+  return [...byLogin.values()];
+}
+
 function normalizePullRequestDetail(
   raw: Schema.Schema.Type<typeof RawPullRequestDetailSchema>,
 ): GitHubPullRequestDetailData {
@@ -775,6 +847,8 @@ function normalizePullRequestDetail(
     closedAt: raw.closedAt?.trim() || null,
     maintainerCanModify: raw.maintainerCanModify === true,
     reviewers: [...reviewers.values()],
+    reviewerDetails: normalizeReviewerDetails(raw),
+    assignees: (raw.assignees ?? []).map(normalizeActor).filter((actor) => actor !== null),
     checks: normalizeDetailedChecks(raw),
     comments: normalizeDetailComments(raw),
     commits: (raw.commits ?? []).map(
@@ -792,27 +866,47 @@ function normalizePullRequestDetail(
   };
 }
 
+function normalizeUnresolvedReviewThreadComment(
+  thread:
+    | NonNullable<
+        NonNullable<
+          NonNullable<
+            NonNullable<
+              NonNullable<
+                Schema.Schema.Type<typeof RawReviewThreadsResponseSchema>["data"]
+              >["repository"]
+            >["pullRequest"]
+          >["reviewThreads"]
+        >["nodes"]
+      >[number]
+    | null
+    | undefined,
+): GitPullRequestComment | null {
+  if (!thread || thread.isResolved === true) {
+    return null;
+  }
+  const rootComment = thread.comments?.nodes?.find((node) => node !== null) ?? null;
+  if (!rootComment) {
+    return null;
+  }
+  return {
+    id: rootComment.id,
+    author: rootComment.author?.login?.trim() || null,
+    body: rootComment.body ?? "",
+    path: rootComment.path?.trim() || null,
+    url: rootComment.url ?? null,
+    createdAt: rootComment.createdAt?.trim() || null,
+  };
+}
+
 function normalizePullRequestReviewComments(
   raw: Schema.Schema.Type<typeof RawReviewThreadsResponseSchema>,
 ): GitPullRequestComment[] {
   const threads = raw.data?.repository?.pullRequest?.reviewThreads?.nodes ?? [];
   const comments: GitPullRequestComment[] = [];
   for (const thread of threads) {
-    if (!thread || thread.isResolved === true) {
-      continue;
-    }
-    const rootComment = thread.comments?.nodes?.find((node) => node !== null) ?? null;
-    if (!rootComment) {
-      continue;
-    }
-    comments.push({
-      id: rootComment.id,
-      author: rootComment.author?.login?.trim() || null,
-      body: rootComment.body ?? "",
-      path: rootComment.path?.trim() || null,
-      url: rootComment.url ?? null,
-      createdAt: rootComment.createdAt?.trim() || null,
-    });
+    const normalized = normalizeUnresolvedReviewThreadComment(thread);
+    if (normalized) comments.push(normalized);
   }
   return comments;
 }
@@ -841,6 +935,52 @@ function getPullRequestReviewThreadsPageInfo(
     hasNextPage: pageInfo?.hasNextPage === true,
     endCursor: pageInfo?.endCursor?.trim() || null,
   };
+}
+
+function normalizePullRequestStackEntry(
+  entry:
+    | NonNullable<
+        NonNullable<
+          NonNullable<
+            NonNullable<
+              NonNullable<RawPullRequestStackResponse["data"]>["repository"]
+            >["pullRequest"]
+          >["stack"]
+        >["entries"]["nodes"]
+      >[number]
+    | null
+    | undefined,
+) {
+  const member = entry?.pullRequest;
+  if (!entry || !member) return null;
+  return {
+    position: entry.position,
+    number: member.number,
+    title: member.title,
+    url: member.url,
+    headBranch: member.headRefName,
+    baseBranch: member.baseRefName,
+    state: normalizePullRequestState(member),
+    isDraft: member.isDraft === true,
+    mergeability: normalizePullRequestMergeability(member.mergeable),
+    mergeStateStatus: member.mergeStateStatus?.trim() || null,
+  };
+}
+
+function isConsistentPullRequestStack(
+  size: number,
+  totalCount: number,
+  selectedPosition: number,
+  selectedPullRequestNumber: number,
+  entries: ReadonlyArray<{ readonly position: number; readonly number: number }>,
+): boolean {
+  return (
+    size === totalCount &&
+    entries.length === size &&
+    selectedPosition <= size &&
+    entries.every((entry, index) => entry.position === index + 1) &&
+    entries[selectedPosition - 1]?.number === selectedPullRequestNumber
+  );
 }
 
 function normalizePullRequestStack(
@@ -875,31 +1015,19 @@ function normalizePullRequestStack(
 
   const entries = rawEntries
     .flatMap((entry) => {
-      const member = entry?.pullRequest;
-      if (!entry || !member) return [];
-      return [
-        {
-          position: entry.position,
-          number: member.number,
-          title: member.title,
-          url: member.url,
-          headBranch: member.headRefName,
-          baseBranch: member.baseRefName,
-          state: normalizePullRequestState(member),
-          isDraft: member.isDraft === true,
-          mergeability: normalizePullRequestMergeability(member.mergeable),
-          mergeStateStatus: member.mergeStateStatus?.trim() || null,
-        },
-      ];
+      const normalized = normalizePullRequestStackEntry(entry);
+      return normalized ? [normalized] : [];
     })
     .toSorted((left, right) => left.position - right.position);
 
   if (
-    stack.size !== stack.entries.totalCount ||
-    entries.length !== stack.size ||
-    selectedEntry.position > stack.size ||
-    entries.some((entry, index) => entry.position !== index + 1) ||
-    entries[selectedEntry.position - 1]?.number !== selectedPullRequestNumber
+    !isConsistentPullRequestStack(
+      stack.size,
+      stack.entries.totalCount,
+      selectedEntry.position,
+      selectedPullRequestNumber,
+      entries,
+    )
   ) {
     return Effect.fail(
       new GitHubCliError({
@@ -1343,6 +1471,31 @@ function graphQlCount(value: number | null | undefined, fallback: number): numbe
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : fallback;
 }
 
+function collectRepositoryInboxItems(
+  rawPullRequests: ReadonlyArray<unknown>,
+  rawIssues: ReadonlyArray<unknown>,
+): {
+  pullRequests: GitHubInboxPullRequest[];
+  issues: GitHubInboxIssue[];
+} {
+  const pullRequests = new Map<number, GitHubInboxPullRequest>();
+  const issues = new Map<number, GitHubInboxIssue>();
+  const add = (item: GitHubInboxRemoteItem | null) => {
+    if (item?.kind === "pullRequest" && !pullRequests.has(item.item.number)) {
+      pullRequests.set(item.item.number, item.item);
+    } else if (item?.kind === "issue" && !issues.has(item.item.number)) {
+      issues.set(item.item.number, item.item);
+    }
+  };
+  for (const node of rawPullRequests)
+    add(decodeInboxNode(node as Parameters<typeof decodeInboxNode>[0]));
+  for (const node of rawIssues) add(decodeInboxNode(node as Parameters<typeof decodeInboxNode>[0]));
+  return {
+    pullRequests: [...pullRequests.values()],
+    issues: [...issues.values()],
+  };
+}
+
 export function decodeRepositoryInboxJson(
   raw: string,
 ): Effect.Effect<GitHubRepositoryInboxLists, GitHubCliError> {
@@ -1370,34 +1523,22 @@ export function decodeRepositoryInboxJson(
 
       const rawPullRequests = repository.pullRequests?.nodes ?? [];
       const rawIssues = repository.issues?.nodes ?? [];
-      const pullRequests = new Map<number, GitHubInboxPullRequest>();
-      const issues = new Map<number, GitHubInboxIssue>();
-      const add = (item: GitHubInboxRemoteItem | null) => {
-        if (item?.kind === "pullRequest" && !pullRequests.has(item.item.number)) {
-          pullRequests.set(item.item.number, item.item);
-        } else if (item?.kind === "issue" && !issues.has(item.item.number)) {
-          issues.set(item.item.number, item.item);
-        }
-      };
-      for (const node of rawPullRequests) add(decodeInboxNode(node));
-      for (const node of rawIssues) add(decodeInboxNode(node));
-
+      const { pullRequests, issues } = collectRepositoryInboxItems(rawPullRequests, rawIssues);
+      const totalPullRequests = graphQlCount(
+        repository.pullRequests?.totalCount,
+        rawPullRequests.length,
+      );
+      const totalIssues = graphQlCount(repository.issues?.totalCount, rawIssues.length);
       const reviewRequestedNumbers = (data.reviewRequested?.nodes ?? []).flatMap(graphQlNodeNumber);
 
       return Effect.succeed({
         viewer,
-        pullRequests: [...pullRequests.values()],
-        issues: [...issues.values()],
-        truncatedPullRequests:
-          graphQlCount(repository.pullRequests?.totalCount, rawPullRequests.length) >
-          rawPullRequests.length,
-        truncatedIssues:
-          graphQlCount(repository.issues?.totalCount, rawIssues.length) > rawIssues.length,
-        totalPullRequests: graphQlCount(
-          repository.pullRequests?.totalCount,
-          rawPullRequests.length,
-        ),
-        totalIssues: graphQlCount(repository.issues?.totalCount, rawIssues.length),
+        pullRequests,
+        issues,
+        truncatedPullRequests: totalPullRequests > rawPullRequests.length,
+        truncatedIssues: totalIssues > rawIssues.length,
+        totalPullRequests,
+        totalIssues,
         reviewRequestedNumbers,
         reviewRequestedCount: graphQlCount(
           data.reviewRequested?.issueCount,

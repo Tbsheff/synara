@@ -34,6 +34,22 @@ export const PullRequestActor = Schema.Struct({
 });
 export type PullRequestActor = typeof PullRequestActor.Type;
 
+export const PullRequestReviewState = Schema.Literals([
+  "PENDING",
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "COMMENTED",
+  "DISMISSED",
+]);
+export type PullRequestReviewState = typeof PullRequestReviewState.Type;
+
+export const PullRequestReviewerDetail = Schema.Struct({
+  actor: PullRequestActor,
+  state: PullRequestReviewState,
+  isTeam: Schema.optional(Schema.Boolean),
+});
+export type PullRequestReviewerDetail = typeof PullRequestReviewerDetail.Type;
+
 export const PullRequestCommitAuthor = Schema.Struct({
   login: Schema.NullOr(TrimmedNonEmptyString),
   name: Schema.NullOr(Schema.String),
@@ -226,6 +242,8 @@ export const PullRequestDetail = Schema.Struct({
   closedAt: Schema.NullOr(IsoDateTime),
   maintainerCanModify: Schema.Boolean,
   reviewers: Schema.Array(PullRequestActor),
+  reviewerDetails: Schema.optional(Schema.Array(PullRequestReviewerDetail)),
+  assignees: Schema.optional(Schema.Array(PullRequestActor)),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
   comments: Schema.Array(PullRequestComment),

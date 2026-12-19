@@ -76,6 +76,8 @@ function makeExternalDetail(overrides: Partial<PullRequestDetail> = {}): PullReq
     closedAt: null,
     maintainerCanModify: false,
     reviewers: [],
+    reviewerDetails: [],
+    assignees: [],
     labels: [],
     checks: [
       {
@@ -178,7 +180,7 @@ describe("PullRequestDockPane", () => {
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   });
 
-  it("wraps labels and code and keeps the composer visible while scrolling comments", async () => {
+  it("wraps labels and code in narrow dock, expands long descriptions, and keeps the discussion composer reachable", async () => {
     const projectId = ProjectId.makeUnsafe("proj-1");
     const longLabel = "workspace-navigation-and-keyboard-shortcuts".repeat(2);
     const code =
@@ -187,6 +189,7 @@ describe("PullRequestDockPane", () => {
     detailMock.mockResolvedValue(
       makeExternalDetail({
         projectId,
+        assignees: [{ login: "tyler", name: "Tyler", avatarUrl: null, url: null }],
         labels: [
           { name: "bug", color: "d73a4a" },
           { name: longLabel, color: "fffefe" },
@@ -196,8 +199,10 @@ describe("PullRequestDockPane", () => {
           "1. Open a file.\n2. Switch branches.",
           "> Keep the active file in view.",
           code,
+          "Additional implementation details.\n\n".repeat(12),
         ].join("\n\n"),
         comments: [
+          { ...comment, id: "review-1", kind: "review", reviewState: "APPROVED", body: "Ship it." },
           {
             ...comment,
             body: code + "\n\n" + "Confirm the selected file stays in view.\n\n".repeat(20),
@@ -206,6 +211,8 @@ describe("PullRequestDockPane", () => {
         ],
       }),
     );
+    diffMock.mockResolvedValue({ patch: MULTI_FILE_PATCH, truncated: false });
+
     await render(
       <QueryClientProvider client={queryClient}>
         <div className="flex h-[720px] w-[340px]">
@@ -219,19 +226,36 @@ describe("PullRequestDockPane", () => {
     );
 
     await expect.element(page.getByRole("heading", { name: "What changed" })).toBeVisible();
+    const infoRail = page.getByTestId("pr-dock-info-rail");
+    await expect.element(infoRail).toBeVisible();
     const label = page.getByText(longLabel).element();
-    const header = label.closest("header")!;
     expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
     expect(label.getBoundingClientRect().height).toBeGreaterThan(
       page.getByText("bug").element().getBoundingClientRect().height,
     );
     expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
-      header.getBoundingClientRect().right,
+      infoRail.element().getBoundingClientRect().right,
     );
+
+    const readMore = page.getByRole("button", { name: "Read more" });
+    await expect.element(readMore).toBeVisible();
+    await readMore.click();
+    await expect.element(page.getByRole("button", { name: "Read less" })).toBeVisible();
+
+    const toggleInfo = page.getByRole("button", { name: "Toggle info panel" });
+    await toggleInfo.click();
+    await expect.element(infoRail).not.toBeInTheDocument();
+    await toggleInfo.click();
+    await expect.element(infoRail).toBeVisible();
+
     const descriptionCode = page.getByRole("tabpanel").element().querySelector("pre")!;
     expect(descriptionCode.scrollWidth).toBeLessThanOrEqual(descriptionCode.clientWidth);
 
-    await page.getByRole("tab", { name: /Comments/ }).click();
+    await page.getByRole("tab", { name: /Discussion/ }).click();
+    await page.getByRole("button", { name: /Reviews 1/ }).click();
+    await expect.element(page.getByText("Ship it.")).toBeVisible();
+    await page.getByRole("button", { name: /All 3/ }).click();
+
     const panel = page.getByRole("tabpanel").element();
     const composer = page.getByRole("textbox", { name: /Leave a comment/ }).element();
     const composerTop = composer.getBoundingClientRect().top;
@@ -246,17 +270,15 @@ describe("PullRequestDockPane", () => {
     list.scrollTop = list.scrollHeight;
     expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(composerTop);
     expect(composer.getBoundingClientRect().top).toBe(composerTop);
-    expect(header.contains(page.getByText(longLabel).element())).toBe(true);
   });
 
-  it("renders Frame 5 compact header, unified readiness strip, underline tabs, inline diff cards, hunk ask action, and inline PR link switching", async () => {
-    const pane = makePrPane({
-      pullRequestProjectId: ProjectId.makeUnsafe("proj-1"),
-    });
+  it("renders Devin Review split layout with Info/Chat rail, assignees, reviewer states, readiness drawer, viewed diffs, file tree, and hunk ask action", async () => {
+    const projectId = ProjectId.makeUnsafe("proj-1");
+    const pane = makePrPane({ pullRequestProjectId: projectId });
     useRightDockStore.getState().openPane(THREAD_ID, {
       paneId: pane.id,
       kind: "pullRequest",
-      pullRequestProjectId: ProjectId.makeUnsafe("proj-1"),
+      pullRequestProjectId: projectId,
       pullRequestRepository: "openai/codex",
       pullRequestNumber: 99,
       pullRequestInitialTab: "summary",
@@ -264,8 +286,44 @@ describe("PullRequestDockPane", () => {
 
     detailMock.mockResolvedValue(
       makeExternalDetail({
-        projectId: ProjectId.makeUnsafe("proj-1"),
+        projectId,
         projectTitle: "codex",
+        reviewDecision: "REVIEW_REQUIRED",
+        reviewers: [
+          { login: "alice", name: "Alice", avatarUrl: null, url: null },
+          { login: "platform", name: "Platform", avatarUrl: null, url: null },
+        ],
+        reviewerDetails: [
+          {
+            actor: { login: "alice", name: "Alice", avatarUrl: null, url: null },
+            state: "APPROVED",
+          },
+          {
+            actor: { login: "platform", name: "Platform", avatarUrl: null, url: null },
+            state: "PENDING",
+            isTeam: true,
+          },
+        ],
+        assignees: [{ login: "owner", name: "Owner", avatarUrl: null, url: null }],
+        labels: [{ name: "not-self-approvable", color: "d73a4a" }],
+        checks: [
+          {
+            name: "typecheck",
+            status: "success",
+            description: null,
+            url: "https://github.com/openai/codex/checks/1",
+            startedAt: null,
+            completedAt: null,
+          },
+          {
+            name: "e2e-tests",
+            status: "pending",
+            description: null,
+            url: "https://github.com/openai/codex/checks/2",
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
       }),
     );
     diffMock.mockResolvedValue({
@@ -273,9 +331,10 @@ describe("PullRequestDockPane", () => {
       truncated: false,
     });
 
+    await page.viewport(1040, 840);
     await render(
       <QueryClientProvider client={queryClient}>
-        <div className="flex h-[760px] w-[520px]">
+        <div className="flex h-[780px] w-[920px]">
           <PullRequestDockPane pane={pane} hostThreadId={THREAD_ID} pollingEnabled={false} />
         </div>
       </QueryClientProvider>,
@@ -286,10 +345,22 @@ describe("PullRequestDockPane", () => {
       .toBeVisible();
     await expect.element(page.getByText("openai/codex#99")).toBeVisible();
     await expect.element(page.getByText("feat/native-pr")).toBeVisible();
-    await expect.element(page.getByText("1/1 checks passed · Ready to merge")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Review" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Merge PR" })).toBeVisible();
-    await expect.element(page.getByText("Looks clean!")).toBeVisible();
+    await expect
+      .element(page.getByTestId("pr-dock-top-bar").getByRole("button", { name: "Review" }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Merge pull request" })).toBeVisible();
+
+    const infoRail = page.getByTestId("pr-dock-info-rail");
+    await expect.element(infoRail).toBeVisible();
+    await expect.element(infoRail.getByText("alice")).toBeVisible();
+    await expect.element(infoRail.getByText("@platform")).toBeVisible();
+    await expect.element(infoRail.getByText("Owner")).toBeVisible();
+    await expect.element(infoRail.getByText("not-self-approvable")).toBeVisible();
+    await expect.element(infoRail.getByText("1/2")).toBeVisible();
+
+    await infoRail.getByRole("tab", { name: "Chat" }).click();
+    await expect.element(infoRail.getByRole("button", { name: /Fix findings/ })).toBeVisible();
+    await infoRail.getByRole("tab", { name: "Info" }).click();
 
     await page.getByRole("button", { name: "Open on GitHub" }).click();
     expect(openExternalMock).toHaveBeenCalledWith("https://github.com/openai/codex/pull/99");
@@ -306,21 +377,26 @@ describe("PullRequestDockPane", () => {
       }),
     ]);
 
-    await page.getByRole("tab", { name: /Changes/ }).click();
+    const readiness = page.getByRole("button", { name: /1\/2 checks passed · 1 pending/ });
+    await readiness.click();
+    await expect.element(page.getByRole("button", { name: /e2e-tests Running/ })).toBeVisible();
+
     const diffViewport = page.getByTestId("pr-dock-diff-viewport");
     await expect.element(diffViewport).toBeVisible();
     await expect.element(diffViewport).toHaveAttribute("data-diff-mode", "stacked");
 
-    await expect.element(page.getByText("PullRequestDockPane.tsx")).toBeVisible();
-    await expect.element(page.getByText("@@ -10,3 +10,4 @@ PullRequestDockPane")).toBeVisible();
-    await expect.element(page.getByText("PullRequestService.ts")).toBeVisible();
-
-    const peerButton = page.getByRole("button", { name: /PullRequestService\.ts/ });
-    await expect.element(peerButton).toHaveAttribute("aria-expanded", "false");
-    await peerButton.click();
-    await expect.element(peerButton).toHaveFocus();
-    await expect.element(peerButton).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("button", { name: "Files" }).click();
+    const fileTree = page.getByTestId("pr-dock-file-tree");
+    await expect.element(fileTree).toBeVisible();
+    await fileTree.getByRole("button", { name: /PullRequestService\.ts/ }).click();
     await expect.element(page.getByText("@@ -1,2 +1,3 @@ PullRequestService")).toBeVisible();
+
+    const viewedCheckbox = page.getByRole("checkbox", {
+      name: "Mark src/PullRequestDockPane.tsx as viewed",
+    });
+    await viewedCheckbox.click();
+    await expect.element(page.getByText("1/2 viewed")).toBeVisible();
+    await viewedCheckbox.click();
 
     await page.getByRole("button", { name: "Ask SynMate →" }).first().click();
     const draftPrompt = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt ?? "";
@@ -332,14 +408,15 @@ describe("PullRequestDockPane", () => {
     await expect.element(diffViewport).toHaveAttribute("data-diff-mode", "split");
 
     await page.getByRole("tab", { name: /Commits/ }).click();
+    await expect.element(page.getByText("Current")).toBeVisible();
     await expect.element(page.getByText("feat(pr): polish right dock")).toBeVisible();
     await expect.element(page.getByText("abc1234")).toBeVisible();
 
-    await page.getByRole("tab", { name: /Comments/ }).click();
+    await page.getByRole("tab", { name: /Discussion/ }).click();
     await expect.element(page.getByText("Looks clean!")).toBeVisible();
   });
 
-  it("keeps narrow tabs in place and loads the diff only when selected", async () => {
+  it("supports keyboard navigation across overview tabs and clean empty states in narrow dock", async () => {
     detailMock.mockResolvedValue(
       makeExternalDetail({
         reviewDecision: "REVIEW_REQUIRED",
@@ -357,38 +434,24 @@ describe("PullRequestDockPane", () => {
       </QueryClientProvider>,
     );
 
-    const readiness = page.getByRole("button", { name: /1\/1 checks passed · Review required/ });
-    await expect.element(readiness).toBeVisible();
-    const summary = page.getByRole("tab", { name: /Summary/ });
-    const changes = page.getByRole("tab", { name: /Changes/ });
-    await summary.click();
-    const tabPositions = () =>
-      page
-        .getByRole("tab")
-        .elements()
-        .map((tab) => {
-          const { x, y, width, height } = tab.getBoundingClientRect();
-          return { x, y, width, height };
-        });
-    const initial = tabPositions();
-    await userEvent.keyboard("{ArrowLeft}");
-    await expect.element(changes).toHaveFocus();
-    await expect.element(summary).toHaveAttribute("aria-selected", "true");
-    expect(diffMock).not.toHaveBeenCalled();
-    await userEvent.keyboard("{Enter}");
+    const descriptionTab = page.getByRole("tab", { name: "Description" });
+    const discussionTab = page.getByRole("tab", { name: "Discussion" });
+    await expect.element(descriptionTab).toBeVisible();
+    await expect.element(page.getByText("No assignees")).toBeVisible();
+    await expect.element(page.getByText("No reviewers")).toBeVisible();
     await expect.element(page.getByText("This pull request has no file changes.")).toBeVisible();
-    await expect.element(page.getByRole("tabpanel", { name: /Changes/ })).toBeVisible();
-    expect(tabPositions()).toEqual(initial);
-    await page.getByRole("tab", { name: /Comments/ }).click();
-    await expect.element(page.getByText("No comments")).toBeVisible();
-    await page.getByRole("tab", { name: /Commits/ }).click();
-    await expect.element(page.getByText("No commits to show.")).toBeVisible();
 
-    await readiness.click();
-    await expect.element(page.getByRole("button", { name: /typecheck Succeeded/ })).toBeVisible();
+    await descriptionTab.click();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(discussionTab).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("No comments")).toBeVisible();
+
+    await page.getByRole("tab", { name: "Commits" }).click();
+    await expect.element(page.getByText("No commits to show.")).toBeVisible();
   });
 
-  it("keeps the PR header and tabs available when the diff fails", async () => {
+  it("keeps the PR header and overview tabs available when the diff fails", async () => {
     const detail = deferred<PullRequestDetail>();
     detailMock.mockReturnValue(detail.promise);
     diffMock.mockRejectedValue(new Error("GitHub did not return the patch."));
@@ -408,7 +471,7 @@ describe("PullRequestDockPane", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load the diff.");
     await expect.element(page.getByText("GitHub did not return the patch.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Open on GitHub" })).toBeVisible();
-    await page.getByRole("tab", { name: /Summary/ }).click();
+    await page.getByRole("tab", { name: /Discussion/ }).click();
     await expect.element(page.getByText("Looks clean!")).toBeVisible();
   });
 
