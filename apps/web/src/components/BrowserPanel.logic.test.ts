@@ -408,6 +408,51 @@ describe("resolveBrowserAddressSync", () => {
       syncedValue: "https://x.com/",
     });
   });
+
+  it("adopts a redirected tab url on switch back when the saved draft matches the last synced url", () => {
+    expect(
+      resolveBrowserAddressSync({
+        activeTabId: "tab-1",
+        previousActiveTabId: "tab-2",
+        savedDraft: "https://example.org/old",
+        nextDisplayValue: "https://example.org/new",
+        lastSyncedValue: "https://example.org/old",
+        isEditing: false,
+      }),
+    ).toEqual({
+      type: "replace",
+      value: "https://example.org/new",
+      syncedValue: "https://example.org/new",
+    });
+  });
+
+  it("syncs to the latest url once editing ends after navigation finished while focused", () => {
+    expect(
+      resolveBrowserAddressSync({
+        activeTabId: "tab-1",
+        previousActiveTabId: "tab-1",
+        savedDraft: undefined,
+        nextDisplayValue: "https://example.org/new",
+        lastSyncedValue: "https://example.org/old",
+        isEditing: true,
+      }),
+    ).toEqual({ type: "keep" });
+
+    expect(
+      resolveBrowserAddressSync({
+        activeTabId: "tab-1",
+        previousActiveTabId: "tab-1",
+        savedDraft: undefined,
+        nextDisplayValue: "https://example.org/new",
+        lastSyncedValue: "https://example.org/old",
+        isEditing: false,
+      }),
+    ).toEqual({
+      type: "replace",
+      value: "https://example.org/new",
+      syncedValue: "https://example.org/new",
+    });
+  });
 });
 
 describe("browserWebviewInitialUrl", () => {

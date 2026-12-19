@@ -210,7 +210,7 @@ function wakeHiddenEntryForDisplay(entry: TerminalRuntimeEntry): void {
   if (entry.needsSnapshotReconcileOnShow) {
     clearHiddenOutputBuffer(entry);
     if (entry.opened && !entry.hasHandledExit) {
-      reconcileTerminalSnapshot(entry, { recoverHiddenGap: true });
+      reconcileTerminalSnapshot(entry, { recoverGap: true });
     } else {
       entry.needsSnapshotReconcileOnShow = false;
     }
@@ -800,13 +800,13 @@ async function sendTerminalInput(
 
 function reconcileTerminalSnapshot(
   entry: TerminalRuntimeEntry,
-  options?: { readonly recoverHiddenGap?: boolean; readonly attempt?: number },
+  options?: { readonly recoverGap?: boolean; readonly attempt?: number },
 ): void {
   if (entry.disposed || !entry.opened || entry.hasHandledExit) return;
   const api = readNativeApi();
   if (!api) return;
 
-  const recoverHiddenGap = options?.recoverHiddenGap === true;
+  const recoverGap = options?.recoverGap === true;
   const attempt = options?.attempt ?? 0;
   const outputEventVersionAtRequest = entry.outputEventVersion;
   const requestId = ++entry.snapshotReconcileRequestId;
@@ -830,14 +830,9 @@ function reconcileTerminalSnapshot(
       }
 
       if (entry.outputEventVersion !== outputEventVersionAtRequest) {
-        // Replaying a superseded snapshot would erase live output received after it.
-        if (
-          recoverHiddenGap &&
-          entry.needsSnapshotReconcileOnShow &&
-          isEntryActivelyVisible(entry)
-        ) {
+        if (recoverGap && entry.needsSnapshotReconcileOnShow && isEntryActivelyVisible(entry)) {
           if (attempt < MAX_IMMEDIATE_SNAPSHOT_RECOVERY_RETRIES) {
-            reconcileTerminalSnapshot(entry, { recoverHiddenGap: true, attempt: attempt + 1 });
+            reconcileTerminalSnapshot(entry, { recoverGap: true, attempt: attempt + 1 });
           } else {
             window.setTimeout(() => {
               if (
@@ -845,7 +840,7 @@ function reconcileTerminalSnapshot(
                 entry.needsSnapshotReconcileOnShow &&
                 isEntryActivelyVisible(entry)
               ) {
-                reconcileTerminalSnapshot(entry, { recoverHiddenGap: true, attempt });
+                reconcileTerminalSnapshot(entry, { recoverGap: true, attempt });
               }
             }, OPEN_SNAPSHOT_RECONCILE_DELAY_MS);
           }
@@ -864,8 +859,7 @@ function reconcileTerminalSnapshot(
         return;
       }
 
-      // A hidden clear can leave a valid empty snapshot that still must reset xterm.
-      if (recoverHiddenGap || snapshotHasReplayPayload(snapshot)) {
+      if (recoverGap || snapshotHasReplayPayload(snapshot)) {
         replaySnapshot(entry, snapshot, () => {
           if (!entry.disposed && entry.snapshotReconcileRequestId === requestId) {
             entry.needsSnapshotReconcileOnShow = false;
@@ -1038,11 +1032,11 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
   const unsubscribeTransportState = addWsTransportStateListener((state) => {
     if (entry.disposed || !entry.opened || entry.hasHandledExit) return;
     if (state === "open") {
+      entry.needsSnapshotReconcileOnShow = true;
       if (isEntryActivelyVisible(entry)) {
-        reconcileTerminalSnapshot(entry);
+        reconcileTerminalSnapshot(entry, { recoverGap: true });
       } else {
         clearHiddenOutputBuffer(entry);
-        entry.needsSnapshotReconcileOnShow = true;
       }
       return;
     }
@@ -1202,6 +1196,7 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
       }
 
       if (event.type === "started" || event.type === "restarted") {
+        entry.outputEventVersion += 1;
         entry.hasHandledExit = false;
         if (!isEntryActivelyVisible(entry)) {
           clearPendingWrites(entry);
@@ -1215,12 +1210,14 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
         if (shouldReplaySnapshot) {
           replaySnapshot(entry, event.snapshot, () => setRuntimeStatus(entry, "ready"));
         } else {
+          entry.needsSnapshotReconcileOnShow = false;
           setRuntimeStatus(entry, "ready");
         }
         return;
       }
 
       if (event.type === "cleared") {
+        entry.outputEventVersion += 1;
         entry.titleInputBuffer = "";
         entry.linkMatchCache.clear();
         clearPendingWrites(entry);
@@ -1229,6 +1226,8 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
           entry.needsSnapshotReconcileOnShow = true;
           return;
         }
+        entry.needsSnapshotReconcileOnShow = false;
+        setRuntimeStatus(entry, "ready");
         terminal.clear();
         terminal.write("\u001bc");
         return;

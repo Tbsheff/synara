@@ -152,3 +152,64 @@ it.each([
     queryClient.clear();
   },
 );
+
+it("restores a usable dock terminal mapping when replacement open fails after closing an idle pane", async () => {
+  const project = makeProject();
+  const thread = makeThread({ projectId: project.id });
+  const store = useTerminalStateStore.getState();
+  const scopeId = dockTerminalThreadId(thread.id);
+  store.ensureDockTerminal(scopeId, "action-pane", "original-shell");
+  store.ensureDockTerminal(scopeId, "sibling-pane", "sibling-shell");
+  useRightDockStore.getState().openPane(thread.id, { kind: "terminal", paneId: "sibling-pane" });
+  useRightDockStore.getState().openPane(thread.id, { kind: "terminal", paneId: "action-pane" });
+
+  api.terminal.open.mockRejectedValueOnce(new Error("open failed"));
+  const setThreadError = vi.fn();
+  const queryClient = new QueryClient();
+
+  function ScriptAction() {
+    const { runProjectScript } = useChatProjectScripts({
+      activeThreadId: thread.id,
+      activeThread: thread,
+      activeProject: project,
+      gitCwd: project.cwd,
+      isGroupContainer: false,
+      setThreadError,
+    });
+    return (
+      <button
+        onClick={() =>
+          void runProjectScript(
+            {
+              id: "build",
+              name: "Build",
+              command: "bun run build",
+              icon: "play",
+              runOnWorktreeCreate: false,
+            },
+            { rememberAsLastInvoked: false },
+          )
+        }
+      >
+        Run build
+      </button>
+    );
+  }
+
+  const view = await render(
+    <QueryClientProvider client={queryClient}>
+      <ScriptAction />
+    </QueryClientProvider>,
+  );
+
+  await page.getByRole("button", { name: "Run build" }).click();
+  await expect.poll(() => setThreadError.mock.lastCall?.[1]).toBe("open failed");
+
+  const nextState = useTerminalStateStore.getState().terminalStateByThreadId[scopeId]!;
+  expect(nextState.dockTerminalIdsByPaneId?.["sibling-pane"]).toBe("sibling-shell");
+  expect(nextState.dockTerminalIdsByPaneId?.["action-pane"]).toBeTruthy();
+  expect(nextState.dockTerminalIdsByPaneId?.["action-pane"]).not.toBe("original-shell");
+
+  await view.unmount();
+  queryClient.clear();
+});
