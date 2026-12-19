@@ -1553,3 +1553,103 @@ it("synchronizes steps and timeline progression with a flat unframed diagram wit
     observer.disconnect();
   }
 });
+
+it("stacks short LR walkthrough diagrams vertically and wraps diff lines cleanly at 380px and 320px narrow panes", async () => {
+  for (const width of [380, 320] as const) {
+    const { screen } = await mountBlocks(
+      {
+        state: { step: 0 },
+        blocks: [
+          {
+            type: "diff",
+            title: "Close partial JSON blocks safely",
+            filename: "apps/web/src/components/chat/streamingInlineVisual.logic.ts",
+            language: "ts",
+            original: [
+              "export function parsePartialTail(raw: string): unknown {",
+              "  if (!raw.endsWith('}')) {",
+              "    return null;",
+              "  }",
+              "  return JSON.parse(raw);",
+              "}",
+            ].join("\n"),
+            revised: [
+              "export function parsePartialTail(raw: string): unknown {",
+              "  const closed = autoCloseJsonPrefix(raw);",
+              "  if (closed === null) {",
+              "    return null;",
+              "  }",
+              "  return tryParseNormalizedBlock(closed);",
+              "}",
+            ].join("\n"),
+          },
+          {
+            type: "diagram",
+            title: "Execution Pipeline",
+            direction: "LR",
+            stepBind: "step",
+            nodes: [
+              { id: "parse", label: "Parse Stream", detail: "Auto-close prefix" },
+              { id: "validate", label: "Normalize Spec", detail: "Bind state & AST" },
+              { id: "render", label: "Render Surface", detail: "Zero-CLS updates" },
+            ],
+            edges: [
+              { from: "parse", to: "validate" },
+              { from: "validate", to: "render" },
+            ],
+          },
+          {
+            type: "list",
+            title: "Walkthrough Steps",
+            style: "steps",
+            stepBind: "step",
+            items: [
+              { title: "Auto-close streaming prefix", nodeId: "parse" },
+              { title: "Bind reactive expressions", nodeId: "validate" },
+              { title: "Commit stable layout", nodeId: "render" },
+            ],
+          },
+        ],
+      },
+      vi.fn(),
+      undefined,
+      width,
+    );
+
+    await expect.element(screen.getByRole("tab", { name: "Diff" })).toBeVisible();
+    await waitAnimationFrames(8);
+
+    const figure = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
+    expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth + 1);
+
+    const diffSection = document.querySelector<HTMLElement>("[data-diff-overflow]")!;
+    expect(diffSection.getAttribute("data-diff-overflow")).toBe("wrap");
+    const wrapButton = screen.getByRole("button", { name: "Wrap" });
+    await expect.element(wrapButton).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(wrapButton);
+    await waitAnimationFrames(4);
+    expect(diffSection.getAttribute("data-diff-overflow")).toBe("scroll");
+    await expect.element(wrapButton).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(wrapButton);
+    await waitAnimationFrames(4);
+    expect(diffSection.getAttribute("data-diff-overflow")).toBe("wrap");
+
+    const svg = document.querySelector<SVGSVGElement>(".inline-visual-diagram-svg")!;
+    expect(svg.getAttribute("data-diagram-orientation")).toBe("TD");
+    const figureRect = figure.getBoundingClientRect();
+    for (const nodeId of ["parse", "validate", "render"]) {
+      const nodeEl = document.querySelector<SVGGElement>(`[data-diagram-node-id="${nodeId}"]`)!;
+      const nodeRect = nodeEl.getBoundingClientRect();
+      expect(nodeRect.left).toBeGreaterThanOrEqual(figureRect.left - 1);
+      expect(nodeRect.right).toBeLessThanOrEqual(figureRect.right + 1);
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: "Next step" }));
+    await waitAnimationFrames(4);
+    await expect.element(screen.getByText("2 / 3")).toBeVisible();
+    expect(
+      document.querySelector('[data-diagram-node-id="validate"]')?.getAttribute("data-active"),
+    ).toBe("true");
+    await unmountBlocks();
+  }
+});

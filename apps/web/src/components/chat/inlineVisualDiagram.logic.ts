@@ -600,6 +600,20 @@ function cacheDiagramLayout(
   diagramLayoutLruCache.set(key, layout);
 }
 
+const DIAGRAM_STACK_MAX_NODES = 6;
+const DIAGRAM_STACK_READABLE_RATIO = 0.92;
+
+export function shouldStackDiagramVertically(
+  block: InlineVisualDiagramBlock,
+  layoutWidth: number,
+  containerWidth: number,
+): boolean {
+  if ((block.direction ?? "LR") !== "LR") return false;
+  if (block.nodes.length > DIAGRAM_STACK_MAX_NODES) return false;
+  if (containerWidth <= 0) return false;
+  return containerWidth < layoutWidth * DIAGRAM_STACK_READABLE_RATIO;
+}
+
 export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): DiagramLayout {
   const byRef = diagramLayoutRefCache.get(block);
   if (byRef) return byRef;

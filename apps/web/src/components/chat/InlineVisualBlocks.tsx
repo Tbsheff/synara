@@ -425,7 +425,7 @@ function VisualPanel({
               aria-label={t("chat:expandVisual")}
               title={t("chat:expandVisual")}
               onClick={onExpand}
-              className="inline-visual-press inline-visual-hit-target inline-flex size-[26px] cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="inline-visual-press inline-visual-hit-target-y inline-flex size-[26px] cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>

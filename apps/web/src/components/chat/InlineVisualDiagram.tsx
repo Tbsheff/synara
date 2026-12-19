@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Maximize2 } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -6,6 +6,7 @@ import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import {
   diagramDiamondPath,
   layoutInlineVisualDiagram,
+  shouldStackDiagramVertically,
   type DiagramLayout,
   type InlineVisualDiagramBlock,
   type PositionedDiagramEdge,
@@ -196,6 +197,7 @@ function DiagramNodeGroup({
 
 function DiagramSvg({
   layout,
+  direction,
   title,
   markerPrefix,
   fitToContainer,
@@ -204,6 +206,7 @@ function DiagramSvg({
   onHoverChange,
 }: {
   readonly layout: DiagramLayout;
+  readonly direction: "LR" | "TD";
   readonly title: string | undefined;
   readonly markerPrefix: string;
   readonly fitToContainer: boolean;
@@ -221,6 +224,7 @@ function DiagramSvg({
     <svg
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       data-active-node-id={activeNodeId ?? undefined}
+      data-diagram-orientation={direction}
       className={cn(
         "inline-visual-diagram-svg mx-auto block h-auto shrink-0 select-none",
         fitToContainer ? "w-full max-w-full" : "max-w-none",
@@ -350,16 +354,45 @@ export function InlineVisualDiagram({
   readonly activeNodeId?: string | null | undefined;
 }) {
   const baseMarkerId = useId().replaceAll(":", "");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [fitInDialog, setFitInDialog] = useState(true);
   const [overflows, setOverflows] = useState(false);
   const [hover, setHover] = useState<DiagramHover>(null);
-  const layout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (el === null) return;
+    const measure = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) {
+        setContainerWidth((previous) => (previous === next ? previous : next));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const baseDirection: "LR" | "TD" = block.direction ?? "LR";
+  const baseLayout = useMemo(() => layoutInlineVisualDiagram(block), [block]);
+  const stackedVertically = shouldStackDiagramVertically(block, baseLayout.width, containerWidth);
+  const inlineDirection: "LR" | "TD" = stackedVertically ? "TD" : baseDirection;
+  const inlineLayout = useMemo(
+    () =>
+      stackedVertically ? layoutInlineVisualDiagram({ ...block, direction: "TD" }) : baseLayout,
+    [stackedVertically, block, baseLayout],
+  );
   const resolvedActiveNodeId =
-    activeNodeId && layout.nodes.some((node) => node.id === activeNodeId) ? activeNodeId : null;
+    activeNodeId && inlineLayout.nodes.some((node) => node.id === activeNodeId)
+      ? activeNodeId
+      : null;
 
   return (
-    <div className="group/diagram relative flex min-w-0 flex-col gap-2">
+    <div ref={containerRef} className="group/diagram relative flex min-w-0 flex-col gap-2">
       {block.title ? (
         <div className="flex min-h-6 items-center justify-between gap-2">
           <div className="min-w-0 text-ui-xs font-medium text-balance text-muted-foreground">
@@ -370,7 +403,7 @@ export function InlineVisualDiagram({
             size="xs"
             variant="ghost"
             className={cn(
-              "inline-visual-press inline-visual-hit-target h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
+              "inline-visual-press inline-visual-hit-target-y h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
               overflows
                 ? "opacity-90 hover:opacity-100"
                 : "opacity-0 group-hover/diagram:opacity-100",
@@ -387,7 +420,7 @@ export function InlineVisualDiagram({
           size="xs"
           variant="ghost"
           className={cn(
-            "inline-visual-press inline-visual-hit-target absolute top-0 right-0 z-10 h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
+            "inline-visual-press inline-visual-hit-target-y absolute top-0 right-0 z-10 h-6 shrink-0 gap-1 px-1.5 text-ui-xs whitespace-nowrap text-muted-foreground focus-visible:opacity-100",
             overflows
               ? "opacity-90 hover:opacity-100"
               : "opacity-0 group-hover/diagram:opacity-100",
@@ -400,10 +433,11 @@ export function InlineVisualDiagram({
       )}
       <InlineVisualScrollArea scrollClassName="py-1" onOverflowChange={setOverflows}>
         <DiagramSvg
-          layout={layout}
+          layout={inlineLayout}
+          direction={inlineDirection}
           title={block.title}
           markerPrefix={`synara-${baseMarkerId}-inline`}
-          fitToContainer={false}
+          fitToContainer={stackedVertically}
           hover={hover}
           activeNodeId={resolvedActiveNodeId}
           onHoverChange={setHover}
@@ -440,7 +474,8 @@ export function InlineVisualDiagram({
           <DialogPanel className="p-0" scrollFade={false}>
             <InlineVisualScrollArea scrollClassName="py-2">
               <DiagramSvg
-                layout={layout}
+                layout={baseLayout}
+                direction={baseDirection}
                 title={block.title}
                 markerPrefix={`synara-${baseMarkerId}-dialog`}
                 fitToContainer={fitInDialog}
