@@ -168,7 +168,7 @@ const CalculatorBlock = Schema.Struct({
       decimals: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))),
       emphasis: Schema.optional(Schema.Boolean),
     }),
-    1,
+    0,
     8,
   ),
 });

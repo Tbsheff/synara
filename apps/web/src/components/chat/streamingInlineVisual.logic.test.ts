@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  autoClosePartialJson,
   buildStreamingInlineVisualKey,
   parseStreamingInlineVisual,
 } from "./streamingInlineVisual.logic";
@@ -257,7 +258,7 @@ describe("parseStreamingInlineVisual", () => {
     }
   });
 
-  it("extracts completed blocks progressively while streaming incomplete JSON", () => {
+  it("extracts completed blocks and streams the incomplete tail block progressively", () => {
     const partial = `{
       "title": "Build Timings",
       "blocks": [
@@ -267,12 +268,135 @@ describe("parseStreamingInlineVisual", () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.partial).toBe(true);
     expect(parsed?.title).toBe("Build Timings");
-    expect(parsed?.spec.blocks).toHaveLength(1);
+    expect(parsed?.spec.blocks).toHaveLength(2);
     expect(parsed?.spec.blocks[0]?.type).toBe("stats");
+    expect(parsed?.spec.blocks[1]).toEqual({
+      type: "callout",
+      tone: "info",
+      text: "Still strea",
+    });
 
     const nextChunk = `${partial}ming more tokens inside block two`;
     const parsedNext = parseStreamingInlineVisual(nextChunk, true);
-    expect(parsedNext).toBe(parsed);
+    expect(parsedNext?.spec.blocks[1]).toEqual({
+      type: "callout",
+      tone: "info",
+      text: "Still streaming more tokens inside block two",
+    });
+
+    const partialKeyA = `{
+      "title": "Build Timings",
+      "blocks": [
+        { "type": "stats", "items": [{ "title": "Total", "value": "109s", "tone": "success" }] },
+        { "type": "callout", "to`;
+    const partialKeyB = `${partialKeyA}ne`;
+    const cachedA = parseStreamingInlineVisual(partialKeyA, true);
+    const cachedB = parseStreamingInlineVisual(partialKeyB, true);
+    expect(cachedA?.spec.blocks).toHaveLength(1);
+    expect(cachedB).toBe(cachedA);
+  });
+
+  it("renders partial table rows, diagram nodes, list items, bar-chart items, and calculator inputs before closing", () => {
+    const partialTable = `{"title":"Checks","blocks":[{"type":"table","columns":["Suite","Status"],"rows":[["web","Passed"],["server","Runn`;
+    const tableParsed = parseStreamingInlineVisual(partialTable, true);
+    expect(tableParsed?.partial).toBe(true);
+    expect(tableParsed?.spec.blocks[0]).toEqual({
+      type: "table",
+      columns: [{ label: "Suite" }, { label: "Status" }],
+      rows: [
+        ["web", "Passed"],
+        ["server", "Runn"],
+      ],
+    });
+
+    const partialTableEmptyNextRow = `{"title":"Checks","blocks":[{"type":"table","columns":["Suite","Status"],"rows":[["web","Passed"],[`;
+    const tableEmptyNextParsed = parseStreamingInlineVisual(partialTableEmptyNextRow, true);
+    expect(tableEmptyNextParsed?.spec.blocks[0]).toEqual({
+      type: "table",
+      columns: [{ label: "Suite" }, { label: "Status" }],
+      rows: [["web", "Passed"]],
+    });
+
+    const partialDiagram = `{"title":"Pipeline","blocks":[{"type":"diagram","direction":"LR","nodes":[{"id":"a","label":"Client"},{"id":"b","label":"API"`;
+    const diagramParsed = parseStreamingInlineVisual(partialDiagram, true);
+    expect(diagramParsed?.spec.blocks[0]).toEqual({
+      type: "diagram",
+      direction: "LR",
+      nodes: [
+        { id: "a", label: "Client" },
+        { id: "b", label: "API" },
+      ],
+      edges: [],
+    });
+
+    const partialList = `{"title":"Checklist","blocks":[{"type":"list","style":"checklist","items":[{"title":"Typecheck","status":"done"},{"title":"Lint","detail":"oxlint`;
+    const listParsed = parseStreamingInlineVisual(partialList, true);
+    expect(listParsed?.spec.blocks[0]).toEqual({
+      type: "list",
+      title: undefined,
+      style: "checklist",
+      items: [
+        { title: "Typecheck", status: "done" },
+        { title: "Lint", detail: "oxlint" },
+      ],
+    });
+
+    const partialBarChart = `{"title":"Latency","blocks":[{"type":"bar-chart","unit":"ms","items":[{"label":"Cold","value":120},{"label":"Warm","val`;
+    const barParsed = parseStreamingInlineVisual(partialBarChart, true);
+    expect(barParsed?.spec.blocks[0]).toEqual({
+      type: "bar-chart",
+      unit: "ms",
+      items: [{ label: "Cold", value: 120 }],
+    });
+
+    const partialCalculator = `{"title":"Sizing","blocks":[{"type":"calculator","inputs":[{"id":"workers","label":"Workers","value":4},{"id":"rate","label":"Rate","value":12`;
+    const calcParsed = parseStreamingInlineVisual(partialCalculator, true);
+    expect(calcParsed?.partial).toBe(true);
+    expect(calcParsed?.spec.blocks[0]).toEqual({
+      type: "calculator",
+      inputs: [
+        { id: "workers", label: "Workers", value: 4 },
+        { id: "rate", label: "Rate", value: 12 },
+      ],
+      outputs: [],
+    });
+    expect(
+      parseStreamingInlineVisual(
+        JSON.stringify({
+          title: "Sizing",
+          blocks: [
+            { type: "calculator", inputs: [{ id: "w", label: "W", value: 1 }], outputs: [] },
+          ],
+        }),
+        false,
+      ),
+    ).toBeNull();
+  });
+
+  it("auto-closes partial JSON fragments safely across escape sequences, partial literals, and trailing tokens", () => {
+    expect(JSON.parse(autoClosePartialJson('{"type":"callout","text":"hello\\')!)).toEqual({
+      type: "callout",
+      text: "hello",
+    });
+    expect(JSON.parse(autoClosePartialJson('{"type":"callout","text":"hi\\u00')!)).toEqual({
+      type: "callout",
+      text: "hi",
+    });
+    expect(JSON.parse(autoClosePartialJson('{"type":"table","rows":[["a",tr')!)).toEqual({
+      type: "table",
+      rows: [["a"]],
+    });
+    expect(
+      JSON.parse(autoClosePartialJson('{"type":"bar-chart","items":[{"label":"A","value":12.')!),
+    ).toEqual({
+      type: "bar-chart",
+      items: [{ label: "A" }],
+    });
+    expect(JSON.parse(autoClosePartialJson('{"type":"list","items":[{"title":"A"},')!)).toEqual({
+      type: "list",
+      items: [{ title: "A" }],
+    });
+    expect(autoClosePartialJson("not-an-object")).toBeNull();
   });
 
   it("returns null while an incomplete bare single-block payload is still streaming", () => {

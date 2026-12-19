@@ -680,6 +680,7 @@ function normalizeTableRow(
   columnsWithKeys: readonly NormalizedTableColumnEntry[],
 ): Array<string | number | null> | null {
   if (Array.isArray(rawRow)) {
+    if (rawRow.length === 0) return null;
     const row: Array<string | number | null> = [];
     for (let i = 0; i < columnsWithKeys.length; i += 1) {
       row.push(normalizeTableCell(rawRow[i]));
@@ -880,17 +881,26 @@ function normalizeCalculatorOutput(entry: unknown): Record<string, unknown> | nu
   };
 }
 
-function normalizeCalculatorBlock(raw: Record<string, unknown>): Record<string, unknown> | null {
-  if (!Array.isArray(raw.inputs) || !Array.isArray(raw.outputs)) return null;
+interface NormalizeStreamingOptions {
+  readonly allowPartialTail?: boolean | undefined;
+}
+
+function normalizeCalculatorBlock(
+  raw: Record<string, unknown>,
+  options?: NormalizeStreamingOptions,
+): Record<string, unknown> | null {
+  if (!Array.isArray(raw.inputs)) return null;
   const inputs = raw.inputs
     .slice(0, 8)
     .map(normalizeCalculatorInput)
     .filter((entry): entry is Record<string, unknown> => entry !== null);
-  const outputs = raw.outputs
+  const rawOutputs = Array.isArray(raw.outputs) ? raw.outputs : [];
+  const outputs = rawOutputs
     .slice(0, 8)
     .map(normalizeCalculatorOutput)
     .filter((entry): entry is Record<string, unknown> => entry !== null);
-  if (inputs.length === 0 || outputs.length === 0) return null;
+  if (inputs.length === 0) return null;
+  if (outputs.length === 0 && !options?.allowPartialTail) return null;
   const title = toOptionalText(raw.title, 120);
   return {
     type: "calculator",
@@ -1290,6 +1300,7 @@ const LEAF_NORMALIZERS: Readonly<
     (
       raw: Record<string, unknown>,
       styleFallback?: "checklist" | "steps",
+      options?: NormalizeStreamingOptions,
     ) => Record<string, unknown> | null
   >
 > = {
@@ -1304,7 +1315,7 @@ const LEAF_NORMALIZERS: Readonly<
   list: normalizeListBlock,
   callout: normalizeCalloutBlock,
   compare: normalizeCompareBlock,
-  calculator: normalizeCalculatorBlock,
+  calculator: (raw, _styleFallback, options) => normalizeCalculatorBlock(raw, options),
   choices: normalizeChoicesBlock,
   diagram: normalizeDiagramBlock,
   "donut-chart": normalizeDonutChartBlock,
@@ -1317,15 +1328,19 @@ const LEAF_NORMALIZERS: Readonly<
   "tree-table": normalizeTreeTableBlock,
 };
 
-function normalizeLeafBlock(raw: unknown): Record<string, unknown> | null {
+function normalizeLeafBlock(
+  raw: unknown,
+  options?: NormalizeStreamingOptions,
+): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
   const resolved = resolveBlockType(raw.type);
   if (!resolved || resolved.type === "tabs") return null;
-  return LEAF_NORMALIZERS[resolved.type](raw, resolved.listStyleFallback);
+  return LEAF_NORMALIZERS[resolved.type](raw, resolved.listStyleFallback, options);
 }
 
 function normalizeTabEntry(
   tab: unknown,
+  options?: NormalizeStreamingOptions,
 ): { readonly label: string; readonly blocks: Record<string, unknown>[] } | null {
   if (!isRecord(tab)) return null;
   const label = firstOptionalText([tab.label, tab.title, tab.name], 40);
@@ -1337,21 +1352,24 @@ function normalizeTabEntry(
   if (!label || !rawBlocks) return null;
   const blocks = rawBlocks
     .slice(0, INLINE_VISUAL_MAX_BLOCKS)
-    .map(normalizeLeafBlock)
+    .map((entry) => normalizeLeafBlock(entry, options))
     .filter((entry): entry is Record<string, unknown> => entry !== null);
   return blocks.length > 0 ? { label, blocks } : null;
 }
 
-function normalizeBlock(raw: unknown): Record<string, unknown> | null {
+function normalizeBlock(
+  raw: unknown,
+  options?: NormalizeStreamingOptions,
+): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
   const resolved = resolveBlockType(raw.type);
   if (!resolved) return null;
-  if (resolved.type !== "tabs") return normalizeLeafBlock(raw);
+  if (resolved.type !== "tabs") return normalizeLeafBlock(raw, options);
   const rawTabs = raw.tabs ?? raw.items;
   if (!Array.isArray(rawTabs)) return null;
   const tabs = rawTabs
     .slice(0, 6)
-    .map(normalizeTabEntry)
+    .map((entry) => normalizeTabEntry(entry, options))
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   return tabs.length >= 2 ? { type: "tabs", tabs } : null;
 }
@@ -1480,7 +1498,10 @@ function coerceVisualEnvelope(raw: unknown): {
   };
 }
 
-function normalizeStreamingVisualObject(raw: unknown): {
+function normalizeStreamingVisualObject(
+  raw: unknown,
+  options?: NormalizeStreamingOptions,
+): {
   title: string;
   spec: InlineVisualSpec;
 } | null {
@@ -1489,7 +1510,7 @@ function normalizeStreamingVisualObject(raw: unknown): {
 
   const normalizedBlocks = envelope.rawBlocks
     .slice(0, INLINE_VISUAL_MAX_BLOCKS)
-    .map(normalizeBlock)
+    .map((block) => normalizeBlock(block, options))
     .filter((block): block is Record<string, unknown> => block !== null);
   if (normalizedBlocks.length === 0) return null;
 
@@ -1526,42 +1547,314 @@ function unescapeJsonString(raw: string): string {
   }
 }
 
-function extractCompletedBlocksFromPartialJson(clean: string): {
-  readonly completedSlice: string;
+const MAX_AUTOCLOSE_DEPTH = 32;
+const COMPLETE_JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+type PartialJsonContainer =
+  | {
+      readonly kind: "object";
+      expect: "key_or_end" | "colon" | "value" | "comma_or_end";
+      lastCompleteEnd: number;
+    }
+  | {
+      readonly kind: "array";
+      expect: "value_or_end" | "comma_or_end";
+      lastCompleteEnd: number;
+    };
+
+function skipAsciiWhitespace(input: string, index: number): number {
+  let i = index;
+  while (i < input.length) {
+    const code = input.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function scanJsonStringEnd(input: string, quoteIndex: number): number {
+  let i = quoteIndex + 1;
+  while (i < input.length) {
+    const ch = input[i]!;
+    if (ch === "\\") {
+      if (i + 1 >= input.length) return -1;
+      if (input[i + 1] === "u") {
+        if (i + 5 >= input.length) return -1;
+        i += 6;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"') return i + 1;
+    i += 1;
+  }
+  return -1;
+}
+
+function stripIncompleteStringEscape(slice: string): string {
+  const unicodePartial = /\\u[0-9a-fA-F]{0,3}$/.exec(slice);
+  if (unicodePartial) {
+    let slashCount = 0;
+    for (let i = unicodePartial.index - 1; i >= 0 && slice[i] === "\\"; i -= 1) {
+      slashCount += 1;
+    }
+    if (slashCount % 2 === 0) {
+      return slice.slice(0, unicodePartial.index);
+    }
+  }
+  let trailingSlashes = 0;
+  for (let i = slice.length - 1; i >= 0 && slice[i] === "\\"; i -= 1) {
+    trailingSlashes += 1;
+  }
+  return trailingSlashes % 2 === 1 ? slice.slice(0, -1) : slice;
+}
+
+function closeContainerStack(prefix: string, stack: readonly PartialJsonContainer[]): string {
+  let closing = "";
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    closing += stack[i]!.kind === "object" ? "}" : "]";
+  }
+  return `${prefix}${closing}`;
+}
+
+function markParentValueComplete(stack: PartialJsonContainer[], endIndex: number): void {
+  const parent = stack[stack.length - 1];
+  if (!parent) return;
+  parent.expect = "comma_or_end";
+  parent.lastCompleteEnd = endIndex;
+}
+
+function matchJsonLiteral(input: string, start: number): number | null {
+  for (const literal of ["true", "false", "null"] as const) {
+    if (!input.startsWith(literal, start)) continue;
+    const end = start + literal.length;
+    const next = input[end];
+    if (
+      next === undefined ||
+      next === "," ||
+      next === "}" ||
+      next === "]" ||
+      next === " " ||
+      next === "\t" ||
+      next === "\n" ||
+      next === "\r"
+    ) {
+      return end;
+    }
+  }
+  return null;
+}
+
+type AutoCloseStep =
+  | { readonly kind: "next"; readonly index: number }
+  | { readonly kind: "value"; readonly index: number }
+  | { readonly kind: "close" }
+  | { readonly kind: "done"; readonly output: string };
+
+function closeTopContainer(stack: PartialJsonContainer[], nextIndex: number): AutoCloseStep {
+  stack.pop();
+  markParentValueComplete(stack, nextIndex);
+  return { kind: "next", index: nextIndex };
+}
+
+function stepPartialObjectContainer(
+  fragment: string,
+  index: number,
+  top: Extract<PartialJsonContainer, { kind: "object" }>,
+  stack: PartialJsonContainer[],
+): AutoCloseStep {
+  const ch = fragment[index]!;
+  if (top.expect === "key_or_end") {
+    if (ch === "}") return closeTopContainer(stack, index + 1);
+    if (ch !== '"') return { kind: "close" };
+    const end = scanJsonStringEnd(fragment, index);
+    if (end === -1) return { kind: "close" };
+    top.expect = "colon";
+    return { kind: "next", index: end };
+  }
+  if (top.expect === "colon") {
+    if (ch !== ":") return { kind: "close" };
+    top.expect = "value";
+    return { kind: "next", index: index + 1 };
+  }
+  if (top.expect === "comma_or_end") {
+    if (ch === ",") {
+      top.expect = "key_or_end";
+      return { kind: "next", index: index + 1 };
+    }
+    return ch === "}" ? closeTopContainer(stack, index + 1) : { kind: "close" };
+  }
+  return { kind: "value", index };
+}
+
+function stepPartialArrayContainer(
+  fragment: string,
+  index: number,
+  top: Extract<PartialJsonContainer, { kind: "array" }>,
+  stack: PartialJsonContainer[],
+): AutoCloseStep {
+  const ch = fragment[index]!;
+  if (top.expect === "comma_or_end") {
+    if (ch === ",") {
+      top.expect = "value_or_end";
+      return { kind: "next", index: index + 1 };
+    }
+    return ch === "]" ? closeTopContainer(stack, index + 1) : { kind: "close" };
+  }
+  return ch === "]" ? closeTopContainer(stack, index + 1) : { kind: "value", index };
+}
+
+function stepPartialContainerStart(
+  ch: "{" | "[",
+  index: number,
+  stack: PartialJsonContainer[],
+): AutoCloseStep {
+  if (stack.length >= MAX_AUTOCLOSE_DEPTH) return { kind: "close" };
+  stack.push(
+    ch === "{"
+      ? { kind: "object", expect: "key_or_end", lastCompleteEnd: index + 1 }
+      : { kind: "array", expect: "value_or_end", lastCompleteEnd: index + 1 },
+  );
+  return { kind: "next", index: index + 1 };
+}
+
+function stepPartialScalarValue(
+  fragment: string,
+  index: number,
+  top: PartialJsonContainer,
+  stack: PartialJsonContainer[],
+): AutoCloseStep {
+  const ch = fragment[index]!;
+  if (ch === '"') {
+    const end = scanJsonStringEnd(fragment, index);
+    if (end === -1) {
+      return {
+        kind: "done",
+        output: closeContainerStack(`${stripIncompleteStringEscape(fragment)}"`, stack),
+      };
+    }
+    top.expect = "comma_or_end";
+    top.lastCompleteEnd = end;
+    return { kind: "next", index: end };
+  }
+  if (ch === "-" || (ch >= "0" && ch <= "9")) {
+    let end = index + 1;
+    while (end < fragment.length && /[0-9eE.+-]/.test(fragment[end]!)) end += 1;
+    if (!COMPLETE_JSON_NUMBER.test(fragment.slice(index, end))) return { kind: "close" };
+    top.expect = "comma_or_end";
+    top.lastCompleteEnd = end;
+    return { kind: "next", index: end };
+  }
+  const literalEnd = matchJsonLiteral(fragment, index);
+  if (literalEnd === null) return { kind: "close" };
+  top.expect = "comma_or_end";
+  top.lastCompleteEnd = literalEnd;
+  return { kind: "next", index: literalEnd };
+}
+
+export function autoClosePartialJson(fragment: string): string | null {
+  let i = skipAsciiWhitespace(fragment, 0);
+  if (fragment[i] !== "{") return null;
+
+  const stack: PartialJsonContainer[] = [
+    { kind: "object", expect: "key_or_end", lastCompleteEnd: i + 1 },
+  ];
+  i += 1;
+
+  const closeAtLastComplete = () => {
+    const top = stack[stack.length - 1];
+    return top
+      ? closeContainerStack(fragment.slice(0, top.lastCompleteEnd), stack)
+      : fragment.slice(0, i);
+  };
+
+  while (i < fragment.length && stack.length > 0) {
+    i = skipAsciiWhitespace(fragment, i);
+    if (i >= fragment.length) break;
+    const top = stack[stack.length - 1]!;
+    const step =
+      top.kind === "object"
+        ? stepPartialObjectContainer(fragment, i, top, stack)
+        : stepPartialArrayContainer(fragment, i, top, stack);
+    if (step.kind === "next") {
+      i = step.index;
+      continue;
+    }
+    if (step.kind === "close") return closeAtLastComplete();
+    if (step.kind === "done") return step.output;
+    const ch = fragment[step.index]!;
+    const valueStep =
+      ch === "{" || ch === "["
+        ? stepPartialContainerStart(ch, step.index, stack)
+        : stepPartialScalarValue(fragment, step.index, top, stack);
+    if (valueStep.kind === "next") {
+      i = valueStep.index;
+      continue;
+    }
+    return valueStep.kind === "done" ? valueStep.output : closeAtLastComplete();
+  }
+
+  return closeAtLastComplete();
+}
+
+function scanBlockObjectSpans(
+  clean: string,
+  arrayStart: number,
+): {
   readonly objectSpans: ReadonlyArray<readonly [number, number]>;
-} | null {
-  const blocksMatch = /"blocks"\s*:\s*\[/.exec(clean);
-  if (!blocksMatch) return null;
-  const arrayStart = blocksMatch.index + blocksMatch[0].length;
+  readonly lastEnd: number;
+  readonly openObjStart: number;
+} {
   const objectSpans: Array<readonly [number, number]> = [];
   let depth = 0;
   let objStart = -1;
   let lastEnd = -1;
-  let i = arrayStart;
 
-  while (i < clean.length) {
+  for (let i = arrayStart; i < clean.length; i += 1) {
     const ch = clean[i]!;
     if (ch === '"') {
-      i = skipStringEnd(clean, i);
+      i = skipStringEnd(clean, i) - 1;
       continue;
     }
     if (ch === "{") {
       if (depth === 0) objStart = i;
       depth += 1;
-    } else if (ch === "}") {
+      continue;
+    }
+    if (ch === "}") {
       depth -= 1;
       if (depth === 0 && objStart !== -1) {
         lastEnd = i + 1;
         objectSpans.push([objStart, lastEnd]);
         objStart = -1;
       }
-    } else if (ch === "]" && depth === 0) {
-      break;
+      continue;
     }
-    i += 1;
+    if (ch === "]" && depth === 0) break;
   }
-  if (objectSpans.length === 0 || lastEnd === -1) return null;
-  return { completedSlice: clean.slice(arrayStart, lastEnd), objectSpans };
+  return { objectSpans, lastEnd, openObjStart: depth > 0 ? objStart : -1 };
+}
+
+function extractPartialJsonBlocks(clean: string): {
+  readonly completedSlice: string;
+  readonly objectSpans: ReadonlyArray<readonly [number, number]>;
+  readonly tailSlice: string | null;
+} | null {
+  const blocksMatch = /"blocks"\s*:\s*\[/.exec(clean);
+  if (!blocksMatch) return null;
+  const arrayStart = blocksMatch.index + blocksMatch[0].length;
+  const { objectSpans, lastEnd, openObjStart } = scanBlockObjectSpans(clean, arrayStart);
+  const tailSlice = openObjStart !== -1 ? clean.slice(openObjStart) : null;
+  if (objectSpans.length === 0 && tailSlice === null) return null;
+  return {
+    completedSlice: lastEnd === -1 ? "" : clean.slice(arrayStart, lastEnd),
+    objectSpans,
+    tailSlice,
+  };
 }
 
 const SETTLED_VISUAL_CACHE_LIMIT = 200;
@@ -1596,12 +1889,14 @@ function tryParseCompleteVisual(
 function parsePartialStreamingVisual(
   commentStrippedStart: string,
 ): ParsedStreamingInlineVisual | null {
-  const extracted = extractCompletedBlocksFromPartialJson(commentStrippedStart);
+  const extracted = extractPartialJsonBlocks(commentStrippedStart);
   if (!extracted) return null;
 
+  const autoClosedTail =
+    extracted.tailSlice !== null ? autoClosePartialJson(extracted.tailSlice) : null;
   const titleMatch = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
   const subtitleMatch = /"subtitle"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(commentStrippedStart);
-  const prefixKey = `${titleMatch?.[1] ?? ""}\x1f${subtitleMatch?.[1] ?? ""}\x1f${extracted.completedSlice}`;
+  const prefixKey = `${titleMatch?.[1] ?? ""}\x1f${subtitleMatch?.[1] ?? ""}\x1f${extracted.completedSlice}\x1f${autoClosedTail ?? ""}`;
   const cachedPrefix = streamingPrefixCache.get(prefixKey);
   if (cachedPrefix !== undefined) {
     streamingPrefixCache.delete(prefixKey);
@@ -1609,21 +1904,28 @@ function parsePartialStreamingVisual(
     return cachedPrefix;
   }
 
-  const completedBlocks: unknown[] = [];
+  const parsedBlocks: unknown[] = [];
   for (const [start, end] of extracted.objectSpans) {
     const parsed = parseTolerantJson(commentStrippedStart.slice(start, end));
-    if (parsed.ok) completedBlocks.push(parsed.value);
+    if (parsed.ok) parsedBlocks.push(parsed.value);
   }
-  if (completedBlocks.length === 0) {
+  if (autoClosedTail !== null) {
+    const parsedTail = parseTolerantJson(autoClosedTail);
+    if (parsedTail.ok) parsedBlocks.push(parsedTail.value);
+  }
+  if (parsedBlocks.length === 0) {
     setLruEntry(streamingPrefixCache, STREAMING_PREFIX_CACHE_LIMIT, prefixKey, null);
     return null;
   }
 
-  const result = normalizeStreamingVisualObject({
-    ...(titleMatch?.[1] ? { title: unescapeJsonString(titleMatch[1]) } : {}),
-    ...(subtitleMatch?.[1] ? { subtitle: unescapeJsonString(subtitleMatch[1]) } : {}),
-    blocks: completedBlocks,
-  });
+  const result = normalizeStreamingVisualObject(
+    {
+      ...(titleMatch?.[1] ? { title: unescapeJsonString(titleMatch[1]) } : {}),
+      ...(subtitleMatch?.[1] ? { subtitle: unescapeJsonString(subtitleMatch[1]) } : {}),
+      blocks: parsedBlocks,
+    },
+    { allowPartialTail: true },
+  );
   const resolved: ParsedStreamingInlineVisual | null = result ? { ...result, partial: true } : null;
   setLruEntry(streamingPrefixCache, STREAMING_PREFIX_CACHE_LIMIT, prefixKey, resolved);
   return resolved;

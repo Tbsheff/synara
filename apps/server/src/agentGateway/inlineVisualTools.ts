@@ -232,6 +232,9 @@ function readSpecBlocks(raw: unknown): ReadonlyArray<InlineVisualBlock> {
         }
         break;
       case "calculator": {
+        if (block.outputs.length === 0) {
+          fail("calculator requires at least one output");
+        }
         const ids = new Set<string>();
         for (const input of block.inputs) {
           if (ids.has(input.id)) fail(`id "${input.id}" is used twice`);

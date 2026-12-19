@@ -1,5 +1,8 @@
+import "../index.css";
+
 import { render } from "vitest-browser-react";
-import { describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const parsedTexts = vi.hoisted((): string[] => []);
 vi.mock("react-markdown", async (importOriginal) => {
@@ -14,7 +17,12 @@ vi.mock("react-markdown", async (importOriginal) => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
+import { clearInlineVisualReaderStateForTests } from "./chat/inlineVisualBlocks.logic";
 import { splitStreamingMarkdownBlocks } from "./chat/streamingMarkdownBlocks";
+
+afterEach(() => {
+  clearInlineVisualReaderStateForTests();
+});
 
 const fenced = "```javascript\nconst answer = 42;\n```\n\nExplanation.";
 
@@ -114,5 +122,75 @@ describe("ChatMarkdown streaming identity", () => {
     await screen.getByRole("checkbox").click();
     expect(onTaskToggle).toHaveBeenCalledWith({ sourceLine: 7, checked: true });
     await screen.unmount();
+  });
+
+  it("progressively renders partial synara-ui table rows, diagram nodes, checklist items, and calculator inputs while preserving user edits", async () => {
+    const consoleErrors: unknown[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      consoleErrors.push(args);
+    });
+    try {
+      const tableChunk1 =
+        '```synara-ui\n{"title":"Live Checks","blocks":[{"type":"table","columns":["Suite","Status"],"rows":[["web","Passed"]';
+      const tableChunk2 = `${tableChunk1},["server","Passed"]]}]}\n\`\`\``;
+      const screen = await render(
+        <ChatMarkdown text={tableChunk1} cwd={undefined} isStreaming messageId="msg-live-table" />,
+      );
+      await expect.element(screen.getByText("web")).toBeVisible();
+      await screen.rerender(
+        <ChatMarkdown
+          text={tableChunk2}
+          cwd={undefined}
+          isStreaming={false}
+          messageId="msg-live-table"
+        />,
+      );
+      await expect.element(screen.getByText("server")).toBeVisible();
+      await screen.unmount();
+
+      const calcChunk1 =
+        '```synara-ui\n{"title":"Rollout","blocks":[{"type":"calculator","inputs":[{"id":"workers","label":"Workers","value":2}';
+      const calcChunk2 =
+        `${calcChunk1},{"id":"rate","label":"Rate","value":10}],"outputs":[{"label":"Total","formula":"workers * rate"}]},` +
+        '{"type":"list","style":"checklist","title":"Steps","items":[{"title":"Step 1"}';
+      const calcSettled = `${calcChunk2},{"title":"Step 2","status":"done"}]},{"type":"diagram","nodes":[{"id":"a","label":"Client"},{"id":"b","label":"Server"}],"edges":[{"from":"a","to":"b"}]}]}\n\`\`\``;
+
+      const calcScreen = await render(
+        <ChatMarkdown text={calcChunk1} cwd={undefined} isStreaming messageId="msg-live-calc" />,
+      );
+      const workersInput = calcScreen.getByLabelText("Workers");
+      await expect.element(workersInput).toBeVisible();
+      await userEvent.clear(workersInput);
+      await userEvent.type(workersInput, "6");
+
+      await calcScreen.rerender(
+        <ChatMarkdown text={calcChunk2} cwd={undefined} isStreaming messageId="msg-live-calc" />,
+      );
+      await expect.element(calcScreen.getByText("60", { exact: true })).toBeVisible();
+      const firstCheck = calcScreen.getByRole("checkbox").first();
+      await userEvent.click(firstCheck);
+      await expect.element(firstCheck).toBeChecked();
+
+      await calcScreen.rerender(
+        <ChatMarkdown
+          text={calcSettled}
+          cwd={undefined}
+          isStreaming={false}
+          messageId="msg-live-calc"
+        />,
+      );
+      expect((calcScreen.getByLabelText("Workers").element() as HTMLInputElement).value).toBe("6");
+      await expect.element(calcScreen.getByText("60", { exact: true })).toBeVisible();
+      const checkboxes = calcScreen.getByRole("checkbox").elements();
+      expect(checkboxes).toHaveLength(2);
+      expect((checkboxes[0] as HTMLElement).getAttribute("aria-checked")).toBe("true");
+      expect((checkboxes[1] as HTMLElement).getAttribute("aria-checked")).toBe("true");
+      await expect.element(calcScreen.getByText("Client")).toBeVisible();
+      await expect.element(calcScreen.getByText("Server")).toBeVisible();
+      expect(consoleErrors).toEqual([]);
+      await calcScreen.unmount();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

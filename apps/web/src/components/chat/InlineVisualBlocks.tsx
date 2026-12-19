@@ -580,10 +580,13 @@ function ListBlock({
   const { t } = useTranslation();
 
   const style = block.style ?? "bullets";
-  const [checked, setChecked] = useInlineVisualState<ReadonlyArray<boolean>>(stateKey, () =>
-    block.items.map((item) => item.status === "done"),
-  );
-  const doneCount = style === "checklist" ? checked.filter(Boolean).length : 0;
+  const [checkedOverrides, setCheckedOverrides] = useInlineVisualState<
+    Readonly<Record<number, boolean>>
+  >(stateKey, () => ({}));
+  const isItemChecked = (index: number) =>
+    checkedOverrides[index] ?? block.items[index]?.status === "done";
+  const doneCount =
+    style === "checklist" ? block.items.filter((_, index) => isItemChecked(index)).length : 0;
   const content =
     style === "steps" ? (
       <ol className="m-0 flex list-none flex-col p-0">
@@ -625,18 +628,16 @@ function ListBlock({
             <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
               <Checkbox
                 className="mt-[0.18em]"
-                checked={checked[index] ?? false}
+                checked={isItemChecked(index)}
                 onCheckedChange={(next) =>
-                  setChecked((previous) =>
-                    block.items.map((_, at) => (at === index ? next : (previous[at] ?? false))),
-                  )
+                  setCheckedOverrides((previous) => ({ ...previous, [index]: next }))
                 }
               />
               <span className="min-w-0">
                 <span
                   className={cn(
                     "leading-snug text-pretty transition-colors duration-150",
-                    checked[index]
+                    isItemChecked(index)
                       ? "text-muted-foreground line-through decoration-muted-foreground/50"
                       : "text-foreground",
                   )}
