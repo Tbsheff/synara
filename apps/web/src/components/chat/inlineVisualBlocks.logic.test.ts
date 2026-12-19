@@ -16,6 +16,7 @@ import {
   interpolateReactiveText,
   mergeInlineVisualReactiveState,
   resolveDiagramActiveNodeId,
+  resolveReactiveDiagramBlock,
   resolveReactiveStatItems,
   resolveReactiveTableRows,
   resolveSynchronizedStepIndex,
@@ -258,13 +259,25 @@ describe("inlineVisualReactive.logic", () => {
         ],
       },
     ];
+    const diagramBlock = blocks[1];
+    expect(diagramBlock?.type).toBe("diagram");
     const stepMap = collectStepNodeIdsByBind(blocks);
     expect(resolveSynchronizedStepIndex("phase", 3, { phase: 1 })).toBe(1);
     expect(resolveSynchronizedStepIndex("phase", 3, { phase: 99 })).toBe(2);
     expect(resolveSynchronizedStepStatus(0, 1, undefined)).toBe("done");
     expect(resolveSynchronizedStepStatus(1, 1, undefined)).toBe("current");
     expect(resolveSynchronizedStepStatus(2, 1, undefined)).toBe("pending");
-    expect(resolveDiagramActiveNodeId(blocks[1]!, { phase: 1 }, stepMap)).toBe("n-tx");
+    if (diagramBlock?.type === "diagram") {
+      expect(resolveDiagramActiveNodeId(diagramBlock, { phase: 1 }, stepMap)).toBe("n-tx");
+      const interpolated = resolveReactiveDiagramBlock(
+        {
+          ...diagramBlock,
+          nodes: [{ id: "n-in", label: "Ingest", detail: "{{rps}} req/s" }],
+        },
+        { rps: 150 },
+      );
+      expect(interpolated.nodes[0]?.detail).toBe("150 req/s");
+    }
 
     const md = inlineVisualToMarkdown(
       {

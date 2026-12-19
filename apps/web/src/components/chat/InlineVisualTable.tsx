@@ -124,16 +124,19 @@ export function InlineVisualTable({
   block,
   stateKey,
   edgeToEdge: edgeToEdgeProp,
+  isStreaming: isStreamingProp,
   reactiveState,
   onOpenThread,
 }: {
   readonly block: TableBlock;
   readonly stateKey: string;
   readonly edgeToEdge?: boolean;
+  readonly isStreaming?: boolean;
   readonly reactiveState?: InlineVisualReactiveScope | undefined;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const edgeToEdge = edgeToEdgeProp ?? false;
+  const isStreaming = isStreamingProp ?? false;
   const { t, formatLocale } = useTranslation();
   const reduced = useReducedMotion() ?? false;
 
@@ -206,13 +209,14 @@ export function InlineVisualTable({
                       active === "asc" ? "ascending" : active === "desc" ? "descending" : undefined
                     }
                     className={cn(
-                      "border-b border-[var(--rule)] p-0 pb-2.5 align-bottom text-ui-xs font-medium text-muted-foreground",
+                      "border-b border-[var(--rule)] p-0 pb-2 align-bottom text-ui-xs font-medium text-muted-foreground",
                       numeric[index]
                         ? "text-right whitespace-nowrap"
                         : nowrapColumn[index]
                           ? "text-left whitespace-nowrap"
                           : cn("text-left", textMinWidth),
-                      index === 0 ? edgeStartPad : "ps-4",
+                      index === 0 ? edgeStartPad : "ps-5",
+                      numeric[index] && index < lastColumnIndex && !numeric[index + 1] && "pe-4",
                       index === lastColumnIndex && edgeEndPad,
                       stacked("@max-lg/visual:min-w-0 @max-lg/visual:border-0 @max-lg/visual:p-0"),
                     )}
@@ -258,7 +262,7 @@ export function InlineVisualTable({
                     role="row"
                     data-highlighted={isHighlighted ? "true" : undefined}
                     className={cn(
-                      "transition-colors duration-100",
+                      "border-b border-[color:color-mix(in_srgb,var(--rule)_75%,transparent)] transition-colors duration-100 last:border-b-0",
                       isHighlighted
                         ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] font-medium shadow-[inset_2px_0_0_var(--chart-accent)]"
                         : "hover:bg-[var(--visual-surface-hover)]",
@@ -273,8 +277,12 @@ export function InlineVisualTable({
                         role="cell"
                         data-label={index === 0 ? undefined : column.label}
                         className={cn(
-                          "py-2.5 align-top leading-snug text-foreground",
-                          index === 0 ? cn(edgeStartPad, isHighlighted && "ps-2.5") : "ps-4",
+                          "py-2.5 align-middle leading-snug text-foreground",
+                          index === 0 ? cn(edgeStartPad, isHighlighted && "ps-2.5") : "ps-5",
+                          numeric[index] &&
+                            index < lastColumnIndex &&
+                            !numeric[index + 1] &&
+                            "pe-4",
                           index === lastColumnIndex && edgeEndPad,
                           index === 0 && "font-medium",
                           numeric[index]
@@ -296,6 +304,11 @@ export function InlineVisualTable({
                           cell={row.cells[index] ?? null}
                           column={column}
                           isStatusColumn={statusColumn[index]!}
+                          isStreamingPending={
+                            isStreaming &&
+                            row.index === rows[rows.length - 1]?.index &&
+                            (row.cells[index] === null || row.cells[index] === undefined)
+                          }
                           formatLocale={formatLocale}
                           onOpenThread={onOpenThread}
                         />
@@ -326,8 +339,8 @@ export function InlineVisualTable({
     return (
       <section className="min-w-0">
         {block.title !== undefined ? (
-          <header className="mb-2.5">
-            <h4 className="m-0 min-w-0 text-chat font-semibold tracking-[-0.012em] text-balance text-foreground">
+          <header className="mb-2">
+            <h4 className="m-0 min-w-0 text-chat-sm font-semibold tracking-[-0.01em] text-balance text-foreground">
               {block.title}
             </h4>
           </header>
@@ -344,15 +357,30 @@ export function InlineVisualCellContent({
   cell,
   column,
   isStatusColumn,
+  isStreamingPending,
   formatLocale,
   onOpenThread,
 }: {
   readonly cell: TableCell;
   readonly column: Pick<TableColumn, "label" | "format" | "tones">;
   readonly isStatusColumn?: boolean;
+  readonly isStreamingPending?: boolean;
   readonly formatLocale: string;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
+  if (cell === null) {
+    return (
+      <span
+        className={cn(
+          "inline-flex min-h-5 items-center",
+          isStreamingPending ? "text-muted-foreground/45" : "text-muted-foreground/70",
+        )}
+        aria-label={isStreamingPending ? "Pending" : undefined}
+      >
+        —
+      </span>
+    );
+  }
   if (typeof cell === "string") {
     const trimmed = cell.trim();
     const explicitTone = column.tones?.[cell] ?? column.tones?.[trimmed.toLowerCase()];

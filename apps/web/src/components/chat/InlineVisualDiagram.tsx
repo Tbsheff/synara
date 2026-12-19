@@ -179,7 +179,12 @@ function DiagramNodeGroup({
             <span>{node.label}</span>
           </div>
           {node.detail ? (
-            <div className="line-clamp-3 text-ui-2xs leading-[1.3] text-pretty text-muted-foreground">
+            <div
+              className={cn(
+                "line-clamp-3 text-ui-2xs leading-[1.35] text-muted-foreground",
+                node.detail.length > 24 && "text-pretty",
+              )}
+            >
               {node.detail}
             </div>
           ) : null}

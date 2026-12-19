@@ -5,11 +5,15 @@ import { normalizeLineEndings } from "@synara/shared/text";
 import { useMemo } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
-import { buildDiffPanelUnsafeCSS, fnv1a32, resolveDiffThemeName } from "~/lib/diffRendering";
+import {
+  buildDiffPanelUnsafeCSS,
+  fnv1a32,
+  resolveDiffThemeName,
+  splitRepoRelativePath,
+} from "~/lib/diffRendering";
 import { ArcCopyButton } from "./arc/ArcCopyButton";
 import { ArcTabs } from "./arc/ArcTabs";
 import { useInlineVisualState } from "./inlineVisualBlocks.logic";
-import { InlineVisualSurface } from "./InlineVisualSurface";
 
 type DiffBlock = Extract<InlineVisualBlock, { type: "diff" }>;
 type DiffViewMode = "diff" | "original" | "revised";
@@ -41,6 +45,58 @@ const LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   txt: "txt",
 };
 
+const inlineVisualDiffCssCache = new Map<"light" | "dark", string>();
+
+function buildInlineVisualDiffUnsafeCSS(theme: "light" | "dark"): string {
+  const cached = inlineVisualDiffCssCache.get(theme);
+  if (cached) return cached;
+  const additionTint = theme === "dark" ? "18%" : "11%";
+  const deletionTint = theme === "dark" ? "18%" : "11%";
+  const additionEmphasis = theme === "dark" ? "34%" : "24%";
+  const deletionEmphasis = theme === "dark" ? "34%" : "24%";
+  const css = `${buildDiffPanelUnsafeCSS(theme)}
+:host {
+  --diffs-font-size: var(--app-font-size-chat-code, 13px) !important;
+  --diffs-line-height: 1.6 !important;
+  --diffs-bg-addition-override: color-mix(in srgb, var(--success) ${additionTint}, var(--background)) !important;
+  --diffs-bg-addition: color-mix(in srgb, var(--success) ${additionTint}, var(--background)) !important;
+  --diffs-bg-addition-number-override: color-mix(in srgb, var(--success) ${additionTint}, var(--background)) !important;
+  --diffs-bg-addition-number: color-mix(in srgb, var(--success) ${additionTint}, var(--background)) !important;
+  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--success) ${additionEmphasis}, var(--background)) !important;
+  --diffs-bg-addition-emphasis: color-mix(in srgb, var(--success) ${additionEmphasis}, var(--background)) !important;
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--destructive) ${deletionTint}, var(--background)) !important;
+  --diffs-bg-deletion: color-mix(in srgb, var(--destructive) ${deletionTint}, var(--background)) !important;
+  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--destructive) ${deletionTint}, var(--background)) !important;
+  --diffs-bg-deletion-number: color-mix(in srgb, var(--destructive) ${deletionTint}, var(--background)) !important;
+  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--destructive) ${deletionEmphasis}, var(--background)) !important;
+  --diffs-bg-deletion-emphasis: color-mix(in srgb, var(--destructive) ${deletionEmphasis}, var(--background)) !important;
+  font-size: var(--app-font-size-chat-code, 13px) !important;
+  line-height: 1.6 !important;
+}
+[data-diff],
+[data-file],
+[data-error-wrapper],
+[data-virtualizer-buffer] {
+  --diffs-font-size: var(--app-font-size-chat-code, 13px) !important;
+  --diffs-line-height: 1.6 !important;
+  font-size: var(--app-font-size-chat-code, 13px) !important;
+  line-height: 1.6 !important;
+}
+[data-code] {
+  padding-block: 6px !important;
+}
+[data-column-number] {
+  color: var(--muted-foreground) !important;
+  opacity: 0.78;
+  min-width: 2.6em !important;
+  padding-inline: 10px 10px !important;
+  font-variant-numeric: tabular-nums;
+}
+`;
+  inlineVisualDiffCssCache.set(theme, css);
+  return css;
+}
+
 function resolveDiffFilename(filename: string | undefined, language: string | undefined): string {
   if (filename !== undefined) return filename;
   const normalizedLang = language?.trim().toLowerCase();
@@ -62,6 +118,23 @@ function summarizeDiffHunks(
 
 function ensureTrailingNewline(text: string): string {
   return text.length > 0 && !text.endsWith("\n") ? `${text}\n` : text;
+}
+
+function DiffFilenameLabel({ filename }: { readonly filename: string }) {
+  const { dir, name } = splitRepoRelativePath(filename);
+  const trimmedDir = dir.replace(/\/+$/, "");
+  const segments = trimmedDir.length > 0 ? trimmedDir.split("/") : [];
+  const compactDir = segments.length > 2 ? `…/${segments.slice(-2).join("/")}` : trimmedDir;
+  return (
+    <span title={filename} className="flex min-w-0 max-w-full items-baseline font-mono text-ui-xs">
+      {compactDir.length > 0 ? (
+        <span className="hidden min-w-0 shrink truncate text-muted-foreground @sm/visual:inline">
+          {compactDir}/
+        </span>
+      ) : null}
+      <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+    </span>
+  );
 }
 
 export function InlineVisualDiff({
@@ -110,9 +183,10 @@ export function InlineVisualDiff({
     const originalLines = originalText.length === 0 ? 1 : originalText.split("\n").length;
     const revisedLines = revisedText.length === 0 ? 1 : revisedText.split("\n").length;
     const diffLines = Math.max(originalLines, revisedLines, stats.additions + stats.deletions + 2);
-    return Math.min(420, Math.max(96, diffLines * 22 + 24));
+    return Math.min(440, Math.max(112, diffLines * 24 + 24));
   }, [originalText, revisedText, stats.additions, stats.deletions]);
 
+  const unsafeCSS = useMemo(() => buildInlineVisualDiffUnsafeCSS(resolvedTheme), [resolvedTheme]);
   const diffOptions = useMemo(
     () => ({
       diffStyle: "unified" as const,
@@ -121,9 +195,9 @@ export function InlineVisualDiff({
       disableFileHeader: true,
       theme: resolveDiffThemeName(resolvedTheme),
       themeType: resolvedTheme,
-      unsafeCSS: buildDiffPanelUnsafeCSS(resolvedTheme),
+      unsafeCSS,
     }),
-    [resolvedTheme],
+    [resolvedTheme, unsafeCSS],
   );
   const fileOptions = useMemo(
     () => ({
@@ -131,9 +205,9 @@ export function InlineVisualDiff({
       disableFileHeader: true,
       theme: resolveDiffThemeName(resolvedTheme),
       themeType: resolvedTheme,
-      unsafeCSS: buildDiffPanelUnsafeCSS(resolvedTheme),
+      unsafeCSS,
     }),
-    [resolvedTheme],
+    [resolvedTheme, unsafeCSS],
   );
 
   const heading = block.title ?? block.filename;
@@ -144,11 +218,7 @@ export function InlineVisualDiff({
       value: "diff",
       label: block.diffLabel ?? "Diff",
       content: (
-        <div
-          data-inline-visual-diff-view="diff"
-          style={viewportStyle}
-          className="min-w-0 overflow-hidden rounded-lg border border-[var(--rule)] bg-[var(--background)]"
-        >
+        <div data-inline-visual-diff-view="diff" style={viewportStyle} className="min-w-0">
           <FileDiff fileDiff={fileDiff} options={diffOptions} />
         </div>
       ),
@@ -157,11 +227,7 @@ export function InlineVisualDiff({
       value: "original",
       label: block.originalLabel ?? "Original",
       content: (
-        <div
-          data-inline-visual-diff-view="original"
-          style={viewportStyle}
-          className="min-w-0 overflow-hidden rounded-lg border border-[var(--rule)] bg-[var(--background)]"
-        >
+        <div data-inline-visual-diff-view="original" style={viewportStyle} className="min-w-0">
           <File file={originalFile} options={fileOptions} />
         </div>
       ),
@@ -170,11 +236,7 @@ export function InlineVisualDiff({
       value: "revised",
       label: block.revisedLabel ?? "Revised",
       content: (
-        <div
-          data-inline-visual-diff-view="revised"
-          style={viewportStyle}
-          className="min-w-0 overflow-hidden rounded-lg border border-[var(--rule)] bg-[var(--background)]"
-        >
+        <div data-inline-visual-diff-view="revised" style={viewportStyle} className="min-w-0">
           <File file={revisedFile} options={fileOptions} />
         </div>
       ),
@@ -182,17 +244,18 @@ export function InlineVisualDiff({
   ];
 
   return (
-    <InlineVisualSurface
-      title={heading}
-      className="overflow-x-clip"
-      aside={
-        <div className="flex shrink-0 items-center gap-2 text-ui-xs whitespace-nowrap">
-          {block.filename !== undefined && block.title !== undefined ? (
-            <code className="max-w-48 truncate rounded bg-[var(--surface)] px-1.5 py-0.5 font-mono text-ui-2xs text-muted-foreground">
-              {block.filename}
-            </code>
+    <section className="min-w-0 overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--background)]">
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--rule)] bg-[var(--surface)] px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-[1_1_11rem] flex-col gap-0.5">
+          {block.title !== undefined ? (
+            <h4 className="m-0 min-w-0 text-chat-sm font-semibold tracking-[-0.01em] text-balance text-foreground">
+              {block.title}
+            </h4>
           ) : null}
-          <span className="inline-flex items-center gap-1.5 font-mono text-ui-xs tabular-nums">
+          {block.filename !== undefined ? <DiffFilenameLabel filename={block.filename} /> : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 text-ui-xs whitespace-nowrap">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--background)] px-2 py-0.5 font-mono text-ui-xs font-medium tabular-nums ring-1 ring-[var(--rule)]">
             <span className="text-[var(--success)]">+{stats.additions}</span>
             <span className="text-[var(--destructive)]">-{stats.deletions}</span>
           </span>
@@ -204,19 +267,22 @@ export function InlineVisualDiff({
             size={14}
           />
         </div>
-      }
-    >
-      <ArcTabs
-        value={view}
-        onValueChange={(next) => {
-          if (next === "diff" || next === "original" || next === "revised") {
-            setView(next);
-          }
-        }}
-        tabs={tabs}
-        keepMounted
-        ariaLabel={heading ? `${heading} view` : "Diff view"}
-      />
-    </InlineVisualSurface>
+      </header>
+      <div className="min-w-0">
+        <ArcTabs
+          value={view}
+          onValueChange={(next) => {
+            if (next === "diff" || next === "original" || next === "revised") {
+              setView(next);
+            }
+          }}
+          tabs={tabs}
+          keepMounted
+          listClassName="bg-[color:color-mix(in_srgb,var(--surface)_60%,var(--background))] px-3.5 pt-1"
+          panelHostClassName="!mt-0"
+          ariaLabel={heading ? `${heading} view` : "Diff view"}
+        />
+      </div>
+    </section>
   );
 }

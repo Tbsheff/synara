@@ -11,7 +11,6 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ArcRulerSlider, ArcScrubInput } from "./arc/ArcScrubInput";
-import { motionTokens } from "./arc/motion-tokens";
 import type { InlineVisualReactiveScope } from "./inlineVisualReactive.logic";
 import { InlineVisualSurface } from "./InlineVisualSurface";
 
@@ -113,7 +112,7 @@ function SegmentedControl({
         <div
           role="radiogroup"
           aria-label={item.label ?? item.bind}
-          className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-[var(--rule)] bg-[var(--surface)] p-[3px]"
+          className="inline-flex min-h-8 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-[var(--rule)] bg-[color:color-mix(in_srgb,var(--foreground)_4%,var(--background))] p-[3px]"
         >
           {item.options.map((option, index) => {
             const active = index === activeIndex;
@@ -127,7 +126,7 @@ function SegmentedControl({
                 onClick={() => onChange(option.value)}
                 onKeyDown={(event) => handleKeyDown(event, index)}
                 className={cn(
-                  "inline-visual-press relative inline-flex min-h-7 cursor-pointer items-center justify-center rounded-[5px] px-2.5 py-1 text-ui-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                  "inline-visual-press relative inline-flex h-[26px] cursor-pointer items-center justify-center rounded-[5px] px-3 text-ui-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                   active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -135,8 +134,10 @@ function SegmentedControl({
                   <motion.span
                     layoutId="inline-visual-segmented-pill"
                     aria-hidden="true"
-                    transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
-                    className="absolute inset-0 rounded-[5px] bg-[var(--background)] shadow-[0_0_0_1px_var(--rule)]"
+                    transition={
+                      reduced ? { duration: 0 } : { duration: 0.16, ease: [0.2, 0, 0, 1] }
+                    }
+                    className="absolute inset-0 rounded-[5px] bg-[var(--background)] shadow-[0_1px_2px_rgb(0_0_0/0.08),0_0_0_1px_var(--rule)]"
                   />
                 ) : null}
                 <span className="relative z-10">{option.label}</span>
@@ -160,9 +161,16 @@ function ToggleControl({
 }) {
   const checked = Boolean(value);
   return (
-    <label className="flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--rule)] bg-[var(--surface)] px-3 py-2">
+    <label
+      className={cn(
+        "flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--rule)] bg-[var(--background)] px-3 transition-colors duration-150 hover:border-[color:color-mix(in_srgb,var(--foreground)_18%,transparent)]",
+        item.detail ? "py-1.5" : "h-8",
+      )}
+    >
       <span className="min-w-0">
-        <span className="block text-ui-xs font-medium text-foreground">{item.label}</span>
+        <span className="block text-ui-xs font-medium whitespace-nowrap text-foreground">
+          {item.label}
+        </span>
         {item.detail ? (
           <span className="mt-0.5 block text-ui-2xs text-pretty text-muted-foreground">
             {item.detail}
@@ -304,16 +312,19 @@ export function InlineVisualControls({
           <span
             aria-hidden={!isModified || undefined}
             className={cn(
-              "flex items-center gap-2 text-ui-xs whitespace-nowrap text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none",
+              "inline-flex items-center gap-2 text-ui-xs whitespace-nowrap text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none",
               !isModified && "pointer-events-none opacity-0 select-none",
             )}
           >
-            <span aria-live="polite">Modified</span>
+            <span className="inline-flex items-center gap-1.5" aria-live="polite">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-[var(--chart-accent)]" />
+              <span>Modified</span>
+            </span>
             <button
               type="button"
               tabIndex={isModified ? 0 : -1}
               onClick={() => onResetKeys(boundKeys)}
-              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-2 py-0.5 font-medium text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md border border-[var(--rule)] bg-[var(--background)] px-2 py-0.5 font-medium text-foreground transition-colors duration-150 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               Reset
             </button>
@@ -321,7 +332,7 @@ export function InlineVisualControls({
         ) : null
       }
     >
-      <div className="flex min-w-0 flex-wrap items-end gap-x-5 gap-y-3">
+      <div className="flex min-w-0 flex-wrap items-end gap-x-5 gap-y-3.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3">
         {block.items.map((item) => (
           <div
             key={`${item.kind}:${item.bind}`}

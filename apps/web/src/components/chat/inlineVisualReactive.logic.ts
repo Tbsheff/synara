@@ -192,6 +192,46 @@ export function resolveDiagramActiveNodeId(
   return block.nodes[stepIndex]?.id ?? null;
 }
 
+type DiagramBlock = Extract<InlineVisualBlock, { type: "diagram" }>;
+
+function diagramHasInterpolation(block: DiagramBlock): boolean {
+  if (block.title?.includes("{{")) return true;
+  for (const node of block.nodes) {
+    if (node.label.includes("{{") || node.detail?.includes("{{")) return true;
+  }
+  for (const edge of block.edges) {
+    if (edge.label?.includes("{{")) return true;
+  }
+  return false;
+}
+
+export function resolveReactiveDiagramBlock(
+  block: DiagramBlock,
+  state: InlineVisualReactiveScope,
+  locale?: string,
+): DiagramBlock {
+  if (!diagramHasInterpolation(block)) return block;
+  return {
+    ...block,
+    ...(block.title !== undefined
+      ? { title: interpolateReactiveText(block.title, state, locale) }
+      : {}),
+    nodes: block.nodes.map((node) => ({
+      ...node,
+      label: interpolateReactiveText(node.label, state, locale),
+      ...(node.detail !== undefined
+        ? { detail: interpolateReactiveText(node.detail, state, locale) }
+        : {}),
+    })),
+    edges: block.edges.map((edge) => ({
+      ...edge,
+      ...(edge.label !== undefined
+        ? { label: interpolateReactiveText(edge.label, state, locale) }
+        : {}),
+    })),
+  };
+}
+
 type TableBlock = Extract<InlineVisualBlock, { type: "table" }>;
 
 function normalizeColumnIdentifier(label: string): string | null {

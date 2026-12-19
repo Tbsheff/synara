@@ -19,6 +19,8 @@ export interface ArcTabsProps {
   readonly tabs: ReadonlyArray<ArcTabOption>;
   readonly ariaLabel: string;
   readonly keepMounted?: boolean;
+  readonly listClassName?: string;
+  readonly panelHostClassName?: string;
   readonly className?: string;
 }
 
@@ -28,6 +30,8 @@ export function ArcTabs({
   tabs,
   ariaLabel,
   keepMounted,
+  listClassName,
+  panelHostClassName,
   className,
 }: ArcTabsProps) {
   const reduced = useReducedMotion() ?? false;
@@ -134,7 +138,7 @@ export function ArcTabs({
       >
         <div
           ref={shellRef}
-          className={styles.listShell}
+          className={cn(styles.listShell, listClassName)}
           data-overflow={edges.overflow}
           data-left={edges.left}
           data-right={edges.right}
@@ -195,7 +199,7 @@ export function ArcTabs({
           ) : null}
         </div>
         <div
-          className={styles.panelHost}
+          className={cn(styles.panelHost, panelHostClassName)}
           style={minPanelHeight > 0 ? { minHeight: minPanelHeight } : undefined}
         >
           {tabs.map((tab) => (

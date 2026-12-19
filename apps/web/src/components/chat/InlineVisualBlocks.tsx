@@ -62,6 +62,7 @@ import {
   interpolateReactiveText,
   mergeInlineVisualReactiveState,
   resolveDiagramActiveNodeId,
+  resolveReactiveDiagramBlock,
   resolveReactiveStatItems,
   resolveSynchronizedStepIndex,
   resolveSynchronizedStepStatus,
@@ -72,6 +73,7 @@ interface InlineVisualReactiveBinding {
   readonly state: InlineVisualReactiveScope;
   readonly defaults: Readonly<Record<string, InlineVisualStateValue>> | undefined;
   readonly stepNodeIdsByBind: ReadonlyMap<string, ReadonlyArray<string | undefined>>;
+  readonly isStreaming: boolean;
   readonly setValue: (key: string, value: InlineVisualStateValue) => void;
   readonly resetKeys: (keys: ReadonlyArray<string>) => void;
 }
@@ -102,12 +104,15 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   title,
   spec,
   actions,
+  isStreaming: isStreamingProp,
 }: {
   readonly visualId: string;
   readonly title: string;
   readonly spec: InlineVisualSpec;
   readonly actions: InlineVisualBlocksActions;
+  readonly isStreaming?: boolean;
 }) {
+  const isStreaming = isStreamingProp ?? false;
   const { resolvedTheme } = useTheme();
   const seriesStyle = SERIES_STYLE_BY_THEME[resolvedTheme];
   const [stateOverrides, setStateOverrides] = useInlineVisualState<
@@ -139,12 +144,29 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
       state: reactiveState,
       defaults: spec.state,
       stepNodeIdsByBind,
+      isStreaming,
       setValue: setReactiveValue,
       resetKeys: resetReactiveKeys,
     }),
-    [reactiveState, spec.state, stepNodeIdsByBind, setReactiveValue, resetReactiveKeys],
+    [
+      reactiveState,
+      spec.state,
+      stepNodeIdsByBind,
+      isStreaming,
+      setReactiveValue,
+      resetReactiveKeys,
+    ],
   );
   const isPanelled = spec.blocks.some(isBlockPanelled);
+  const resolvedUnframedTitle = title.trim().length > 0 && title !== "Visual" ? title : undefined;
+  const showUnframedTitle =
+    !isPanelled &&
+    resolvedUnframedTitle !== undefined &&
+    !(
+      spec.blocks.length === 1 &&
+      "title" in spec.blocks[0]! &&
+      spec.blocks[0]!.title === resolvedUnframedTitle
+    );
   return (
     <VisualFigure title={title} style={seriesStyle}>
       {isPanelled ? (
@@ -157,9 +179,25 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
           seriesStyle={seriesStyle}
         />
       ) : (
-        <div className="flex min-w-0 flex-col gap-5">
-          {spec.subtitle ? (
-            <p className="m-0 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
+        <div className="flex min-w-0 flex-col gap-4">
+          {showUnframedTitle || spec.subtitle ? (
+            <header className="min-w-0">
+              {showUnframedTitle ? (
+                <h3 className="m-0 min-w-0 text-ui-lg font-semibold tracking-[-0.018em] text-balance text-foreground">
+                  {resolvedUnframedTitle}
+                </h3>
+              ) : null}
+              {spec.subtitle ? (
+                <p
+                  className={cn(
+                    "m-0 text-chat-sm text-pretty text-muted-foreground",
+                    showUnframedTitle && "mt-0.5",
+                  )}
+                >
+                  {spec.subtitle}
+                </p>
+              ) : null}
+            </header>
           ) : null}
           {spec.blocks.map((block, index) => (
             <Block
@@ -350,7 +388,7 @@ function VisualPanel({
   const copyLabel = t("settings:copy", { value0: t("chat:visualData") });
   const copiedLabel = t("common:copied", { value0: t("chat:visualData") });
   const heading =
-    "m-0 min-w-0 text-chat font-semibold tracking-[-0.015em] text-balance text-foreground";
+    "m-0 min-w-0 text-ui-lg font-semibold tracking-[-0.018em] text-balance text-foreground";
 
   return (
     <section className="group/visual flex min-w-0 flex-col gap-4">
@@ -428,6 +466,7 @@ function PanelSection({
         block={block}
         stateKey={stateKey}
         edgeToEdge
+        isStreaming={reactive.isStreaming}
         reactiveState={reactive.state}
         onOpenThread={actions.onOpenThread}
       />
@@ -475,11 +514,18 @@ function GridBlock({
     .map((child, childIndex) => ({ child, childIndex }))
     .filter(({ child }) => evaluateInlineVisualWhen(child.when, reactive.state));
   if (visibleChildren.length === 0) return null;
+  const balancesVertically =
+    visibleChildren.some(({ child }) => child.type === "diagram") &&
+    visibleChildren.some(
+      ({ child }) =>
+        child.type === "stats" || child.type === "markdown" || child.type === "callout",
+    );
   return (
     <div
       data-inline-visual-grid={cols}
       className={cn(
-        "grid min-w-0 items-start gap-5",
+        "grid min-w-0 gap-x-6 gap-y-5",
+        balancesVertically ? "items-center" : "items-start",
         cols === 3 ? "@md/visual:grid-cols-2 @2xl/visual:grid-cols-3" : "@lg/visual:grid-cols-2",
       )}
     >
@@ -543,34 +589,36 @@ function StepNavAside({
   readonly onStepChange: (next: number) => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <span className="text-ui-xs text-muted-foreground tabular-nums">
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="text-ui-xs font-medium text-muted-foreground tabular-nums">
         {activeStep + 1} / {totalSteps}
       </span>
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        disabled={activeStep <= 0}
-        aria-label="Previous step"
-        onClick={() => onStepChange(Math.max(0, activeStep - 1))}
-        className="inline-visual-press gap-0.5 px-2 text-ui-xs"
-      >
-        <ChevronLeftIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-        <span>Prev</span>
-      </Button>
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        disabled={activeStep >= totalSteps - 1}
-        aria-label="Next step"
-        onClick={() => onStepChange(Math.min(totalSteps - 1, activeStep + 1))}
-        className="inline-visual-press gap-0.5 px-2 text-ui-xs"
-      >
-        <span>Next</span>
-        <ChevronRightIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </Button>
+      <div className="inline-flex items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={activeStep <= 0}
+          aria-label="Previous step"
+          onClick={() => onStepChange(Math.max(0, activeStep - 1))}
+          className="inline-visual-press h-7 gap-1 px-2.5 text-ui-xs disabled:opacity-40"
+        >
+          <ChevronLeftIcon className="-ms-0.5 size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span>Prev</span>
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={activeStep >= totalSteps - 1}
+          aria-label="Next step"
+          onClick={() => onStepChange(Math.min(totalSteps - 1, activeStep + 1))}
+          className="inline-visual-press h-7 gap-1 px-2.5 text-ui-xs disabled:opacity-40"
+        >
+          <span>Next</span>
+          <ChevronRightIcon className="-me-0.5 size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </div>
     </div>
   );
 }
@@ -760,6 +808,7 @@ function LeafBlock({
         <InlineVisualTable
           block={block}
           stateKey={stateKey}
+          isStreaming={reactive.isStreaming}
           reactiveState={reactive.state}
           onOpenThread={actions.onOpenThread}
         />
@@ -787,7 +836,7 @@ function LeafBlock({
     case "diagram":
       return (
         <InlineVisualDiagram
-          block={block}
+          block={resolveReactiveDiagramBlock(block, reactive.state, formatLocale)}
           activeNodeId={resolveDiagramActiveNodeId(
             block,
             reactive.state,
@@ -854,24 +903,32 @@ function StepsListContent({
           activeStep === null
             ? item.status
             : resolveSynchronizedStepStatus(index, activeStep, item.status);
+        const isCurrent = status === "current";
+        const isDone = status === "done";
+        const hasNext = index < block.items.length - 1;
         const body = (
           <>
             <div
               className={cn(
-                "leading-snug text-pretty",
-                status === "current"
+                "leading-snug text-pretty transition-colors duration-150",
+                isCurrent
                   ? onSelectStep
                     ? "font-medium text-foreground"
                     : "font-semibold text-foreground"
-                  : status === "pending"
-                    ? "font-medium text-muted-foreground"
-                    : "font-medium text-foreground",
+                  : isDone
+                    ? "font-medium text-foreground/80"
+                    : "font-medium text-muted-foreground",
               )}
             >
               <InlineVisualDetail text={item.title} actions={actions} />
             </div>
             {item.detail ? (
-              <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
+              <div
+                className={cn(
+                  "mt-0.5 text-chat-sm leading-snug text-pretty transition-colors duration-150",
+                  isCurrent ? "text-foreground/75" : "text-muted-foreground",
+                )}
+              >
                 <InlineVisualDetail text={item.detail} actions={actions} />
               </div>
             ) : null}
@@ -881,25 +938,39 @@ function StepsListContent({
           <li
             key={index}
             aria-current={activeStep === index ? "step" : undefined}
-            className="relative flex gap-3 pb-4 last:pb-0"
+            className="flex items-stretch gap-3"
           >
-            {index < block.items.length - 1 ? (
-              <span
-                aria-hidden
-                className="absolute top-6 bottom-0.5 left-[0.6875rem] w-px bg-[var(--rule)]"
-              />
-            ) : null}
-            <StepMarker status={status} />
+            <div className="flex w-6 shrink-0 flex-col items-center pt-1.5">
+              <StepMarker status={status} />
+              {hasNext ? (
+                <span
+                  aria-hidden
+                  className="mt-1.5 mb-0.5 w-px flex-1 transition-colors duration-150"
+                  style={{
+                    background: isDone
+                      ? "color-mix(in srgb, var(--success) 48%, var(--rule))"
+                      : "var(--rule)",
+                  }}
+                />
+              ) : null}
+            </div>
             {onSelectStep ? (
-              <button
-                type="button"
-                onClick={() => onSelectStep(index)}
-                className="-my-1 min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-1 text-left transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-              >
-                {body}
-              </button>
+              <div className={cn("min-w-0 flex-1", hasNext && "pb-2.5")}>
+                <button
+                  type="button"
+                  onClick={() => onSelectStep(index)}
+                  className={cn(
+                    "w-full min-w-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                    isCurrent
+                      ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] ring-1 ring-[color:color-mix(in_srgb,var(--chart-accent)_22%,transparent)]"
+                      : "hover:bg-[var(--visual-surface-hover)]",
+                  )}
+                >
+                  {body}
+                </button>
+              </div>
             ) : (
-              <div className="min-w-0 pt-0.5">{body}</div>
+              <div className={cn("min-w-0 flex-1 pt-1", hasNext && "pb-3.5")}>{body}</div>
             )}
           </li>
         );
