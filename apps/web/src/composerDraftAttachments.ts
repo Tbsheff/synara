@@ -134,6 +134,13 @@ export function isComposerImageBlobReferenced(
     ) {
       return true;
     }
+    if (
+      draft.queueEditSavedDraft?.persistedAttachments.some(
+        (attachment) => attachment.blobKey === blobKey,
+      )
+    ) {
+      return true;
+    }
     for (const queuedTurn of draft.queuedTurns) {
       if (queuedTurnComposerImageBlobKeys(queuedTurn).includes(blobKey)) return true;
     }

@@ -22,7 +22,9 @@ export function AsyncUserInputCard({
 }: {
   messageId: MessageId;
   input: AsyncUserInput;
-  onRespond?: ((messageId: MessageId, answers: readonly string[]) => Promise<void>) | undefined;
+  onRespond?:
+    | ((messageId: MessageId, answers: readonly string[]) => Promise<boolean | void>)
+    | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -82,8 +84,10 @@ export function AsyncUserInputCard({
     await settleAfter(
       async () => {
         try {
-          await onRespond!(messageId, response);
-          setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
+          const accepted = await onRespond!(messageId, response);
+          if (accepted !== false) {
+            setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
+          }
         } catch (cause) {
           setError(
             cause instanceof Error ? cause.message : t("chat:theAnswerCouldNotBeSubmittedTryAgain"),

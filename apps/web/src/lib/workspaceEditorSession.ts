@@ -118,7 +118,7 @@ export class WorkspaceEditorSession {
     this.writing = Promise.resolve()
       .then(async () => {
         let guarded = !overwrite;
-        while (this.dirty) {
+        while (this.dirty && !this.paused) {
           const { value, format } = this.state;
           if (!format) return false;
           this.dispatch({ type: "saveStarted" });
@@ -164,7 +164,7 @@ export class WorkspaceEditorSession {
             return false;
           }
         }
-        return true;
+        return !this.dirty;
       })
       .finally(() => {
         this.writing = undefined;
@@ -185,13 +185,17 @@ export class WorkspaceEditorSession {
         staleTime: 0,
       });
       const format = resolveWorkspaceFileEditorFormat(file);
-      if (generation === this.editGeneration && format) {
-        this.dispatch({
-          type: "reloaded",
-          key: workspaceFileEditorKey(this.cwd, this.relativePath)!,
-          contents: file.contents,
-          format,
-        });
+      if (generation === this.editGeneration) {
+        if (format) {
+          this.dispatch({
+            type: "reloaded",
+            key: workspaceFileEditorKey(this.cwd, this.relativePath)!,
+            contents: file.contents,
+            format,
+          });
+        } else {
+          this.dispatch({ type: "closed" });
+        }
       }
     } catch (error) {
       this.dispatch({
@@ -249,19 +253,29 @@ export function hasUnsavedWorkspaceEditors(client: QueryClient, cwd?: string | n
   );
 }
 
+const MAX_FLUSH_PASSES = 10;
+
 export async function flushWorkspaceEditors(
   client: QueryClient,
   cwd?: string | null,
 ): Promise<boolean> {
-  const pending = [...(sessions.get(client)?.values() ?? [])].filter(
-    (session) => (cwd == null || session.cwd === cwd) && (session.dirty || session.saving),
-  );
-  const results = await Promise.all(
-    pending.map((session) =>
-      session.getSnapshot().saveError || session.getSnapshot().conflict ? false : session.flush(),
-    ),
-  );
-  return results.every(Boolean);
+  for (let pass = 0; pass < MAX_FLUSH_PASSES; pass += 1) {
+    const pending = [...(sessions.get(client)?.values() ?? [])].filter(
+      (session) => (cwd == null || session.cwd === cwd) && (session.dirty || session.saving),
+    );
+    if (pending.length === 0) {
+      return true;
+    }
+    const results = await Promise.all(
+      pending.map((session) =>
+        session.getSnapshot().saveError || session.getSnapshot().conflict ? false : session.flush(),
+      ),
+    );
+    if (!results.every(Boolean)) {
+      return false;
+    }
+  }
+  return !hasUnsavedWorkspaceEditors(client, cwd);
 }
 
 export function readWorkspaceEditorDrafts(client: QueryClient) {

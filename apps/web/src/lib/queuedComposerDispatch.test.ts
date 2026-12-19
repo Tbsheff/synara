@@ -483,4 +483,104 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
       if (kind === "chat") expect(commit).toHaveBeenCalledOnce();
     },
   );
+
+  it("dispatches a file-only queued turn with an empty prompt", async () => {
+    const queuedTurn = makeQueuedChatTurn();
+    if (queuedTurn.kind !== "chat") throw new Error("Expected chat turn");
+    queuedTurn.prompt = "";
+    queuedTurn.files = [
+      {
+        type: "file",
+        id: "file-1",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+      },
+    ];
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);
+    const stageUpload = vi.spyOn(composerSend, "stageUploadComposerAttachments").mockResolvedValue({
+      attachments: [],
+      cleanup: vi.fn(async () => undefined),
+      commit: vi.fn(),
+      runWithDispatch: async (dispatch) => dispatch([]),
+    });
+
+    const succeeded = await dispatchQueuedComposerTurnHeadless({
+      threadId: THREAD_ID,
+      queuedTurn,
+      dispatchMode: "queue",
+      assistantDeliveryMode: "streaming",
+    });
+
+    expect(succeeded).toBe(true);
+    expect(stageUpload).toHaveBeenCalledOnce();
+    expect(nativeApiMocks.dispatchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "thread.turn.start", threadId: THREAD_ID }),
+    );
+  });
+
+  it("aborts background dispatch and cleans up uploads if the queued turn was removed mid-upload", async () => {
+    type Staged = Awaited<ReturnType<typeof composerSend.stageUploadComposerAttachments>>;
+    let finishStaging: ((value: Staged) => void) | undefined;
+    const upload = new Promise<Staged>((resolve) => {
+      finishStaging = resolve;
+    });
+    const stageUpload = vi
+      .spyOn(composerSend, "stageUploadComposerAttachments")
+      .mockReturnValue(upload);
+    const queuedTurn = makeQueuedChatTurn();
+    useStore.setState(makeState(makeThread({ modelSelection: queuedTurn.modelSelection })));
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);
+
+    const pending = dispatchQueuedComposerTurnHeadless({
+      threadId: THREAD_ID,
+      queuedTurn,
+      dispatchMode: "queue",
+      assistantDeliveryMode: "streaming",
+    });
+    await vi.waitFor(() => expect(stageUpload).toHaveBeenCalledOnce());
+
+    useComposerDraftStore.getState().removeQueuedTurn(THREAD_ID, queuedTurn.id);
+    const cleanup = vi.fn(async () => undefined);
+    finishStaging?.({
+      attachments: [],
+      cleanup,
+      commit: vi.fn(),
+      runWithDispatch: async (dispatch) => dispatch([]),
+    });
+
+    await expect(pending).resolves.toBe(false);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(nativeApiMocks.dispatchCommand).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "thread.turn.start" }),
+    );
+  });
+
+  it("forwards saved computer control mode and generation on background dispatch", async () => {
+    const queuedTurn = {
+      ...makeQueuedChatTurn(),
+      computerControlMode: "chat" as const,
+      enableComputerControl: true,
+      computerControlGeneration: 2,
+    };
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);
+
+    const succeeded = await dispatchQueuedComposerTurnHeadless({
+      threadId: THREAD_ID,
+      queuedTurn,
+      dispatchMode: "queue",
+      assistantDeliveryMode: "streaming",
+    });
+
+    expect(succeeded).toBe(true);
+    expect(nativeApiMocks.dispatchCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "thread.turn.start",
+        computerControlMode: "chat",
+        enableComputerControl: true,
+        computerControlGeneration: 2,
+      }),
+    );
+  });
 });

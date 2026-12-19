@@ -3431,8 +3431,11 @@ export class WsTransport {
             }
           }
           if (restart && Exit.isFailure(exit) && shouldReconnectAfterStreamFailure(exit.cause)) {
-            window.setTimeout(
+            this.clearStreamCapacityRetryTimer(key);
+            const timeoutId = window.setTimeout(
               () => {
+                if (this.streamCapacityRetryTimers.get(key) !== timeoutId) return;
+                this.streamCapacityRetryTimers.delete(key);
                 if (
                   !this.disposed &&
                   this.sessionVersion === streamSessionVersion &&
@@ -3449,6 +3452,7 @@ export class WsTransport {
               },
               Cause.hasInterruptsOnly(exit.cause) ? 0 : 500,
             );
+            this.streamCapacityRetryTimers.set(key, timeoutId);
             return;
           }
           if (Exit.isFailure(exit) && !this.disposed && !Cause.hasInterruptsOnly(exit.cause)) {

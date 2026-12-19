@@ -13,13 +13,14 @@ export function EditorDirtyRouteGuard() {
     shouldBlockFn: async () => {
       if (!hasUnsavedWorkspaceEditors(client)) return false;
       const saved = await flushWorkspaceEditors(client);
-      if (!saved)
+      const stillUnsaved = !saved || hasUnsavedWorkspaceEditors(client);
+      if (stillUnsaved)
         toastManager.add({
           type: "error",
           title: t("common:couldNotSaveEditorChanges"),
           description: t("common:yourDraftIsPreservedResolveTheSaveErrorIn"),
         });
-      return !saved;
+      return stillUnsaved;
     },
     enableBeforeUnload: () => hasUnsavedWorkspaceEditors(client),
   });

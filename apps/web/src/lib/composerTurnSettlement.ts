@@ -21,10 +21,46 @@ type PendingComposerTurn = {
   readonly queuedTurnId?: string | undefined;
   readonly restoredDraft?: string | undefined;
   readonly dispatchInProgress?: boolean | undefined;
+  readonly writerTabId?: string | undefined;
+  readonly dispatchLeaseExpiresAt?: number | undefined;
 };
 
 export const COMPOSER_TURN_UNCERTAIN =
   "Message delivery could not be checked. Reconnect and check the conversation before sending again.";
+
+const WRITER_TAB_ID_STORAGE_KEY = "synara:composer-turn-settlement:tab-id";
+const DISPATCH_LEASE_MS = 15_000;
+const DISPATCH_LEASE_HEARTBEAT_MS = 5_000;
+let fallbackWriterTabId: string | null = null;
+
+function generateWriterTabId(): string {
+  const randomUuid = globalThis.crypto?.randomUUID?.();
+  return randomUuid ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function getWriterTabId(): string {
+  try {
+    const existing = executionSessionStorage.getItem(WRITER_TAB_ID_STORAGE_KEY);
+    if (existing) return existing;
+    const next = generateWriterTabId();
+    executionSessionStorage.setItem(WRITER_TAB_ID_STORAGE_KEY, next);
+    return next;
+  } catch {
+    fallbackWriterTabId ??= generateWriterTabId();
+    return fallbackWriterTabId;
+  }
+}
+
+function isLiveOtherWriter(pending: PendingComposerTurn): boolean {
+  if (pending.queuedTurnId === undefined || !pending.dispatchInProgress) return false;
+  if (pending.writerTabId !== undefined && pending.writerTabId === getWriterTabId()) {
+    return false;
+  }
+  if (pending.dispatchLeaseExpiresAt === undefined) {
+    return false;
+  }
+  return Date.now() < pending.dispatchLeaseExpiresAt;
+}
 
 const decodePendingComposerTurn = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -32,6 +68,8 @@ const decodePendingComposerTurn = Schema.decodeUnknownSync(
     queuedTurnId: Schema.optional(Schema.String),
     restoredDraft: Schema.optional(Schema.String),
     dispatchInProgress: Schema.optional(Schema.Boolean),
+    writerTabId: Schema.optional(Schema.String),
+    dispatchLeaseExpiresAt: Schema.optional(Schema.Finite),
   }),
 );
 class ComposerTurnOwnershipError extends Error {
@@ -207,7 +245,7 @@ export function dispatchOwnedComposerTurn(
   queuedTurnId?: string,
 ) {
   const { threadId, message } = command;
-  return claimComposerTurn(threadId, async () => {
+  return claimComposerTurn(threadId, async (hasSharedLock) => {
     if (
       readPendingComposerTurn(threadId) ||
       (queuedTurnId !== undefined &&
@@ -215,8 +253,28 @@ export function dispatchOwnedComposerTurn(
     ) {
       throw new ComposerTurnOwnershipError();
     }
-    const pending = { command, queuedTurnId, dispatchInProgress: true };
+    const writerTabId = queuedTurnId !== undefined ? getWriterTabId() : undefined;
+    let pending: PendingComposerTurn = {
+      command,
+      queuedTurnId,
+      dispatchInProgress: true,
+      ...(writerTabId !== undefined
+        ? { writerTabId, dispatchLeaseExpiresAt: Date.now() + DISPATCH_LEASE_MS }
+        : {}),
+    };
     writePendingComposerTurn(threadId, pending);
+    const leaseHeartbeat =
+      !hasSharedLock && queuedTurnId !== undefined
+        ? setInterval(() => {
+            try {
+              pending = { ...pending, dispatchLeaseExpiresAt: Date.now() + DISPATCH_LEASE_MS };
+              writePendingComposerTurn(threadId, pending);
+            } catch {}
+          }, DISPATCH_LEASE_HEARTBEAT_MS)
+        : null;
+    if (leaseHeartbeat && typeof leaseHeartbeat === "object" && "unref" in leaseHeartbeat) {
+      (leaseHeartbeat as { unref: () => void }).unref();
+    }
     try {
       await api.orchestration.dispatchCommand(command);
     } catch (error) {
@@ -225,10 +283,18 @@ export function dispatchOwnedComposerTurn(
           writePendingComposerTurn(threadId, pending, true);
         } else {
           try {
-            writePendingComposerTurn(threadId, { ...pending, dispatchInProgress: false });
+            writePendingComposerTurn(threadId, {
+              ...pending,
+              dispatchInProgress: false,
+              dispatchLeaseExpiresAt: undefined,
+            });
           } catch {}
         }
         throw error;
+      }
+    } finally {
+      if (leaseHeartbeat !== null) {
+        clearInterval(leaseHeartbeat);
       }
     }
     commitAcceptedComposerTurn(threadId, pending);
@@ -258,7 +324,7 @@ export async function settlePendingComposerTurn(
       if (!pending) return { status: "none" };
       const { command } = pending;
       if (!hasAcceptedMessage(threadId, command.message.messageId)) {
-        if (!hasSharedLock && pending.queuedTurnId !== undefined && pending.dispatchInProgress) {
+        if (!hasSharedLock && isLiveOtherWriter(pending)) {
           return { status: "unknown" };
         }
         const result = await api.orchestration.settleTurnDispatch?.({ command });

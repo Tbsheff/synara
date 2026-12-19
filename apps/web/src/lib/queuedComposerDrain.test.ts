@@ -1118,4 +1118,52 @@ describe("queued composer drain watcher", () => {
       }),
     ).toBe(false);
   });
+
+  it("holds a queued turn whose staging finishes after Stop was pressed on an empty queue", async () => {
+    seedThread(
+      makeThread({
+        id: THREAD_ID,
+        session: makeSession("running", LIVE_TURN_ID),
+        latestTurn: makeLatestTurn("running", LIVE_TURN_ID),
+      }),
+    );
+    useComposerDraftStore.getState().setPrompt(THREAD_ID, "photo");
+
+    holdQueuedComposerTurnsForStop(THREAD_ID);
+    useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("photo"));
+    seedThread(
+      makeThread({
+        id: THREAD_ID,
+        session: makeSession("ready"),
+        latestTurn: makeLatestTurn("interrupted", LIVE_TURN_ID),
+      }),
+    );
+
+    await flushDrain();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queueStoppedTurnId).toBe(
+      LIVE_TURN_ID,
+    );
+  });
+
+  it("clears an exhausted retry gate when Resume is pressed for the same queue head", async () => {
+    const idleErroredThread = makeThread({
+      id: THREAD_ID,
+      session: makeSession("ready"),
+      latestTurn: makeLatestTurn("error", LIVE_TURN_ID),
+    });
+    claimQueuedComposerAutoDispatch(THREAD_ID);
+    seedThread(idleErroredThread);
+    useComposerDraftStore
+      .getState()
+      .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("queued-resume"));
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      recordQueuedComposerAutoDispatchFailure(THREAD_ID, "queued-resume");
+    }
+    expect(getQueuedComposerAutoDispatchRetryDelay(THREAD_ID, "queued-resume")).toBeNull();
+
+    useComposerDraftStore.getState().resumeQueuedTurns(THREAD_ID, LIVE_TURN_ID);
+    expect(getQueuedComposerAutoDispatchRetryDelay(THREAD_ID, "queued-resume")).toBeUndefined();
+  });
 });

@@ -81,16 +81,18 @@ export function createDeferredPersistStorage<State, Persisted = State>(options: 
     if (pending === null) {
       return;
     }
-    const { name, value } = pending;
-    pending = null;
+    const current = pending;
     // Keep zustand's { state, version } key order so the bytes match createJSONStorage.
     getStorage().setItem(
-      name,
+      current.name,
       JSON.stringify({
-        state: partialize(value.state as unknown as State),
-        version: value.version,
+        state: partialize(current.value.state as unknown as State),
+        version: current.value.version,
       }),
     );
+    if (pending === current) {
+      pending = null;
+    }
   };
 
   const debouncedWrite = new Debouncer(() => writePending(), { wait: debounceMs });

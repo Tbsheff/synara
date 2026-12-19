@@ -35,6 +35,32 @@ describe("AsyncUserInputCard", () => {
     await screen.getByRole("button", { name: "Send answer" }).click();
     expect(onRespond).toHaveBeenLastCalledWith(messageId, ["B"]);
   });
+
+  it("does not locally accept stale answers when the server reports the question was already answered", async () => {
+    const questions = [{ title: "Which option?", options: ["A", "B"] }];
+    const onRespond = vi.fn().mockResolvedValue(false);
+    const screen = await render(
+      <AsyncUserInputCard messageId={messageId} input={{ questions }} onRespond={onRespond} />,
+    );
+    await screen.getByRole("button", { name: "1 question", exact: true }).click();
+    await screen.getByRole("button", { name: "Send answer" }).click();
+
+    await expect.element(screen.getByText("Answered", { exact: true })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+    await screen.rerender(
+      <AsyncUserInputCard
+        messageId={messageId}
+        input={{
+          questions,
+          response: { messageId: MessageId.makeUnsafe("remote-answer"), answers: ["B"] },
+        }}
+        onRespond={onRespond}
+      />,
+    );
+    await expect.element(screen.getByText("Answered", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("B", { exact: true })).toBeVisible();
+  });
   it("requires an explicit submission, allows free text, and prevents double clicks", async () => {
     let accept!: () => void;
     const onRespond = vi.fn(

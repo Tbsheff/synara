@@ -73,15 +73,30 @@ export function expiredUserInputDrafts(
   );
 }
 
+function displayLabelForOptionValue(question: UserInputQuestion, value: string): string {
+  const option = question.options.find((entry) => (entry.value ?? entry.label) === value);
+  return option ? option.label : value;
+}
+
 export function restoreUserInputDraft(
   prompt: string,
   draft: PendingUserInputRecoveryDraft,
 ): string {
   const pairs = draft.request.questions.flatMap((question) => {
-    const answer = resolvePendingUserInputAnswer(question, draft.answers[question.id]);
-    return answer === null
-      ? []
-      : [`${question.question}\n${Array.isArray(answer) ? answer.join(", ") : answer}`];
+    const answerDraft = draft.answers[question.id];
+    const customAnswer =
+      question.allowCustomAnswer === false ? null : answerDraft?.customAnswer?.trim() || null;
+    if (customAnswer) {
+      return [`${question.question}\n${customAnswer}`];
+    }
+    const answer = resolvePendingUserInputAnswer(question, answerDraft);
+    if (answer === null) {
+      return [];
+    }
+    const displayAnswer = Array.isArray(answer)
+      ? answer.map((value) => displayLabelForOptionValue(question, value)).join(", ")
+      : displayLabelForOptionValue(question, answer);
+    return [`${question.question}\n${displayAnswer}`];
   });
   return [prompt, pairs.join("\n\n")].filter((part) => part.length > 0).join("\n\n");
 }

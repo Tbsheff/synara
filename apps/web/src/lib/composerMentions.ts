@@ -56,10 +56,9 @@ export function composerMentionPathNeedsQuoting(path: string): boolean {
 }
 
 export function formatComposerMentionToken(path: string): string {
-  const normalizedPath = path.startsWith("@") ? path.slice(1) : path;
-  return composerMentionPathNeedsQuoting(normalizedPath)
-    ? `@"${encodeComposerMentionQuotedPath(normalizedPath)}"`
-    : `@${normalizedPath}`;
+  return composerMentionPathNeedsQuoting(path)
+    ? `@"${encodeComposerMentionQuotedPath(path)}"`
+    : `@${path}`;
 }
 
 function escapeRegExp(value: string): string {

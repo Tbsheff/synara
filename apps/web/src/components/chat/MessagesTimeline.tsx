@@ -515,7 +515,10 @@ interface MessagesTimelineProps {
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
   onUndoTurnFiles?: (turnCounts: readonly number[]) => void;
-  onRespondToAsyncUserInput?: (messageId: MessageId, answers: readonly string[]) => Promise<void>;
+  onRespondToAsyncUserInput?: (
+    messageId: MessageId,
+    answers: readonly string[],
+  ) => Promise<boolean | void>;
   onEditUserMessage?: (messageId: MessageId, text: string) => boolean | Promise<boolean>;
   /** Do not re-derive this from rows: they are createdAt-sorted and include optimistic entries, so the target could be one the server rejects. */
   editableUserMessageId?: MessageId | null;
