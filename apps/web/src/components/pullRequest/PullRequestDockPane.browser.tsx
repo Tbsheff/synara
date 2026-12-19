@@ -8,14 +8,22 @@ import {
   type PullRequestDetailInput,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { RightDock } from "~/components/chat/RightDock";
+import { SidebarProvider } from "~/components/ui/sidebar";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { canComposerHandlePanelWidth } from "~/lib/panelResize";
 import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
 import { useRightDockStore } from "~/rightDockStore";
-import type { RightDockPane } from "~/rightDockStore.logic";
+import {
+  createDefaultRightDockState,
+  openPaneInState,
+  type RightDockPane,
+} from "~/rightDockStore.logic";
 
 const THREAD_ID = ThreadId.makeUnsafe("thread-pr-dock-browser");
 
@@ -496,5 +504,208 @@ describe("PullRequestDockPane", () => {
     const openButtons = page.getByRole("button", { name: "Open on GitHub" });
     await openButtons.first().click();
     expect(openExternalMock).toHaveBeenCalledWith("https://github.com/openai/codex/pull/99");
+  });
+
+  it("preserves split chat state and PR preview state across RightDock drag-resizing and wide-to-narrow transitions", async () => {
+    await page.viewport(1680, 820);
+    const projectId = ProjectId.makeUnsafe("proj-1");
+    const storageKey = "test_pr_dock_width:drag_resize";
+    localStorage.removeItem(storageKey);
+
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        projectId,
+        projectTitle: "codex",
+        reviewDecision: "REVIEW_REQUIRED",
+        reviewers: [{ login: "alice", name: "Alice", avatarUrl: null, url: null }],
+        reviewerDetails: [
+          {
+            actor: { login: "alice", name: "Alice", avatarUrl: null, url: null },
+            state: "APPROVED",
+          },
+        ],
+        assignees: [{ login: "owner", name: "Owner", avatarUrl: null, url: null }],
+        labels: [{ name: "not-self-approvable", color: "d73a4a" }],
+      }),
+    );
+    diffMock.mockResolvedValue({ patch: MULTI_FILE_PATCH, truncated: false });
+
+    const initialDockState = openPaneInState(createDefaultRightDockState(), {
+      paneId: "pane-pr-resize",
+      kind: "pullRequest",
+      pullRequestProjectId: projectId,
+      pullRequestRepository: "openai/codex",
+      pullRequestNumber: 99,
+      pullRequestInitialTab: "summary",
+    });
+
+    function SplitChatHarness() {
+      const [dockState, setDockState] = useState(initialDockState);
+      const [chatDraft, setChatDraft] = useState("");
+      return (
+        <QueryClientProvider client={queryClient}>
+          <SidebarProvider>
+            <div className="flex h-screen w-screen overflow-hidden">
+              <section
+                data-testid="split-chat-column"
+                className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-border"
+              >
+                <div
+                  data-testid="split-chat-transcript"
+                  className="min-h-0 flex-1 overflow-y-auto p-3"
+                >
+                  {Array.from({ length: 24 }, (_, index) => (
+                    <p key={index} className="py-2">
+                      Chat message {index + 1}
+                    </p>
+                  ))}
+                </div>
+                <form
+                  data-chat-composer-form="true"
+                  data-chat-pane-scope="single"
+                  className="w-full shrink-0 border-t border-border p-3"
+                >
+                  <textarea
+                    aria-label="Split chat draft"
+                    value={chatDraft}
+                    onChange={(event) => setChatDraft(event.currentTarget.value)}
+                    className="w-full rounded border border-border p-2"
+                  />
+                  <div data-chat-composer-footer="true" className="mt-2 flex gap-4">
+                    <span>Composer controls</span>
+                    <span data-chat-composer-actions="right" className="w-20 shrink-0">
+                      Send
+                    </span>
+                  </div>
+                </form>
+              </section>
+              <RightDock
+                state={dockState}
+                minWidth={360}
+                defaultWidth="840px"
+                widthStorageKey={storageKey}
+                shouldAcceptWidth={({ nextWidth, wrapper }) => {
+                  const previous = wrapper.style.getPropertyValue("--sidebar-width");
+                  return canComposerHandlePanelWidth({
+                    nextWidth,
+                    applyWidth: (value) =>
+                      wrapper.style.setProperty("--sidebar-width", `${value}px`),
+                    resetWidth: () => wrapper.style.setProperty("--sidebar-width", previous),
+                  });
+                }}
+                addMenuKinds={[]}
+                onClosePane={() => {}}
+                onCollapse={() => setDockState((current) => ({ ...current, open: false }))}
+                onOpenChange={(open) => setDockState((current) => ({ ...current, open }))}
+                onAddPane={() => {}}
+                renderPane={(pane) => (
+                  <PullRequestDockPane
+                    pane={pane}
+                    hostThreadId={THREAD_ID}
+                    pollingEnabled={false}
+                  />
+                )}
+              />
+            </div>
+          </SidebarProvider>
+        </QueryClientProvider>
+      );
+    }
+
+    const screen = await render(<SplitChatHarness />);
+    const measureDockWidth = () =>
+      Math.round(
+        screen.container
+          .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
+          .getBoundingClientRect().width,
+      );
+    const dragResize = async (delta: number) => {
+      const rail = page.getByRole("button", { name: "Resize Sidebar" });
+      await rail.dropTo(rail, {
+        sourcePosition: { x: 4, y: 300 },
+        targetPosition: { x: 4 - delta, y: 300 },
+        force: true,
+      });
+    };
+
+    try {
+      await expect
+        .element(page.getByRole("heading", { name: "Native sidebar pull request viewer" }))
+        .toBeVisible();
+      await expect.poll(measureDockWidth).toBe(840);
+
+      expect(screen.container.querySelectorAll("[data-slot='sidebar-container']")).toHaveLength(1);
+      const dockRoot = () => screen.container.querySelector<HTMLElement>("[data-dock-layout]")!;
+      await expect.poll(() => dockRoot().dataset.dockLayout).toBe("wide");
+
+      const headerRectWide = page
+        .getByRole("heading", { name: "Native sidebar pull request viewer" })
+        .element()
+        .getBoundingClientRect();
+      const infoRectWide = page.getByTestId("pr-dock-info-rail").element().getBoundingClientRect();
+      expect(infoRectWide.left).toBeGreaterThanOrEqual(headerRectWide.right - 2);
+
+      const chatInput = page.getByRole("textbox", { name: "Split chat draft" });
+      await chatInput.fill("Keep this split chat draft intact");
+      const transcript = page.getByTestId("split-chat-transcript").element();
+      transcript.scrollTop = 180;
+
+      await page.getByTestId("pr-dock-info-rail").getByRole("tab", { name: "Chat" }).click();
+      await expect
+        .element(
+          page.getByTestId("pr-dock-info-rail").getByRole("button", { name: /Fix findings/ }),
+        )
+        .toBeVisible();
+      await page.getByRole("tab", { name: /Commits/ }).click();
+      await expect.element(page.getByText("Current")).toBeVisible();
+      await page
+        .getByRole("checkbox", { name: "Mark src/PullRequestDockPane.tsx as viewed" })
+        .click();
+      await expect.element(page.getByText("1/2 viewed")).toBeVisible();
+
+      await dragResize(-360);
+      await expect.poll(measureDockWidth).toBe(480);
+      await expect.poll(() => dockRoot().dataset.dockLayout).toBe("narrow");
+
+      const dockRectNarrow = screen.container
+        .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
+        .getBoundingClientRect();
+      const headerRectNarrow = page
+        .getByRole("heading", { name: "Native sidebar pull request viewer" })
+        .element()
+        .getBoundingClientRect();
+      const infoRectNarrow = page
+        .getByTestId("pr-dock-info-rail")
+        .element()
+        .getBoundingClientRect();
+      expect(infoRectNarrow.top).toBeGreaterThanOrEqual(headerRectNarrow.bottom - 2);
+      expect(infoRectNarrow.right).toBeLessThanOrEqual(dockRectNarrow.right + 1);
+
+      await expect.element(chatInput).toHaveValue("Keep this split chat draft intact");
+      expect(transcript.scrollTop).toBe(180);
+      await expect.element(page.getByText("Current")).toBeVisible();
+      await expect.element(page.getByText("1/2 viewed")).toBeVisible();
+      await expect
+        .element(
+          page.getByTestId("pr-dock-info-rail").getByRole("button", { name: /Fix findings/ }),
+        )
+        .toBeVisible();
+
+      await dragResize(360);
+      await expect.poll(measureDockWidth).toBe(840);
+      await expect.poll(() => dockRoot().dataset.dockLayout).toBe("wide");
+
+      await expect.element(chatInput).toHaveValue("Keep this split chat draft intact");
+      expect(transcript.scrollTop).toBe(180);
+      await expect.element(page.getByText("1/2 viewed")).toBeVisible();
+      await expect
+        .element(
+          page.getByTestId("pr-dock-info-rail").getByRole("button", { name: /Fix findings/ }),
+        )
+        .toBeVisible();
+    } finally {
+      await screen.unmount();
+      localStorage.removeItem(storageKey);
+    }
   });
 });

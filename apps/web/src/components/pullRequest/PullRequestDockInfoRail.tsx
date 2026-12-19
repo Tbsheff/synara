@@ -486,6 +486,8 @@ export function PullRequestDockInfoRail({
   sendTargets,
   preparingThread,
   onSendToAgent,
+  activeTab,
+  onTabChange,
   className,
 }: {
   detail: PullRequestDetail;
@@ -498,9 +500,13 @@ export function PullRequestDockInfoRail({
   sendTargets: ReadonlyArray<GitHubItemSendTarget>;
   preparingThread: PreparingThreadAction;
   onSendToAgent: (projectId: ProjectId) => void;
+  activeTab?: "info" | "chat";
+  onTabChange?: (tab: "info" | "chat") => void;
   className?: string;
 }) {
-  const [railTab, setRailTab] = useState<"info" | "chat">("info");
+  const [uncontrolledTab, setUncontrolledTab] = useState<"info" | "chat">("info");
+  const railTab = activeTab ?? uncontrolledTab;
+  const setRailTab = onTabChange ?? setUncontrolledTab;
   const hasChatSurface =
     Boolean(onAsk) || detail.projectId !== null || sendTargets.length > 0 || threads.length > 0;
 

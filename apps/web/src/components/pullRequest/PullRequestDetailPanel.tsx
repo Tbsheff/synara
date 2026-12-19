@@ -794,6 +794,7 @@ function PullRequestDockView({
   dockTab,
   dockDiffMode,
   infoOpen,
+  infoRailTab,
   host,
   sendTargets,
   preparingThread,
@@ -801,6 +802,7 @@ function PullRequestDockView({
   onTabChange,
   onToggleDiffMode,
   onToggleInfo,
+  onInfoRailTabChange,
   onApprove,
   onReady,
   onMerge,
@@ -834,6 +836,7 @@ function PullRequestDockView({
   dockTab: DockTab;
   dockDiffMode: "stacked" | "split";
   infoOpen: boolean;
+  infoRailTab: "info" | "chat";
   host: GitHubItemPageHost;
   sendTargets: ReadonlyArray<GitHubItemSendTarget>;
   preparingThread: PreparingThreadAction;
@@ -841,6 +844,7 @@ function PullRequestDockView({
   onTabChange: (tab: DockTab) => void;
   onToggleDiffMode: () => void;
   onToggleInfo: () => void;
+  onInfoRailTabChange: (tab: "info" | "chat") => void;
   onApprove: () => void;
   onReady: () => void;
   onMerge: () => void;
@@ -891,6 +895,8 @@ function PullRequestDockView({
         sendTargets={sendTargets}
         preparingThread={preparingThread}
         onSendToAgent={onSendToAgent}
+        activeTab={infoRailTab}
+        onTabChange={onInfoRailTabChange}
       />
     ) : null;
 
@@ -1457,6 +1463,7 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     dockTab: DockTab;
     dockDiffMode: "stacked" | "split";
     infoOpen: boolean;
+    infoRailTab: "info" | "chat";
     mergeMethod: PullRequestMergeMethod;
     confirmAction: "merge" | "close" | null;
   } | null>(null);
@@ -1466,6 +1473,7 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     dockTab?: DockTab;
     dockDiffMode?: "stacked" | "split";
     infoOpen?: boolean;
+    infoRailTab?: "info" | "chat";
     mergeMethod?: PullRequestMergeMethod;
     confirmAction?: "merge" | "close" | null;
   }) =>
@@ -1478,6 +1486,7 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
             dockTab: initialDockTab,
             dockDiffMode: "stacked",
             infoOpen: true,
+            infoRailTab: "info",
             mergeMethod: "merge",
             confirmAction: null,
             ...next,
@@ -1488,12 +1497,14 @@ function usePullRequestPanelState(panelKey: string, initialTab: DetailTab) {
     dockTab: current?.dockTab ?? initialDockTab,
     dockDiffMode: current?.dockDiffMode ?? "stacked",
     infoOpen: current?.infoOpen ?? true,
+    infoRailTab: current?.infoRailTab ?? "info",
     mergeMethod: current?.mergeMethod ?? "merge",
     confirmAction: current?.confirmAction ?? null,
     setTab: (tab: DetailTab) => patch({ tab }),
     setDockTab: (dockTab: DockTab) => patch({ dockTab }),
     setDockDiffMode: (dockDiffMode: "stacked" | "split") => patch({ dockDiffMode }),
     setInfoOpen: (infoOpen: boolean) => patch({ infoOpen }),
+    setInfoRailTab: (infoRailTab: "info" | "chat") => patch({ infoRailTab }),
     setMergeMethod: (mergeMethod: PullRequestMergeMethod) => patch({ mergeMethod }),
     setConfirmAction: (confirmAction: "merge" | "close" | null) => patch({ confirmAction }),
   };
@@ -1882,6 +1893,7 @@ export function PullRequestDetailPanel({
         dockTab={state.dockTab}
         dockDiffMode={state.dockDiffMode}
         infoOpen={state.infoOpen}
+        infoRailTab={state.infoRailTab}
         host={host}
         sendTargets={sendTargets}
         preparingThread={agentDispatch.preparingThread}
@@ -1891,6 +1903,7 @@ export function PullRequestDetailPanel({
           state.setDockDiffMode(state.dockDiffMode === "split" ? "stacked" : "split")
         }
         onToggleInfo={() => state.setInfoOpen(!state.infoOpen)}
+        onInfoRailTabChange={state.setInfoRailTab}
         onApprove={() => mutations.runAction("approve")}
         onReady={() => void mutations.runAction("ready")}
         onMerge={() => state.setConfirmAction("merge")}
