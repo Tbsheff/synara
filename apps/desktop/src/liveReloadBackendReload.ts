@@ -195,6 +195,36 @@ export interface LiveReloadBackendReloadController {
   readonly dispose: () => void;
 }
 
+export interface GuardedBackendReloadOptions {
+  readonly isAllowedNow: () => boolean;
+  readonly isInFlight: () => boolean;
+  readonly setInFlight: (inFlight: boolean) => void;
+  readonly confirmManualReload: (options: { readonly force: boolean }) => Promise<boolean>;
+  readonly performReload: () => Promise<boolean>;
+  readonly skipConfirm?: boolean | undefined;
+  readonly force?: boolean | undefined;
+}
+
+export async function runGuardedBackendReload(
+  input: GuardedBackendReloadOptions,
+): Promise<boolean> {
+  if (!input.isAllowedNow() || input.isInFlight()) {
+    return false;
+  }
+  if (!input.skipConfirm) {
+    const confirmed = await input.confirmManualReload({ force: input.force === true });
+    if (!confirmed || !input.isAllowedNow() || input.isInFlight()) {
+      return false;
+    }
+  }
+  input.setInFlight(true);
+  try {
+    return await input.performReload();
+  } finally {
+    input.setInFlight(false);
+  }
+}
+
 export function createLiveReloadBackendReloadController(
   options: LiveReloadBackendReloadControllerOptions,
 ): LiveReloadBackendReloadController {
@@ -209,6 +239,7 @@ export function createLiveReloadBackendReloadController(
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let checkInFlight = false;
+  let manualConfirmInFlight = false;
   let pendingConfirmation: {
     readonly requestId: string;
     readonly timer: ReturnType<typeof setTimeout>;
@@ -246,7 +277,7 @@ export function createLiveReloadBackendReloadController(
 
   const evaluatePendingAutoReload = async (): Promise<void> => {
     if (disposed || !pendingSnapshot || checkInFlight) return;
-    if (!options.isReloadAllowedNow()) {
+    if (manualConfirmInFlight || !options.isReloadAllowedNow()) {
       schedulePoll();
       return;
     }
@@ -254,6 +285,10 @@ export function createLiveReloadBackendReloadController(
     try {
       const activity = await options.queryActivity();
       if (disposed || !pendingSnapshot) return;
+      if (manualConfirmInFlight || !options.isReloadAllowedNow()) {
+        schedulePoll();
+        return;
+      }
       if (!activity) {
         // Backend isn't answering activity yet; retry shortly without blindly interrupting.
         options.onActivityUpdate({
@@ -289,9 +324,33 @@ export function createLiveReloadBackendReloadController(
         idleTimer = setTimeout(() => {
           idleTimer = null;
           void (async () => {
-            if (disposed || !pendingSnapshot || !options.isReloadAllowedNow()) return;
-            const recheck = await options.queryActivity();
             if (disposed || !pendingSnapshot) return;
+            if (manualConfirmInFlight || !options.isReloadAllowedNow()) {
+              options.onActivityUpdate({
+                activeTurnCount: 0,
+                backgroundTaskCount: 0,
+                autoReloadEligibleAt: null,
+              });
+              schedulePoll();
+              return;
+            }
+            checkInFlight = true;
+            let recheck: DesktopServerActivity | null;
+            try {
+              recheck = await options.queryActivity();
+            } finally {
+              checkInFlight = false;
+            }
+            if (disposed || !pendingSnapshot) return;
+            if (manualConfirmInFlight || !options.isReloadAllowedNow()) {
+              options.onActivityUpdate({
+                activeTurnCount: recheck?.activeTurnCount ?? 0,
+                backgroundTaskCount: recheck?.backgroundTaskCount ?? 0,
+                autoReloadEligibleAt: null,
+              });
+              schedulePoll();
+              return;
+            }
             if (!recheck || recheck.busy) {
               options.onActivityUpdate({
                 activeTurnCount: recheck?.activeTurnCount ?? 0,
@@ -318,43 +377,20 @@ export function createLiveReloadBackendReloadController(
     }
   };
 
-  const confirmManualReload = async (input?: { readonly force?: boolean }): Promise<boolean> => {
-    if (disposed || !options.isReloadAllowedNow()) {
-      return false;
-    }
-    if (input?.force) {
-      pendingSnapshot = false;
-      clearTimers();
-      options.onActivityUpdate({
-        activeTurnCount: 0,
-        backgroundTaskCount: 0,
-        autoReloadEligibleAt: null,
-      });
-      return true;
-    }
+  const approveReload = (): boolean => {
+    pendingSnapshot = false;
+    clearTimers();
+    options.onActivityUpdate({
+      activeTurnCount: 0,
+      backgroundTaskCount: 0,
+      autoReloadEligibleAt: null,
+    });
+    return true;
+  };
 
-    const activity = await options.queryActivity();
-    if (disposed) return false;
-    if (activity && !activity.busy) {
-      pendingSnapshot = false;
-      clearTimers();
-      options.onActivityUpdate({
-        activeTurnCount: 0,
-        backgroundTaskCount: 0,
-        autoReloadEligibleAt: null,
-      });
-      return true;
-    }
-
-    // Busy (or unknown): ask via dedicated reload confirmation dialog (NOT Quit Synara!).
-    if (activity) {
-      options.onActivityUpdate({
-        activeTurnCount: activity.activeTurnCount,
-        backgroundTaskCount: activity.backgroundTaskCount,
-        autoReloadEligibleAt: null,
-      });
-    }
-
+  const requestBusyConfirmationAction = async (
+    activity: DesktopServerActivity | null,
+  ): Promise<DesktopLiveReloadConfirmationResponse["action"]> => {
     const requestId = createRequestId();
     const request: DesktopLiveReloadConfirmationRequest = {
       requestId,
@@ -362,18 +398,10 @@ export function createLiveReloadBackendReloadController(
       backgroundTaskCount: activity?.backgroundTaskCount ?? 0,
       activeThreads: activity?.activeThreads ?? [],
     };
-
-    const delivered = options.sendConfirmationRequest(request);
-    if (!delivered) {
-      const approved = await options.confirmWithNativeDialog(activity);
-      if (approved) {
-        pendingSnapshot = false;
-        clearTimers();
-      }
-      return approved;
+    if (!options.sendConfirmationRequest(request)) {
+      return (await options.confirmWithNativeDialog(activity)) ? "reload" : "cancel";
     }
-
-    const action = await new Promise<DesktopLiveReloadConfirmationResponse["action"]>((resolve) => {
+    return new Promise<DesktopLiveReloadConfirmationResponse["action"]>((resolve) => {
       resolveConfirmation("cancel");
       const timer = setTimeout(() => {
         if (pendingConfirmation?.requestId === requestId) {
@@ -383,23 +411,45 @@ export function createLiveReloadBackendReloadController(
       timer.unref();
       pendingConfirmation = { requestId, timer, resolve };
     });
+  };
 
-    if (action === "reload") {
-      pendingSnapshot = false;
-      clearTimers();
-      options.onActivityUpdate({
-        activeTurnCount: 0,
-        backgroundTaskCount: 0,
-        autoReloadEligibleAt: null,
-      });
-      return true;
-    }
-    if (action === "wait-idle") {
-      pendingSnapshot = true;
-      void evaluatePendingAutoReload();
+  const confirmManualReload = async (input?: { readonly force?: boolean }): Promise<boolean> => {
+    if (disposed || manualConfirmInFlight || !options.isReloadAllowedNow()) {
       return false;
     }
-    return false;
+    manualConfirmInFlight = true;
+    let shouldScheduleAutoReload = false;
+    try {
+      if (input?.force) {
+        return approveReload();
+      }
+      const activity = await options.queryActivity();
+      if (disposed || !options.isReloadAllowedNow()) return false;
+      if (activity && !activity.busy) {
+        return approveReload();
+      }
+      if (activity) {
+        options.onActivityUpdate({
+          activeTurnCount: activity.activeTurnCount,
+          backgroundTaskCount: activity.backgroundTaskCount,
+          autoReloadEligibleAt: null,
+        });
+      }
+      const action = await requestBusyConfirmationAction(activity);
+      if (action === "reload") {
+        return !disposed && options.isReloadAllowedNow() ? approveReload() : false;
+      }
+      if (action === "wait-idle") {
+        pendingSnapshot = true;
+        shouldScheduleAutoReload = true;
+      }
+      return false;
+    } finally {
+      manualConfirmInFlight = false;
+      if (shouldScheduleAutoReload && !disposed && pendingSnapshot) {
+        void evaluatePendingAutoReload();
+      }
+    }
   };
 
   return {

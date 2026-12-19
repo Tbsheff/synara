@@ -3119,16 +3119,20 @@ function EventRouter() {
     });
     const seedDevServers = () => {
       // The initial snapshot may arrive before this listener registers, so seed from the authoritative registry.
+      const seed = useProjectRunStore.getState().beginSeed();
       void api.projects
         .listDevServers()
         .then(({ servers }) => {
           if (disposed) {
+            seed.cancel();
             return;
           }
-          useProjectRunStore.getState().replaceAll(servers);
+          seed.apply(servers);
           invalidateLocalServers();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          seed.cancel();
+        });
     };
     const unsubWelcome = onServerWelcome((payload) => {
       void (async () => {
