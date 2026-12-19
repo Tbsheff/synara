@@ -1,11 +1,14 @@
 import {
   MATE_CARD_TITLE_MAX_LENGTH,
   type HubWorkState,
+  type MateAutonomy,
   type MateCard,
   type OrchestrationThreadPullRequest,
   type ProjectId,
   type PullRequestDetail,
   type PullRequestMergeMethod,
+  type PullRequestState,
+  type RuntimeMode,
   type ThreadId,
 } from "@synara/contracts";
 
@@ -15,9 +18,58 @@ export const MERGE_CARD_OPTION_ID = "merge";
 export const MERGE_CARD_DISMISS_ID = "not-now";
 export const SHIP_CARD_WAITING_NOTE =
   "a card in your chat asks the user whether to open it, with Not now and Yes now; do not ask again in text, only their Yes now on that card opens it";
+export const UPDATE_PR_CARD_WAITING_NOTE =
+  "a card in your chat asks the user whether to push new commits to the pull request, with Not now and Yes now; do not ask again in text, only their Yes now on that card pushes them";
 
 const SHIPPABLE_STATES: ReadonlySet<HubWorkState> = new Set(["idle", "completed"]);
 const PR_BODY_RESULT_MAX = 4_000;
+
+const NEGATED_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
+  /\b(?:don['’]?t|do\s+not|never|not|without|skip|hold\s+off(?:\s+on)?|stop|cancel|avoid|refrain\s+from)\b[^.!?\n,;]{0,40}\b(?:open|create|make|raise|submit|file|send|put\s+up|publish|push|update|ship|crea(?:mi|re)?|apri(?:re)?|pubblica(?:re)?|aggiorna(?:re)?)\b[^.!?\n,;]{0,40}(?:\b(?:pr|prs|pull\s+requests?|branch(?:es)?|commits?)\b|#\d+)/iu,
+  /\b(?:no|without|skip)\s+(?:a\s+|the\s+|new\s+)?(?:pr|pull\s+request)\b/iu,
+  /\b(?:don['’]?t|do\s+not|never|without|not)\s+(?:push|publish|ship)\b/iu,
+  /\bnon\s+(?:aprire|creare|pubblicare|aggiornare|pushare)\b[^.!?\n,;]{0,40}(?:\b(?:pr|pull\s+request|branch)\b|#\d+)/iu,
+];
+
+const EXPLICIT_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
+  /\b(?:publish|push|ship|pubblica(?:re)?|aggiorna(?:re)?)\b[^.!?\n,;]{0,45}(?:\b(?:pr|prs|pull\s+requests?|branch(?:es)?|commits?|changes?)\b|#\d+)/iu,
+  /\b(?:open|create|raise|submit|put\s+up|make|file|send|crea(?:mi|re)?|apri(?:re)?)\b(?:\s+(?:me|tu|us|a|an|the|this|that|new|draft|una|un|il|la|le|quest[ao]))*\s+(?:pr|prs|pull\s+requests?)\b/iu,
+  /\bupdate\b(?:\s+(?:the|this|that|linked|open|existing))*\s+(?:pr\b|pull\s+request\b|#\d+)/iu,
+  /(?:\b(?:pr|pull\s+request)\b|#\d+)[^.!?\n,;]{0,30}\b(?:publish|push|update|open|create|ship)\b/iu,
+  /\b(?:ship|push|publish)\s+it\b/iu,
+];
+
+export function hasExplicitPrPublishIntent(
+  messages: ReadonlyArray<{ readonly text: string }>,
+): boolean {
+  let matched = false;
+  for (const message of messages) {
+    const text = message.text.trim();
+    if (!text) continue;
+    if (NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text))) return false;
+    if (EXPLICIT_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text))) matched = true;
+  }
+  return matched;
+}
+
+export function canDirectPublishTaskPr(input: {
+  readonly humanRooted: boolean;
+  readonly callerRuntimeMode: RuntimeMode | null;
+  readonly sourceRuntimeModes: ReadonlyArray<RuntimeMode | null>;
+  readonly ownerAutonomy: MateAutonomy;
+  readonly sourceMessages: ReadonlyArray<{ readonly text: string }>;
+}): boolean {
+  if (!input.humanRooted) return false;
+  if (input.callerRuntimeMode !== "full-access") return false;
+  if (
+    input.sourceRuntimeModes.length > 0 &&
+    input.sourceRuntimeModes.some((mode) => mode !== "full-access")
+  ) {
+    return false;
+  }
+  if (input.ownerAutonomy === "ask") return false;
+  return hasExplicitPrPublishIntent(input.sourceMessages);
+}
 
 export function withinShipWindow(input: {
   readonly state: HubWorkState;
@@ -38,6 +90,7 @@ export function shipCandidate(input: {
   readonly updatedAt: string;
   readonly nowMs: number;
   readonly requested?: boolean;
+  readonly allowExistingPr?: boolean;
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly hasPullRequest: boolean;
@@ -54,7 +107,9 @@ export function shipCandidate(input: {
   ) {
     return { ship: false, reason: "settled too long ago", retry: false };
   }
-  if (input.hasPullRequest) return { ship: false, reason: "has a pull request", retry: false };
+  if (!input.allowExistingPr && input.hasPullRequest) {
+    return { ship: false, reason: "has a pull request", retry: false };
+  }
   if (!input.worktreePath || !input.branch) {
     return { ship: false, reason: "no worktree branch", retry: false };
   }
@@ -74,6 +129,8 @@ export interface ShipGitState {
   readonly hasRemote: boolean;
   readonly hasWorkingTreeChanges: boolean;
   readonly aheadCount: number;
+  readonly behindCount?: number;
+  readonly allowZeroAhead?: boolean;
   readonly githubReady: boolean;
 }
 
@@ -102,7 +159,15 @@ export function shipReadiness(state: ShipGitState): ShipReadiness {
     };
   }
   if (!state.hasRemote) return { ready: false, reason: "no Git remote", notable: false };
-  if (state.upstreamRef === null && state.aheadCount === 0) {
+  if ((state.behindCount ?? 0) > 0) {
+    return {
+      ready: false,
+      reason:
+        "the worktree branch is behind its remote branch; pull before pushing (Synara never force-pushes)",
+      notable: true,
+    };
+  }
+  if (!state.allowZeroAhead && state.upstreamRef === null && state.aheadCount === 0) {
     return { ready: false, reason: "no commits ahead of the base", notable: false };
   }
   if (state.hasWorkingTreeChanges) {
@@ -127,6 +192,119 @@ function upstreamIsOwnBranch(upstreamRef: string, branch: string): boolean {
   return slash > 0 && upstreamRef.slice(slash + 1) === branch;
 }
 
+export type LinkedPrUpdateDecision =
+  | { readonly action: "noop"; readonly url: string; readonly state: PullRequestState }
+  | { readonly action: "push"; readonly prHeadSha: string; readonly localHeadSha: string }
+  | { readonly action: "refuse"; readonly reason: string };
+
+function linkedPrOwnershipIssue(input: {
+  readonly linkedRepo: string | null;
+  readonly remoteRepo: string | null;
+  readonly threadBranch: string;
+  readonly linkedPrHeadBranch: string;
+  readonly detail: Pick<PullRequestDetail, "repository" | "number" | "headBranch">;
+}): string | null {
+  const { detail } = input;
+  if (!input.linkedRepo || detail.repository.toLowerCase() !== input.linkedRepo.toLowerCase()) {
+    return "The linked pull request repository could not be verified.";
+  }
+  if (!input.remoteRepo || input.remoteRepo.toLowerCase() !== input.linkedRepo.toLowerCase()) {
+    return "The worktree remote does not match the linked pull request's repository.";
+  }
+  if (detail.headBranch !== input.threadBranch || input.linkedPrHeadBranch !== input.threadBranch) {
+    return `The worktree branch ${input.threadBranch} does not match pull request #${detail.number} (${detail.headBranch}).`;
+  }
+  return null;
+}
+
+function linkedPrPushBlockReason(input: {
+  readonly state: PullRequestState;
+  readonly number: number;
+  readonly behindCount: number;
+  readonly upstreamRef: string | null;
+  readonly aheadCount: number;
+  readonly prHeadIsAncestorOfLocalHead: boolean;
+  readonly prHeadSha: string;
+  readonly localHeadSha: string;
+  readonly expectedPrHeadSha?: string | null;
+  readonly expectedLocalHeadSha?: string | null;
+}): string | null {
+  if (input.state !== "open") {
+    return `Pull request #${input.number} is ${input.state}, not open.`;
+  }
+  if (input.behindCount > 0) {
+    return "The worktree branch is behind its remote branch; pull before pushing (Synara never force-pushes).";
+  }
+  if (input.upstreamRef !== null && input.aheadCount === 0) {
+    return "The worktree tracking branch does not match the linked pull request head; fetch and check the branch first.";
+  }
+  if (!input.prHeadIsAncestorOfLocalHead) {
+    return "The pull request head changed or diverged from this worktree; pull or reconcile before pushing (Synara never force-pushes).";
+  }
+  if (input.expectedPrHeadSha !== undefined && input.expectedPrHeadSha !== input.prHeadSha) {
+    return "The pull request changed since this question. Look at the new commits first.";
+  }
+  if (
+    input.expectedLocalHeadSha !== undefined &&
+    input.expectedLocalHeadSha !== input.localHeadSha
+  ) {
+    return "The worktree commits changed since this question. Look at the new commits first.";
+  }
+  return null;
+}
+
+export function evaluateLinkedPrUpdate(input: {
+  readonly linkedRepo: string | null;
+  readonly remoteRepo: string | null;
+  readonly threadBranch: string;
+  readonly linkedPrHeadBranch: string;
+  readonly localHeadSha: string | null;
+  readonly upstreamRef: string | null;
+  readonly aheadCount: number;
+  readonly behindCount: number;
+  readonly prHeadIsAncestorOfLocalHead: boolean;
+  readonly detail: Pick<
+    PullRequestDetail,
+    "repository" | "number" | "url" | "state" | "headBranch" | "commits"
+  >;
+  readonly expectedPrHeadSha?: string | null;
+  readonly expectedLocalHeadSha?: string | null;
+}): LinkedPrUpdateDecision {
+  const ownershipIssue = linkedPrOwnershipIssue(input);
+  if (ownershipIssue) return { action: "refuse", reason: ownershipIssue };
+  if (!input.localHeadSha) {
+    return { action: "refuse", reason: "Could not read the worktree's HEAD commit." };
+  }
+  const prHeadSha = input.detail.commits.at(-1)?.oid ?? null;
+  if (!prHeadSha) {
+    return {
+      action: "refuse",
+      reason: "Synara could not verify the pull request's current head commit.",
+    };
+  }
+  if (input.localHeadSha === prHeadSha) {
+    return { action: "noop", url: input.detail.url, state: input.detail.state };
+  }
+  const blockReason = linkedPrPushBlockReason({
+    state: input.detail.state,
+    number: input.detail.number,
+    behindCount: input.behindCount,
+    upstreamRef: input.upstreamRef,
+    aheadCount: input.aheadCount,
+    prHeadIsAncestorOfLocalHead: input.prHeadIsAncestorOfLocalHead,
+    prHeadSha,
+    localHeadSha: input.localHeadSha,
+    ...(input.expectedPrHeadSha !== undefined
+      ? { expectedPrHeadSha: input.expectedPrHeadSha }
+      : {}),
+    ...(input.expectedLocalHeadSha !== undefined
+      ? { expectedLocalHeadSha: input.expectedLocalHeadSha }
+      : {}),
+  });
+  if (blockReason) return { action: "refuse", reason: blockReason };
+  return { action: "push", prHeadSha, localHeadSha: input.localHeadSha };
+}
+
 export function pullRequestTextFor(input: {
   readonly taskTitle: string;
   readonly result: string | null;
@@ -147,12 +325,17 @@ export function shipCardId(taskThreadId: string): string {
   return `mates:card:ship:${taskThreadId}`;
 }
 
+export function updatePrCardId(taskThreadId: string, prNumber: number): string {
+  return `mates:card:ship:${taskThreadId}:pr:${prNumber}`;
+}
+
 export function shipCardFor(input: {
   readonly taskId: string;
   readonly taskThreadId: ThreadId;
   readonly mateId: ProjectId;
   readonly branch: string;
   readonly projectName?: string | null;
+  readonly headSha?: string | null;
   readonly taskTitle: string;
   readonly createdAt: string;
 }): MateCard {
@@ -175,6 +358,46 @@ export function shipCardFor(input: {
       threadId: input.taskThreadId,
       branch: input.branch,
       ...(projectName ? { projectName: projectName.slice(0, 200) } : {}),
+      ...(input.headSha ? { headSha: input.headSha } : {}),
+    },
+    createdAt: input.createdAt,
+  };
+}
+
+export function updatePrCardFor(input: {
+  readonly taskId: string;
+  readonly taskThreadId: ThreadId;
+  readonly mateId: ProjectId;
+  readonly projectName?: string | null;
+  readonly taskTitle: string;
+  readonly pr: Pick<OrchestrationThreadPullRequest, "number" | "url" | "baseBranch" | "headBranch">;
+  readonly prHeadSha: string;
+  readonly localHeadSha: string;
+  readonly createdAt: string;
+}): MateCard {
+  const projectName = input.projectName?.trim() || null;
+  const title = projectName
+    ? `Push new commits to PR #${input.pr.number} on ${input.pr.headBranch} in ${projectName}?`
+    : `Push new commits to PR #${input.pr.number} on ${input.pr.headBranch}?`;
+  return {
+    id: updatePrCardId(input.taskThreadId, input.pr.number),
+    kind: "ship-pr",
+    mateId: input.mateId,
+    title: title.slice(0, MATE_CARD_TITLE_MAX_LENGTH),
+    body: input.taskTitle.trim().slice(0, 300),
+    options: [
+      { id: SHIP_CARD_OPTION_ID, label: "Yes now", tone: "primary" },
+      { id: MERGE_CARD_DISMISS_ID, label: "Not now", tone: "dismiss" },
+    ],
+    pullRequest: {
+      threadId: input.taskThreadId,
+      number: input.pr.number,
+      url: input.pr.url,
+      baseBranch: input.pr.baseBranch,
+      headBranch: input.pr.headBranch,
+      headSha: input.prHeadSha,
+      localHeadSha: input.localHeadSha,
+      taskId: input.taskId,
     },
     createdAt: input.createdAt,
   };

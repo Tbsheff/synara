@@ -194,8 +194,13 @@ function makeWorld() {
       hasOriginRemote: true,
       hasWorkingTreeChanges: false,
       aheadCount: 2,
+      behindCount: 0,
     },
     remotes: ["origin"] as string[],
+    remoteUrl: "https://github.com/o/r.git" as string | null,
+    headSha: null as string | null,
+    ancestors: new Set<string>(),
+    pushStatus: "pushed" as "pushed" | "skipped_up_to_date",
     statusFails: false,
     signedIn: true,
     stackedActions: [] as Array<Record<string, unknown>>,
@@ -423,6 +428,27 @@ function makeLayer(
           Effect.sync(() => {
             if (input.operation.startsWith("MateService.workspace"))
               world.workspaceGitCalls.push(input);
+            if (input.operation === "mates.ship.headSha") {
+              return {
+                code: world.github.headSha ? 0 : 1,
+                stdout: world.github.headSha ?? "",
+                stderr: "",
+              };
+            }
+            if (input.operation === "mates.ship.remoteUrl") {
+              return {
+                code: world.github.remoteUrl ? 0 : 1,
+                stdout: world.github.remoteUrl ?? "",
+                stderr: "",
+              };
+            }
+            if (input.operation === "mates.ship.prHeadAncestor") {
+              const candidate = input.args[2] ?? "";
+              const ok =
+                candidate.length > 0 &&
+                (candidate === world.github.headSha || world.github.ancestors.has(candidate));
+              return { code: ok ? 0 : 1, stdout: "", stderr: "" };
+            }
             return {
               code: 0,
               stdout:
@@ -439,14 +465,23 @@ function makeLayer(
     ),
     Layer.provide(
       Layer.succeed(GitManager, {
-        runStackedAction: (input: { readonly threadId?: string }) =>
+        runStackedAction: (input: { readonly action?: string; readonly threadId?: string }) =>
           Effect.sync(() => {
             world.github.stackedActions.push(input as Record<string, unknown>);
+            if (input.action === "push") {
+              return {
+                action: "push",
+                branch: { status: "skipped_not_requested" },
+                commit: { status: "skipped_not_requested" },
+                push: { status: world.github.pushStatus, branch: "fix-picker" },
+                pr: { status: "skipped_not_requested" },
+              };
+            }
             return {
               action: "create_pr",
               branch: { status: "skipped_not_requested" },
               commit: { status: "skipped_not_requested" },
-              push: { status: "pushed", branch: "fix-picker" },
+              push: { status: world.github.pushStatus, branch: "fix-picker" },
               pr: {
                 status: "created",
                 number: 12,
@@ -3456,8 +3491,14 @@ it.effect(
       }
       assert.lengthOf(shipCards(world), 1);
       assert.lengthOf(world.github.stackedActions, 0);
-      world.github.detail = prDetail("abc123");
+      world.github.detail = prDetail("abc1234");
       yield* approveShip;
+      world.github.headSha = "abc1234";
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 0,
+      };
       world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
       const linked = yield* mates.requestTaskPr({
         assertActive: () => Effect.void,
@@ -3573,6 +3614,425 @@ it.effect("PR requests respect origin, chat control, project scope and live task
     assert.lengthOf(shipCards(world), 1);
   }).pipe(Effect.provide(makeLayer(world)));
 });
+
+it.effect(
+  "opens a task PR directly without a redundant card when full-access and explicit intent permit",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "open a PR for this task";
+      world.github.headSha = "abc1234";
+      world.github.detail = prDetail("abc1234");
+      const mates = yield* MateService;
+      yield* mates.shipFinishedTasks();
+      assert.lengthOf(shipCards(world), 1);
+      const opened = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: yield* mainCaller(mates),
+        threadId: TASK_THREAD,
+      });
+      assert.deepStrictEqual(opened, {
+        status: "opened",
+        url: TASK_PR.url,
+        number: TASK_PR.number,
+        state: "open",
+        branch: "fix-picker",
+      });
+      assert.lengthOf(world.github.stackedActions, 1);
+      assert.strictEqual(world.github.stackedActions[0]!.action, "create_pr");
+      assert.lengthOf(cardAnswers(world, SHIP_CARD_ID), 1);
+      assert.lengthOf(mergeCards(world), 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "updates a linked open PR directly in full-access when matching clean worktree is ahead, and no-ops when up to date",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "publish #12 and make synara allow prs";
+      world.github.detail = prDetail("abc1234");
+      world.github.headSha = "abc1234";
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 0,
+      };
+      const mates = yield* MateService;
+      const caller = yield* mainCaller(mates);
+      const noop = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller,
+        threadId: TASK_THREAD,
+      });
+      assert.deepStrictEqual(noop, { status: "linked", url: TASK_PR.url, state: "open" });
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.github.headSha = "def5678";
+      world.github.ancestors.add("abc1234");
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 1,
+      };
+      const updated = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller,
+        threadId: TASK_THREAD,
+      });
+      assert.deepStrictEqual(updated, {
+        status: "updated",
+        url: TASK_PR.url,
+        number: TASK_PR.number,
+        state: "open",
+        branch: "fix-picker",
+        headSha: "def5678",
+      });
+      assert.lengthOf(world.github.stackedActions, 1);
+      assert.strictEqual(world.github.stackedActions[0]!.action, "push");
+      assert.lengthOf(postedCards(world, `${SHIP_CARD_ID}:pr:12`), 0);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "asks before updating a linked open PR in approval-required mode and validates exact commits on Yes now",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "publish #12";
+      world.github.detail = prDetail("abc1234");
+      world.github.headSha = "def5678";
+      world.github.ancestors.add("abc1234");
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 1,
+      };
+      const mates = yield* MateService;
+      const caller = yield* mainCaller(mates);
+      const awaiting = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller,
+        threadId: TASK_THREAD,
+      });
+      assert.deepStrictEqual(awaiting, {
+        status: "awaiting-approval",
+        mateName: "Frontend",
+        branch: "fix-picker",
+        url: TASK_PR.url,
+        number: TASK_PR.number,
+      });
+      assert.lengthOf(world.github.stackedActions, 0);
+      const updateCardId = `${SHIP_CARD_ID}:pr:12`;
+      const cards = postedCards(world, updateCardId);
+      assert.lengthOf(cards, 1);
+      assert.strictEqual(cards[0]!.pullRequest?.headSha, "abc1234");
+      assert.strictEqual(cards[0]!.pullRequest?.localHeadSha, "def5678");
+
+      world.github.detail = prDetail("remote999");
+      world.github.ancestors.add("remote999");
+      const stalePr = yield* Effect.flip(
+        mates.cardAction({ threadId: FRONTEND.threadId, cardId: updateCardId, optionId: "ship" }),
+      );
+      assert.strictEqual(stalePr.code, "conflict");
+      assert.match(stalePr.message, /pull request changed/u);
+      assert.lengthOf(world.github.stackedActions, 0);
+      assert.lengthOf(cardAnswers(world, updateCardId), 0);
+
+      world.github.detail = prDetail("abc1234");
+      world.github.headSha = "fed9876";
+      const staleLocal = yield* Effect.flip(
+        mates.cardAction({ threadId: FRONTEND.threadId, cardId: updateCardId, optionId: "ship" }),
+      );
+      assert.strictEqual(staleLocal.code, "conflict");
+      assert.match(staleLocal.message, /worktree commits changed/u);
+      assert.lengthOf(world.github.stackedActions, 0);
+      assert.lengthOf(cardAnswers(world, updateCardId), 0);
+
+      world.github.headSha = "def5678";
+      yield* mates.cardAction({
+        threadId: FRONTEND.threadId,
+        cardId: updateCardId,
+        optionId: "ship",
+      });
+      assert.lengthOf(world.github.stackedActions, 1);
+      assert.strictEqual(world.github.stackedActions[0]!.action, "push");
+      assert.lengthOf(cardAnswers(world, updateCardId), 1);
+
+      const sameRequestRetry = yield* Effect.flip(
+        mates.requestTaskPr({ assertActive: () => Effect.void, caller, threadId: TASK_THREAD }),
+      );
+      assert.strictEqual(sameRequestRetry.code, "conflict");
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "refuses stale linked head, diverged or behind branch, repo/branch mismatch, dirty tree, and closed PR updates",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "publish #12";
+      world.github.detail = prDetail("remote999");
+      world.github.headSha = "def5678";
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 1,
+        behindCount: 0,
+      };
+      const mates = yield* MateService;
+      const caller = yield* mainCaller(mates);
+      const refuse = () =>
+        Effect.flip(
+          mates.requestTaskPr({
+            assertActive: () => Effect.void,
+            caller,
+            threadId: TASK_THREAD,
+          }),
+        );
+
+      const stale = yield* refuse();
+      assert.strictEqual(stale.code, "conflict");
+      assert.match(stale.message, /never force-pushes/u);
+
+      world.github.ancestors.add("remote999");
+      world.github.status = { ...world.github.status, behindCount: 1 };
+      const behind = yield* refuse();
+      assert.strictEqual(behind.code, "conflict");
+      assert.match(behind.message, /behind its remote branch/u);
+
+      world.github.status = { ...world.github.status, behindCount: 0 };
+      world.github.remoteUrl = "https://github.com/other/repo.git";
+      const wrongRepo = yield* refuse();
+      assert.strictEqual(wrongRepo.code, "conflict");
+      assert.match(wrongRepo.message, /remote does not match/u);
+
+      world.github.remoteUrl = "https://github.com/o/r.git";
+      world.github.detail = prDetail("remote999", { headBranch: "other-branch" });
+      const wrongBranch = yield* refuse();
+      assert.strictEqual(wrongBranch.code, "conflict");
+      assert.match(wrongBranch.message, /does not match pull request/u);
+
+      world.github.detail = prDetail("remote999", { state: "merged" });
+      const merged = yield* refuse();
+      assert.strictEqual(merged.code, "conflict");
+      assert.match(merged.message, /merged, not open/u);
+
+      world.github.detail = prDetail("remote999");
+      world.github.status = { ...world.github.status, hasWorkingTreeChanges: true };
+      const dirty = yield* refuse();
+      assert.strictEqual(dirty.code, "conflict");
+      assert.match(dirty.message, /uncommitted changes/u);
+
+      world.github.status = { ...world.github.status, hasWorkingTreeChanges: false };
+      world.github.pushStatus = "skipped_up_to_date";
+      const skipped = yield* refuse();
+      assert.strictEqual(skipped.code, "conflict");
+      assert.match(skipped.message, /up to date while the pull request head did not match/u);
+      assert.lengthOf(world.github.stackedActions, 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "preserves safeguards against missing/negated intent, prior Not now, ask autonomy, cross-mode escalation, and automations",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.shells.set(FRONTEND.threadId, {
+        ...world.shells.get(FRONTEND.threadId)!,
+        runtimeMode: "full-access",
+      });
+      userTurn(world);
+      world.github.headSha = "abc1234";
+      world.github.detail = prDetail("abc1234");
+      const mates = yield* MateService;
+
+      yield* mates.shipFinishedTasks();
+      assert.lengthOf(shipCards(world), 1);
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.messages.get(MAIN.threadId)![0]!.text = "Fix the picker bug";
+      const noIntent = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: yield* mainCaller(mates),
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(noIntent.status, "awaiting-approval");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.messages.get(MAIN.threadId)![0]!.text = "Do not open a PR yet";
+      const negated = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: yield* mainCaller(mates),
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(negated.status, "awaiting-approval");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.github.headSha = "changed999";
+      const movedCommit = yield* Effect.flip(approveShip);
+      assert.strictEqual(movedCommit.code, "conflict");
+      assert.match(movedCommit.message, /commits changed/u);
+      assert.lengthOf(world.github.stackedActions, 0);
+      world.github.headSha = "abc1234";
+
+      yield* mates.cardAction({
+        threadId: FRONTEND.threadId,
+        cardId: SHIP_CARD_ID,
+        optionId: "not-now",
+      });
+      world.messages.get(MAIN.threadId)![0]!.text = "open a PR";
+      const deniedRetry = yield* Effect.flip(
+        mates.requestTaskPr({
+          assertActive: () => Effect.void,
+          caller: yield* mainCaller(mates),
+          threadId: TASK_THREAD,
+        }),
+      );
+      assert.strictEqual(deniedRetry.code, "conflict");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.messages.get(MAIN.threadId)!.push({
+        id: MessageId.makeUnsafe("msg-auto"),
+        role: "user",
+        text: "Automation: publish #12 and open a PR",
+        dispatchOrigin: "automation",
+        turnId: TurnId.makeUnsafe("turn-auto"),
+        createdAt: new Date(Date.now() + 2000).toISOString(),
+        updatedAt: new Date(Date.now() + 2000).toISOString(),
+      });
+      world.turns.get(MAIN.threadId)!.push({
+        turnId: TurnId.makeUnsafe("turn-auto"),
+        pendingMessageId: MessageId.makeUnsafe("msg-auto"),
+        state: "running",
+      });
+      const autoCaller = (yield* mates.resolveCaller({
+        threadId: MAIN.threadId,
+        turnId: "turn-auto",
+      }))!;
+      assert.strictEqual(autoCaller.humanRooted, false);
+      const autoRefused = yield* Effect.flip(
+        mates.requestTaskPr({
+          assertActive: () => Effect.void,
+          caller: autoCaller,
+          threadId: TASK_THREAD,
+        }),
+      );
+      assert.strictEqual(autoRefused.code, "forbidden");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "approval-required",
+      });
+      const escalatedCaller = {
+        ...(yield* mates.resolveCaller({ threadId: FRONTEND.threadId, turnId: "turn-fe" }))!,
+        humanRooted: true,
+        sourceMessages: [
+          {
+            threadId: MAIN.threadId,
+            messageId: MessageId.makeUnsafe("msg-later"),
+            turnId: TurnId.makeUnsafe("turn-later"),
+            text: "open a PR",
+            attachments: [],
+            createdAt: new Date(Date.now() + 3000).toISOString(),
+            updatedAt: new Date(Date.now() + 3000).toISOString(),
+          },
+        ],
+      };
+      const crossMode = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: escalatedCaller,
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(crossMode.status, "awaiting-approval");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "auto",
+      });
+      const autoMode = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: {
+          ...(yield* mainCaller(mates)),
+          sourceMessages: [
+            {
+              threadId: MAIN.threadId,
+              messageId: MessageId.makeUnsafe("msg-later-auto"),
+              turnId: TurnId.makeUnsafe("turn-later-auto"),
+              text: "open a PR",
+              attachments: [],
+              createdAt: new Date(Date.now() + 3500).toISOString(),
+              updatedAt: new Date(Date.now() + 3500).toISOString(),
+            },
+          ],
+        },
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(autoMode.status, "awaiting-approval");
+      assert.lengthOf(world.github.stackedActions, 0);
+
+      yield* mates.update({ id: FRONTEND.projectId, autonomy: "ask" });
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      const askAutonomy = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: {
+          ...(yield* mainCaller(mates)),
+          sourceMessages: [
+            {
+              threadId: MAIN.threadId,
+              messageId: MessageId.makeUnsafe("msg-later-2"),
+              turnId: TurnId.makeUnsafe("turn-later-2"),
+              text: "open a PR",
+              attachments: [],
+              createdAt: new Date(Date.now() + 4000).toISOString(),
+              updatedAt: new Date(Date.now() + 4000).toISOString(),
+            },
+          ],
+        },
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(askAutonomy.status, "awaiting-approval");
+      assert.lengthOf(world.github.stackedActions, 0);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
 
 it.effect("asks before pushing a finished task and pushes nothing without a Yes", () => {
   const world = makeWorld();
