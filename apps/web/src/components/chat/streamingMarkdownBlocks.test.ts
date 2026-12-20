@@ -317,6 +317,7 @@ describe("buildStreamingMarkdownChildren", () => {
     );
     const settledBlocks = result.split!.blocks.slice(0, -1);
     expect(settledBlocks.length).toBeGreaterThanOrEqual(10);
+    const prefix = result.blocks.slice(0, settledBlocks.length);
     const settledChildren = result.blocks
       .slice(0, settledBlocks.length)
       .map((block) => block.keyed);
@@ -333,6 +334,7 @@ describe("buildStreamingMarkdownChildren", () => {
       settledChildren,
     );
     for (const [index, keyed] of settledChildren.entries()) {
+      expect(result.blocks[index]).toBe(prefix[index]);
       expect(result.blocks[index]!.keyed).toBe(keyed);
     }
   });

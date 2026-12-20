@@ -290,6 +290,7 @@ function markdownRootChildren(root: ReactNode): readonly ReactNode[] {
 }
 
 interface MarkdownParseOptions {
+  readonly splitBlocks: boolean;
   readonly remarkPlugins: MarkdownRemarkPlugins;
   readonly rehypePlugins: MarkdownRehypePlugins;
   readonly components: Components;
@@ -323,13 +324,31 @@ function parseMarkdownBlockUncached(
   block: StreamingMarkdownBlock,
   options: MarkdownParseOptions,
 ): readonly ReactNode[] {
+  let source = block.text;
+  let plugins = options.remarkPlugins;
+  if (
+    options.splitBlocks &&
+    source.startsWith("```") &&
+    !source.includes("\r") &&
+    !source.includes("\0")
+  ) {
+    const newline = source.indexOf("\n");
+    if (newline >= 0 && !source.includes("`", 3) && newline + 1 < source.length) {
+      const body = source.slice(newline + 1, source.endsWith("\n") ? -1 : undefined);
+      source = source.slice(0, newline + 1);
+      plugins = [
+        () => (tree: MarkdownParentNode) => {
+          const code = tree.children?.[0];
+          if (code?.type === "code" && "value" in code) code.value = body;
+        },
+        ...plugins,
+      ];
+    }
+  }
   return markdownRootChildren(
     renderMarkdownToElements({
-      children: block.text,
-      remarkPlugins:
-        block.offset === 0
-          ? options.remarkPlugins
-          : withSourcePositionOffset(options.remarkPlugins, block),
+      children: source,
+      remarkPlugins: block.offset === 0 ? plugins : withSourcePositionOffset(plugins, block),
       rehypePlugins: options.rehypePlugins,
       components: options.components,
       urlTransform: markdownUrlTransform,
@@ -352,6 +371,7 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       remarkPlugins,
       rehypePlugins,
       components,
+      splitBlocks,
       parseCacheScope: splitBlocks ? null : parseCacheScope,
     },
     parseMarkdownBlock,

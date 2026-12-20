@@ -33,6 +33,23 @@ describe("ChatMarkdown streaming identity", () => {
     await screen.unmount();
   });
 
+  it("passes only the open fence header to remark and restores the literal body", async () => {
+    const header = "```text\n";
+    const body = "first\n\n**literal** <tag> &amp;\n\nlast";
+    parsedTexts.length = 0;
+    const screen = await render(<ChatMarkdown text={header + body} cwd={undefined} isStreaming />);
+    await expect
+      .poll(() => document.querySelector(".chat-markdown-codeblock pre")?.textContent)
+      .toContain(body);
+    expect(parsedTexts).toContain(header);
+    expect(parsedTexts).not.toContain(header + body);
+    await screen.rerender(
+      <ChatMarkdown text={header + body + "\n```\n\n**after**"} cwd={undefined} isStreaming />,
+    );
+    await expect.poll(() => document.querySelector("strong")?.textContent).toBe("after");
+    await screen.unmount();
+  });
+
   it("shows the complete growing code when the stream finishes", async () => {
     const screen = await render(
       <ChatMarkdown text={"```text\npartial"} cwd={undefined} isStreaming />,
