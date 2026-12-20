@@ -215,19 +215,19 @@ it("restores a saved width only while the narrower shell can fit its composer", 
     );
   try {
     await expect.poll(measure).toBe(800);
-    await page.viewport(800, 800);
-    await expect.poll(measure).toBe(400);
+    await page.viewport(900, 800);
+    await expect.poll(measure).toBe(450);
     expect(localStorage.getItem(storageKey)).toBe("800");
     await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
-    await expect.poll(measure).toBe(800);
+    await expect.poll(measure).toBe(900);
     await screen.getByRole("button", { name: "Restore panel", exact: true }).click();
-    await expect.poll(measure).toBe(400);
+    await expect.poll(measure).toBe(450);
     await page.viewport(1200, 800);
     await expect.poll(measure).toBe(800);
     await screen.unmount();
-    await page.viewport(800, 800);
+    await page.viewport(900, 800);
     screen = await renderDock(<Harness />);
-    await expect.poll(measure).toBe(400);
+    await expect.poll(measure).toBe(450);
     expect(localStorage.getItem(storageKey)).toBe("800");
   } finally {
     await screen.unmount();

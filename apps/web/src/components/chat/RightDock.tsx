@@ -496,7 +496,7 @@ export function RightDock(props: RightDockProps) {
         )}
         gapClassName={chromeMotionClass}
         transparentSurface
-        rail={!maximized && <SidebarRail />}
+        rail={!maximized && <SidebarRail syncWidth={false} />}
         resizable={resizable}
       >
         <div

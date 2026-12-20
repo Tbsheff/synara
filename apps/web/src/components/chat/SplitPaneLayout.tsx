@@ -139,44 +139,27 @@ function SplitDivider(props: {
     const rect = parent.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const computeRatio = (clientX: number, clientY: number) =>
-      clampSplitRatio(
-        direction === "horizontal"
-          ? (clientX - rect.left) / rect.width
-          : (clientY - rect.top) / rect.height,
-      );
-
-    let latestRatio = props.ratio;
-    let appliedRatio = props.ratio;
-    let frameId = 0;
+    const horizontal = direction === "horizontal";
+    const start = horizontal ? event.clientX : event.clientY;
+    const size = horizontal ? rect.width : rect.height;
+    const startRatio = props.ratio;
+    let appliedRatio = startRatio;
     let finished = false;
     const cursor = direction === "horizontal" ? "col-resize" : "row-resize";
     startResize();
     const endGlobalResize = beginGlobalPaneResize(cursor);
     const overlay = createPanelResizeOverlay(cursor);
-    let detachPointerSession = () => {};
 
-    const applyResize = () => {
-      frameId = 0;
-      if (latestRatio === appliedRatio) return;
-      appliedRatio = latestRatio;
-      previewRatio(splitNodeId, latestRatio);
-    };
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      latestRatio = computeRatio(moveEvent.clientX, moveEvent.clientY);
-      if (frameId === 0) frameId = window.requestAnimationFrame(applyResize);
+    const preview = (pointer: PointerEvent) => {
+      const position = horizontal ? pointer.clientX : pointer.clientY;
+      const ratio = clampSplitRatio(startRatio + (position - start) / size);
+      if (ratio === appliedRatio) return;
+      appliedRatio = ratio;
+      previewRatio(splitNodeId, ratio);
     };
     const finish = (ratio: number | null) => {
       if (finished) return;
       finished = true;
-      if (frameId !== 0) {
-        window.cancelAnimationFrame(frameId);
-        frameId = 0;
-      }
-      if (ratio !== null && ratio !== appliedRatio) {
-        appliedRatio = ratio;
-        previewRatio(splitNodeId, ratio);
-      }
       detachPointerSession();
       removePanelResizeOverlay(overlay);
       abortResizeRef.current = null;
@@ -185,9 +168,12 @@ function SplitDivider(props: {
     };
 
     abortResizeRef.current = () => finish(null);
-    detachPointerSession = attachPanelPointerOverlaySession(overlay, {
-      onMove: onPointerMove,
-      onRelease: () => finish(latestRatio),
+    const detachPointerSession = attachPanelPointerOverlaySession(overlay, {
+      onMove: preview,
+      onRelease: (pointer) => {
+        preview(pointer);
+        finish(appliedRatio);
+      },
       onAbort: () => finish(null),
       captureElement: target,
       pointerId: event.pointerId,
@@ -200,7 +186,7 @@ function SplitDivider(props: {
       data-split-node-id={splitNodeId}
       data-split-direction={direction}
       className={cn(
-        "pointer-events-auto absolute z-10 bg-border/70",
+        "pointer-events-auto absolute z-10 touch-none bg-border/70",
         direction === "horizontal"
           ? "inset-y-0 w-px cursor-col-resize before:absolute before:inset-y-0 before:-left-1 before:w-2 before:bg-transparent"
           : "inset-x-0 h-px cursor-row-resize before:absolute before:inset-x-0 before:-top-1 before:h-2 before:bg-transparent",

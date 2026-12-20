@@ -208,7 +208,8 @@ describe("pane resize rails", () => {
       await nextFrame();
       expect(Math.round(container.getBoundingClientRect().width)).toBe(208);
 
-      dispatchPointer(rail, "pointermove", startX + 100, startY, 1);
+      dispatchPointer(rail, "pointermove", startX + 90, startY, 1);
+      expect(container.style.width).toBe("350px");
       dispatchPointer(rail, "pointerup", startX + 100, startY, 0);
       await nextFrame();
 
@@ -383,13 +384,18 @@ describe("pane resize rails", () => {
       gbrSpy.mockRestore();
       expect(Math.abs(pane.getBoundingClientRect().width - 600)).toBeLessThanOrEqual(1);
 
-      dispatchPointer(overlay, "pointerup", startX - 120, startY, 0);
+      dispatchPointer(overlay, "pointerup", startX - 132, startY, 0);
       await nextFrame();
 
       expect(pane.dataset.resizing).toBeUndefined();
       expect(isPaneResizing()).toBe(false);
       expect(document.querySelector("[data-panel-resize-overlay]")).toBeNull();
-      expect(Number(localStorage.getItem(storageKey))).toBe(600);
+      expect(Number(localStorage.getItem(storageKey))).toBe(612);
+      rail.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, shiftKey: true }),
+      );
+      await nextFrame();
+      expect(Number(localStorage.getItem(storageKey))).toBe(564);
 
       const railAfter = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
       const afterRect = railAfter.getBoundingClientRect();
@@ -475,7 +481,7 @@ describe("pane resize rails", () => {
         '[data-split-container="true"]',
       )!;
       const dividerRect = divider.getBoundingClientRect();
-      const startX = Math.floor(dividerRect.left);
+      const startX = Math.floor(dividerRect.left) + 3;
       const startY = dividerRect.top + dividerRect.height / 2;
 
       dispatchPointer(divider, "pointerdown", startX, startY, 1);
@@ -484,6 +490,7 @@ describe("pane resize rails", () => {
 
       const overlay = document.querySelector("[data-panel-resize-overlay]") ?? divider;
       dispatchPointer(overlay, "pointermove", startX + 80, startY, 1);
+      expect(divider.style.left).toBe("60%");
       await nextFrame();
       dispatchPointer(overlay, "pointermove", startX + 120, startY, 1);
       await nextFrame();
@@ -492,13 +499,20 @@ describe("pane resize rails", () => {
       expect(onCommit).not.toHaveBeenCalled();
       expect(leftLeaf.getBoundingClientRect().width).toBeCloseTo(520, 0);
 
-      dispatchPointer(overlay, "pointerup", startX + 120, startY, 0);
+      dispatchPointer(overlay, "pointerup", startX + 140, startY, 0);
       await nextFrame();
 
       expect(container.dataset.resizing).toBeUndefined();
       expect(isPaneResizing()).toBe(false);
       expect(onCommit).toHaveBeenCalledTimes(1);
-      expect(onCommit).toHaveBeenCalledWith("root", 0.65);
+      expect(onCommit).toHaveBeenCalledWith("root", 0.675);
+
+      dispatchPointer(divider, "pointerdown", startX + 140, startY, 1);
+      dispatchPointer(divider, "pointermove", startX - 500, startY, 1);
+      expect(divider.style.left).toBe("25%");
+      dispatchPointer(divider, "pointercancel", startX - 500, startY, 0);
+      expect(divider.style.left).toBe("67.5%");
+      expect(onCommit).toHaveBeenCalledTimes(1);
     } finally {
       await screen.unmount();
     }
