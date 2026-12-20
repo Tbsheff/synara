@@ -45,10 +45,8 @@ import type { useAutomations } from "~/routes/-automations.shared";
 
 import {
   GROUP_THREAD_SECTIONS,
-  orderGroupThreadRowsWithHierarchy,
   type GroupPullRequestRow,
   type GroupThreadRow as GroupThreadRowData,
-  type GroupThreadSectionId,
 } from "./groupOverview.logic";
 import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
 import {
@@ -83,9 +81,7 @@ const HUB_ROW_ACTION_BUTTON_CLASS =
 
 export function GroupThreadsSection({
   projectId: projectIdProp,
-  sections,
-  rows: rowsProp,
-  sectionIds,
+  rows: allRows,
   emptyMessage,
   agent,
   activeThreadId,
@@ -94,9 +90,7 @@ export function GroupThreadsSection({
   onOpenThreadSplit,
 }: {
   readonly projectId?: ProjectId | null | undefined;
-  readonly sections?: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]> | undefined;
-  readonly rows?: readonly GroupThreadRowData[] | undefined;
-  readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
+  readonly rows: readonly GroupThreadRowData[];
   readonly emptyMessage?: string | undefined;
   readonly agent: ProjectAgent;
   readonly activeThreadId?: ThreadId | null | undefined;
@@ -165,17 +159,6 @@ export function GroupThreadsSection({
     prewarmThreadDetailForActivation(threadId);
   };
 
-  const allRows = useMemo(() => {
-    if (rowsProp) return rowsProp;
-    if (!sections) return [];
-    const combined: GroupThreadRowData[] = [];
-    for (const section of GROUP_THREAD_SECTIONS) {
-      const sectionRows = sections.get(section.id);
-      if (sectionRows) combined.push(...sectionRows);
-    }
-    return combined;
-  }, [rowsProp, sections]);
-
   const filteredRows = useMemo(
     () => filterHubThreadRows(allRows, searchQuery),
     [allRows, searchQuery],
@@ -184,28 +167,14 @@ export function GroupThreadsSection({
     () => new Set<ThreadId>(projectId !== null ? persistedHubView.pinnedWorkerThreadIds : []),
     [persistedHubView.pinnedWorkerThreadIds, projectId],
   );
-  const pinnedRows = useMemo(() => {
-    if (pinnedIdSet.size === 0) {
-      return [];
-    }
-    const byId = new Map(filteredRows.map((row) => [row.thread.id, row] as const));
-    const ordered: GroupThreadRowData[] = [];
-    for (const pinnedId of persistedHubView.pinnedWorkerThreadIds) {
-      const match = byId.get(pinnedId);
-      if (match) ordered.push(match);
-    }
-    return ordered;
-  }, [filteredRows, persistedHubView.pinnedWorkerThreadIds, pinnedIdSet]);
-  const unpinnedFilteredRows = useMemo(
-    () =>
-      pinnedRows.length === 0
-        ? filteredRows
-        : filteredRows.filter((row) => !pinnedIdSet.has(row.thread.id)),
-    [filteredRows, pinnedIdSet, pinnedRows.length],
-  );
   const groups = useMemo(
-    () => groupHubThreadRows(unpinnedFilteredRows, { groupBy, sortBy, sectionIds }),
-    [unpinnedFilteredRows, groupBy, sortBy, sectionIds],
+    () =>
+      groupHubThreadRows(filteredRows, {
+        groupBy,
+        sortBy,
+        pinnedIds: projectId !== null ? persistedHubView.pinnedWorkerThreadIds : undefined,
+      }),
+    [filteredRows, groupBy, sortBy, projectId, persistedHubView.pinnedWorkerThreadIds],
   );
 
   if (allRows.length === 0) {
@@ -242,7 +211,7 @@ export function GroupThreadsSection({
           placeholder={t("workspace:hubSearchThreads")}
           aria-label={t("workspace:hubSearchThreads")}
           data-testid="hub-threads-search"
-          className="h-full min-w-0 flex-1 bg-transparent ps-2 pe-1 text-ui-sm text-foreground placeholder:text-[var(--color-text-placeholder)] outline-hidden [&::-webkit-search-cancel-button]:hidden"
+          className="h-full min-w-0 flex-1 bg-transparent ps-2 pe-1 font-sans! text-ui-sm text-foreground placeholder:text-[var(--color-text-placeholder)] outline-hidden [&::-webkit-search-cancel-button]:hidden"
         />
         {searchQuery.length > 0 ? (
           <button
@@ -320,7 +289,7 @@ export function GroupThreadsSection({
         </Menu>
       </div>
 
-      {pinnedRows.length === 0 && groups.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="flex flex-col items-start gap-2 px-2.5 py-3">
           <p className="text-ui-sm text-pretty text-muted-foreground">
             {t("workspace:hubNoMatchingThreads")}
@@ -339,52 +308,15 @@ export function GroupThreadsSection({
         </div>
       ) : (
         <div className="flex flex-col gap-5">
-          {pinnedRows.length > 0 ? (
-            <section key="pinned" data-hub-thread-bucket="pinned" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2 px-2.5">
-                <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="text-ui-xs font-medium tracking-[0.01em] text-muted-foreground">
-                  Pinned
-                </span>
-                <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                  {pinnedRows.length}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1">
-                {pinnedRows.map((row) => (
-                  <GroupThreadRow
-                    key={row.thread.id}
-                    row={row}
-                    depth={0}
-                    showStatusDot
-                    pinned
-                    onTogglePin={
-                      projectId !== null
-                        ? () => togglePersistedWorkerPinned(projectId, row.thread.id)
-                        : undefined
-                    }
-                    agent={agent}
-                    active={activeThreadId === row.thread.id}
-                    onHoverThread={handleHoverThread}
-                    onPointerDownThread={handlePointerDownThread}
-                    onOpenThread={onOpenThread}
-                    onOpenFullThread={onOpenFullThread}
-                    onOpenThreadSplit={onOpenThreadSplit}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
           {groups.map((group) => {
-            const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
-            const showRowStatusDot = groupBy !== "status";
+            const showRowStatusDot = group.entries.some(({ row }) => row.state !== group.stateId);
             const sectionSpec = group.stateId
               ? GROUP_THREAD_SECTIONS.find((candidate) => candidate.id === group.stateId)
               : undefined;
             const isResolvedBucket = sectionSpec?.id === "resolved";
             const list = (
               <div className="flex flex-col gap-1">
-                {orderedEntries.map(({ row, depth }) => (
+                {group.entries.map(({ row, depth }) => (
                   <GroupThreadRow
                     key={row.thread.id}
                     row={row}
@@ -416,7 +348,9 @@ export function GroupThreadsSection({
             }
             const label = (
               <span className="flex items-center gap-2">
-                {sectionSpec ? (
+                {group.id === "pinned" ? (
+                  <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                ) : sectionSpec ? (
                   isResolvedBucket ? (
                     <CheckIcon
                       className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
@@ -444,7 +378,9 @@ export function GroupThreadsSection({
                   {group.label}
                 </span>
                 <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                  {group.rows.length}
+                  {group.stateId
+                    ? group.entries.filter(({ row }) => row.state === group.stateId).length
+                    : group.entries.length}
                 </span>
               </span>
             );
@@ -484,6 +420,14 @@ export function GroupThreadsSection({
       )}
     </div>
   );
+}
+
+function threadRowDetails(row: GroupThreadRowData, action: string | null) {
+  const secondaryMeta =
+    action ?? row.resultLine ?? row.thread.branch ?? row.projectName ?? row.taskLine ?? null;
+  const secondaryIsBranch = action === null && !row.resultLine && row.thread.branch !== null;
+  const hasSecondaryLine = secondaryMeta !== null || row.pullRequest !== null;
+  return { secondaryMeta, secondaryIsBranch, hasSecondaryLine };
 }
 
 export function GroupThreadRow({
@@ -609,14 +553,12 @@ export function GroupThreadRow({
         : answerable && row.thread.hasPendingUserInput
           ? t("workspace:hubAnswerQuestion")
           : t("workspace:hubReviewThread");
-  const secondaryMeta = action ?? row.thread.branch ?? row.projectName ?? row.taskLine ?? null;
-  const secondaryIsBranch = action === null && row.thread.branch !== null;
-  const hasSecondaryLine = secondaryMeta !== null || row.pullRequest !== null;
+  const { secondaryMeta, secondaryIsBranch, hasSecondaryLine } = threadRowDetails(row, action);
   const nestedClassName =
     depth >= 2
-      ? "ml-6 border-l border-[var(--app-surface-divider)] pl-2.5"
+      ? "ms-6 border-s border-[var(--app-surface-divider)] ps-2.5"
       : depth === 1
-        ? "ml-3 border-l border-[var(--app-surface-divider)] pl-2.5"
+        ? "ms-3 border-s border-[var(--app-surface-divider)] ps-2.5"
         : undefined;
   return (
     <div

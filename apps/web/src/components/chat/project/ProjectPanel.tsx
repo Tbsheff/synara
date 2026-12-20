@@ -1,4 +1,5 @@
 import {
+  type HubWorkItem,
   type AutomationDefinition,
   type ModelSelection,
   type ProjectId,
@@ -67,7 +68,6 @@ import {
   collectGroupPullRequestRows,
   collectGroupThreadSummaries,
   groupThreadNeedsAttention,
-  partitionGroupThreadRows,
   type GroupPullRequestRow,
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
@@ -405,6 +405,16 @@ export function ProjectPanel({
     [agent.overview?.hubWorkItems],
   );
 
+  const latestWorkByThread = useMemo(() => {
+    const latest = new Map<ThreadId, HubWorkItem>();
+    for (const item of agent.overview?.hubWorkItems ?? []) {
+      if (!item.workerThreadId) continue;
+      const previous = latest.get(item.workerThreadId);
+      if (!previous || item.createdAt > previous.createdAt) latest.set(item.workerThreadId, item);
+    }
+    return latest;
+  }, [agent.overview?.hubWorkItems]);
+
   const threadRows = useMemo(
     () =>
       projectId === null
@@ -419,6 +429,7 @@ export function ProjectPanel({
             groupProjectName: projectName,
             needsYouThreadIds,
             queuedThreadIds,
+            latestWorkByThread,
           }),
     [
       projectId,
@@ -430,9 +441,9 @@ export function ProjectPanel({
       projectName,
       needsYouThreadIds,
       queuedThreadIds,
+      latestWorkByThread,
     ],
   );
-  const threadSections = useMemo(() => partitionGroupThreadRows(threadRows), [threadRows]);
   const activeThreadCount = useMemo(() => countActiveHubThreadRows(threadRows), [threadRows]);
   const waitingThreadCount = useMemo(() => countWaitingHubThreadRows(threadRows), [threadRows]);
   const pullRequestRows = useMemo(
@@ -482,6 +493,15 @@ export function ProjectPanel({
           requestComposerFocus(coordinatorThreadId);
         }
       : undefined;
+
+  const libraryRow = onOpenLibrary ? (
+    <EnvironmentRow
+      icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
+      label={t("workspace:hubLibrary")}
+      className={HUB_PANEL_NAV_ROW_CLASS_NAME}
+      onClick={onOpenLibrary}
+    />
+  ) : null;
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -553,17 +573,6 @@ export function ProjectPanel({
                     <PlayOutlineIcon className="size-3.5" aria-hidden />
                   </IconButton>
                 ) : null}
-                <IconButton
-                  type="button"
-                  size="icon-xs"
-                  variant="chrome"
-                  className={HUB_HEADER_ICON_BUTTON_CLASS}
-                  label={t("workspace:toast_settings")}
-                  tooltip={t("workspace:toast_settings")}
-                  onClick={() => setAgentDialogOpen(true)}
-                >
-                  <SettingsIcon className="size-3.5" aria-hidden />
-                </IconButton>
                 {canZoom && onToggleZoom ? (
                   <IconButton
                     type="button"
@@ -676,14 +685,7 @@ export function ProjectPanel({
               className="mx-auto flex w-full max-w-[44rem] flex-col gap-5"
             >
               <div className="flex flex-col gap-1">
-                {onOpenLibrary ? (
-                  <EnvironmentRow
-                    icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
-                    label={t("workspace:hubLibrary")}
-                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
-                    onClick={onOpenLibrary}
-                  />
-                ) : null}
+                {libraryRow}
                 <EnvironmentRow
                   icon={<PageTextIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                   label={t("workspace:hubMemory")}
@@ -707,14 +709,12 @@ export function ProjectPanel({
                     </span>
                   }
                 />
-                {hideHeader ? (
-                  <EnvironmentRow
-                    icon={<SettingsIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
-                    label={t("workspace:toast_settings")}
-                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
-                    onClick={() => setAgentDialogOpen(true)}
-                  />
-                ) : null}
+                <EnvironmentRow
+                  icon={<SettingsIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
+                  label={t("workspace:toast_settings")}
+                  className={HUB_PANEL_NAV_ROW_CLASS_NAME}
+                  onClick={() => setAgentDialogOpen(true)}
+                />
               </div>
               <div className="flex flex-col gap-5 border-t border-[var(--app-surface-divider)] pt-5">
                 {contextDocuments.map((document) => (
@@ -737,7 +737,7 @@ export function ProjectPanel({
           id={configured && !hideHeader ? threadsPanelId : undefined}
           role={configured && tab !== "context" ? "tabpanel" : undefined}
           aria-labelledby={configured && !hideHeader ? threadsTabId : undefined}
-          aria-label={configured && hideHeader ? t("chat:views_threads") : undefined}
+          aria-label={configured && hideHeader ? t("workspace:hubOverview") : undefined}
           aria-hidden={(configured && tab === "context") || undefined}
           inert={configured && tab === "context"}
           className={cn(
@@ -871,7 +871,6 @@ export function ProjectPanel({
                     <GroupThreadsSection
                       projectId={projectId}
                       rows={threadRows}
-                      sections={threadSections}
                       agent={agent}
                       activeThreadId={activeThreadId}
                       onOpenThread={onOpenThread}
@@ -880,6 +879,7 @@ export function ProjectPanel({
                     />
 
                     <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--app-surface-divider)] pt-3">
+                      {libraryRow}
                       {GROUP_PANEL_SECTIONS.map((section) => {
                         const isOpen = openSection === section.id;
                         const regionId = `${sectionsRegionId}-${section.id}`;

@@ -168,7 +168,7 @@ describe("HubWorkerPane", () => {
     window.localStorage.clear();
   });
 
-  it("switches Hub threads from the header menu, expands full view, and closes via button or Escape", async () => {
+  it("switches Hub threads from the header menu, expands full view, and keeps the desktop pane on Escape", async () => {
     const onSelectThread = vi.fn();
     const onOpenFullThread = vi.fn();
     const onClose = vi.fn();
@@ -216,7 +216,7 @@ describe("HubWorkerPane", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("renders a click-to-close backdrop scrim in overlay fit and full width in full fit", async () => {
@@ -241,8 +241,13 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const scrim = rendered.container.querySelector('button[tabindex="-1"]');
+    const scrim = rendered.container.querySelector(
+      'button[tabindex="-1"][aria-label="Close thread pane"]',
+    );
     expect(scrim).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    onClose.mockClear();
     (scrim as HTMLButtonElement).click();
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -265,7 +270,9 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    expect(rendered.container.querySelector('button[tabindex="-1"]')).toBeNull();
+    expect(
+      rendered.container.querySelector('button[tabindex="-1"][aria-label="Close thread pane"]'),
+    ).toBeNull();
     expect(rendered.container.querySelector('[data-hub-worker-fit="full"]')).not.toBeNull();
   });
 
@@ -329,7 +336,7 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const threadsTab = page.getByRole("tab", { name: /Threads/ });
+    const threadsTab = page.getByRole("tab", { name: /Overview/ });
     await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
     await expect.element(threadsTab).toHaveTextContent("2");
     await threadsTab.click();
@@ -438,7 +445,7 @@ describe("HubWorkerPane", () => {
     expect(onCreateThread).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
 
-    const threadsTab = page.getByRole("tab", { name: /Threads/ });
+    const threadsTab = page.getByRole("tab", { name: /Overview/ });
     await expect.element(threadsTab).toHaveTextContent("2");
 
     await page.getByTestId("hub-worker-resolve").click();
