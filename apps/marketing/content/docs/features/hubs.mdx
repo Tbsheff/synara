@@ -35,7 +35,9 @@ Use **Hub settings → Memory** to edit instructions, inspect `MEMORY.md`, and a
 
 Open **Library** from **Context** or the chat header. Search finds paths inside unopened folders. Use **Load more results** for the next page. A notice appears if the search is incomplete or limited to loaded folders. Upload files, preview documents, filter and search, or expand the panel for reading. Library changes are versioned in Git. **History → Restore** recovers an earlier version or deleted file.
 
-When a worker delivers a file or folder without a destination, look under **Artifacts → worker thread ID**. The Library keeps the workspace folder structure. Delivering the same path again records changes in Git. An explicit destination takes precedence. Workers must use the Library tool during an active turn. Synara does not scan the rest of the workspace.
+When a worker delivers a file or folder without a destination, look under **Artifacts → worker thread ID**. The Library keeps the workspace folder structure. Delivering the same path again records changes in Git. An explicit destination takes precedence. For a managed local Library with no remote, each managed worker gets a separate output folder in its turn instructions. Place up to 32 finished UTF-8 files (.md, .txt or .csv, up to 2 MiB each) directly in that folder. After the turn succeeds, Synara collects those files under the worker ID. It skips collection while approval or input is pending. It does not scan the rest of the workspace.
+
+Keep credentials and private data out of deliverables. If collection fails, check Hub activity. Files already delivered keep their versions. Use the Library tool during an active turn to retry, choose a destination, deliver other formats or folders, or write to custom or remote-backed Libraries.
 
 For a remote backup, configure **Environment → Library hosting → Git remote** and **Push on change**. Configure working Git credentials first: background pushes are non-interactive. Inspect **Pushed**, **Not pushed yet**, or **Push failed** rather than assuming a local write reached the remote.
 

@@ -165,6 +165,7 @@ import {
   importDirectoryExists,
 } from "../../orchestration/projectImportPaths.ts";
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
+import { isSensitiveKey } from "../../sensitiveKeys.ts";
 import { LibraryError, ProjectAgentServiceError } from "../Errors.ts";
 import { isAllowedGroupCoordinatorCreateTarget } from "../groupCreateAllowlist.ts";
 import { memoryNoteBody, memoryNotesOverlap, normalizeMemoryNote } from "../memoryNotes.ts";
@@ -289,10 +290,48 @@ const sanitizeMemoryTitle = (value: string) =>
 const LIBRARY_ADD_MAX_FILES = 10_000;
 const LIBRARY_ADD_MAX_BYTES = 256 * 1024 * 1024;
 
-const libraryDeliveryGuidance = (role: HubContextPacketRole) =>
-  role === "worker"
-    ? " For requested deliverables, collect only finished files in a dedicated workspace folder. Call synara_project_library_add once with that folder as sourcePath and no destinationPath unless the user specifies one. Report the returned path and commit. Exclude credentials, private data and scratch files."
-    : "";
+const outputDirectory = (threadId: ThreadId, messageId: string) =>
+  ".synara-output-" +
+  createHash("sha256")
+    .update(JSON.stringify([threadId, messageId]))
+    .digest("hex");
+
+const deliveryReceipt = (threadId: ThreadId, relative: string) =>
+  "output:" +
+  createHash("sha256")
+    .update(JSON.stringify([threadId, relative]))
+    .digest("hex");
+
+const localCollectionEnabled = (config: ProjectAgentConfig | null) =>
+  config?.enabled &&
+  !config.pausedAt &&
+  !config.archivedAt &&
+  !config.libraryRemoteUrl &&
+  config.libraryPath === undefined;
+
+const libraryDeliveryGuidance = (role: HubContextPacketRole, directory?: string) => {
+  if (role !== "worker") return "";
+  const guidance = directory
+    ? " For requested local Library deliverables only, write finished .md, .txt or .csv files directly inside " +
+      directory +
+      "/ in your workspace. Synara collects them after successful completion (up to 32 files, 2 MiB each). Use synara_project_library_add instead for other formats or specific destinations."
+    : " For requested deliverables use synara_project_library_add during this turn.";
+  return guidance + " Exclude credentials, private data and scratch files.";
+};
+
+const validateOutput = (bytes: Buffer) => {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  if (
+    text.includes("\0") ||
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----|:\/\/[^\s/:]+:[^\s/]+@|\bBearer\s+\S+|\b(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AKIA)[a-z0-9_-]{12,}/i.test(
+      text,
+    )
+  )
+    throw new Error("Unsafe worker output");
+  for (const match of text.matchAll(/([a-zA-Z_][\w.-]{0,100})["']?\s*[:=]/g)) {
+    if (match[1] && isSensitiveKey(match[1])) throw new Error("Unsafe worker output");
+  }
+};
 
 class LibraryAddTooLargeError extends Error {}
 
@@ -2441,7 +2480,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
       });
     });
 
-  const copyLibrarySourceTree = (source: string, root: string, destination: string) =>
+  const copyLibrarySourceTree = (
+    source: string,
+    root: string,
+    destination: string,
+    automatic: boolean,
+  ) =>
     Effect.gen(function* () {
       const files = yield* Effect.tryPromise({
         try: async () => {
@@ -2455,6 +2499,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
           let totalBytes = 0;
           const visit = async (src: string, dst: string): Promise<void> => {
             const stat = await fs.lstat(src);
+            if (automatic && (!stat.isFile() || stat.size > 2 * 1024 * 1024))
+              throw new Error("Invalid worker output");
             if (stat.isDirectory()) {
               for (const entry of await fs.readdir(src)) {
                 if (isGitDirName(entry) || entry === "node_modules") continue;
@@ -2527,7 +2573,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
               const output = await fs.open(temp, "wx");
               try {
                 try {
-                  if (file.size > 0) {
+                  if (automatic) {
+                    const bytes = Buffer.alloc(file.size);
+                    const { bytesRead } = await handle.read(bytes, 0, file.size, 0);
+                    if (bytesRead !== file.size || (await handle.stat()).size !== file.size)
+                      throw new Error("Incomplete worker output");
+                    validateOutput(bytes);
+                    await output.writeFile(bytes);
+                  } else if (file.size > 0) {
                     const stream = handle.createReadStream({
                       end: file.size - 1,
                       autoClose: false,
@@ -3149,6 +3202,156 @@ export const makeProjectAgentService = Effect.gen(function* () {
       );
     }
   });
+
+  const deliverFile = (
+    input: Parameters<ProjectAgentServiceShape["libraryAdd"]>[0],
+    principal: ProjectAgentPrincipal,
+    automatic: boolean,
+  ) =>
+    Effect.gen(function* () {
+      yield* requireProjectAccess(principal, input.projectId);
+      if (principal.kind === "user" || principal.kind === "unmanaged") {
+        return yield* fail("Library delivery requires a hub thread.", "forbidden");
+      }
+      const requestId = automatic
+        ? input.requestId
+        : principal.kind === "worker"
+          ? "delivery:" +
+            createHash("sha256")
+              .update(JSON.stringify([principal.threadId, input.requestId]))
+              .digest("hex")
+          : input.requestId;
+      return yield* withLibraryRootLock(
+        input.projectId,
+        Effect.gen(function* () {
+          const existingReceipt = yield* replayReceipt(
+            requestId,
+            input.projectId,
+            (json) => JSON.parse(json) as { path: string; commitSha: string },
+          );
+          if (existingReceipt) return existingReceipt;
+          const { root, agentConfig, libraryIsManaged } = yield* resolveGroupLibraryRoot(
+            input.projectId,
+          );
+          if (automatic && !localCollectionEnabled(agentConfig))
+            return yield* fail("Local Library collection unavailable.", "forbidden");
+          const { result, threadTitle, relative } = yield* withLibraryQueue(
+            root,
+            Effect.gen(function* () {
+              const caller = yield* resolveLibraryCallerSource(principal, input.sourcePath);
+              if (automatic && caller.relative !== input.sourcePath)
+                return yield* fail("Cannot collect linked output.", "forbidden");
+              yield* ensureLibraryRepo(git, root, input.projectId, {
+                isManaged: libraryIsManaged,
+              }).pipe(Effect.mapError(toServiceError("Failed to prepare the hub library.")));
+              const baseName = path.basename(caller.source);
+              const workerDefault =
+                principal.kind === "worker" && input.destinationPath === undefined;
+              const output = /^\.synara-output-[a-f0-9]{64}(?:\/|$)/.test(caller.relative);
+              const artifact = output
+                ? caller.relative.split("/").slice(1).join("/")
+                : caller.relative;
+              const requested = yield* normalizeLibraryRelativePath(
+                input.destinationPath ??
+                  (workerDefault
+                    ? `Artifacts/${encodeURIComponent(principal.threadId)}${artifact ? "/" + artifact : ""}`
+                    : baseName),
+              ).pipe(Effect.mapError(toServiceError("Failed to resolve the library destination.")));
+              let relativePath = requested;
+              if (input.destinationPath !== undefined) {
+                const existingDest = yield* Effect.tryPromise(() =>
+                  fs.lstat(path.resolve(root, requested)),
+                ).pipe(Effect.catch(() => Effect.succeed(null)));
+                if (existingDest?.isDirectory()) {
+                  relativePath = `${requested}/${baseName}`;
+                }
+              }
+              yield* copyLibrarySourceTree(caller.source, root, relativePath, automatic);
+              const { commitSha } = yield* commitLibraryChange(
+                git,
+                root,
+                `Add ${relativePath} from ${caller.threadTitle} [${principal.threadId}]`,
+                automatic ? relativePath : undefined,
+              ).pipe(Effect.mapError(toServiceError("Failed to commit the hub library.")));
+              return {
+                result: { path: relativePath, commitSha },
+                threadTitle: caller.threadTitle,
+                relative: output ? caller.relative : null,
+              };
+            }),
+          );
+          if (!automatic) {
+            if (relative && principal.kind === "worker")
+              yield* storeReceipt(
+                deliveryReceipt(principal.threadId, relative),
+                input.projectId,
+                "libraryAdd",
+                result,
+              );
+            yield* pushLibraryInBackground(root, agentConfig);
+          }
+          yield* appendActivity({
+            projectId: input.projectId,
+            kind: "document-written",
+            actorKind: principal.kind === "coordinator" ? "coordinator" : "worker",
+            actorThreadId: principal.threadId,
+            goalId: null,
+            taskId: principal.kind === "worker" ? principal.taskId : null,
+            source: result.path.length <= 504 ? { path: `library/${result.path}` } : null,
+            summary: `Added ${result.path} to the library from ${threadTitle}`,
+            createdAt: isoNow(),
+          });
+          yield* storeReceipt(requestId, input.projectId, "libraryAdd", result);
+          return result;
+        }),
+      );
+    });
+  const collectOutputs = (projectId: ProjectId, threadId: ThreadId, turnId: TurnId) =>
+    Effect.gen(function* () {
+      const turn = yield* projectionTurns.getByTurnId({ threadId, turnId });
+      if (Option.isNone(turn) || turn.value.state !== "completed" || !turn.value.pendingMessageId)
+        return;
+      if (Option.isSome(yield* projectionTurns.getPendingTurnStartByThreadId({ threadId }))) return;
+      const principal = yield* impl.resolvePrincipalForThread(threadId);
+      if (principal.kind !== "worker" || principal.projectId !== projectId) return;
+      const directory = outputDirectory(threadId, turn.value.pendingMessageId);
+      const receipt = deliveryReceipt(threadId, directory);
+      if (Option.isSome(yield* repository.getReceipt({ projectId, requestId: receipt }))) return;
+      const caller = yield* resolveLibraryCallerSource(principal, directory).pipe(
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
+        ),
+      );
+      if (!caller) return;
+      if (caller.relative !== directory)
+        return yield* fail("Cannot collect linked output.", "forbidden");
+      const names = yield* Effect.tryPromise({
+        try: async () => {
+          const names: string[] = [];
+          for await (const entry of await fs.opendir(caller.source)) {
+            if (
+              names.length >= 32 ||
+              !entry.isFile() ||
+              !/^[a-z0-9][a-z0-9 ._-]{0,150}\.(md|txt|csv)$/i.test(entry.name) ||
+              isSensitiveKey(path.parse(entry.name).name)
+            )
+              throw new Error("Invalid output");
+            names.push(entry.name);
+          }
+          return names;
+        },
+        catch: toServiceError("Invalid worker output directory."),
+      });
+      for (const name of names) {
+        const sourcePath = directory + "/" + name;
+        yield* deliverFile(
+          { projectId, requestId: deliveryReceipt(threadId, sourcePath), sourcePath },
+          principal,
+          true,
+        );
+      }
+      yield* storeReceipt(receipt, projectId, "outputsCollected", { turnId });
+    });
 
   const impl: ProjectAgentServiceShape = {
     notifyWorkItemChanged: (input) =>
@@ -3917,88 +4120,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         );
       }),
 
-    libraryAdd: (input, principal) =>
-      Effect.gen(function* () {
-        yield* requireProjectAccess(principal, input.projectId);
-        if (principal.kind === "user" || principal.kind === "unmanaged") {
-          return yield* fail("Library delivery requires a hub thread.", "forbidden");
-        }
-        const requestId =
-          principal.kind === "worker"
-            ? "delivery:" +
-              createHash("sha256")
-                .update(JSON.stringify([principal.threadId, input.requestId]))
-                .digest("hex")
-            : input.requestId;
-        return yield* withLibraryRootLock(
-          input.projectId,
-          Effect.gen(function* () {
-            const existingReceipt = yield* replayReceipt(
-              requestId,
-              input.projectId,
-              (json) => JSON.parse(json) as { path: string; commitSha: string },
-            );
-            if (existingReceipt) return existingReceipt;
-            const { root, agentConfig, libraryIsManaged } = yield* resolveGroupLibraryRoot(
-              input.projectId,
-            );
-            const { result, threadTitle } = yield* withLibraryQueue(
-              root,
-              Effect.gen(function* () {
-                // Re-resolve inside the lock: checking containment before it lets a swapped symlink redirect the copy.
-                const caller = yield* resolveLibraryCallerSource(principal, input.sourcePath);
-                yield* ensureLibraryRepo(git, root, input.projectId, {
-                  isManaged: libraryIsManaged,
-                }).pipe(Effect.mapError(toServiceError("Failed to prepare the hub library.")));
-                const baseName = path.basename(caller.source);
-                const workerDefault =
-                  principal.kind === "worker" && input.destinationPath === undefined;
-                const requested = yield* normalizeLibraryRelativePath(
-                  input.destinationPath ??
-                    (workerDefault
-                      ? `Artifacts/${encodeURIComponent(principal.threadId)}/${caller.relative}`
-                      : baseName),
-                ).pipe(
-                  Effect.mapError(toServiceError("Failed to resolve the library destination.")),
-                );
-                let relativePath = requested;
-                if (input.destinationPath !== undefined) {
-                  const existingDest = yield* Effect.tryPromise(() =>
-                    fs.lstat(path.resolve(root, requested)),
-                  ).pipe(Effect.catch(() => Effect.succeed(null)));
-                  if (existingDest?.isDirectory()) {
-                    relativePath = `${requested}/${baseName}`;
-                  }
-                }
-                yield* copyLibrarySourceTree(caller.source, root, relativePath);
-                const { commitSha } = yield* commitLibraryChange(
-                  git,
-                  root,
-                  `Add ${relativePath} from ${caller.threadTitle} [${principal.threadId}]`,
-                ).pipe(Effect.mapError(toServiceError("Failed to commit the hub library.")));
-                return {
-                  result: { path: relativePath, commitSha },
-                  threadTitle: caller.threadTitle,
-                };
-              }),
-            );
-            yield* pushLibraryInBackground(root, agentConfig);
-            yield* appendActivity({
-              projectId: input.projectId,
-              kind: "document-written",
-              actorKind: principal.kind === "coordinator" ? "coordinator" : "worker",
-              actorThreadId: principal.threadId,
-              goalId: null,
-              taskId: principal.kind === "worker" ? principal.taskId : null,
-              source: result.path.length <= 504 ? { path: `library/${result.path}` } : null,
-              summary: `Added ${result.path} to the library from ${threadTitle}`,
-              createdAt: isoNow(),
-            });
-            yield* storeReceipt(requestId, input.projectId, "libraryAdd", result);
-            return result;
-          }),
-        );
-      }),
+    libraryAdd: (input, principal) => deliverFile(input, principal, false),
 
     listGroupThreads: (input, principal) =>
       Effect.gen(function* () {
@@ -5428,7 +5550,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         return yield* buildOverview(input.projectId);
       }),
 
-    formatContextPacketForTurn: (threadId) =>
+    formatContextPacketForTurn: (threadId, messageId) =>
       Effect.gen(function* () {
         const principal = yield* impl.resolvePrincipalForThread(threadId);
         if (
@@ -5455,6 +5577,18 @@ export const makeProjectAgentService = Effect.gen(function* () {
             yield* ensureProjectBotHeartbeat(config.value).pipe(Effect.catch(() => Effect.void));
           }
         }
+        const directory =
+          role === "worker" &&
+          messageId &&
+          Option.isSome(config) &&
+          localCollectionEnabled(config.value) &&
+          Option.isSome(
+            yield* repository
+              .findManagedWorkerByThread(threadId)
+              .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+          )
+            ? outputDirectory(threadId, messageId)
+            : undefined;
         const packet = yield* impl.buildContextPacket(principal.projectId, threadId);
         const workItem =
           principal.kind === "worker" && Option.isSome(hubWorkRepository)
@@ -5608,7 +5742,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 {
                   label: sectionLabel("Hub tools", "host-policy"),
                   // A worker's thread lives in a repository project, so synara_context reports that project, not the hub: name the hub id here.
-                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.${libraryDeliveryGuidance(role)}`,
+                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; Library sources must be inside your own workspace. Use synara_project_library_add for explicit delivery.${libraryDeliveryGuidance(role, directory)}`,
                 },
               ]),
           {
@@ -6501,6 +6635,40 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : yield* insert;
         if (!admitted) return;
         const inserted = admitted;
+        const completedId =
+          nonGitTurn?.turnId ??
+          (eventType === "thread.turn-diff-completed" ? input.turnId : undefined);
+        if (
+          completedId &&
+          localCollectionEnabled(config.value) &&
+          Option.isSome(worker) &&
+          Option.isSome(shell) &&
+          shell.value.latestTurn?.turnId === completedId &&
+          shell.value.latestTurn.state === "completed" &&
+          !shell.value.hasPendingApprovals &&
+          !shell.value.hasPendingUserInput &&
+          !shell.value.session?.activeTurnId &&
+          shell.value.session?.status !== "error" &&
+          shell.value.session?.status !== "interrupted" &&
+          !shell.value.archivedAt
+        ) {
+          yield* collectOutputs(projectId, input.threadId, TurnId.makeUnsafe(completedId)).pipe(
+            Effect.catch(() =>
+              appendActivity({
+                projectId,
+                kind: "error",
+                actorKind: "system",
+                actorThreadId: input.threadId,
+                goalId: null,
+                taskId: null,
+                source: null,
+                summary:
+                  "Could not collect all worker files. Check the output folder and retry Library delivery.",
+                createdAt: isoNow(),
+              }).pipe(Effect.catch(() => Effect.void)),
+            ),
+          );
+        }
         if (delivery) {
           yield* impl.processPendingWakes(projectId);
           yield* impl.scheduleDigest(projectId);

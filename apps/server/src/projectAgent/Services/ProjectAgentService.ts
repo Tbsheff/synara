@@ -224,6 +224,7 @@ export interface ProjectAgentServiceShape {
   ) => Effect.Effect<ProjectAgentOverview, ProjectAgentServiceError>;
   readonly formatContextPacketForTurn: (
     threadId: ThreadId,
+    messageId?: string,
   ) => Effect.Effect<string, ProjectAgentServiceError>;
   readonly authorizeManagedGoalCreation: (input: {
     readonly callerThreadId: ThreadId;

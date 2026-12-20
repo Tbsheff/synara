@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 
 import { useSmoothStreamedText } from "~/hooks/useSmoothStreamedText";
@@ -22,6 +22,13 @@ function renderSmoothText(initialProps: SmoothTextProps) {
 }
 
 describe("useSmoothStreamedText", () => {
+  beforeEach(() => {
+    const target = document.createElement("button");
+    document.body.append(target);
+    target.focus();
+    target.remove();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

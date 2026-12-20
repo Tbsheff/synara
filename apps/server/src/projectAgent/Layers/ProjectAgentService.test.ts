@@ -36,6 +36,8 @@ import { AgentGatewayOperationRepositoryLive } from "../../agentGateway/Layers/A
 
 import { ServerConfig } from "../../config.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
+import { GitCoreLive } from "../../git/Layers/GitCore.ts";
+import { libraryHistory, restoreLibraryEntry } from "../libraryGit.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { AutomationService } from "../../automation/Services/AutomationService.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
@@ -127,6 +129,7 @@ const lineTargetsPath = (line: string, logicalPath: string) =>
 const foreignThreadId = ThreadId.makeUnsafe("thread-foreign-project");
 
 function makeTestLayer(options?: {
+  readonly realGit?: boolean;
   readonly failFirstImport?: boolean;
   readonly shellLookupError?: boolean;
   readonly failPeerShellLookup?: () => boolean;
@@ -522,16 +525,19 @@ function makeTestLayer(options?: {
           },
         } as unknown as TextGeneration["Service"]),
       ),
-      Layer.provide(
-        Layer.succeed(GitCore, {
-          withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) => effect,
-          execute: () =>
-            Effect.succeed({
-              code: 0,
-              stdout: "0123456789abcdef0123456789abcdef01234567\n",
-              stderr: "",
-            }),
-        } as unknown as (typeof GitCore)["Service"]),
+      Layer.provideMerge(
+        options?.realGit
+          ? GitCoreLive
+          : Layer.succeed(GitCore, {
+              withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) =>
+                effect,
+              execute: () =>
+                Effect.succeed({
+                  code: 0,
+                  stdout: "0123456789abcdef0123456789abcdef01234567\n",
+                  stderr: "",
+                }),
+            } as unknown as (typeof GitCore)["Service"]),
       ),
       Layer.provide(
         Layer.succeed(ProjectionThreadRepository, {
@@ -7447,6 +7453,118 @@ it.effect("does not report a settlement after both real monitor CAS writes lose"
       assert.equal(activityRows(harness, "synara.worker.settled").length, 0);
     } finally {
       competing.mockRestore();
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("collects only designated completed worker outputs and restores their history", () => {
+  const harness = makeTestLayer({ realGit: true });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const turns = yield* ProjectionTurnRepository;
+    const git = yield* GitCore;
+    const { stateDir } = yield* ServerConfig;
+    const overview = yield* configureTestGroup(service, "local-outputs");
+    const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+    const workers = ["worker-a", "worker-b"].map((id) => ThreadId.makeUnsafe(id));
+    yield* service.recordManagedWorkerThreads({
+      requestId: "register-output",
+      callerThreadId: overview.config!.coordinatorThreadId,
+      threadIds: workers,
+      titles: ["Research", "Review"],
+    });
+    for (const threadId of workers) {
+      const nonGit = threadId === "worker-b";
+      const workingDirectory = path.join(stateDir, threadId);
+      const file = "Artifacts/" + threadId + "/report.md";
+      const read = Effect.promise(() => fs.readFile(path.join(root, file), "utf8"));
+      for (const version of ["first", "second"]) {
+        const turnId = TurnId.makeUnsafe(threadId + version);
+        const messageId = MessageId.makeUnsafe("message-" + turnId);
+        const shell = {
+          projectId: groupId,
+          title: "Research",
+          workingDirectory,
+          session: { status: "ready", updatedAt: now, lastError: null, activeTurnId: null },
+          latestTurn: { turnId, state: "completed", startedAt: now, completedAt: now },
+          hasPendingApprovals: true,
+        };
+        harness.threadShells[threadId] = shell;
+        yield* turns.upsertByTurnId({
+          threadId,
+          turnId,
+          pendingMessageId: messageId,
+          sourceProposedPlanThreadId: null,
+          sourceProposedPlanId: null,
+          assistantMessageId: null,
+          state: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointTurnCount: nonGit ? null : version === "first" ? 1 : 2,
+          checkpointRef: nonGit
+            ? null
+            : checkpointRefForThreadTurn(threadId, version === "first" ? 1 : 2),
+          checkpointStatus: nonGit ? null : "ready",
+          checkpointFiles: [],
+          startedWithoutGitWorkspace: nonGit,
+        });
+        const packet = yield* service.formatContextPacketForTurn(threadId, messageId);
+        const folder = packet.match(/\.synara-output-[a-f0-9]{64}/)?.[0];
+        assert.ok(folder);
+        const directory = path.join(workingDirectory, folder);
+        const source = path.join(directory, "report.md");
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory, { recursive: true });
+          await fs.writeFile(path.join(workingDirectory, "scratch.md"), "private");
+          await fs.writeFile(source, "waiting for approval");
+        });
+        const settle = () =>
+          service.ingestSettledThreadEvent({
+            threadId,
+            turnId,
+            sourceEventId: "done-" + turnId,
+            eventType: nonGit ? "thread.session-set" : "thread.turn-diff-completed",
+            ...(nonGit ? {} : { checkpointStatus: "ready" as const }),
+            createdAt: now,
+          });
+        yield* settle();
+        shell.hasPendingApprovals = false;
+        yield* Effect.promise(() => fs.writeFile(source, "api_key=private"));
+        yield* settle();
+        if (version === "first")
+          assert.equal(
+            (yield* Effect.exit(Effect.tryPromise(() => fs.stat(path.join(root, file)))))._tag,
+            "Failure",
+          );
+        else assert.equal(yield* read, threadId + "first");
+        yield* Effect.promise(() => fs.writeFile(source, threadId + version));
+        const link = path.join(directory, "linked.md");
+        yield* Effect.promise(() => fs.symlink(path.join(workingDirectory, "scratch.md"), link));
+        yield* settle();
+        yield* Effect.promise(() => fs.unlink(link));
+        if (threadId === "worker-b" && version === "second") {
+          yield* service.libraryAdd(
+            { projectId: groupId, requestId: "explicit", sourcePath: folder + "/report.md" },
+            { kind: "worker", threadId, projectId: groupId, taskId: null },
+          );
+          yield* Effect.promise(() => fs.writeFile(source, "after explicit"));
+        }
+        yield* settle();
+        assert.equal(yield* read, threadId + version);
+        yield* Effect.promise(() => fs.writeFile(source, "after collection"));
+        yield* settle();
+        assert.equal(yield* read, threadId + version);
+      }
+      assert.deepEqual(
+        yield* Effect.promise(() => fs.readdir(path.dirname(path.join(root, file)))),
+        ["report.md"],
+      );
+      const history = yield* libraryHistory(git, root, file);
+      assert.equal(history.length, 2);
+      assert.ok(history.every((entry) => entry.message.includes("[" + threadId + "]")));
+      yield* restoreLibraryEntry(git, root, file, history[1]!.sha);
+      assert.equal(yield* read, threadId + "first");
     }
   }).pipe(Effect.provide(harness.layer));
 });
