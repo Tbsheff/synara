@@ -31,28 +31,72 @@ const NEGATED_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
   /\bnon\s+(?:aprire|creare|pubblicare|aggiornare|pushare)\b[^.!?\n,;]{0,40}(?:\b(?:pr|pull\s+request|branch)\b|#\d+)/iu,
 ];
 
-const EXPLICIT_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
-  /\b(?:publish|push|ship|pubblica(?:re)?|aggiorna(?:re)?)\b[^.!?\n,;]{0,45}(?:\b(?:pr|prs|pull\s+requests?|branch(?:es)?|commits?|changes?)\b|#\d+)/iu,
-  /\b(?:open|create|raise|submit|put\s+up|make|file|send|crea(?:mi|re)?|apri(?:re)?)\b(?:\s+(?:me|tu|us|a|an|the|this|that|new|draft|una|un|il|la|le|quest[ao]))*\s+(?:pr|prs|pull\s+requests?)\b/iu,
-  /\bupdate\b(?:\s+(?:the|this|that|linked|open|existing))*\s+(?:pr\b|pull\s+request\b|#\d+)/iu,
-  /(?:\b(?:pr|pull\s+request)\b|#\d+)[^.!?\n,;]{0,30}\b(?:publish|push|update|open|create|ship)\b/iu,
-  /\b(?:ship|push|publish)\s+it\b/iu,
-];
+const PR_COMMAND =
+  /^(?:please\s+)?(?:just\s+)?(?:(?:open|create|raise|submit|put up|make|file|send|update|crea(?:mi|re)?|apri(?:re)?|aggiorna(?:re)?)(?:\s+(?:me|tu|us|a|an|the|this|that|new|draft|linked|existing|open|una|un|il|la|le|quest[ao]))*\s+(?:prs?\b|pull requests?\b|#\d+)|(?:ship|push|publish|pubblica(?:re)?)\s+(?:(?:the|this|these|my|new|a)\s+)*(?:it\b|fix\b|patch\b|changes?\b|commits?\b|branch\b|pr\b|pull request\b|#\d+))/iu;
+const MERGE_COMMAND =
+  /^(?:please\s+)?(?:just\s+)?merge(?:\s+(?:(?:a|the|this|that)\s+)?(?:pr|pull request)(?:\s*#\d+)?|\s+#\d+|\s+it)?$/iu;
+
+export function matchesTaskPrTarget(text: string, number: number | null): boolean {
+  return (
+    !/(?:[\w.-]+\/[\w.-]+#|\/pull\/\d)/iu.test(text) &&
+    [...text.matchAll(/(?:#|\bpr\s+|\bpull request\s+)(\d+)\b/giu)].every(
+      (match) => Number(match[1]) === number,
+    )
+  );
+}
+
+export function taskPrIntent(
+  text: string,
+  operation: "publish" | "merge",
+  number?: number | null,
+): boolean {
+  if (
+    /[?"“”`>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except)\b/iu.test(
+      text,
+    )
+  )
+    return false;
+  if (number !== undefined && !matchesTaskPrTarget(text, number)) return false;
+  const commands = text
+    .trim()
+    .replace(/[.!]+$/u, "")
+    .split(/[,;.!\n]+|\b(?:and|then)\b/iu)
+    .map((part) => part.trim());
+  if (operation === "merge") {
+    if (/\b(?:never|not|no|don['’]?t|without|skip|avoid|hold|only|before|after)\b/iu.test(text))
+      return false;
+    return commands.some(
+      (command) =>
+        MERGE_COMMAND.test(command) &&
+        (!/^merge$/iu.test(command) ||
+          commands.some((part) => PR_COMMAND.test(part)) ||
+          /#\d+|\bpr\b/iu.test(text)),
+    );
+  }
+  return (
+    !/\b(?:don['’]?t|do not|never|without|skip|avoid|no)\b[^.!?\n,;]*\b(?:open|create|publish|push|update|ship)\b/iu.test(
+      text,
+    ) &&
+    !NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text)) &&
+    commands.some(
+      (command) =>
+        PR_COMMAND.test(command) ||
+        (/^(?:open|create|publish)$/iu.test(command) &&
+          /^merge (?:a |the )?(?:pr|pull request)$/iu.test(commands.at(-1) ?? "")),
+    )
+  );
+}
 
 export function hasExplicitPrPublishIntent(
   messages: ReadonlyArray<{ readonly text: string }>,
+  number?: number | null,
 ): boolean {
-  let matched = false;
-  for (const message of messages) {
-    const text = message.text.trim();
-    if (!text) continue;
-    if (NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text))) return false;
-    if (EXPLICIT_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text))) matched = true;
-  }
-  return matched;
+  return messages.length === 1 && taskPrIntent(messages[0]!.text, "publish", number);
 }
 
 export function canDirectPublishTaskPr(input: {
+  readonly operation?: "publish" | "merge";
+  readonly number?: number | null;
   readonly humanRooted: boolean;
   readonly callerRuntimeMode: RuntimeMode | null;
   readonly sourceRuntimeModes: ReadonlyArray<RuntimeMode | null>;
@@ -68,7 +112,10 @@ export function canDirectPublishTaskPr(input: {
     return false;
   }
   if (input.ownerAutonomy === "ask") return false;
-  return hasExplicitPrPublishIntent(input.sourceMessages);
+  return input.operation === "merge"
+    ? input.sourceMessages.length === 1 &&
+        taskPrIntent(input.sourceMessages[0]!.text, "merge", input.number)
+    : hasExplicitPrPublishIntent(input.sourceMessages, input.number);
 }
 
 export function withinShipWindow(input: {

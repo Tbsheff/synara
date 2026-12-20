@@ -7,6 +7,7 @@ import {
   decideDirectMerge,
   evaluateLinkedPrUpdate,
   hasExplicitPrPublishIntent,
+  taskPrIntent,
   mergeCardDue,
   mergeCardFor,
   mergeCardId,
@@ -118,6 +119,33 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
     ]) {
       expect(hasExplicitPrPublishIntent([{ text }]), text).toBe(false);
     }
+  });
+
+  it("separates publication and merge commands and checks all numbered targets", () => {
+    for (const text of [
+      "create and merge a PR",
+      "open a PR and merge it",
+      "publish the fix, verify and merge #59",
+    ]) {
+      expect(taskPrIntent(text, "publish", 59), text).toBe(true);
+      expect(taskPrIntent(text, "merge", 59), text).toBe(true);
+    }
+    for (const text of [
+      "never create and merge a PR",
+      "do not publish the fix, verify and merge #59",
+      "merge #58",
+      "publish #58 and merge #59",
+      "merge #59 if green",
+      "merge #59?",
+      "merge other/repo#59",
+      "merge",
+      "review this: merge #59",
+      "open a PR, don't merge it",
+    ]) {
+      expect(taskPrIntent(text, "merge", 59), text).toBe(false);
+    }
+    expect(taskPrIntent("publish the fix, verify and merge #59", "publish", null)).toBe(false);
+    expect(taskPrIntent("never create and merge a PR", "publish", null)).toBe(false);
   });
 
   it("permits direct publishing only for human-rooted full-access requests with explicit intent", () => {

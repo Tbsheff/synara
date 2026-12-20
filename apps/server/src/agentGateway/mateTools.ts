@@ -110,11 +110,16 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_request_pr",
       description:
-        "When the user asks to open or update a PR from a finished Mate task, use its existing worker thread. Returns the linked PR if up to date, opens or pushes fast-forward updates when the user's approval mode and explicit request permit, or asks for the user's approval in the owning mate's chat. Never starts a task or force-pushes. On refusal report the blocker.",
+        "When the user asks to open or update a PR from a finished Mate task, use its existing worker thread. Use operation merge separately only after verification and explicit user authorization to merge the linked PR. Returns the linked PR if up to date, opens or pushes fast-forward updates when the user's approval mode and explicit request permit, or asks for the user's approval in the owning mate's chat. Never starts a task or force-pushes. On refusal report the blocker.",
       inputSchema: {
         type: "object",
         properties: {
           threadId: { type: "string", description: "Existing task worker thread ID." },
+          operation: {
+            type: "string",
+            enum: ["publish", "merge"],
+            description: "Defaults to publish.",
+          },
         },
         required: ["threadId"],
         additionalProperties: false,
@@ -129,7 +134,11 @@ export function makeMateTools(dependencies: {
             catch: (error) => new ToolInputError(errorText(error)),
           });
           yield* context.assertCallerTurnActive();
+          const operation = args.operation ?? "publish";
+          if (operation !== "publish" && operation !== "merge")
+            return yield* Effect.fail(new ToolInputError("Invalid PR operation."));
           return yield* mates.requestTaskPr({
+            operation,
             caller,
             threadId,
             assertActive: context.assertCallerTurnActive,
