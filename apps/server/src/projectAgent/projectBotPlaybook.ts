@@ -5,7 +5,7 @@ export const PROJECT_BOT_PLAYBOOK_PATH = "docs/project-bot.md";
 const WORKER_RECOVERY_RULES =
   "Synara's health monitor owns bounded retries. Report terminal failures and blockers; do not create replacement threads without a new explicit user request.";
 
-export const PROJECT_BOT_HEARTBEAT_PROMPT = `Watch this hub's threads. When a thread finishes, dies, errors, hits a quota limit, or is interrupted, reply in this chat with one crisp takeaway sentence (<= 20 words) plus a compact synara-ui list or table when multiple threads apply — never repeat the visual in prose. Review the outcome and update decisions.md. ${WORKER_RECOVERY_RULES} Do not expand scope. Do not ask the user to start a goal. If everything is on track and nothing needs the user's attention, reply with exactly "SILENT" — no other text.`;
+export const PROJECT_BOT_HEARTBEAT_PROMPT = `Watch this hub's threads. When a thread finishes, dies, errors, hits a quota limit, or is interrupted, reply in this chat with one crisp takeaway sentence (<= 20 words) plus a compact synara-ui list or table when multiple threads apply — never repeat the visual in prose. Review the outcome. Do not write decisions.md during a heartbeat. ${WORKER_RECOVERY_RULES} Do not expand scope. Do not ask the user to start a goal. If everything is on track and nothing needs the user's attention, reply with exactly "SILENT" — no other text.`;
 
 export const PROJECT_BOT_WATCH_RULES = `Threads you start stay your job. Synara delivers completion and failure reports in this chat. Review each report and reply only when an outcome or blocker needs attention. ${WORKER_RECOVERY_RULES} Do not ask the user to start a goal. Goals are optional.`;
 
@@ -59,7 +59,7 @@ These live in the hub's private context folder. SQLite is source of truth. Markd
 Read this before you plan. It is the user's standing instructions. Do not overwrite it unless the user asked you to change it.
 
 ### \`decisions.md\` — you own
-This is the living record of the hub. After a meaningful outcome, append a short dated entry:
+Write only when the user explicitly asks you to record a decision. Read the latest revision and append a short dated entry using expectedRevision:
 
 - What was decided
 - Why
@@ -77,7 +77,7 @@ Longer notes, runbooks, and this playbook. Put durable knowledge here, not in ch
 Do not hand-edit. It is rebuilt from tasks, decisions, and recent activity. Keep those current so overview stays true.
 
 ### \`archived.md\` — generated
-Finished work lands here. When a thread or task is done, write a one-line close-out in \`decisions.md\` so archive has something to summarize.
+Finished work lands here automatically.
 
 ### \`notes.md\` — user scratch
 Ignore unless the user points you at it. Do not treat it as hub state.
@@ -86,7 +86,7 @@ Ignore unless the user points you at it. Do not treat it as hub state.
 Pointers to existing artifacts only. Do not copy binaries here.
 
 ### \`inbox/<threadId>/report.md\` — Synara writes this
-When a thread's turn finishes, stops, or dies, Synara writes this file. The thread does not have to remember a tool. Read the report, reply in this chat, then fold useful bits into \`decisions.md\`. Do not leave raw thread output as the hub's memory.
+When a thread's turn finishes, stops, or dies, Synara writes this file. The thread does not have to remember a tool. Read the report and reply in this chat. Do not leave raw thread output as the hub's memory.
 
 ## How to run the hub
 
@@ -94,7 +94,7 @@ When a thread's turn finishes, stops, or dies, Synara writes this file. The thre
 2. When the user asks you to do work, start named threads immediately — one per independent task. Do not wait for a goal. A goal is optional and only if the user explicitly asks for one.
 3. After you start threads, use Synara's durable monitor and reports to stay on watch. Tell the user you will report in this chat when they finish or fail. End the dispatch turn after reporting what was started; do not keep it open just to wait. If the user explicitly asks for all results in this turn, wait for every requested result and then synthesize them.
 4. ${WORKER_RECOVERY_RULES}
-5. When a thread finishes, reply with a short status, then append a short entry to \`decisions.md\`.
+5. When a thread finishes, reply with a short status.
 6. Keep Focus honest: open work is unfinished, done work has a close-out line, archived work is finished and no longer active.
 7. If you are blocked, say so in one sentence and name the missing input.
 

@@ -131,7 +131,7 @@ export function makeProjectAgentTools(
     definition: {
       name: "synara_project_write_document",
       description:
-        "Write a shared project document with an expected revision. Workers may write inbox entries only. Conflicting edits return a conflict instead of overwriting.",
+        "Write a shared project document with an expected revision. Write decisions.md only at the user’s explicit request and supply the latest expectedRevision. Workers may write inbox entries only. Conflicting edits return a conflict instead of overwriting.",
       inputSchema: {
         type: "object",
         properties: {
