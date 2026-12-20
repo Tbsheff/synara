@@ -33,6 +33,7 @@ import {
   hubWorkItem,
   type Mate,
   type MateCardOutcome,
+  type PullRequestDetail,
   type MateCardPullRequest,
   type MateCardTask,
   type MateCardResolution,
@@ -140,6 +141,8 @@ import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
 import { summarizeChecks } from "../mergeProof.ts";
 import {
   canDirectPublishTaskPr,
+  taskPrIntent,
+  matchesTaskPrTarget,
   decideDirectMerge,
   evaluateLinkedPrUpdate,
   MERGE_CARD_OPTION_ID,
@@ -208,6 +211,14 @@ const isUndelivered = (record: MateDelegationRecord) =>
   ((record.state === "sent" && record.startedAt === null) || record.state === "awaiting-start");
 const decodeModelSelection = Schema.decodeUnknownSync(ModelSelection);
 const decodeCard = Schema.decodeUnknownOption(MateCard);
+
+const isHubWake = (
+  message: OrchestrationMessage | null | undefined,
+  wakeId: string | null | undefined,
+) =>
+  !!wakeId &&
+  message?.dispatchOrigin === "automation" &&
+  message.text.split("\n", 2)[1] === `Automation ID: ${wakeId}`;
 
 const isoNow = () => new Date().toISOString();
 const fail = (message: string, code: MateServiceError["code"], cause?: unknown) =>
@@ -1287,6 +1298,11 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => [] as readonly OrchestrationMessage[]),
     );
 
+  const isTaskWake = (mate: Mate, message: OrchestrationMessage) =>
+    configOption(mate.id).pipe(
+      Effect.map((config) => isHubWake(message, Option.getOrNull(config)?.automationId)),
+    );
+
   const callerFromMessage = (mate: Mate, turnId: string | null, pendingMessageId: string | null) =>
     Effect.gen(function* () {
       const base: MateCaller = {
@@ -1317,12 +1333,16 @@ const make = Effect.gen(function* () {
       }
       const ownRecapSource = ownRecapSourceMessageId(pendingMessageId);
       if (pendingMessageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        const messages = yield* threadMessages(mate.threadId);
         const source = ownRecapSource
-          ? (yield* threadMessages(mate.threadId)).find((entry) => entry.id === ownRecapSource)
+          ? messages.find((entry) => entry.id === ownRecapSource)
           : undefined;
         return source && isHumanMessage(source)
           ? {
               ...base,
+              taskContinuation: messages.some(
+                (message) => message.id === pendingMessageId && message.dispatchOrigin === "agent",
+              ),
               sourceMessages: [
                 {
                   threadId: mate.threadId,
@@ -1369,6 +1389,7 @@ const make = Effect.gen(function* () {
         };
       }
       if (message?.dispatchOrigin === "automation") {
+        const taskContinuation = yield* isTaskWake(mate, message);
         const candidates = (yield* activeDelegationsOrEmpty()).filter(
           (record) => record.toMateId === mate.id && record.settledAt === null,
         );
@@ -1394,12 +1415,14 @@ const make = Effect.gen(function* () {
         if (open) {
           return {
             ...base,
+            taskContinuation,
             delegationId: open.id,
             chain: open.chain,
             depth: open.depth,
             sourceMessages: open.sourceMessages,
           };
         }
+        return { ...base, taskContinuation };
       }
       return base;
     });
@@ -2260,9 +2283,7 @@ const make = Effect.gen(function* () {
             requestedAt: turn.requestedAt,
             stoppedByUser: turn.turnId !== null && stoppedRecapTurns.has(turn.turnId),
             hubWake:
-              !!wakeId &&
-              pending?.dispatchOrigin === "automation" &&
-              pending.text.split("\n", 2)[1] === `Automation ID: ${wakeId}` &&
+              isHubWake(pending, wakeId) &&
               turn.turnId !== null &&
               !humanMessageSteeredIntoTurn(messages, { ...turn, turnId: turn.turnId }),
           };
@@ -2495,6 +2516,10 @@ const make = Effect.gen(function* () {
 
   const shipTried = new Set<string>();
   const mergeCardsPosted = new Set<string>();
+  const publishedForMerge = new Map<
+    string,
+    { sourceId: string; previousHead: string; head: string }
+  >();
   const COMMIT_OID_PATTERN = /^[0-9a-f]{7,64}$/iu;
 
   const readLocalHeadSha = (cwd: string) =>
@@ -2829,6 +2854,13 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable"))),
       ]);
+      if (
+        detail.number !== linkedPr.number ||
+        detail.url !== linkedPr.url ||
+        detail.baseBranch !== linkedPr.baseBranch
+      ) {
+        return yield* Effect.fail(fail("The linked PR or its base changed.", "conflict"));
+      }
       const prHeadSha = detail.commits.at(-1)?.oid ?? null;
       const prHeadIsAncestorOfLocalHead =
         localHeadSha !== null && prHeadSha !== null && localHeadSha !== prHeadSha
@@ -2855,7 +2887,37 @@ const make = Effect.gen(function* () {
       return { decision, detail } as const;
     });
 
-  const directPublishAllowedFor = (caller: MateCaller, owner: Mate) =>
+  const currentTaskSource = (owner: Mate, item: HubWorkRecord, items: readonly HubWorkRecord[]) =>
+    Effect.gen(function* () {
+      if (
+        item.sourceMessages.length !== 1 ||
+        item.sourceThreadId !== owner.threadId ||
+        !withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs: Date.now() })
+      )
+        return null;
+      const source = ownSourceOf(owner, item);
+      if (
+        !source ||
+        items.filter((other) =>
+          other.sourceMessages.some((message) => message.messageId === source.messageId),
+        ).length !== 1
+      )
+        return null;
+      const latest = (yield* threadMessages(owner.threadId)).findLast(isHumanMessage);
+      return latest &&
+        latest.id === source.messageId &&
+        latest.text === source.text &&
+        latest.turnId === source.turnId
+        ? source
+        : null;
+    });
+
+  const directPrAllowedFor = (
+    caller: MateCaller,
+    owner: Mate,
+    number: number | null,
+    operation: "publish" | "merge" = "publish",
+  ) =>
     Effect.gen(function* () {
       const callerShell = yield* threadShellOption(caller.mate.threadId);
       const sourceThreadIds = [...new Set(caller.sourceMessages.map((source) => source.threadId))];
@@ -2864,7 +2926,13 @@ const make = Effect.gen(function* () {
           Effect.map((shell) => (Option.isSome(shell) ? shell.value.runtimeMode : null)),
         ),
       );
+      for (const source of caller.sourceMessages) {
+        const latest = (yield* threadMessages(source.threadId)).findLast(isHumanMessage);
+        if (!latest || latest.id !== source.messageId || latest.text !== source.text) return false;
+      }
       return canDirectPublishTaskPr({
+        operation,
+        number,
         humanRooted: caller.humanRooted,
         callerRuntimeMode: Option.isSome(callerShell) ? callerShell.value.runtimeMode : null,
         sourceRuntimeModes,
@@ -2982,17 +3050,7 @@ const make = Effect.gen(function* () {
       yield* input
         .assertActive()
         .pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
-      if (existing) {
-        if (
-          existing.card.pullRequest?.number !== detail.number ||
-          existing.card.pullRequest.headSha !== prHeadSha ||
-          existing.card.pullRequest.localHeadSha !== localHeadSha
-        ) {
-          return yield* Effect.fail(
-            fail("The pending PR update request is for different commits.", "conflict"),
-          );
-        }
-      } else {
+      if (!existing) {
         const card = updatePrCardFor({
           taskId: item.id,
           taskThreadId: shell.id,
@@ -3051,7 +3109,18 @@ const make = Effect.gen(function* () {
       if (existing?.resolved) {
         return yield* Effect.fail(fail("The user already answered this PR request.", "conflict"));
       }
-      if (!(yield* directPublishAllowedFor(caller, owner))) {
+      if (
+        existing &&
+        (existing.card.pullRequest?.taskId !== item.id ||
+          existing.card.pullRequest.url !== detail.url ||
+          existing.card.pullRequest.headSha !== decision.prHeadSha ||
+          existing.card.pullRequest.localHeadSha !== decision.localHeadSha)
+      ) {
+        return yield* Effect.fail(
+          fail("The pending PR update request is for different work.", "conflict"),
+        );
+      }
+      if (!(yield* directPrAllowedFor(caller, owner, detail.number))) {
         return yield* postUpdatePrCardLocked({
           owner,
           item,
@@ -3069,6 +3138,15 @@ const make = Effect.gen(function* () {
         prNumber: detail.number,
         expectedLocalHeadSha: decision.localHeadSha,
       });
+      if (yield* directPrAllowedFor(caller, owner, detail.number, "merge")) {
+        const mergeId = mergeCardId(shell.id, detail.number);
+        publishedForMerge.set(mergeId, {
+          sourceId: caller.sourceMessages[0]!.messageId,
+          previousHead: decision.prHeadSha,
+          head: decision.localHeadSha,
+        });
+        mergeCardsPosted.add(mergeId);
+      }
       if (existing) {
         yield* resolveCardSilently(
           owner.threadId,
@@ -3102,7 +3180,7 @@ const make = Effect.gen(function* () {
       const readiness = yield* shipGitReadiness(owner, shell);
       if (!readiness.ready) return yield* Effect.fail(fail(readiness.reason, "conflict"));
       const localHeadSha = yield* readLocalHeadSha(shell.worktreePath!);
-      if (!(yield* directPublishAllowedFor(caller, owner))) {
+      if (!(yield* directPrAllowedFor(caller, owner, null))) {
         return yield* postShipCardLocked(owner, item, shell, {
           localHeadSha,
           request: { createdAt: requestCreatedAt, assertActive },
@@ -3120,7 +3198,9 @@ const make = Effect.gen(function* () {
       }
       if (
         existing &&
-        (existing.card.task?.branch !== shell.branch || existing.card.task.id !== item.id)
+        (existing.card.task?.branch !== shell.branch ||
+          existing.card.task.id !== item.id ||
+          (existing.card.task.headSha && existing.card.task.headSha !== localHeadSha))
       ) {
         return yield* Effect.fail(
           fail("The pending PR request is for different work.", "conflict"),
@@ -3128,6 +3208,8 @@ const make = Effect.gen(function* () {
       }
       yield* assertActive().pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
       shipNotes.delete(shell.id);
+      if (!localHeadSha)
+        return yield* Effect.fail(fail("Could not verify the worktree head.", "conflict"));
       const pr = yield* shipTask(owner, item, shell, localHeadSha);
       if (!pr) {
         const why = shipNotes.get(shell.id);
@@ -3143,7 +3225,11 @@ const make = Effect.gen(function* () {
           "Yes now",
         );
       }
-      yield* postMergeCard(owner, shell.id, shell.projectId, pr);
+      if (yield* directPrAllowedFor(caller, owner, pr.number, "merge")) {
+        mergeCardsPosted.add(mergeCardId(shell.id, pr.number));
+      } else {
+        yield* postMergeCard(owner, shell.id, shell.projectId, pr);
+      }
       return {
         status: "opened",
         url: pr.url,
@@ -3153,16 +3239,155 @@ const make = Effect.gen(function* () {
       } as const;
     });
 
-  const requestTaskPr: MateServiceShape["requestTaskPr"] = ({ caller, threadId, assertActive }) =>
+  const publishedHeadMatches = (
+    cardId: string,
+    sourceId: string,
+    pending: MateCardPullRequest,
+    headSha: string,
+  ) => {
+    const published = publishedForMerge.get(cardId);
+    return (
+      published !== undefined &&
+      published.sourceId === sourceId &&
+      published.previousHead === pending.headSha &&
+      published.head === headSha
+    );
+  };
+
+  const requestTaskMergeLocked = (
+    caller: MateCaller,
+    owner: Mate,
+    item: HubWorkRecord,
+    shell: OrchestrationThreadShell,
+    assertActive: () => Effect.Effect<void, unknown>,
+  ) =>
+    Effect.gen(function* () {
+      const pr = shell.lastKnownPr;
+      if (
+        !pr ||
+        pr.state !== "open" ||
+        !(yield* directPrAllowedFor(caller, owner, pr.number, "merge"))
+      ) {
+        return yield* Effect.fail(
+          fail(
+            "An explicit user request to merge this open PR in Full Access is required.",
+            "forbidden",
+          ),
+        );
+      }
+      const { decision, detail } = yield* evaluateTaskPrUpdate(owner, item, shell, pr);
+      const headSha = detail.commits.at(-1)?.oid;
+      if (decision.action !== "noop" || !headSha || detail.state !== "open" || detail.isDraft) {
+        return yield* Effect.fail(
+          fail("Verify the linked PR, base and worktree head before merging.", "conflict"),
+        );
+      }
+      const cardId = mergeCardId(shell.id, pr.number);
+      const existing = yield* findCard(owner.threadId, cardId).pipe(
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
+        ),
+      );
+      const pending = existing?.card.pullRequest;
+      if (
+        mergingCards.has(cardId) ||
+        existing?.resolved ||
+        (existing &&
+          (pending?.url !== pr.url ||
+            (pending.headSha !== headSha &&
+              !publishedHeadMatches(
+                cardId,
+                caller.sourceMessages[0]!.messageId,
+                pending,
+                headSha,
+              )) ||
+            pending.baseBranch !== pr.baseBranch))
+      ) {
+        return yield* Effect.fail(
+          fail("The merge question was answered or the PR changed.", "conflict"),
+        );
+      }
+      mergingCards.add(cardId);
+      return yield* Effect.gen(function* () {
+        const outcome = yield* mergeFromCard(
+          {
+            threadId: shell.id,
+            number: pr.number,
+            url: pr.url,
+            baseBranch: pr.baseBranch,
+            headBranch: pr.headBranch,
+            headSha,
+          },
+          () =>
+            Effect.gen(function* () {
+              const current = yield* requireTaskShell(shell.id);
+              if (
+                current.projectId !== shell.projectId ||
+                current.branch !== shell.branch ||
+                current.lastKnownPr?.url !== pr.url ||
+                current.lastKnownPr.baseBranch !== pr.baseBranch ||
+                !(yield* directPrAllowedFor(caller, owner, pr.number, "merge"))
+              ) {
+                return yield* Effect.fail(fail("The task or authorization changed.", "conflict"));
+              }
+              yield* assertActive();
+            }),
+        );
+        if (outcome.kind === "refused")
+          return yield* Effect.fail(fail(outcome.message ?? "Merge refused.", "conflict"));
+        publishedForMerge.delete(cardId);
+        mergeCardsPosted.add(cardId);
+        if (existing)
+          yield* resolveCardSilently(
+            owner.threadId,
+            cardId,
+            MERGE_CARD_OPTION_ID,
+            "Yes, merge",
+            outcome,
+          );
+        return { status: outcome.kind, url: pr.url };
+      }).pipe(Effect.ensuring(Effect.sync(() => mergingCards.delete(cardId))));
+    });
+
+  const requestTaskPr: MateServiceShape["requestTaskPr"] = ({
+    caller: requestCaller,
+    threadId,
+    assertActive,
+    operation = "publish",
+  }) =>
     Effect.gen(function* () {
       yield* requireEnabled;
-      if (!caller.humanRooted || !caller.turnId || caller.sourceMessages.length === 0) {
+      if (
+        !requestCaller.turnId ||
+        (!requestCaller.taskContinuation &&
+          (!requestCaller.humanRooted || requestCaller.sourceMessages.length === 0))
+      ) {
         return yield* Effect.fail(fail("A user request is required for a task PR.", "forbidden"));
       }
       const item = yield* hubWorkRepository
         .findByWorker(threadId)
         .pipe(Effect.mapError(toServiceError("Could not load the task.")));
       if (!item) return yield* Effect.fail(fail("Mate task not found.", "not-found"));
+      let caller = requestCaller;
+      if (caller.taskContinuation) {
+        const source = yield* currentTaskSource(
+          caller.mate,
+          item,
+          yield* listItems(caller.mate.id),
+        );
+        if (
+          !source ||
+          item.projectId !== caller.mate.id ||
+          (caller.sourceMessages.length &&
+            caller.sourceMessages[0]?.messageId !== source.messageId) ||
+          !taskPrIntent(source.text, operation)
+        ) {
+          return yield* Effect.fail(
+            fail("No current user request for this task operation.", "forbidden"),
+          );
+        }
+        caller = { ...caller, humanRooted: true, sourceMessages: [source] };
+      }
       const scope = caller.mate.scope.projects;
       if (scope !== "all" && !scope.includes(item.targetProjectId)) {
         return yield* Effect.fail(fail("The task is outside your project scope.", "forbidden"));
@@ -3186,6 +3411,15 @@ const make = Effect.gen(function* () {
           );
         }
         const linkedPr = shell.lastKnownPr ?? null;
+        if (
+          caller.sourceMessages.some(
+            (source) => !matchesTaskPrTarget(source.text, linkedPr?.number ?? null),
+          )
+        ) {
+          return yield* Effect.fail(fail("The requested PR does not match this task.", "conflict"));
+        }
+        if (operation === "merge")
+          return yield* requestTaskMergeLocked(caller, owner, item, shell, assertActive);
         return linkedPr
           ? yield* requestLinkedPrUpdateLocked({
               caller,
@@ -3263,6 +3497,50 @@ const make = Effect.gen(function* () {
       return yield* hasMatesAccess;
     });
 
+  const offerTaskPrCard = (
+    mate: Mate,
+    item: HubWorkRecord,
+    items: readonly HubWorkRecord[],
+    nowMs: number,
+  ) =>
+    Effect.gen(function* () {
+      const shell = yield* workerShell(item);
+      if (!shell) return;
+      const pr = shell.lastKnownPr ?? null;
+      const candidate = taskShipCandidate(item, shell, "automatic");
+      const mergeDue =
+        pr &&
+        !mergeCardsPosted.has(mergeCardId(shell.id, pr.number)) &&
+        mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr });
+      const shipDue = candidate.ship && !shipTried.has(shell.id);
+      if (!mergeDue && !shipDue) return;
+      const source = yield* currentTaskSource(mate, item, items);
+      if (
+        source &&
+        taskPrIntent(source.text, pr ? "merge" : "publish", pr?.number ?? null) &&
+        mate.autonomy !== "ask" &&
+        Option.getOrNull(yield* threadShellOption(mate.threadId))?.runtimeMode === "full-access"
+      )
+        return;
+      if (shipDue) {
+        shipTried.add(shell.id);
+        if (yield* shipGitReady(mate, shell)) {
+          yield* postShipCard(mate, item, shell).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("mates.ship_card.failed", {
+                mateId: mate.id,
+                threadId: shell.id,
+                error: String(error),
+              }),
+            ),
+          );
+        }
+      }
+      if (mergeDue && pr) {
+        yield* postMergeCard(mate, shell.id, shell.projectId, pr).pipe(shipCardLock.withPermits(1));
+      }
+    });
+
   const shipFinishedTasks: MateServiceShape["shipFinishedTasks"] = () =>
     Effect.gen(function* () {
       if (!isServerMatesEnabled()) return;
@@ -3278,30 +3556,7 @@ const make = Effect.gen(function* () {
         const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
         if (!mate || mate.status === "paused") continue;
         for (const item of candidates) {
-          const shell = yield* workerShell(item);
-          if (!shell) continue;
-          const pr = shell.lastKnownPr ?? null;
-          const candidate = taskShipCandidate(item, shell, "automatic");
-          if (candidate.ship && !shipTried.has(shell.id)) {
-            shipTried.add(shell.id);
-            if (yield* shipGitReady(mate, shell)) {
-              yield* postShipCard(mate, item, shell).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("mates.ship_card.failed", {
-                    mateId: mate.id,
-                    threadId: shell.id,
-                    error: String(error),
-                  }),
-                ),
-              );
-            }
-          }
-          if (
-            mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr }) &&
-            pr !== null
-          ) {
-            yield* postMergeCard(mate, shell.id, shell.projectId, pr);
-          }
+          yield* offerTaskPrCard(mate, item, items, nowMs);
         }
       }
     }).pipe(
@@ -3310,7 +3565,19 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const mergeFromCard = (pr: MateCardPullRequest) =>
+  const directMergeBlocker = (pr: MateCardPullRequest, detail: PullRequestDetail) => {
+    const checks = summarizeChecks(detail.checks).state;
+    if (checks === "pending" || checks === "failing" || detail.mergeability !== "mergeable")
+      return "Wait for a mergeable PR with no pending or failing checks.";
+    if (detail.url !== pr.url || detail.number !== pr.number || detail.headBranch !== pr.headBranch)
+      return "The linked PR changed.";
+    return null;
+  };
+
+  const mergeFromCard = (
+    pr: MateCardPullRequest,
+    assertActive?: () => Effect.Effect<void, unknown>,
+  ) =>
     Effect.gen(function* () {
       const refused = (message: string): MateCardOutcome => ({
         kind: "refused",
@@ -3324,7 +3591,12 @@ const make = Effect.gen(function* () {
         if (!repositorySlug) return refused("This is not a GitHub pull request.");
         const result = yield* mergeWithProof(
           { threadId: pr.threadId, headSha: pr.headSha },
-          { repository: repositorySlug, number: pr.number, baseBranch: pr.baseBranch },
+          {
+            repository: repositorySlug,
+            number: pr.number,
+            baseBranch: pr.baseBranch,
+            ...(assertActive ? { assertActive } : {}),
+          },
         );
         return result.outcome === "refused"
           ? refused(result.message ?? "The proof is not green.")
@@ -3346,8 +3618,18 @@ const make = Effect.gen(function* () {
         detail,
       });
       if (!decision.merge) return refused(decision.reason);
+      if (assertActive) {
+        const reason = directMergeBlocker(pr, detail);
+        if (reason) return refused(reason);
+        yield* assertActive().pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
+      }
       const result = yield* pullRequests.value
-        .action({ ...prInput, action: "merge", mergeMethod: decision.method })
+        .action({
+          ...prInput,
+          action: "merge",
+          mergeMethod: decision.method,
+          ...(assertActive && pr.headSha ? { expectedHeadSha: pr.headSha } : {}),
+        })
         .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
       return {
         kind: result.mergeOutcome === "enqueued" ? "enqueued" : "merged",

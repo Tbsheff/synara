@@ -64,6 +64,7 @@ export interface MateCaller {
   readonly delegationId: string | null;
   readonly chain: readonly ProjectId[];
   readonly depth: number;
+  readonly taskContinuation?: boolean;
   readonly humanRooted: boolean;
   readonly sourceMessages: readonly HubWorkSourceMessage[];
 }
@@ -114,10 +115,12 @@ export interface MateServiceShape {
     readonly messageId: string;
   }) => Effect.Effect<string, never>;
   readonly requestTaskPr: (input: {
+    readonly operation?: "publish" | "merge";
     readonly assertActive: () => Effect.Effect<void, unknown>;
     readonly caller: MateCaller;
     readonly threadId: ThreadId;
   }) => Effect.Effect<
+    | { readonly status: "merged" | "enqueued"; readonly url: string }
     | { readonly status: "linked"; readonly url: string; readonly state: string }
     | {
         readonly status: "opened";

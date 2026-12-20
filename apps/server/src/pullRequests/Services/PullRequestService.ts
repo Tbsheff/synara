@@ -16,7 +16,7 @@ export interface PullRequestServiceShape {
   readonly detail: (input: PullRequestDetailInput) => Effect.Effect<PullRequestDetail, unknown>;
   readonly diff: (input: PullRequestDetailInput) => Effect.Effect<PullRequestDiffResult, unknown>;
   readonly action: (
-    input: PullRequestActionInput,
+    input: PullRequestActionInput & { readonly expectedHeadSha?: string },
   ) => Effect.Effect<PullRequestActionResult, unknown>;
   readonly comment: (
     input: PullRequestCommentInput,

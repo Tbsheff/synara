@@ -121,6 +121,8 @@ describe("renderMateContextSection", () => {
     expect(text).toContain("synara_send_message");
     expect(text).toContain('mode "queue" to run after the current turn');
     expect(text).toContain("synara_mate_request_pr");
+    expect(text).toContain('operation "merge"');
+    expect(text).toContain("Publication alone never permits merge");
     expect(text).toContain("Never create a task just to open a PR");
     expect(text).toContain("Never push a task branch outside that flow");
     expect(text).toContain("authorize publication, merges, new mates or scope changes");

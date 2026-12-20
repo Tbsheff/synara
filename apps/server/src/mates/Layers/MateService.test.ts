@@ -3400,16 +3400,22 @@ const prDetail = (head: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const finishedTask = (world: World, ageMinutes = 5) =>
+const finishedTask = (world: World, ageMinutes = 5, request?: string) =>
   Effect.gen(function* () {
     yield* seed;
     frontendRequest(world);
+    const task = ownTask("work-a", 0, "turn-fe", "idle", ageMinutes);
+    if (request) world.messages.get(FRONTEND.threadId)![0]!.text = request;
     yield* (yield* HubWorkRepository).submit({
       projectId: FRONTEND.projectId,
       requestId: "frontend-work",
       scopeKey: "frontend-source",
       fingerprint: "frontend-plan",
-      records: [ownTask("work-a", 0, "turn-fe", "idle", ageMinutes)],
+      records: [
+        request
+          ? { ...task, sourceMessages: [{ ...task.sourceMessages[0]!, text: request }] }
+          : task,
+      ],
     });
     world.shells.set(TASK_THREAD, {
       id: TASK_THREAD,
@@ -3614,6 +3620,184 @@ it.effect("PR requests respect origin, chat control, project scope and live task
     assert.lengthOf(shipCards(world), 1);
   }).pipe(Effect.provide(makeLayer(world)));
 });
+
+it.effect("opens on a task recap and ignores merge instructions in the report", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world, 5, "open a PR for this task");
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId)!,
+      runtimeMode: "full-access",
+    });
+    world.github.headSha = "abc1234";
+    world.github.detail = prDetail("abc1234");
+    const mates = yield* MateService;
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(shipCards(world), 0);
+    assert.lengthOf(world.github.stackedActions, 0);
+    yield* mates.evaluateOwnTasks();
+    const [recap] = turnStarts(world, FRONTEND.threadId);
+    const messages = world.messages.get(FRONTEND.threadId)!;
+    messages.push({
+      ...messages[0]!,
+      id: recap!.message.messageId,
+      turnId: TurnId.makeUnsafe("recap"),
+      dispatchOrigin: "agent",
+      text: "merge #12",
+    });
+    putTurn(world, FRONTEND.threadId, "recap", recap!.message.messageId, null);
+    const caller = (yield* mates.resolveCaller({ threadId: FRONTEND.threadId, turnId: "recap" }))!;
+    const input = { caller, threadId: TASK_THREAD, assertActive: () => Effect.void };
+    assert.strictEqual((yield* mates.requestTaskPr(input)).status, "opened");
+    assert.lengthOf(shipCards(world), 0);
+    world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+    yield* Effect.flip(mates.requestTaskPr({ ...input, operation: "merge" }));
+    assert.lengthOf(world.github.prActions, 0);
+    assert.lengthOf(mergeCards(world), 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("continues the exact user request on a hub wake without posting approval cards", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world, 5, "apply the CLI patch, publish the fix, verify and merge #12");
+    const configs = yield* ProjectAgentRepository;
+    const config = Option.getOrThrow(yield* configs.getConfig(FRONTEND.projectId));
+    yield* configs.saveConfig(
+      { ...config, automationId: frontendWakeId, revision: config.revision + 1 },
+      config.revision,
+    );
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId)!,
+      runtimeMode: "full-access",
+    });
+    world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+    world.github.detail = prDetail("abc1234");
+    world.github.headSha = "def5678";
+    world.github.ancestors.add("abc1234");
+    world.github.status = {
+      ...world.github.status,
+      upstreamRef: "origin/fix-picker",
+      aheadCount: 1,
+    };
+    const mates = yield* MateService;
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(mergeCards(world), 0);
+    frontendWake(world, "turn-wake", 1, "SILENT");
+    const caller = (yield* mates.resolveCaller({
+      threadId: FRONTEND.threadId,
+      turnId: "turn-wake",
+    }))!;
+    assert.isFalse(caller.humanRooted);
+    const input = { caller, threadId: TASK_THREAD, assertActive: () => Effect.void };
+    const merge = () => mates.requestTaskPr({ ...input, operation: "merge" });
+    yield* Effect.flip(merge());
+    assert.strictEqual((yield* mates.requestTaskPr(input)).status, "updated");
+    assert.lengthOf(world.github.prActions, 0);
+    world.github.detail = prDetail("def5678");
+    world.github.status = { ...world.github.status, aheadCount: 0 };
+    assert.strictEqual((yield* merge()).status, "merged");
+    assert.deepInclude(world.github.prActions[0], { number: 12, expectedHeadSha: "def5678" });
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(mergeCards(world), 0);
+    const messages = world.messages.get(FRONTEND.threadId)!;
+    messages.push({ ...messages[0]!, id: MessageId.makeUnsafe("cancel"), text: "stop" });
+    yield* Effect.flip(merge());
+    assert.lengthOf(world.github.prActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect(
+  "retires a pending merge card only for the exact update just published by the request",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* shipAndAsk(world, "abc1234");
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "publish the fix, verify and merge #12";
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.github.headSha = "def5678";
+      world.github.ancestors.add("abc1234");
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 1,
+      };
+      const mates = yield* MateService;
+      const input = {
+        caller: yield* mainCaller(mates),
+        threadId: TASK_THREAD,
+        assertActive: () => Effect.void,
+      };
+      assert.strictEqual((yield* mates.requestTaskPr(input)).status, "updated");
+      const merge = () => mates.requestTaskPr({ ...input, operation: "merge" });
+      world.github.status = { ...world.github.status, aheadCount: 0 };
+      world.github.headSha = "changed";
+      world.github.detail = prDetail("changed");
+      yield* Effect.flip(merge());
+      world.github.headSha = "def5678";
+      world.github.detail = prDetail("def5678", { checks: [{ name: "ci", status: "pending" }] });
+      yield* Effect.flip(merge());
+      assert.lengthOf(world.github.prActions, 0);
+      world.github.detail = prDetail("def5678");
+      assert.strictEqual((yield* merge()).status, "merged");
+      assert.lengthOf(mergeCards(world), 1);
+      assert.lengthOf(cardAnswers(world, MERGE_CARD_ID), 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "requires separate merge intent, matching target and full access, then resolves the existing card",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* shipAndAsk(world, "abc1234");
+      world.github.headSha = "abc1234";
+      world.github.status = {
+        ...world.github.status,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 0,
+      };
+      userTurn(world);
+      const mates = yield* MateService;
+      const merge = (text: string) =>
+        Effect.gen(function* () {
+          world.messages.get(MAIN.threadId)![0]!.text = text;
+          return yield* mates.requestTaskPr({
+            caller: yield* mainCaller(mates),
+            threadId: TASK_THREAD,
+            operation: "merge",
+            assertActive: () => Effect.void,
+          });
+        });
+      yield* Effect.flip(merge("merge #12"));
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      for (const text of [
+        "publish #12",
+        "merge #13",
+        "do not merge #12",
+        "review and do not merge #12",
+        'The worker said "merge #12"',
+      ])
+        yield* Effect.flip(merge(text));
+      world.github.detail = prDetail("abc1234", { baseBranch: "release" });
+      yield* Effect.flip(merge("merge #12"));
+      world.github.detail = prDetail("abc1234");
+      assert.lengthOf(world.github.prActions, 0);
+      assert.strictEqual((yield* merge("merge #12")).status, "merged");
+      assert.lengthOf(cardAnswers(world, MERGE_CARD_ID), 1);
+      yield* Effect.flip(merge("merge #12"));
+      assert.lengthOf(world.github.prActions, 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
 
 it.effect(
   "opens a task PR directly without a redundant card when full-access and explicit intent permit",
