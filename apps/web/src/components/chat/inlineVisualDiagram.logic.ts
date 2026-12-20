@@ -40,11 +40,11 @@ export interface DiagramLayout {
   readonly connectedEdgeKeysByNode: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const PAD = 24;
-const LR_COL_GAP = 72;
-const LR_ROW_GAP = 24;
-const TD_COL_GAP = 36;
-const TD_ROW_GAP = 62;
+const PAD = 16;
+const LR_COL_GAP = 64;
+const LR_ROW_GAP = 22;
+const TD_COL_GAP = 32;
+const TD_ROW_GAP = 48;
 const ARROW_CLEARANCE = 2.5;
 
 function estimateNodeWidth(
@@ -53,11 +53,11 @@ function estimateNodeWidth(
   shape: "box" | "pill" | "diamond",
   direction: "LR" | "TD",
 ): number {
-  const minW = direction === "TD" ? 156 : 132;
-  const maxW = direction === "TD" ? 236 : 212;
-  const shapePad = shape === "diamond" ? 36 : shape === "pill" ? 34 : 28;
-  const labelW = label.length * 7.4 + shapePad;
-  const detailW = detail ? Math.min(detail.length, 32) * 6.2 + shapePad : 0;
+  const minW = direction === "TD" ? 172 : 164;
+  const maxW = direction === "TD" ? 252 : 244;
+  const shapePad = shape === "diamond" ? 44 : shape === "pill" ? 42 : 34;
+  const labelW = label.length * 8.6 + shapePad;
+  const detailW = detail ? Math.min(detail.length, 32) * 7.6 + shapePad : 0;
   return Math.round(Math.max(minW, Math.min(maxW, Math.max(labelW, detailW))));
 }
 
@@ -67,14 +67,17 @@ function estimateNodeHeight(
   width: number,
   shape: "box" | "pill" | "diamond",
 ): number {
-  const innerPad = shape === "diamond" ? 36 : 26;
-  const charsPerLine = Math.max(14, Math.floor((width - innerPad) / 6.9));
-  const titleLines = Math.min(2, Math.max(1, Math.ceil(label.length / charsPerLine)));
+  const innerPad = shape === "diamond" ? 42 : 28;
+  const charsPerLine = Math.max(12, Math.floor((width - innerPad) / 7.8));
+  const titleLines = Math.min(
+    2,
+    Math.max(1, Math.ceil(label.length / Math.max(10, charsPerLine - 1))),
+  );
   const detailLines = detail
-    ? Math.min(3, Math.max(1, Math.ceil(detail.length / (charsPerLine + 3))))
+    ? Math.min(3, Math.max(1, Math.ceil(detail.length / Math.max(12, charsPerLine))))
     : 0;
-  const base = 24 + titleLines * 18 + (detailLines > 0 ? 5 + detailLines * 15 : 0);
-  return Math.max(52, base + (shape === "diamond" ? 8 : 0));
+  const base = 24 + titleLines * 19 + (detailLines > 0 ? 5 + detailLines * 16 : 0);
+  return Math.max(54, base + (shape === "diamond" ? 10 : 0));
 }
 
 function buildAcyclicGraph(block: InlineVisualDiagramBlock): {
@@ -595,6 +598,20 @@ function cacheDiagramLayout(
     if (oldest !== undefined) diagramLayoutLruCache.delete(oldest);
   }
   diagramLayoutLruCache.set(key, layout);
+}
+
+const DIAGRAM_STACK_MAX_NODES = 6;
+const DIAGRAM_STACK_READABLE_RATIO = 0.92;
+
+export function shouldStackDiagramVertically(
+  block: InlineVisualDiagramBlock,
+  layoutWidth: number,
+  containerWidth: number,
+): boolean {
+  if ((block.direction ?? "LR") !== "LR") return false;
+  if (block.nodes.length > DIAGRAM_STACK_MAX_NODES) return false;
+  if (containerWidth <= 0) return false;
+  return containerWidth < layoutWidth * DIAGRAM_STACK_READABLE_RATIO;
 }
 
 export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): DiagramLayout {

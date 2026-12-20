@@ -116,6 +116,26 @@ describe("estimateTimelineRowHeight", () => {
     expect(mermaidHeight).toBeGreaterThan(320);
     expect(estimateTimelineRowHeight(visualRow, LAYOUT)).toBeGreaterThanOrEqual(420);
   });
+
+  it("grows estimated height progressively as partial synara-ui table rows and list items stream", () => {
+    const oneRow = estimateTimelineRowHeight(
+      messageRow(
+        "tbl-1",
+        "assistant",
+        '```synara-ui\n{"title":"Checks","blocks":[{"type":"table","columns":["Suite","Status"],"rows":[["web","Pass"]]',
+      ),
+      LAYOUT,
+    );
+    const fiveRows = estimateTimelineRowHeight(
+      messageRow(
+        "tbl-5",
+        "assistant",
+        '```synara-ui\n{"title":"Checks","blocks":[{"type":"table","columns":["Suite","Status"],"rows":[["a","Pass"],["b","Pass"],["c","Pass"],["d","Pass"],["e","Pass"]]',
+      ),
+      LAYOUT,
+    );
+    expect(fiveRows).toBeGreaterThan(oneRow + 100);
+  });
 });
 
 describe("createTimelineRowHeightEstimator", () => {

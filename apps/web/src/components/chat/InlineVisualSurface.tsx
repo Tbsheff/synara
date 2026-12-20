@@ -43,9 +43,9 @@ export function InlineVisualSurface({
       )}
     >
       {title !== undefined || aside ? (
-        <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+        <header className="mb-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
           {title !== undefined ? (
-            <h4 className="m-0 min-w-0 text-chat font-semibold tracking-[-0.012em] text-balance text-foreground">
+            <h4 className="m-0 min-w-0 text-chat-sm font-semibold tracking-[-0.01em] text-balance text-foreground">
               {title}
             </h4>
           ) : (

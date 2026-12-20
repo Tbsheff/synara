@@ -527,6 +527,13 @@ import type {
   StatsGetUsageAnalyticsInput,
   StatsGetUsageAnalyticsResult,
 } from "./stats";
+import type {
+  ServerCleanStorageInput,
+  ServerGetStorageUsageInput,
+  ServerGetWorktreeFoldersInput,
+  ServerStorageUsage,
+  ServerWorktreeFolders,
+} from "./storage";
 import type { BrowserAnnotationMethods } from "./browserAnnotations";
 import {
   type KeybindingCommand,
@@ -1771,6 +1778,9 @@ export interface NativeApi {
     refreshProviders: () => Promise<ServerRefreshProvidersResult>;
     updateProvider: (input: ServerProviderUpdateInput) => Promise<ServerProviderUpdateResult>;
     listWorktrees: () => Promise<ServerListWorktreesResult>;
+    getStorageUsage: (input: ServerGetStorageUsageInput) => Promise<ServerStorageUsage>;
+    getWorktreeFolders: (input: ServerGetWorktreeFoldersInput) => Promise<ServerWorktreeFolders>;
+    cleanStorage: (input: ServerCleanStorageInput) => Promise<ServerStorageUsage>;
     listLocalServers: () => Promise<ServerListLocalServersResult>;
     stopLocalServer: (input: ServerStopLocalServerInput) => Promise<ServerStopLocalServerResult>;
     getProviderUsageSnapshot: (

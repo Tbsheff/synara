@@ -1,4 +1,5 @@
 import type { Mate, TurnId } from "@synara/contracts";
+import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import {
   memo,
@@ -23,6 +24,7 @@ import { reactToMessage } from "~/mates/matesActions";
 import { reactionKey } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
+import { useStore } from "~/store";
 import type { ChatAttachment, ChatMessage } from "~/types";
 
 import { MateFace } from "../MateFace";
@@ -41,6 +43,7 @@ import {
   type MessageMenuMessage,
 } from "./MessageMenu";
 import { ChatText } from "./ChatText";
+import { useOpenThreadLink } from "./chatLinks";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./PendingCards";
 import type { HandoffStart } from "./HandoffLine";
@@ -64,6 +67,11 @@ import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
 import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
+import {
+  InlineVisualActionsContext,
+  type InlineVisualContextActions,
+} from "../../chat/inlineVisualEmbedContext";
+import { dispatchInlineVisualChoice } from "../../chat/inlineVisualChoiceBridge";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import { WorkerMonitorNoticePill } from "../../chat/WorkerMonitorNoticePill";
 import { DisclosureChevron } from "../../ui/DisclosureChevron";
@@ -332,6 +340,280 @@ interface Recovery {
   readonly onChangeModel: () => void;
 }
 
+type FailureMateThreadRow = Extract<MateThreadRow, { kind: "failure" }>;
+type MessageMateThreadRow = Extract<MateThreadRow, { kind: "message" }>;
+
+function FailureRow({
+  row,
+  recovery,
+}: {
+  readonly row: FailureMateThreadRow;
+  readonly recovery: Recovery;
+}) {
+  const { t } = useTranslation();
+  const { settings } = useAppSettings();
+  const failure = row.entry.turnFailure;
+  if (!failure) return null;
+  const turnId = row.entry.turnId ?? null;
+  const recoverable = turnId !== null && turnId === recovery.recoverableTurnId;
+  return (
+    <div className="row row--group failure-row">
+      {failure.usageLimit ? (
+        <UsageLimitPauseDivider
+          provider={failure.provider}
+          createdAt={row.entry.createdAt}
+          cause={failure.cause}
+          timestampFormat={settings.timestampFormat}
+          onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
+          continueDisabled={recovery.disabled}
+        />
+      ) : (
+        <ThreadErrorBanner
+          title={t("chat:taskInterrupted")}
+          error={failure.message}
+          {...(recoverable
+            ? {
+                onContinue: () => void recovery.onContinue(turnId),
+                onChangeModel: recovery.onChangeModel,
+              }
+            : {})}
+          recoveryDisabled={recovery.disabled}
+        />
+      )}
+    </div>
+  );
+}
+
+function UserMessageRow({
+  row,
+  mate,
+  thread,
+  tint,
+  reply,
+  mateReactions,
+  yourReactions,
+  react,
+  takeBack,
+  spacing,
+  joined,
+  onExpandImage,
+  menu,
+}: {
+  readonly row: MessageMateThreadRow;
+  readonly mate: Mate;
+  readonly thread: MateThread["threadId"];
+  readonly tint: string | null;
+  readonly reply: ReplyView | null;
+  readonly mateReactions: readonly string[] | null;
+  readonly yourReactions: readonly string[];
+  readonly react: ((emoji: string, on: boolean) => void) | null;
+  readonly takeBack: ((emoji: string) => void) | null;
+  readonly spacing: string;
+  readonly joined: {
+    readonly "data-joined-above": string | undefined;
+    readonly "data-joined-below": string | undefined;
+  };
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly menu: MessageMenuHandlers;
+}) {
+  const { t } = useTranslation();
+  const messageId = row.message.id;
+  const words = reply?.body ?? row.message.text;
+  const hasWords = words.trim().length > 0;
+  const canInteract = hasWords || react !== null;
+  const quoteWho =
+    reply?.fromUser === true ? t("mates:you") : reply?.fromUser === false ? mate.name : null;
+  const who = t("mates:yourself");
+  return (
+    <div className={`${spacing} row--user`} data-message={messageId} {...joined}>
+      <div className="user-turn">
+        <div
+          className="mate mate--reply mate--mine"
+          {...(canInteract
+            ? {
+                onMouseDown: menu.onMouseDown,
+                onContextMenu: (event: MouseEvent<HTMLElement>) =>
+                  menu.open(event, { messageId, who, words }),
+              }
+            : {})}
+        >
+          {canInteract ? (
+            <div className="mate__actions">
+              {react ? <ReactButton onToggle={react} yours={yourReactions} /> : null}
+              {hasWords ? (
+                <ReplyButton thread={thread} messageId={messageId} who={who} words={words} />
+              ) : null}
+            </div>
+          ) : null}
+          <UserBubble
+            message={row.message}
+            tint={tint}
+            reply={reply}
+            quoteWho={quoteWho}
+            onExpandImage={onExpandImage}
+          />
+        </div>
+        <Reactions
+          emoji={mateReactions ?? NO_EMOJI}
+          yours={yourReactions}
+          mine
+          fill={tint ? bubbleColors(tint).fill : null}
+          onTakeBack={takeBack}
+        />
+      </div>
+    </div>
+  );
+}
+
+function MateMessageRow({
+  row,
+  mate,
+  thread,
+  yourReactions,
+  react,
+  takeBack,
+  spacing,
+  joined,
+  onExpandImage,
+  stopped,
+  menu,
+}: {
+  readonly row: MessageMateThreadRow;
+  readonly mate: Mate;
+  readonly thread: MateThread["threadId"];
+  readonly yourReactions: readonly string[];
+  readonly react: ((emoji: string, on: boolean) => void) | null;
+  readonly takeBack: ((emoji: string) => void) | null;
+  readonly spacing: string;
+  readonly joined: {
+    readonly "data-joined-above": string | undefined;
+    readonly "data-joined-below": string | undefined;
+  };
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly stopped: boolean;
+  readonly menu: MessageMenuHandlers;
+}) {
+  const { t } = useTranslation();
+  const messageId = row.message.id;
+  const settled = !row.message.streaming && row.message.text.trim().length > 0;
+  return (
+    <div className={`${spacing} row--mate`} data-message={messageId} {...joined}>
+      <div className="mate-turn">
+        <div
+          className="mate mate--reply"
+          {...(settled
+            ? {
+                onMouseDown: menu.onMouseDown,
+                onContextMenu: (event: MouseEvent<HTMLElement>) =>
+                  menu.open(event, { messageId, who: mate.name, words: row.message.text }),
+              }
+            : {})}
+        >
+          <MateBubble
+            text={row.message.text}
+            artifacts={row.artifacts}
+            threadId={thread}
+            messageId={messageId}
+            streaming={row.message.streaming}
+            attachments={row.message.attachments}
+            onExpandImage={onExpandImage}
+          />
+          {settled ? (
+            <div className="mate__actions">
+              <ReplyButton
+                thread={thread}
+                messageId={messageId}
+                who={mate.name}
+                words={row.message.text}
+              />
+              {react ? <ReactButton onToggle={react} yours={yourReactions} /> : null}
+              <MessageCopyButton text={row.message.text} />
+            </div>
+          ) : null}
+        </div>
+        {stopped ? (
+          <p className="mate-turn__stopped text-ui-xs text-muted-foreground">
+            <span className="mate-turn__stopped-mark" aria-hidden />
+            {t("mates:replyStopped")}
+          </p>
+        ) : null}
+        <Reactions emoji={NO_EMOJI} yours={yourReactions} mine={false} onTakeBack={takeBack} />
+      </div>
+    </div>
+  );
+}
+
+function MessageRow({
+  row,
+  mate,
+  thread,
+  tint,
+  reply,
+  mateReactions,
+  yourReactions,
+  onReact,
+  onExpandImage,
+  stopped,
+  close,
+  menu,
+}: {
+  readonly row: MessageMateThreadRow;
+  readonly mate: Mate;
+  readonly thread: MateThread["threadId"];
+  readonly tint: string | null;
+  readonly reply: ReplyView | null;
+  readonly mateReactions: readonly string[] | null;
+  readonly yourReactions: readonly string[];
+  readonly onReact: ((messageId: string, emoji: string, on: boolean) => void) | null;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly stopped: boolean;
+  readonly close: boolean;
+  readonly menu: MessageMenuHandlers;
+}) {
+  const spacing = row.groupStart ? (close ? "row row--group row--close" : "row row--group") : "row";
+  const joined = {
+    "data-joined-above": row.groupStart ? undefined : "",
+    "data-joined-below": row.joinedBelow ? "" : undefined,
+  };
+  const messageId = row.message.id;
+  const react = onReact ? (emoji: string, on: boolean) => onReact(messageId, emoji, on) : null;
+  const takeBack = react ? (emoji: string) => react(emoji, false) : null;
+  if (row.message.role === "user") {
+    return (
+      <UserMessageRow
+        row={row}
+        mate={mate}
+        thread={thread}
+        tint={tint}
+        reply={reply}
+        mateReactions={mateReactions}
+        yourReactions={yourReactions}
+        react={react}
+        takeBack={takeBack}
+        spacing={spacing}
+        joined={joined}
+        onExpandImage={onExpandImage}
+        menu={menu}
+      />
+    );
+  }
+  return (
+    <MateMessageRow
+      row={row}
+      mate={mate}
+      thread={thread}
+      yourReactions={yourReactions}
+      react={react}
+      takeBack={takeBack}
+      spacing={spacing}
+      joined={joined}
+      onExpandImage={onExpandImage}
+      stopped={stopped}
+      menu={menu}
+    />
+  );
+}
+
 const Row = memo(function Row({
   row,
   mate,
@@ -389,38 +671,8 @@ const Row = memo(function Row({
         </div>
       );
     }
-    case "failure": {
-      const failure = row.entry.turnFailure;
-      if (!failure) return null;
-      const turnId = row.entry.turnId ?? null;
-      const recoverable = turnId !== null && turnId === recovery.recoverableTurnId;
-      return (
-        <div className="row row--group failure-row">
-          {failure.usageLimit ? (
-            <UsageLimitPauseDivider
-              provider={failure.provider}
-              createdAt={row.entry.createdAt}
-              cause={failure.cause}
-              timestampFormat={settings.timestampFormat}
-              onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
-              continueDisabled={recovery.disabled}
-            />
-          ) : (
-            <ThreadErrorBanner
-              title={t("chat:taskInterrupted")}
-              error={failure.message}
-              {...(recoverable
-                ? {
-                    onContinue: () => void recovery.onContinue(turnId),
-                    onChangeModel: recovery.onChangeModel,
-                  }
-                : {})}
-              recoveryDisabled={recovery.disabled}
-            />
-          )}
-        </div>
-      );
-    }
+    case "failure":
+      return <FailureRow row={row} recovery={recovery} />;
     case "from":
       return (
         <MessageFromRow
@@ -464,115 +716,23 @@ const Row = memo(function Row({
           <TaskCard task={row.task} mate={mate} />
         </div>
       );
-    case "message": {
-      const spacing = row.groupStart
-        ? close
-          ? "row row--group row--close"
-          : "row row--group"
-        : "row";
-      const joined = {
-        "data-joined-above": row.groupStart ? undefined : "",
-        "data-joined-below": row.joinedBelow ? "" : undefined,
-      };
-      const messageId = row.message.id;
-      const react = onReact ? (emoji: string, on: boolean) => onReact(messageId, emoji, on) : null;
-      const takeBack = react ? (emoji: string) => react(emoji, false) : null;
-      if (row.message.role === "user") {
-        const words = reply?.body ?? row.message.text;
-        const quoteWho =
-          reply?.fromUser === true ? t("mates:you") : reply?.fromUser === false ? mate.name : null;
-        const who = t("mates:yourself");
-        return (
-          <div className={`${spacing} row--user`} data-message={row.message.id} {...joined}>
-            <div className="user-turn">
-              <div
-                className="mate mate--reply mate--mine"
-                {...(words.trim() || react
-                  ? {
-                      onMouseDown: menu.onMouseDown,
-                      onContextMenu: (event: MouseEvent<HTMLElement>) =>
-                        menu.open(event, { messageId, who, words }),
-                    }
-                  : {})}
-              >
-                {words.trim() || react ? (
-                  <div className="mate__actions">
-                    {react ? <ReactButton onToggle={react} yours={yourReactions} /> : null}
-                    {words.trim() ? (
-                      <ReplyButton
-                        thread={thread}
-                        messageId={row.message.id}
-                        who={who}
-                        words={words}
-                      />
-                    ) : null}
-                  </div>
-                ) : null}
-                <UserBubble
-                  message={row.message}
-                  tint={tint}
-                  reply={reply}
-                  quoteWho={quoteWho}
-                  onExpandImage={onExpandImage}
-                />
-              </div>
-              <Reactions
-                emoji={mateReactions ?? NO_EMOJI}
-                yours={yourReactions}
-                mine
-                fill={tint ? bubbleColors(tint).fill : null}
-                onTakeBack={takeBack}
-              />
-            </div>
-          </div>
-        );
-      }
-      const settled = !row.message.streaming && row.message.text.trim().length > 0;
+    case "message":
       return (
-        <div className={`${spacing} row--mate`} data-message={row.message.id} {...joined}>
-          <div className="mate-turn">
-            <div
-              className="mate mate--reply"
-              {...(settled
-                ? {
-                    onMouseDown: menu.onMouseDown,
-                    onContextMenu: (event: MouseEvent<HTMLElement>) =>
-                      menu.open(event, { messageId, who: mate.name, words: row.message.text }),
-                  }
-                : {})}
-            >
-              <MateBubble
-                text={row.message.text}
-                artifacts={row.artifacts}
-                threadId={thread}
-                streaming={row.message.streaming}
-                attachments={row.message.attachments}
-                onExpandImage={onExpandImage}
-              />
-              {settled ? (
-                <div className="mate__actions">
-                  <ReplyButton
-                    thread={thread}
-                    messageId={row.message.id}
-                    who={mate.name}
-                    words={row.message.text}
-                  />
-                  {react ? <ReactButton onToggle={react} yours={yourReactions} /> : null}
-                  <MessageCopyButton text={row.message.text} />
-                </div>
-              ) : null}
-            </div>
-            {stopped ? (
-              <p className="mate-turn__stopped text-ui-xs text-muted-foreground">
-                <span className="mate-turn__stopped-mark" aria-hidden />
-                {t("mates:replyStopped")}
-              </p>
-            ) : null}
-            <Reactions emoji={NO_EMOJI} yours={yourReactions} mine={false} onTakeBack={takeBack} />
-          </div>
-        </div>
+        <MessageRow
+          row={row}
+          mate={mate}
+          thread={thread}
+          tint={tint}
+          reply={reply}
+          mateReactions={mateReactions}
+          yourReactions={yourReactions}
+          onReact={onReact}
+          onExpandImage={onExpandImage}
+          stopped={stopped}
+          close={close}
+          menu={menu}
+        />
       );
-    }
   }
 });
 
@@ -701,6 +861,23 @@ function useNewDividerKey(input: {
   return placed?.threadId === threadId ? placed.key : null;
 }
 
+function useMateThreadWorkspaceCwd(threadId: MateThread["threadId"]): string | undefined {
+  return useStore((state) => {
+    const shell = state.threadShellById?.[threadId];
+    if (!shell) return undefined;
+    const project = state.projects.find((candidate) => candidate.id === shell.projectId);
+    if (!project) return undefined;
+    return (
+      resolveThreadWorkspaceCwd({
+        projectCwd: project.cwd,
+        envMode: shell.envMode,
+        worktreePath: shell.worktreePath,
+        workingDirectory: shell.workingDirectory,
+      }) ?? undefined
+    );
+  });
+}
+
 export function MessageList({
   mate,
   slot,
@@ -796,109 +973,127 @@ export function MessageList({
           bannerTarget,
         )
       : null;
+  const openThread = useOpenThreadLink();
+  const threadCwd = useMateThreadWorkspaceCwd(threadId);
+  const onSendVisualChoice = useCallback(
+    (message: string) => {
+      dispatchInlineVisualChoice(threadId, message);
+    },
+    [threadId],
+  );
+  const inlineVisualActions = useMemo<InlineVisualContextActions>(
+    () => ({
+      cwd: threadCwd,
+      onSendChoice: onSendVisualChoice,
+      onOpenThread: openThread,
+    }),
+    [onSendVisualChoice, openThread, threadCwd],
+  );
   const visibleRows = shownRows.filter((row) => !hidden(row.key));
   return (
     <>
       {banner}
-      <Transcript
-        opens={threadId}
-        watch={[shownRows, answering, step, approval, asking, hydrated, openEarlier]}
-        followKey={newestUserMessageId(rows)}
-        bottomInsetPx={slot.contentInsetBottomPx}
-        onEdges={onEdges}
-      >
-        {rows.length === 0 && !answering ? (
-          hydrated ? (
-            <FirstUse mate={mate} />
-          ) : (
-            <div className="first-use">
-              <ThreadDetailHydrationState
-                state={slot.threadDetailHydration === "failed" ? "failed" : "loading"}
-                onRetry={slot.onRetryThreadDetailSync}
-              />
-            </div>
-          )
-        ) : null}
-        {visibleRows.flatMap((row, index) => {
-          const above = index > 0 ? (visibleRows[index - 1] ?? null) : null;
-          const draw = (one: MateThreadRow) => {
-            const messageId = one.kind === "message" ? one.message.id : null;
-            return (
-              <Row
-                key={one.key}
-                row={one}
-                mate={mate}
-                thread={threadId}
-                tint={tint}
-                start={one.kind === "from" ? (starts.get(one.delegationId) ?? null) : null}
-                recovery={recovery}
-                reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
-                mateReactions={messageId ? (extras.mateReactions.get(messageId) ?? null) : null}
-                yourReactions={
-                  messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
-                }
-                onReact={canReact ? onReact : null}
-                onExpandImage={slot.onExpandImage}
-                stopped={stoppedKeys.has(one.key)}
-                close={one === row && sitsClose(above, one)}
-                menu={messageMenu.handlers}
-              />
-            );
-          };
-          const drawn =
-            row.kind === "earlier" ? (
-              <EarlierReplies
-                key={row.key}
-                count={row.rows.length}
-                open={openEarlier.has(row.key)}
-                onToggle={() => toggleEarlier(row.key)}
-              >
-                {row.rows.map(draw)}
-              </EarlierReplies>
+      <InlineVisualActionsContext.Provider value={inlineVisualActions}>
+        <Transcript
+          opens={threadId}
+          watch={[shownRows, answering, step, approval, asking, hydrated, openEarlier]}
+          followKey={newestUserMessageId(rows)}
+          bottomInsetPx={slot.contentInsetBottomPx}
+          onEdges={onEdges}
+        >
+          {rows.length === 0 && !answering ? (
+            hydrated ? (
+              <FirstUse mate={mate} />
             ) : (
-              draw(row)
+              <div className="first-use">
+                <ThreadDetailHydrationState
+                  state={slot.threadDetailHydration === "failed" ? "failed" : "loading"}
+                  onRetry={slot.onRetryThreadDetailSync}
+                />
+              </div>
+            )
+          ) : null}
+          {visibleRows.flatMap((row, index) => {
+            const above = index > 0 ? (visibleRows[index - 1] ?? null) : null;
+            const draw = (one: MateThreadRow) => {
+              const messageId = one.kind === "message" ? one.message.id : null;
+              return (
+                <Row
+                  key={one.key}
+                  row={one}
+                  mate={mate}
+                  thread={threadId}
+                  tint={tint}
+                  start={one.kind === "from" ? (starts.get(one.delegationId) ?? null) : null}
+                  recovery={recovery}
+                  reply={messageId ? (extras.replies.get(messageId) ?? null) : null}
+                  mateReactions={messageId ? (extras.mateReactions.get(messageId) ?? null) : null}
+                  yourReactions={
+                    messageId ? (reactions[reactionKey(threadId, messageId)] ?? NO_EMOJI) : NO_EMOJI
+                  }
+                  onReact={canReact ? onReact : null}
+                  onExpandImage={slot.onExpandImage}
+                  stopped={stoppedKeys.has(one.key)}
+                  close={one === row && sitsClose(above, one)}
+                  menu={messageMenu.handlers}
+                />
+              );
+            };
+            const drawn =
+              row.kind === "earlier" ? (
+                <EarlierReplies
+                  key={row.key}
+                  count={row.rows.length}
+                  open={openEarlier.has(row.key)}
+                  onToggle={() => toggleEarlier(row.key)}
+                >
+                  {row.rows.map(draw)}
+                </EarlierReplies>
+              ) : (
+                draw(row)
+              );
+            const side = row.kind === "message" && row.message.role === "user" ? "user" : "mate";
+            const shown = arrived(row.key) ? (
+              <div key={row.key} className={`arrive arrive--${side}`}>
+                {drawn}
+              </div>
+            ) : (
+              drawn
             );
-          const side = row.kind === "message" && row.message.role === "user" ? "user" : "mate";
-          const shown = arrived(row.key) ? (
-            <div key={row.key} className={`arrive arrive--${side}`}>
-              {drawn}
-            </div>
-          ) : (
-            drawn
-          );
-          return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
-        })}
-        {approval ? (
-          <MateCardRow close={approvalSitsClose(visibleRows.at(-1) ?? null)}>
-            <ApprovalCard
-              key={approval.requestId}
-              approval={approval}
-              place="chat"
-              asker={mate.name}
-              pendingCount={slot.pendingApprovals.length}
-              responding={slot.respondingRequestKeys.includes(
-                pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration),
-              )}
-              onRespond={slot.onRespondToApproval}
-              threadId={threadId}
+            return row.key === newKey ? [<NewDivider key="new-divider" />, shown] : [shown];
+          })}
+          {approval ? (
+            <MateCardRow close={approvalSitsClose(visibleRows.at(-1) ?? null)}>
+              <ApprovalCard
+                key={approval.requestId}
+                approval={approval}
+                place="chat"
+                asker={mate.name}
+                pendingCount={slot.pendingApprovals.length}
+                responding={slot.respondingRequestKeys.includes(
+                  pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration),
+                )}
+                onRespond={slot.onRespondToApproval}
+                threadId={threadId}
+              />
+            </MateCardRow>
+          ) : null}
+          {asking ? (
+            <MateCardRow>
+              <QuestionCard pending={slot.pendingUserInput} />
+            </MateCardRow>
+          ) : null}
+          {answering && approval === null && !asking ? (
+            <Typing
+              key={threadId}
+              mate={mate}
+              step={step}
+              activity={activity}
+              continuing={continuing}
             />
-          </MateCardRow>
-        ) : null}
-        {asking ? (
-          <MateCardRow>
-            <QuestionCard pending={slot.pendingUserInput} />
-          </MateCardRow>
-        ) : null}
-        {answering && approval === null && !asking ? (
-          <Typing
-            key={threadId}
-            mate={mate}
-            step={step}
-            activity={activity}
-            continuing={continuing}
-          />
-        ) : null}
-      </Transcript>
+          ) : null}
+        </Transcript>
+      </InlineVisualActionsContext.Provider>
       {messageMenu.target ? (
         <MessageMenu
           target={messageMenu.target}

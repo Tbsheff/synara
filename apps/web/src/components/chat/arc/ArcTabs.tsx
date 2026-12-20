@@ -18,10 +18,22 @@ export interface ArcTabsProps {
   readonly onValueChange: (value: string) => void;
   readonly tabs: ReadonlyArray<ArcTabOption>;
   readonly ariaLabel: string;
+  readonly keepMounted?: boolean;
+  readonly listClassName?: string;
+  readonly panelHostClassName?: string;
   readonly className?: string;
 }
 
-export function ArcTabs({ value, onValueChange, tabs, ariaLabel, className }: ArcTabsProps) {
+export function ArcTabs({
+  value,
+  onValueChange,
+  tabs,
+  ariaLabel,
+  keepMounted,
+  listClassName,
+  panelHostClassName,
+  className,
+}: ArcTabsProps) {
   const reduced = useReducedMotion() ?? false;
   const layoutId = useId();
   const shellRef = useRef<HTMLDivElement>(null);
@@ -126,7 +138,7 @@ export function ArcTabs({ value, onValueChange, tabs, ariaLabel, className }: Ar
       >
         <div
           ref={shellRef}
-          className={styles.listShell}
+          className={cn(styles.listShell, listClassName)}
           data-overflow={edges.overflow}
           data-left={edges.left}
           data-right={edges.right}
@@ -187,11 +199,16 @@ export function ArcTabs({ value, onValueChange, tabs, ariaLabel, className }: Ar
           ) : null}
         </div>
         <div
-          className={styles.panelHost}
+          className={cn(styles.panelHost, panelHostClassName)}
           style={minPanelHeight > 0 ? { minHeight: minPanelHeight } : undefined}
         >
           {tabs.map((tab) => (
-            <BaseTabs.Panel key={tab.value} value={tab.value} className={styles.panel}>
+            <BaseTabs.Panel
+              key={tab.value}
+              value={tab.value}
+              keepMounted={keepMounted}
+              className={styles.panel}
+            >
               <div
                 ref={tab.value === value ? panelRef : undefined}
                 className="flex min-w-0 flex-col gap-4"

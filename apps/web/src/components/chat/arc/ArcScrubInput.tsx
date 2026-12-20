@@ -55,8 +55,18 @@ export function ArcRulerSlider({
             <span key={tick} className={cn(styles.tick, tick % 5 === 0 && styles.tickMajor)} />
           ))}
         </span>
-        <span className={styles.rulerFill} style={{ width: `${pct}%` }} aria-hidden="true" />
-        <span className={styles.rulerThumb} style={{ left: `${pct}%` }} aria-hidden="true" />
+        <span
+          className={styles.rulerFill}
+          style={{ transform: `translateY(-50%) scaleX(${pct / 100})` }}
+          aria-hidden="true"
+        />
+        <span
+          className={styles.rulerThumbTrack}
+          style={{ transform: `translateX(${pct}%)` }}
+          aria-hidden="true"
+        >
+          <span className={styles.rulerThumb} />
+        </span>
         <input
           type="range"
           className={styles.rangeInput}

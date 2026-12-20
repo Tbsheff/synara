@@ -233,6 +233,7 @@ import {
   managedWorktreeSnapshotsDir,
   pruneProjectedArchivedManagedWorktrees,
 } from "./managedWorktrees";
+import { makeStorageUsage } from "./storageUsage";
 import {
   attachmentPrincipalForSession,
   CurrentManagedAttachmentPrincipal,
@@ -609,6 +610,9 @@ function isShellRelevantEvent(event: OrchestrationEvent): boolean {
     (event.aggregateKind === "thread" && shouldPublishThreadShellForEvent(event))
   );
 }
+
+// Just under the client's 60-second request deadline: deleting a large node_modules outlasts Git's default limit.
+const MANUAL_WORKTREE_REMOVAL_TIMEOUT_MS = 55_000;
 
 const makeWsRpcHandlersLayer = () =>
   AdmittedWsFeatureRpcGroup.toLayer(
@@ -1427,6 +1431,26 @@ const makeWsRpcHandlersLayer = () =>
           ),
         ),
       );
+      const storageUsage = yield* makeStorageUsage({
+        config,
+        git,
+        listWorktrees: pruneManagedWorktrees,
+        readOwners: Effect.all({
+          threads: projectionReadModelQuery.listManagedWorktreeThreads(),
+          shell: projectionReadModelQuery.getShellSnapshot(),
+        }).pipe(
+          Effect.map(({ threads, shell }) => ({
+            threads,
+            activeDirectories: [
+              ...shell.projects.map((project) => project.workspaceRoot),
+              ...shell.threads.flatMap((thread) =>
+                thread.archivedAt ? [] : (thread.workingDirectory ?? []),
+              ),
+            ],
+          })),
+        ),
+        stopWorktreeSetup: worktreeSetupRuns.stop,
+      });
       const getOrchestrationHighWaterSequence = orchestrationEngine.getEventHighWaterSequence.pipe(
         Effect.mapError((cause) =>
           toWsRpcError(cause, "Failed to capture orchestration high-water sequence"),
@@ -2762,9 +2786,10 @@ const makeWsRpcHandlersLayer = () =>
                     git.removeWorktree(
                       input.archiveCleanup
                         ? { ...input, force: false, reclaimTemporaryBranch: false }
-                        : input,
+                        : { ...input, timeoutMs: MANUAL_WORKTREE_REMOVAL_TIMEOUT_MS },
                     ),
                   ),
+                  Effect.tap(() => Effect.sync(() => storageUsage.forgetWorktree(input.path))),
                   Effect.tap(() =>
                     isManagedWorktreePathCanonical({
                       worktreesDir: config.worktreesDir,
@@ -3025,6 +3050,17 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),
             "Failed to list managed worktrees",
+          ),
+        [WS_METHODS.serverGetStorageUsage]: (input) =>
+          rpcEffect(storageUsage.read(input), "Failed to read storage usage"),
+        [WS_METHODS.serverGetWorktreeFolders]: (input) =>
+          rpcEffect(storageUsage.readFolders(input.path), "Failed to read the worktree's folders"),
+        [WS_METHODS.serverCleanStorage]: (input) =>
+          rpcEffect(
+            (input.target === "logs" ? requireWsOwnerSession : Effect.void).pipe(
+              Effect.andThen(storageUsage.clean(input)),
+            ),
+            "Failed to clean up storage",
           ),
         [WS_METHODS.serverPreviewWebsite]: (input) =>
           rpcEffect(
