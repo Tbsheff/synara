@@ -3706,6 +3706,64 @@ it.effect("remember sanitizes titles and matches index lines by exact path", () 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("isolates worker deliveries and retries, and keeps revisions at the same path", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const { stateDir } = yield* ServerConfig;
+    yield* configureTestGroup(service, "deliveries");
+    const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+    const deliver = (id: string, requestId: string) =>
+      service.libraryAdd(
+        { projectId: groupId, requestId, sourcePath: "reports" },
+        { kind: "worker", threadId: ThreadId.makeUnsafe(id), projectId: groupId, taskId: null },
+      );
+    for (const id of ["worker-a", "worker-b"]) {
+      const workingDirectory = path.join(stateDir, id);
+      harness.threadShells[id] = {
+        projectId: groupId,
+        title: "Research",
+        session: null,
+        workingDirectory,
+      };
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(workingDirectory, "reports"), { recursive: true });
+        await fs.writeFile(path.join(workingDirectory, "reports", "plan.md"), id);
+      });
+      const first = yield* deliver(id, "same-request");
+      assert.equal(first.path, `Artifacts/${id}/reports`);
+      const read = Effect.promise(() =>
+        fs.readFile(path.join(root, first.path, "plan.md"), "utf8"),
+      );
+      assert.equal(yield* read, id);
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(workingDirectory, "reports", "plan.md"), "revised"),
+      );
+      assert.deepEqual(yield* deliver(id, "same-request"), first);
+      assert.equal(yield* read, id);
+      assert.equal((yield* deliver(id, "revision")).path, first.path);
+      assert.equal(yield* read, "revised");
+      const outside = path.join(stateDir, `${id}-outside`);
+      yield* Effect.promise(async () => {
+        await fs.mkdir(outside);
+        await fs.symlink(outside, path.join(root, first.path, "nested"));
+        await fs.mkdir(path.join(workingDirectory, "reports", "nested"));
+        await fs.writeFile(
+          path.join(workingDirectory, "reports", "nested", "secret.txt"),
+          "blocked",
+        );
+      });
+      assert.equal((yield* Effect.exit(deliver(id, "escape")))._tag, "Failure");
+      assert.deepEqual(yield* Effect.promise(() => fs.readdir(outside)), []);
+      yield* Effect.promise(() => fs.unlink(path.join(root, first.path, "nested")));
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(workingDirectory, "reports", ".gitattributes"), "* text"),
+      );
+      assert.equal((yield* Effect.exit(deliver(id, "metadata")))._tag, "Failure");
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("libraryAdd copies directories without symlinks, .git, or node_modules", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {

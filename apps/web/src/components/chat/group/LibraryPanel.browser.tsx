@@ -252,6 +252,34 @@ describe("LibraryPanel", () => {
     await vi.waitFor(() => expect(harness.listCalls.length).toBe(callsBeforeFocus + 4));
   });
 
+  it("previews a worker delivery in place and keeps the source path", async () => {
+    const folder = "Artifacts/worker-a";
+    const file = folder + "/report.md";
+    harness.rootEntries = [dirEntry("Artifacts")];
+    harness.dirEntries = {
+      Artifacts: [{ ...dirEntry("worker-a"), relativePath: folder }],
+      [folder]: [fileEntry("report.md", file)],
+    };
+    harness.api.projects.readFile.mockResolvedValueOnce({
+      relativePath: file,
+      contents:
+        "# Release report\n\nThe release includes two changes.\n\n- Keep revision history\n- Show the source thread\n\n<script>document.title='unsafe'</script>",
+      truncated: false,
+      version: null,
+      encoding: "utf8",
+      lineEnding: "lf",
+    });
+    const { container } = await renderPanel();
+    await page.getByRole("button", { name: "worker-a" }).click();
+    await page.getByRole("button", { name: "report.md" }).click();
+    await expect.element(page.getByRole("heading", { name: "Release report" })).toBeVisible();
+    expect(container.querySelector("script")).toBeNull();
+    const back = page.getByRole("button", { name: "Back to library from " + file });
+    await expect.element(back).toBeVisible();
+    await back.click();
+    await expect.element(page.getByRole("button", { name: "report.md" })).toBeVisible();
+  });
+
   it("goes back to the file list through the preview breadcrumb button", async () => {
     harness.rootEntries = [fileEntry("note.md")];
     const { container } = await renderPanel();

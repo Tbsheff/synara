@@ -35,6 +35,8 @@ Use **Hub settings → Memory** to edit instructions, inspect `MEMORY.md`, and a
 
 Open **Library** from **Context** or the chat header. Search finds paths inside unopened folders. Use **Load more results** for the next page. A notice appears if the search is incomplete or limited to loaded folders. Upload files, preview documents, filter and search, or expand the panel for reading. Library changes are versioned in Git. **History → Restore** recovers an earlier version or deleted file.
 
+When a worker delivers a file or folder without a destination, look under **Artifacts → worker thread ID**. The Library keeps the workspace folder structure. Delivering the same path again records changes in Git. An explicit destination takes precedence. Workers must use the Library tool during an active turn. Synara does not scan the rest of the workspace.
+
 For a remote backup, configure **Environment → Library hosting → Git remote** and **Push on change**. Configure working Git credentials first: background pushes are non-interactive. Inspect **Pushed**, **Not pushed yet**, or **Push failed** rather than assuming a local write reached the remote.
 
 ## Pause, archive, and delete
