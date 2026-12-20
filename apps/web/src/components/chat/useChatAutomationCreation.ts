@@ -15,6 +15,7 @@ import {
 import { deriveAssociatedWorktreeMetadata } from "@synara/shared/threadWorkspace";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { promoteThreadCreate } from "~/lib/threadCreatePromotion";
 import { newCommandId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
@@ -39,6 +40,7 @@ import {
 import type { Project } from "../../types";
 import { type Thread } from "../../types";
 import { useChatAutomationSetup } from "./useChatAutomationSetup";
+import { useChatComposerDraft } from "./useChatComposerDraft";
 import { toastManager } from "../ui/toast";
 function automationScheduleActivityPayload(schedule: AutomationSchedule) {
   switch (schedule.type) {
@@ -92,6 +94,8 @@ interface ChatAutomationCreationInput {
     typeof useChatAutomationSetup
   >["setIsAutomationDraftSubmitting"];
   queryClient: QueryClient;
+  promptRef: ReturnType<typeof useChatComposerDraft>["promptRef"];
+  activeThreadIdRef: ReturnType<typeof useChatAutomationSetup>["activeThreadIdRef"];
   clearComposerInput: (threadId: ThreadId) => void;
   resetAutomationDraftState: ReturnType<typeof useChatAutomationSetup>["resetAutomationDraftState"];
   activeThreadAssociatedWorktree: ReturnType<typeof deriveAssociatedWorktreeMetadata>;
@@ -101,6 +105,9 @@ interface ChatAutomationCreationInput {
   interactionMode: ProviderInteractionMode;
   automationDraftForm: ReturnType<typeof useChatAutomationSetup>["automationDraftForm"];
   automationDraftWarnings: ReturnType<typeof useChatAutomationSetup>["automationDraftWarnings"];
+  automationDraftWarningContext?: ReturnType<
+    typeof useChatAutomationSetup
+  >["automationDraftWarningContext"];
   acknowledgedAutomationWarnings: ReturnType<
     typeof useChatAutomationSetup
   >["acknowledgedAutomationWarnings"];
@@ -115,6 +122,8 @@ export function useChatAutomationCreation({
   providerOptionsForDispatch,
   setIsAutomationDraftSubmitting,
   queryClient,
+  promptRef,
+  activeThreadIdRef,
   clearComposerInput,
   resetAutomationDraftState,
   activeThreadAssociatedWorktree,
@@ -124,6 +133,7 @@ export function useChatAutomationCreation({
   interactionMode,
   automationDraftForm,
   automationDraftWarnings,
+  automationDraftWarningContext,
   acknowledgedAutomationWarnings,
 }: ChatAutomationCreationInput) {
   const createAutomationFromForm = useCallback(
@@ -133,6 +143,7 @@ export function useChatAutomationCreation({
       readonly acknowledgedWarningIds: ReadonlySet<AutomationDraftWarningId>;
       readonly providerOptions?: ProviderStartOptions;
       readonly activityThreadId?: ThreadId | null;
+      readonly submittedPrompt?: string;
     }): Promise<boolean> => {
       const api = readNativeApi();
       if (!api || !activeProject) {
@@ -153,6 +164,8 @@ export function useChatAutomationCreation({
       );
       const activityThreadId =
         input.activityThreadId ?? (isServerThread ? (activeThread?.id ?? null) : null);
+      const sourceThreadId = activeThread?.id ?? threadId;
+      const expectedComposerPrompt = (input.submittedPrompt ?? promptRef.current).trim();
       const createdAt = new Date().toISOString();
       const automationInput = createInputFromForm(
         input.form,
@@ -200,7 +213,17 @@ export function useChatAutomationCreation({
           })();
         }
         void queryClient.invalidateQueries({ queryKey: automationQueryKey });
-        clearComposerInput(activeThread?.id ?? threadId);
+        if (activeThreadIdRef.current === sourceThreadId) {
+          if (promptRef.current.trim() === expectedComposerPrompt) {
+            clearComposerInput(sourceThreadId);
+          }
+        } else if (
+          expectedComposerPrompt.length > 0 &&
+          useComposerDraftStore.getState().draftsByThreadId[sourceThreadId]?.prompt.trim() ===
+            expectedComposerPrompt
+        ) {
+          useComposerDraftStore.getState().clearComposerContent(sourceThreadId);
+        }
         resetAutomationDraftState();
         toastManager.add({
           type: "success",
@@ -226,9 +249,11 @@ export function useChatAutomationCreation({
     [
       activeProject,
       activeThread,
+      activeThreadIdRef,
       automationDraftSubmittingRef,
       clearComposerInput,
       isServerThread,
+      promptRef,
       providerOptionsForDispatch,
       queryClient,
       resetAutomationDraftState,
@@ -380,10 +405,14 @@ export function useChatAutomationCreation({
       warnings: automationDraftWarnings,
       acknowledgedWarningIds: acknowledgedAutomationWarnings,
       activityThreadId: preparedCreate.activityThreadId,
+      ...(automationDraftWarningContext?.submittedPrompt !== undefined
+        ? { submittedPrompt: automationDraftWarningContext.submittedPrompt }
+        : {}),
     });
   }, [
     acknowledgedAutomationWarnings,
     automationDraftForm,
+    automationDraftWarningContext,
     automationDraftWarnings,
     createAutomationFromForm,
     prepareAutomationFormForCreate,

@@ -216,4 +216,46 @@ describe("createThreadModelSelectionSync", () => {
     sync.serverChanged(threadA);
     expect(shown).toEqual([{ threadId: threadA, modelSelection: fast }]);
   });
+
+  it("persists reverting back to the original selection while the first write is still in flight", async () => {
+    const resolvers: Array<() => void> = [];
+    const sync = createThreadModelSelectionSync({
+      persist: (threadId, selection) => {
+        persisted.push({ threadId, modelSelection: selection });
+        return new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+      showSelection: (threadId, selection) => shown.push({ threadId, modelSelection: selection }),
+      reportFailure: () => undefined,
+      isSending: () => false,
+      subscribeSends: () => () => undefined,
+      now: () => Date.now(),
+    });
+
+    sync.updateView(view(threadA, high, low));
+    sync.committed(threadA);
+    sync.flush(threadA);
+    expect(persisted).toEqual([{ threadId: threadA, modelSelection: low }]);
+
+    sync.updateView(view(threadA, high, high));
+    sync.committed(threadA);
+    sync.flush(threadA);
+
+    sync.updateView(view(threadA, low, high));
+    sync.serverChanged(threadA);
+    resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(persisted).toEqual([
+      { threadId: threadA, modelSelection: low },
+      { threadId: threadA, modelSelection: high },
+    ]);
+
+    resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(shown).toEqual([]);
+  });
 });

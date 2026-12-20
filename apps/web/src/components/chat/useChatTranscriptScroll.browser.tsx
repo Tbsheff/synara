@@ -4,7 +4,19 @@ import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { useChatTranscriptScroll } from "./useChatTranscriptScroll";
+import { retainWarmTimelineSlot, type WarmTimelinePoolState } from "./WarmMessagesTimelinePool";
 import type { TimelineEntry } from "../../session-logic";
+
+const warmThreadIds = vi.hoisted(() => new Set<string>());
+
+vi.mock("./WarmMessagesTimelinePool", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./WarmMessagesTimelinePool")>();
+  return {
+    ...actual,
+    isWarmTimelineThread: (threadId: string) =>
+      warmThreadIds.has(threadId) || actual.isWarmTimelineThread(threadId),
+  };
+});
 
 const EMPTY_TIMELINE: [] = [];
 const waitForFrames = () =>
@@ -194,6 +206,74 @@ describe("transcript follow after switching threads", () => {
       await waitForFrames();
       expect(scrollToEnd).not.toHaveBeenCalled();
     } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("keeps a frequently revisited warm thread detached across more than 24 other threads", async () => {
+    const node = document.createElement("div");
+    Object.defineProperties(node, {
+      scrollHeight: { value: 1_000 },
+      clientHeight: { value: 200 },
+      scrollTop: { value: 300, writable: true },
+    });
+    const scrollToEnd = vi.fn(async () => {
+      node.scrollTop = 800;
+    });
+    const listRef = {
+      current: {
+        scrollToEnd,
+        getScrollableNode: () => node,
+      } as unknown as LegendListRef,
+    };
+    let slots: WarmTimelinePoolState = {
+      retainedIds: ["home"],
+      lruOrder: ["home"],
+    };
+    const syncWarmSlots = (next: WarmTimelinePoolState) => {
+      slots = next;
+      warmThreadIds.clear();
+      for (const id of slots.retainedIds) warmThreadIds.add(id);
+    };
+    syncWarmSlots(slots);
+    let controls: ReturnType<typeof useChatTranscriptScroll> | undefined;
+    function Harness({ threadId }: { threadId: string }) {
+      controls = useChatTranscriptScroll({
+        activeThreadId: ThreadId.makeUnsafe(threadId),
+        legendListRef: listRef,
+        timelineEntries: EMPTY_TIMELINE,
+        hasStreamingAssistantText: false,
+        composerTranscriptInsetPx: 0,
+        isInactiveSplitPane: false,
+      });
+      return null;
+    }
+
+    const screen = await render(<Harness threadId="home" />);
+    try {
+      await waitForFrames();
+      controls!.onTranscriptNavigate();
+      await screen.rerender(<Harness threadId="home" />);
+      await waitForFrames();
+      expect(controls!.isUserScrollDetached).toBe(true);
+
+      for (let index = 1; index <= 25; index += 1) {
+        const other = `t${index}`;
+        syncWarmSlots(retainWarmTimelineSlot(slots, other));
+        await screen.rerender(<Harness threadId={other} />);
+        await waitForFrames();
+
+        syncWarmSlots(retainWarmTimelineSlot(slots, "home"));
+        scrollToEnd.mockClear();
+        await screen.rerender(<Harness threadId="home" />);
+        await waitForFrames();
+
+        expect(slots.retainedIds.includes("home")).toBe(true);
+        expect(controls!.isUserScrollDetached).toBe(true);
+        expect(scrollToEnd).not.toHaveBeenCalled();
+      }
+    } finally {
+      warmThreadIds.clear();
       await screen.unmount();
     }
   });

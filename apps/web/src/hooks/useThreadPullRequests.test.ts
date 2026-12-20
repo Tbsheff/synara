@@ -70,6 +70,40 @@ describe("resolveThreadPullRequestFallback", () => {
       }),
     ).toBeNull();
   });
+
+  it("falls back to an explicitly linked PR when a newer discovered PR fails branch validation", () => {
+    const explicitPr: OrchestrationThreadPullRequest = {
+      ...staleOpenPullRequest,
+      number: 1,
+      url: "https://github.com/acme/synara/pull/1",
+      headBranch: "topic1",
+    };
+    const discoveredPr: OrchestrationThreadPullRequest = {
+      ...staleOpenPullRequest,
+      number: 2,
+      url: "https://github.com/acme/synara/pull/2",
+      headBranch: "topic2",
+    };
+    expect(
+      resolveThreadPullRequestFallback({
+        branch: "main",
+        hasDedicatedWorktree: true,
+        lastKnownPr: discoveredPr,
+        pullRequests: [
+          {
+            pullRequest: explicitPr,
+            source: "user",
+            linkedAt: "2026-11-13T10:00:00.000Z",
+          },
+          {
+            pullRequest: discoveredPr,
+            source: "discovered",
+            linkedAt: "2026-11-13T11:00:00.000Z",
+          },
+        ],
+      }),
+    ).toMatchObject({ number: 1, state: "open" });
+  });
 });
 
 describe("useThreadPullRequests requireLiveStatus", () => {
@@ -211,5 +245,51 @@ describe("useThreadPullRequests requireLiveStatus", () => {
       },
     });
     expect(map.get(THREAD)?.number).toBe(42);
+  });
+
+  it("retains an older explicit PR link when a newer discovered PR fails live branch validation", () => {
+    const explicitPr: OrchestrationThreadPullRequest = {
+      ...openStoredPr,
+      number: 1,
+      url: "https://github.com/acme/repo/pull/1",
+      headBranch: "topic1",
+    };
+    const discoveredPr: OrchestrationThreadPullRequest = {
+      ...openStoredPr,
+      number: 2,
+      url: "https://github.com/acme/repo/pull/2",
+      headBranch: "topic2",
+    };
+    const map = readPullRequestMap({
+      threads: [
+        threadSource({
+          branch: "topic2",
+          lastKnownPr: discoveredPr,
+          pullRequests: [
+            {
+              pullRequest: explicitPr,
+              source: "user",
+              linkedAt: "2026-11-13T10:00:00.000Z",
+            },
+            {
+              pullRequest: discoveredPr,
+              source: "discovered",
+              linkedAt: "2026-11-13T11:00:00.000Z",
+            },
+          ],
+        }),
+      ],
+      seed: (queryClient) => {
+        queryClient.setQueryData(["git", "status", WORKTREE], {
+          ...liveStatusOnBranch,
+          branch: "main",
+          pr: null,
+        });
+        queryClient.setQueryData(["git", "pull-request", WORKTREE, discoveredPr.url], {
+          pullRequest: discoveredPr,
+        });
+      },
+    });
+    expect(map.get(THREAD)?.number).toBe(1);
   });
 });

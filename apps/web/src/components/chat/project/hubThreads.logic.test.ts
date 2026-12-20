@@ -9,9 +9,11 @@ import {
   countWaitingHubThreadRows,
   filterHubThreadRows,
   groupHubThreadRows,
+  msUntilNextLocalMidnight,
   resolveHubThreadDateBucket,
   resolveHubThreadStatusBadge,
   sortHubThreadRows,
+  startOfLocalDayMs,
 } from "./hubThreads.logic";
 
 const GROUP_ID = ProjectId.makeUnsafe("group-1");
@@ -287,5 +289,12 @@ describe("sortHubThreadRows and groupHubThreadRows", () => {
     expect(flat).toHaveLength(1);
     expect(flat[0]?.label).toBeNull();
     expect(flat[0]?.rows.map((r) => r.thread.id)).toEqual([earlier.id, today.id, yesterday.id]);
+  });
+
+  it("advances the local day start and computes delay across local midnight", () => {
+    const beforeMidnight = new Date(2027, 0, 1, 23, 59, 0, 0).getTime();
+    const afterMidnight = new Date(2027, 0, 2, 0, 1, 0, 0).getTime();
+    expect(startOfLocalDayMs(beforeMidnight)).not.toBe(startOfLocalDayMs(afterMidnight));
+    expect(msUntilNextLocalMidnight(beforeMidnight)).toBe(60_050);
   });
 });

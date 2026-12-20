@@ -130,4 +130,24 @@ describe("useChatAutomationSetup", () => {
       "Run the release checks\nevery Friday",
     );
   });
+
+  it("restores the original literal input on cancel instead of a cleaned interpretation", () => {
+    let result = render();
+    result.setPendingAutomationConversation({
+      threadId: THREAD_A,
+      accumulatedMessage: "create an automation check files matching *.ts",
+      originalMessage: "/automation check files matching *.ts?",
+      bubbles: [],
+    });
+    result = render();
+
+    result.cancelAutomationConversation();
+
+    expect(promptRef.current).toBe("/automation check files matching *.ts?");
+    expect(setComposerDraftPrompt).toHaveBeenCalledWith(
+      THREAD_A,
+      "/automation check files matching *.ts?",
+    );
+    expect(result.pendingAutomationConversationRef.current).toBeNull();
+  });
 });

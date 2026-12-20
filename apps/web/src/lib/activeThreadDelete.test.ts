@@ -13,6 +13,7 @@ const harness = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     parentThreadId?: ThreadId;
+    worktreePath?: string | null;
     associatedWorktreePath?: string;
     session: { status: string } | null;
   }>,
@@ -177,6 +178,30 @@ describe("deleteActiveThreadFromClient", () => {
 
     expect(harness.orphanResolver).toHaveBeenCalledWith([THREAD], THREAD_ID);
     expect(harness.confirm).not.toHaveBeenCalled();
+    expect(removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("keeps a worktree when another thread claims it during single-thread delete confirmation", async () => {
+    const path = "/repo-worktree";
+    harness.orphanedWorktreePath = path;
+    harness.confirm.mockImplementation(async () => {
+      harness.threads.push({
+        ...THREAD,
+        id: ThreadId.makeUnsafe("concurrent-fork"),
+        worktreePath: path,
+      });
+      return true;
+    });
+    const removeWorktree = vi.fn();
+
+    await deleteActiveThreadFromClient({
+      threadId: THREAD_ID,
+      onDeleted: vi.fn(),
+      removeWorktree,
+    });
+
+    expect(harness.confirm).toHaveBeenCalledOnce();
+    expect(harness.dispatchCommand).toHaveBeenCalledOnce();
     expect(removeWorktree).not.toHaveBeenCalled();
   });
 

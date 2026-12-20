@@ -187,6 +187,7 @@ export function queuedComposerTurnHasPendingImages(turn: QueuedComposerTurn): bo
 export interface ComposerThreadDraftState extends ComposerDraftContent {
   pendingUserInputDrafts?: Record<string, PendingUserInputRecoveryDraft>;
   promptHistorySavedDraft: ComposerPromptHistorySavedDraft | null;
+  queueEditSavedDraft?: ComposerPromptHistorySavedDraft | null;
   nonPersistedImageIds: string[];
   persistedAttachments: PersistedComposerImageAttachment[];
   queuedTurns: QueuedComposerTurn[];
@@ -301,6 +302,8 @@ export interface ComposerDraftStoreState {
     savedDraft: ComposerPromptHistorySavedDraft | null,
   ) => void;
   restorePromptHistorySavedDraft: (threadId: ThreadId) => void;
+  stashComposerDraftForQueueEdit: (threadId: ThreadId) => void;
+  restoreQueueEditSavedDraft: (threadId: ThreadId) => boolean;
   addPromptHistorySavedDraftImage: (threadId: ThreadId, image: ComposerImageAttachment) => boolean;
   syncPromptHistorySavedDraftPersistedAttachments: (
     threadId: ThreadId,
@@ -878,6 +881,7 @@ export function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     Object.keys(draft.pendingUserInputDrafts ?? {}).length === 0 &&
     draft.prompt.length === 0 &&
     draft.promptHistorySavedDraft === null &&
+    (draft.queueEditSavedDraft ?? null) === null &&
     draft.images.length === 0 &&
     draft.files.length === 0 &&
     draft.persistedAttachments.length === 0 &&

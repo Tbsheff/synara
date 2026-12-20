@@ -121,6 +121,24 @@ describe("shared question form with blocking prompts", () => {
     expect(callbacks.onAdvance).not.toHaveBeenCalled();
   });
 
+  it("cancels delayed choice advancement when the user starts typing a custom answer", async () => {
+    const callbacks = props();
+    const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);
+    holdAutoAdvanceTimer();
+    await screen.getByRole("button", { name: /First/ }).click();
+    expect(vi.getTimerCount()).toBe(1);
+
+    await screen.rerender(
+      <ComposerPendingUserInputPanel
+        {...callbacks}
+        answers={{ question: { customAnswer: "B custom" } }}
+      />,
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(250);
+    expect(callbacks.onAdvance).not.toHaveBeenCalled();
+  });
+
   it("hides the question without answering or cancelling it", async () => {
     const callbacks = props();
     const screen = await render(<ComposerPendingUserInputPanel {...callbacks} />);

@@ -2718,20 +2718,33 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.pullRequestsAction]: (input) =>
           pullRequestsEffect(
             pullRequests.action(input).pipe(
-              Effect.tap((result) => {
+              Effect.tap((result): Effect.Effect<void> => {
+                if (input.action !== "reopen") return Effect.void;
                 const threadId = input.threadId;
-                if (input.action !== "reopen" || !threadId) return Effect.void;
                 return Effect.gen(function* () {
-                  const thread = Option.getOrUndefined(
-                    yield* projectionReadModelQuery.getThreadShellById(threadId),
-                  );
-                  if (!thread || thread.projectId !== result.projectId) return;
-                  yield* refreshReopenedThreadPullRequest({
-                    thread,
-                    repository: result.repository,
-                    number: result.number,
-                    dispatch: orchestrationEngine.dispatch,
-                  });
+                  if (threadId) {
+                    const thread = Option.getOrUndefined(
+                      yield* projectionReadModelQuery.getThreadShellById(threadId),
+                    );
+                    if (!thread || thread.projectId !== result.projectId) return;
+                    yield* refreshReopenedThreadPullRequest({
+                      thread,
+                      repository: result.repository,
+                      number: result.number,
+                      dispatch: orchestrationEngine.dispatch,
+                    });
+                    return;
+                  }
+                  const readModel = yield* orchestrationEngine.getReadModel();
+                  for (const thread of readModel.threads) {
+                    if (thread.deletedAt != null || thread.projectId !== result.projectId) continue;
+                    yield* refreshReopenedThreadPullRequest({
+                      thread,
+                      repository: result.repository,
+                      number: result.number,
+                      dispatch: orchestrationEngine.dispatch,
+                    });
+                  }
                 }).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("reopened pull request link refresh failed", {

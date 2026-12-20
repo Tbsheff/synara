@@ -24,6 +24,7 @@ import {
   derivePendingUserInputProgress,
   hasCompletePendingUserInputAnswers,
   omitNullPendingUserInputAnswers,
+  resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -456,15 +457,25 @@ export function useChatPendingInteractions({
       if (!activePendingUserInput || !activePendingUserInputKey || !activePendingProgress) {
         return false;
       }
-      const pendingDraftAnswers =
+      const latestDraftAnswers =
+        pendingUserInputAnswersByRequestIdRef.current[activePendingUserInputKey];
+      const missingOverrides =
         answerOverrides && Object.keys(answerOverrides).length > 0
-          ? {
-              ...pendingUserInputAnswersByRequestIdRef.current[activePendingUserInputKey],
-              ...answerOverrides,
-            }
-          : (pendingUserInputAnswersByRequestIdRef.current[activePendingUserInputKey] ??
-            activePendingDraftAnswers);
-      if (answerOverrides && Object.keys(answerOverrides).length > 0) {
+          ? Object.fromEntries(
+              Object.entries(answerOverrides).filter(
+                ([questionId]) => latestDraftAnswers?.[questionId] === undefined,
+              ),
+            )
+          : null;
+      const hasMissingOverrides =
+        missingOverrides !== null && Object.keys(missingOverrides).length > 0;
+      const pendingDraftAnswers = hasMissingOverrides
+        ? {
+            ...latestDraftAnswers,
+            ...missingOverrides,
+          }
+        : (latestDraftAnswers ?? activePendingDraftAnswers);
+      if (hasMissingOverrides) {
         pendingUserInputAnswersByRequestIdRef.current = {
           ...pendingUserInputAnswersByRequestIdRef.current,
           [activePendingUserInputKey]: pendingDraftAnswers,
@@ -489,11 +500,12 @@ export function useChatPendingInteractions({
         }
         return false;
       }
-      const activeQuestionId = activePendingProgress.activeQuestion?.id ?? null;
-      const hasActiveOverride = activeQuestionId
-        ? answerOverrides?.[activeQuestionId] !== undefined
-        : false;
-      if (!activePendingProgress.canAdvance && !hasActiveOverride) {
+      const activeQuestion = activePendingProgress.activeQuestion;
+      const hasActiveAnswer =
+        activeQuestion != null &&
+        resolvePendingUserInputAnswer(activeQuestion, pendingDraftAnswers[activeQuestion.id]) !==
+          null;
+      if (!activePendingProgress.canAdvance && !hasActiveAnswer) {
         return false;
       }
       setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);

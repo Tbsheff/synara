@@ -11,8 +11,10 @@ import {
 import {
   legacyPullRequestLinks,
   linkPullRequest,
+  refreshPullRequestSnapshots,
   resolveCurrentPullRequest,
   syncDiscoveredPullRequest,
+  unlinkPullRequest,
 } from "@synara/shared/threadPullRequestLinks";
 import { Effect, Exit, Layer, ManagedRuntime, Option, PubSub, Scope, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,7 +35,10 @@ import {
   type ProjectionSnapshotQueryShape,
 } from "../Services/ProjectionSnapshotQuery.ts";
 import { ThreadGitMetadataReactor } from "../Services/ThreadGitMetadataReactor.ts";
-import { ThreadGitMetadataReactorLive } from "./ThreadGitMetadataReactor.ts";
+import {
+  refreshDueLinkedPullRequests,
+  ThreadGitMetadataReactorLive,
+} from "./ThreadGitMetadataReactor.ts";
 
 interface MutableThreadShell {
   readonly id: ThreadId;
@@ -871,5 +876,84 @@ describe("ThreadGitMetadataReactor", () => {
 
     expect(harness.resolvedPullRequestReferences).toEqual([]);
     expect(harness.commands).toEqual([]);
+  });
+
+  it("drops a stale closed refresh result after the link was unlinked and relinked open", async () => {
+    const threadId = ThreadId.makeUnsafe("pr-refresh-relink-thread");
+    const projectId = ProjectId.makeUnsafe("project-1");
+    const openPr = {
+      ...pullRequest,
+      number: 1,
+      url: "https://github.com/example/demo/pull/1",
+      state: "open" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+      additions: null,
+      deletions: null,
+      changedFiles: null,
+    };
+    let currentLinks = linkPullRequest([], {
+      source: "user",
+      pullRequest: openPr,
+      linkedAt: "2027-01-01T10:00:00.000Z",
+    });
+    const started = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<{
+      pullRequest: typeof openPr | (Omit<typeof openPr, "state"> & { state: "closed" });
+    }>();
+    const dispatched: OrchestrationCommand[] = [];
+
+    const refresh = refreshDueLinkedPullRequests({
+      orchestrationEngine: {
+        getReadModel: () =>
+          Effect.succeed({
+            projects: [{ id: projectId, workspaceRoot: "/repo" }],
+            threads: [
+              {
+                id: threadId,
+                projectId,
+                envMode: "local",
+                worktreePath: null,
+                archivedAt: null,
+                deletedAt: null,
+                updatedAt: "2027-01-01T10:00:00.000Z",
+                latestUserMessageAt: null,
+                pullRequests: currentLinks,
+              },
+            ],
+          } as never),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push(command);
+            if (command.type === "thread.pull-request.sync" && command.snapshots) {
+              currentLinks = refreshPullRequestSnapshots(currentLinks, command.snapshots);
+            }
+            return { sequence: dispatched.length };
+          }),
+      },
+      gitManager: {
+        resolvePullRequest: () =>
+          Effect.promise(() => {
+            started.resolve();
+            return reply.promise;
+          }),
+      },
+      lastRefreshAttemptByKey: new Map(),
+    });
+
+    const running = Effect.runPromise(refresh);
+    await started.promise;
+
+    const unlinked = unlinkPullRequest(currentLinks, openPr.url, "2027-01-01T12:00:00.000Z")!;
+    currentLinks = linkPullRequest(unlinked, {
+      source: "user",
+      pullRequest: openPr,
+      linkedAt: "2027-01-02T00:00:00.000Z",
+    });
+    reply.resolve({ pullRequest: { ...openPr, state: "closed" } });
+    await running;
+
+    expect(dispatched).toEqual([]);
+    expect(resolveCurrentPullRequest(currentLinks)?.state).toBe("open");
   });
 });

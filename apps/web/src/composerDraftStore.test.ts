@@ -435,6 +435,24 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
+  it("stashes and restores an unsubmitted draft when editing a queued turn", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadId, "unsent draft text");
+    store.stashComposerDraftForQueueEdit(threadId);
+    store.clearComposerContent(threadId);
+    store.setPrompt(threadId, "edited queued message");
+
+    const duringEdit = useComposerDraftStore.getState().draftsByThreadId[threadId];
+    expect(duringEdit?.prompt).toBe("edited queued message");
+    expect(duringEdit?.queueEditSavedDraft?.prompt).toBe("unsent draft text");
+
+    store.clearComposerContent(threadId);
+    expect(store.restoreQueueEditSavedDraft(threadId)).toBe(true);
+    const afterRestore = useComposerDraftStore.getState().draftsByThreadId[threadId];
+    expect(afterRestore?.prompt).toBe("unsent draft text");
+    expect(afterRestore?.queueEditSavedDraft).toBeNull();
+  });
+
   it("moves an empty draft to another project while preserving composer content", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectId, threadId, {

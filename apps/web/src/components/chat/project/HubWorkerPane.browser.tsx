@@ -1,8 +1,8 @@
 import "~/index.css";
 
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectGoalId, ProjectId, ProjectTask, ProjectTaskId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useStore } from "~/store";
@@ -168,7 +168,7 @@ describe("HubWorkerPane", () => {
     window.localStorage.clear();
   });
 
-  it("switches Hub threads from the header menu, expands full view, and closes via button or Escape", async () => {
+  it("switches Hub threads from the header menu, expands full view, and keeps the side-by-side pane open on Escape", async () => {
     const onSelectThread = vi.fn();
     const onOpenFullThread = vi.fn();
     const onClose = vi.fn();
@@ -212,11 +212,10 @@ describe("HubWorkerPane", () => {
     await page.getByRole("button", { name: "Open full screen" }).click();
     expect(onOpenFullThread).toHaveBeenCalledWith(WORKER_A);
 
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Close thread pane" }).click();
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("renders a click-to-close backdrop scrim in overlay fit and full width in full fit", async () => {
@@ -241,10 +240,14 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const scrim = rendered.container.querySelector('button[tabindex="-1"]');
+    const backdrop = 'button[aria-label="Close thread pane"][tabindex="-1"]';
+    const scrim = rendered.container.querySelector<HTMLButtonElement>(backdrop);
     expect(scrim).not.toBeNull();
-    (scrim as HTMLButtonElement).click();
+    scrim!.click();
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     await rendered.rerender(
       <div className="relative flex h-[600px] w-[420px]">
@@ -265,7 +268,7 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    expect(rendered.container.querySelector('button[tabindex="-1"]')).toBeNull();
+    expect(rendered.container.querySelector(backdrop)).toBeNull();
     expect(rendered.container.querySelector('[data-hub-worker-fit="full"]')).not.toBeNull();
   });
 
@@ -452,5 +455,121 @@ describe("HubWorkerPane", () => {
     });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByTestId("hub-worker-reopen")).toBeVisible();
+  });
+
+  it("reflects completed task status in the worker status pill and switcher", async () => {
+    const idleWorker = ThreadId.makeUnsafe("thread-worker-done");
+    const doneTask = ProjectTask.makeUnsafe({
+      id: ProjectTaskId.makeUnsafe("task-done"),
+      projectId: HUB_PROJECT_ID,
+      goalId: ProjectGoalId.makeUnsafe("goal-1"),
+      title: "Build",
+      description: null,
+      acceptanceCriteria: null,
+      status: "done",
+      dependsOnTaskIds: [],
+      assignedThreadId: idleWorker,
+      repairCount: 0,
+      archivedAt: null,
+      revision: 2,
+      createdAt: "2026-12-14T10:00:00.000Z",
+      updatedAt: "2026-12-14T10:00:00.000Z",
+    });
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), idleWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [idleWorker]: makeSidebarThread({
+          id: idleWorker,
+          title: "Build",
+        }),
+      },
+    }));
+
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={idleWorker}
+          memberThreadIds={new Set([WORKER_A, WORKER_B, idleWorker])}
+          needsYouThreadIds={new Set()}
+          taskByThreadId={new Map([[idleWorker, doneTask]])}
+          indexArchivedThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect.element(page.getByTestId("hub-worker-status-pill")).toHaveTextContent("Resolved");
+    await page.getByRole("button", { name: "Switch Hub thread" }).click();
+    await expect
+      .element(
+        page.getByRole("group", { name: "Resolved" }).getByRole("menuitem", { name: /Build/ }),
+      )
+      .toBeVisible();
+  });
+
+  it("hides reopen for an unarchived merged-PR worker without a task", async () => {
+    const mergedPr = {
+      number: 99,
+      title: "Shipped PR",
+      url: "https://github.com/Tbsheff/synara/pull/99",
+      baseBranch: "main",
+      headBranch: "synara/shipped",
+      state: "merged" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+    };
+    const mergedWorker = ThreadId.makeUnsafe("thread-worker-merged");
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), mergedWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [mergedWorker]: makeSidebarThread({
+          id: mergedWorker,
+          title: "Shipped worker",
+          lastKnownPr: mergedPr,
+          pullRequests: [
+            {
+              pullRequest: mergedPr,
+              source: "agent",
+              linkedAt: "2026-12-15T10:00:00.000Z",
+            },
+          ],
+        }),
+      },
+    }));
+
+    const rendered = await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={mergedWorker}
+          memberThreadIds={new Set([mergedWorker])}
+          needsYouThreadIds={new Set()}
+          taskByThreadId={new Map()}
+          indexArchivedThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await expect.element(page.getByTestId("hub-worker-status-pill")).toHaveTextContent("Resolved");
+    expect(rendered.container.querySelector('[data-testid="hub-worker-reopen"]')).toBeNull();
+    expect(rendered.container.querySelector('[data-testid="hub-worker-resolve"]')).toBeNull();
   });
 });

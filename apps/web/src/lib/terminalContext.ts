@@ -9,7 +9,11 @@ import {
   type BrowserAnnotationDraft,
 } from "./browserAnnotations";
 import { extractTrailingFileComments, type ParsedFileCommentEntry } from "./fileComments";
-import { extractTrailingPastedTexts, type ParsedPastedTextEntry } from "./composerPastedText";
+import {
+  extractTrailingPastedTextBlock,
+  extractTrailingPastedTexts,
+  type ParsedPastedTextEntry,
+} from "./composerPastedText";
 import {
   extractTrailingPullRequestContexts,
   type ParsedPullRequestContextEntry,
@@ -63,7 +67,6 @@ const TRAILING_TERMINAL_CONTEXT_BLOCK_PATTERN =
   /\n*<terminal_context>\n([\s\S]*?)\n<\/terminal_context>\s*$/;
 const TRAILING_SERIALIZED_COMPOSER_BLOCK_PATTERNS = [
   /\n*(<pull_request_context>\n[\s\S]*?\n<\/pull_request_context>)\s*$/u,
-  /\n*(<pasted_text>\n[\s\S]*?\n<\/pasted_text>)\s*$/u,
   /\n*(<file_comments>\n[\s\S]*?\n<\/file_comments>)\s*$/u,
   /\n*(<terminal_context>\n[\s\S]*?\n<\/terminal_context>)\s*$/u,
   /\n*(<assistant_selection>\n[\s\S]*?\n<\/assistant_selection>)\s*$/u,
@@ -251,6 +254,13 @@ export function appendOriginalComposerPromptBlocks(input: {
   let strippedBlock = true;
   while (strippedBlock) {
     strippedBlock = false;
+    const pastedBlock = extractTrailingPastedTextBlock(remainingPrompt);
+    if (pastedBlock) {
+      originalBlocks.unshift(pastedBlock.rawBlock);
+      remainingPrompt = pastedBlock.promptText;
+      strippedBlock = true;
+      continue;
+    }
     for (const pattern of TRAILING_SERIALIZED_COMPOSER_BLOCK_PATTERNS) {
       const match = pattern.exec(remainingPrompt);
       const rawBlock = match?.[1];

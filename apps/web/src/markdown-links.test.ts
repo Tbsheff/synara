@@ -143,6 +143,13 @@ describe("resolveChatFileChipTarget", () => {
       ]),
     ).toBe("/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx");
   });
+
+  it("does not override an explicit relative directory with an unrelated unique basename", () => {
+    const known = extractAbsoluteFilesystemPaths("`/tmp/other/main.ts`");
+    expect(resolveChatFileChipTarget("src/main.ts", "/tmp/project", known)).toBe(
+      "/tmp/project/src/main.ts",
+    );
+  });
 });
 
 describe("extractAbsoluteFilesystemPaths", () => {
@@ -152,6 +159,12 @@ describe("extractAbsoluteFilesystemPaths", () => {
         "Created global copy at /Users/tester/.agents/skills/annotate-pr for every project.",
       ),
     ).toEqual(["/Users/tester/.agents/skills/annotate-pr"]);
+  });
+
+  it("collects backticked Windows drive paths for suffix matching", () => {
+    const known = extractAbsoluteFilesystemPaths("`C:/work/src/main.ts`");
+    expect(known).toEqual(["C:/work/src/main.ts"]);
+    expect(resolveChatFileChipTarget("main.ts", undefined, known)).toBe("C:/work/src/main.ts");
   });
 });
 

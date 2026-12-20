@@ -65,4 +65,40 @@ describe("rewriteThreadIdsAsMarkdownLinks", () => {
       "Done: [Mars public opinion research](synara://thread/Mars%20public%20opinion%20research).",
     );
   });
+
+  it("leaves thread ids inside fenced code blocks and inline code untouched", () => {
+    const threadId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const threads = [{ id: threadId, title: "Review" }];
+    expect(rewriteThreadIdsAsMarkdownLinks(`~~~\n${threadId}\n~~~`, threads)).toBe(
+      `~~~\n${threadId}\n~~~`,
+    );
+    expect(rewriteThreadIdsAsMarkdownLinks(`\`\`\`ts\n${threadId}\n\`\`\``, threads)).toBe(
+      `\`\`\`ts\n${threadId}\n\`\`\``,
+    );
+    expect(
+      rewriteThreadIdsAsMarkdownLinks(`Inspect \`${threadId}\` then ${threadId}`, threads),
+    ).toBe(`Inspect \`${threadId}\` then [Review](thread://${threadId})`);
+  });
+
+  it("escapes brackets and preserves dollar tokens in thread link labels", () => {
+    const idA = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const idB = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(rewriteThreadIdsAsMarkdownLinks(idA, [{ id: idA, title: "Fix ] in parser" }])).toBe(
+      `[Fix \\] in parser](thread://${idA})`,
+    );
+    expect(rewriteThreadIdsAsMarkdownLinks(idB, [{ id: idB, title: "Match $$" }])).toBe(
+      `[Match $$](thread://${idB})`,
+    );
+  });
+
+  it("prefers exact thread ids over colliding titles when resolving synara://thread links", () => {
+    const first = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const second = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(
+      rewriteThreadIdsAsMarkdownLinks(`[report](synara://thread/${first})`, [
+        { id: first, title: "Review" },
+        { id: second, title: first },
+      ]),
+    ).toBe(`[Review](thread://${first})`);
+  });
 });

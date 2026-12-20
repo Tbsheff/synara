@@ -131,6 +131,9 @@ function isRelativePath(path: string): boolean {
 }
 
 function hasExternalScheme(path: string): boolean {
+  if (WINDOWS_DRIVE_PATH_PATTERN.test(path) || WINDOWS_UNC_PATH_PATTERN.test(path)) {
+    return false;
+  }
   const match = path.match(EXTERNAL_SCHEME_PATTERN);
   if (!match) return false;
   const rest = match[2] ?? "";
@@ -200,7 +203,7 @@ export function extractAbsoluteFilesystemPaths(text: string): string[] {
   const consider = (raw: string) => {
     const trimmed = raw.trim().replace(/[,.;]+$/, "");
     if (trimmed.length === 0) return;
-    const candidate = pathWithoutPositionSuffix(trimmed).replace(/\/+$/, "");
+    const candidate = pathWithoutPositionSuffix(trimmed).replace(/(?<![A-Za-z]:)[\\/]+$/, "");
     if (candidate.length === 0 || hasExternalScheme(candidate)) return;
     if (!isLocalAbsolutePath(candidate) && !looksLikePosixFilesystemPath(candidate)) return;
     found.add(candidate);
@@ -249,10 +252,7 @@ export function resolveUniqueAbsoluteSuffixTarget(
 
   const match =
     uniqueAbsolutePathEndingWith(suffix, knownAbsolutePaths) ??
-    uniqueJoinAgainstKnownDirectories(suffix, knownAbsolutePaths) ??
-    (pathBasename(suffix) === suffix
-      ? null
-      : uniqueAbsolutePathEndingWith(pathBasename(suffix), knownAbsolutePaths));
+    uniqueJoinAgainstKnownDirectories(suffix, knownAbsolutePaths);
   if (match === null) return null;
 
   const position = POSITION_SUFFIX_PATTERN.exec(trimmed)?.[0] ?? "";

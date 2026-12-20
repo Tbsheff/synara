@@ -64,6 +64,7 @@ import {
   automationFastIntervalLimitMessage,
   automationFormSubmitBlockReason,
   automationIntervalPresetOptions,
+  automationOnceRunAtError,
   buildAutomationFormWarnings,
   createInputFromForm,
   datetimeLocalFromIso,
@@ -81,6 +82,7 @@ import {
   isFormSubmittable,
   isoFromDatetimeLocal,
   modelSelectionForProjectChange,
+  parseDatetimeLocal,
   projectModelSelection,
   providerOptionsForAutomationModelSelection,
   scheduleFromForm,
@@ -148,6 +150,7 @@ export {
   automationFastIntervalLimitMessage,
   automationFormSubmitBlockReason,
   automationIntervalPresetOptions,
+  automationOnceRunAtError,
   buildAutomationFormWarnings,
   createInputFromForm,
   datetimeLocalFromIso,
@@ -164,6 +167,7 @@ export {
   isFormSubmittable,
   isoFromDatetimeLocal,
   modelSelectionForProjectChange,
+  parseDatetimeLocal,
   projectModelSelection,
   providerOptionsForAutomationModelSelection,
   scheduleFromForm,
@@ -1284,7 +1288,10 @@ export function AutomationDialog({
                           type="datetime-local"
                           step={1}
                           value={form.onceRunAt}
-                          onChange={(event) => setField("onceRunAt", event.target.value)}
+                          onChange={(event) => {
+                            const { onceRunAtIso: _ignored, ...rest } = form;
+                            onFormChange({ ...rest, onceRunAt: event.target.value });
+                          }}
                           nativeInput
                           size="sm"
                         />

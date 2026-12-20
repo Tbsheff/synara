@@ -85,7 +85,7 @@ import {
   canCancelAutomationRun,
   datetimeLocalFromIso,
   formatRelativeTime,
-  isoFromDatetimeLocal,
+  parseDatetimeLocal,
   isRowInteractiveEventTarget,
   isTriageRun,
   maxIterationOptions,
@@ -722,16 +722,17 @@ function AutomationDetailView() {
                       value={datetimeLocalFromIso(schedule.runAt)}
                       disabled={!editable}
                       title={editDisabledTitle}
-                      onChange={(event) =>
-                        event.target.value
-                          ? patch({
-                              schedule: {
-                                type: "once",
-                                runAt: isoFromDatetimeLocal(event.target.value),
-                              },
-                            })
-                          : undefined
-                      }
+                      onChange={(event) => {
+                        const parsed = parseDatetimeLocal(event.target.value);
+                        if (parsed) {
+                          patch({
+                            schedule: {
+                              type: "once",
+                              runAt: parsed.toISOString(),
+                            },
+                          });
+                        }
+                      }}
                       className={INLINE_CONTROL_CLASS}
                     />
                   </EditRow>

@@ -101,6 +101,24 @@ describe("composerDraftStore persisted-state hydration", () => {
     },
   );
 
+  it("preserves providerOptionsForDispatch across partialize, normalize, and hydration", () => {
+    resetComposerDraftStore();
+    const threadId = ThreadId.makeUnsafe("group-routing-override");
+    const options = { claudeAgent: { enableArtifacts: true } };
+    const store = useComposerDraftStore.getState();
+    store.setProviderOptionsForDispatch(threadId, options);
+    store.setPrompt(threadId, "preserve");
+
+    const normalized = normalizeCurrentPersistedComposerDraftStoreState(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+    );
+    const hydrated = toHydratedThreadDraft(threadId, normalized.draftsByThreadId[threadId]!);
+    expect(hydrated.prompt).toBe("preserve");
+    expect(hydrated.providerOptionsForDispatch).toEqual(options);
+  });
+
   it("preserves a request without promoting it to the chat default", () => {
     resetComposerDraftStore();
     const threadId = ThreadId.makeUnsafe("computer-request-legacy");

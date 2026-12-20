@@ -66,7 +66,7 @@ export function UserInputQuestionForm({
         autoAdvanceTimerRef.current = null;
       }
     };
-  }, [activeQuestion?.id, isResponding, submissionVersion]);
+  }, [activeQuestion?.id, isResponding, progress.customAnswer, submissionVersion]);
 
   const handleOptionSelection = (questionId: string, optionLabel: string) => {
     const nextDraftAnswer = onToggleOption(questionId, optionLabel);

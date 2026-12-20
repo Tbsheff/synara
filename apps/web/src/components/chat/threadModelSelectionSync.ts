@@ -41,12 +41,20 @@ interface ThreadSyncState {
   timer: ReturnType<typeof setTimeout> | null;
   stopWaitingForSend: (() => void) | null;
   inFlight: number;
+  pendingWriteAfterInFlight: boolean;
+  lastDispatchedSelection: ModelSelection | null;
+  dispatchedSelections: ModelSelection[];
   serverAtPendingStart: ModelSelection | null | undefined;
   queued: QueuedSelection[];
 }
 
 function isPending(state: ThreadSyncState): boolean {
-  return state.timer !== null || state.stopWaitingForSend !== null || state.inFlight > 0;
+  return (
+    state.timer !== null ||
+    state.stopWaitingForSend !== null ||
+    state.inFlight > 0 ||
+    state.pendingWriteAfterInFlight
+  );
 }
 
 export interface ThreadModelSelectionSync {
@@ -76,6 +84,9 @@ export function createThreadModelSelectionSync(deps: {
         timer: null,
         stopWaitingForSend: null,
         inFlight: 0,
+        pendingWriteAfterInFlight: false,
+        lastDispatchedSelection: null,
+        dispatchedSelections: [],
         serverAtPendingStart: undefined,
         queued: [],
       };
@@ -86,7 +97,11 @@ export function createThreadModelSelectionSync(deps: {
 
   const schedule = (threadId: ThreadId) => {
     const state = stateFor(threadId);
-    if (!isPending(state)) state.serverAtPendingStart = state.view?.serverModelSelection;
+    if (!isPending(state)) {
+      state.serverAtPendingStart = state.view?.serverModelSelection;
+      state.lastDispatchedSelection = null;
+      state.dispatchedSelections = [];
+    }
     if (state.stopWaitingForSend !== null) return;
     if (state.timer !== null) clearTimeout(state.timer);
     state.timer = setTimeout(() => {
@@ -97,8 +112,19 @@ export function createThreadModelSelectionSync(deps: {
 
   const settle = (threadId: ThreadId) => {
     const state = stateFor(threadId);
+    if (state.inFlight === 0 && state.pendingWriteAfterInFlight) {
+      state.pendingWriteAfterInFlight = false;
+      write(threadId);
+      return;
+    }
     if (isPending(state)) return;
-    if (state.view?.serverModelSelection !== state.serverAtPendingStart) show(threadId);
+    const stored = state.view?.serverModelSelection;
+    const isOwnEcho =
+      stored != null &&
+      state.dispatchedSelections.some((selection) => modelSelectionsEqual(selection, stored));
+    state.lastDispatchedSelection = null;
+    state.dispatchedSelections = [];
+    if (stored !== state.serverAtPendingStart && !isOwnEcho) show(threadId);
   };
 
   const write = (threadId: ThreadId) => {
@@ -113,9 +139,15 @@ export function createThreadModelSelectionSync(deps: {
       state.stopWaitingForSend = stopWaiting;
       return;
     }
+    if (state.inFlight > 0) {
+      state.pendingWriteAfterInFlight = true;
+      return;
+    }
+    const serverModelSelection = state.lastDispatchedSelection ?? state.view?.serverModelSelection;
     const modelSelection = state.view
       ? threadModelSelectionToPersist({
-          ...state.view,
+          serverModelSelection,
+          composerModelSelection: state.view.composerModelSelection,
           acrossProviders: deps.acrossProviders === true,
         })
       : null;
@@ -124,6 +156,8 @@ export function createThreadModelSelectionSync(deps: {
       return;
     }
     state.inFlight += 1;
+    state.lastDispatchedSelection = modelSelection;
+    state.dispatchedSelections.push(modelSelection);
     deps.persist(threadId, modelSelection).then(
       () => {
         state.inFlight -= 1;
@@ -131,6 +165,9 @@ export function createThreadModelSelectionSync(deps: {
       },
       (error: unknown) => {
         state.inFlight -= 1;
+        state.pendingWriteAfterInFlight = false;
+        state.lastDispatchedSelection = null;
+        state.dispatchedSelections = [];
         deps.reportFailure(error);
         const stored = state.view?.serverModelSelection;
         if (stored && !isPending(state)) deps.showSelection(threadId, stored);

@@ -4766,14 +4766,21 @@ const ChatView = memo(function ChatView({
       promptHistoryNavigationRef.current = null;
       applyingPromptHistoryNavigationRef.current = false;
       expectedPromptHistoryPromptRef.current = null;
-      promptRef.current = "";
       setRestoredQueuedSourceProposedPlan(threadId, null);
       clearComposerDraftContent(threadId);
-      updateSelectedComposerSkills([]);
-      updateSelectedComposerMentions([]);
+      const restored = useComposerDraftStore.getState().restoreQueueEditSavedDraft(threadId);
+      const restoredDraft = restored
+        ? useComposerDraftStore.getState().draftsByThreadId[threadId]
+        : undefined;
+      const nextPrompt = restoredDraft?.prompt ?? "";
+      promptRef.current = nextPrompt;
+      updateSelectedComposerSkills(restoredDraft?.skills ?? []);
+      updateSelectedComposerMentions(restoredDraft?.mentions ?? []);
       setComposerHighlightedItemId(null);
-      setComposerCursor(0);
-      setComposerTrigger(null);
+      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+      setComposerTrigger(
+        nextPrompt.length > 0 ? detectComposerTrigger(nextPrompt, nextPrompt.length) : null,
+      );
     },
     [
       promptRef,
@@ -4799,6 +4806,8 @@ const ChatView = memo(function ChatView({
     providerOptionsForDispatch,
     setIsAutomationDraftSubmitting,
     queryClient,
+    promptRef,
+    activeThreadIdRef: automationState.activeThreadIdRef,
     clearComposerInput,
     resetAutomationDraftState,
     activeThreadAssociatedWorktree,
@@ -4808,6 +4817,7 @@ const ChatView = memo(function ChatView({
     interactionMode,
     automationDraftForm,
     automationDraftWarnings,
+    automationDraftWarningContext: automationState.automationDraftWarningContext,
     acknowledgedAutomationWarnings,
   });
   const { submitAutomationDraft } = automationCreation;
@@ -5702,6 +5712,7 @@ const ChatView = memo(function ChatView({
         hubProjectId: activeThread.projectId,
         memberThreadIds: hubMembers,
         targetThread,
+        threadsById: storeState.sidebarThreadSummaryById,
       });
       if (!isWorker) {
         return onNavigateToThread(id);

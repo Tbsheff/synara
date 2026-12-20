@@ -120,6 +120,7 @@ describe("formatComposerMentionToken", () => {
     String.raw`C:\Users\me\Project (2)`,
     '/tmp/A "B"/repo',
     "/Users/me/@scope/package",
+    "@scope/test.ts",
     " /tmp/path with edge whitespace ",
   ])("round-trips quoted path bytes for %s", (path) => {
     expect(parseMentionToken(formatComposerMentionToken(path))).toBe(path);

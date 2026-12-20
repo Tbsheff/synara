@@ -16,13 +16,13 @@ import {
 
 export function useAsyncUserInputResponse(threadId: ThreadId) {
   return useCallback(
-    async (messageId: MessageId, answers: readonly string[]) => {
+    async (messageId: MessageId, answers: readonly string[]): Promise<boolean> => {
       const api = readNativeApi();
       const thread = getThreadFromState(useStore.getState(), threadId);
       const input = thread?.messages.find((message) => message.id === messageId)?.asyncUserInput;
       if (!api || !thread || !input)
         throw new Error("This question is no longer available. Refresh the conversation.");
-      if (input.response) return;
+      if (input.response) return false;
       try {
         await api.orchestration.dispatchCommand({
           type: "thread.turn.start",
@@ -49,10 +49,11 @@ export function useAsyncUserInputResponse(threadId: ThreadId) {
           throw error;
         clearThreadDetailResumeCursor(threadId);
         await api.orchestration.subscribeThread(buildThreadSubscribeInput(threadId));
-        return;
+        return false;
       }
       clearThreadDetailResumeCursor(threadId);
       void api.orchestration.subscribeThread(buildThreadSubscribeInput(threadId)).catch(() => {});
+      return true;
     },
     [threadId],
   );

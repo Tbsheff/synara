@@ -650,6 +650,33 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
             threadIdForSend,
             null,
           );
+          const postSendDraft = useComposerDraftStore.getState().draftsByThreadId[threadIdForSend];
+          const isPostSendEmpty =
+            postSendDraft != null &&
+            postSendDraft.prompt.length === 0 &&
+            postSendDraft.images.length === 0 &&
+            postSendDraft.files.length === 0 &&
+            postSendDraft.assistantSelections.length === 0 &&
+            postSendDraft.browserAnnotations.length === 0 &&
+            postSendDraft.fileComments.length === 0 &&
+            postSendDraft.terminalContexts.length === 0 &&
+            postSendDraft.pastedTexts.length === 0 &&
+            postSendDraft.pullRequestContexts.length === 0;
+          if (
+            isPostSendEmpty &&
+            useComposerDraftStore.getState().restoreQueueEditSavedDraft(threadIdForSend)
+          ) {
+            const restored = useComposerDraftStore.getState().draftsByThreadId[threadIdForSend];
+            if (restored && activeThreadIdRef.current === threadIdForSend) {
+              promptRef.current = restored.prompt;
+              setComposerCursor(
+                collapseExpandedComposerCursor(restored.prompt, restored.prompt.length),
+              );
+              setComposerTrigger(detectComposerTrigger(restored.prompt, restored.prompt.length));
+              updateSelectedComposerSkills(restored.skills);
+              updateSelectedComposerMentions(restored.mentions);
+            }
+          }
         }
       })().catch(async (err: unknown) => {
         // The server already recorded this message; rolling back would delete the promoted thread and re-send the prompt from the composer.
@@ -759,7 +786,7 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
           }
         }
         const isFocusedSend = activeThreadIdRef.current === threadIdForSend;
-        if (queuedChatTurn !== null && !turnStartSucceeded && isFocusedSend) {
+        if (!turnStartSucceeded && isFocusedSend) {
           setOptimisticUserMessages((existing) => {
             for (const message of existing) {
               if (message.id === messageIdForSend) revokeUserMessagePreviewUrls(message);
@@ -783,15 +810,6 @@ export function useChatTurnExecution(input: ChatTurnExecutionInput) {
               retryDraft.pastedTexts.length === 0 &&
               retryDraft.pullRequestContexts.length === 0))
         ) {
-          if (isFocusedSend)
-            setOptimisticUserMessages((existing) => {
-              const removed = existing.filter((message) => message.id === messageIdForSend);
-              for (const message of removed) {
-                revokeUserMessagePreviewUrls(message);
-              }
-              const next = existing.filter((message) => message.id !== messageIdForSend);
-              return next.length === existing.length ? existing : next;
-            });
           const draft = useComposerDraftStore.getState();
           const { prompt } = content;
           if (isFocusedSend) promptRef.current = prompt;

@@ -11,10 +11,56 @@ import { cn } from "~/lib/utils";
 import {
   preparePullRequestMarkdown,
   splitPullRequestMarkdownSections,
+  type PullRequestMarkdownSection,
 } from "./pullRequestMarkdown.logic";
 import { PR_BODY_TEXT_CLASS_NAME, PR_META_TEXT_CLASS_NAME } from "./pullRequestText";
 
 type ImageExpandHandler = (preview: ExpandedImagePreview, sourceImage?: HTMLImageElement) => void;
+
+function PullRequestMarkdownSections({
+  sections,
+  cwd,
+  onImageExpand,
+  className,
+  defaultWrapCode,
+}: {
+  sections: ReadonlyArray<PullRequestMarkdownSection>;
+  cwd: string | undefined;
+  onImageExpand: ImageExpandHandler;
+  className: string;
+  defaultWrapCode: boolean;
+}) {
+  return (
+    <>
+      {sections.map((section, index) =>
+        section.kind === "markdown" ? (
+          <ChatMarkdown
+            // oxlint-disable-next-line no-array-index-key
+            key={index}
+            text={section.text}
+            cwd={cwd}
+            isStreaming={false}
+            parseHtml="untrusted"
+            onImageExpand={onImageExpand}
+            defaultWrapCode={defaultWrapCode}
+            className={className}
+          />
+        ) : (
+          <DetailsSection
+            // oxlint-disable-next-line no-array-index-key
+            key={index}
+            summary={section.summary}
+            body={section.body}
+            cwd={cwd}
+            onImageExpand={onImageExpand}
+            defaultWrapCode={defaultWrapCode}
+            className={className}
+          />
+        ),
+      )}
+    </>
+  );
+}
 
 function DetailsSection({
   summary,
@@ -32,6 +78,7 @@ function DetailsSection({
   className: string;
 }) {
   const [open, setOpen] = useState(false);
+  const nestedSections = body ? splitPullRequestMarkdownSections(body) : [];
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="my-2">
       <CollapsibleTrigger
@@ -45,14 +92,12 @@ function DetailsSection({
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <div className="mt-1 border-l border-border pl-3">
-          {body ? (
-            <ChatMarkdown
-              defaultWrapCode={defaultWrapCode}
-              text={body}
+          {nestedSections.length > 0 ? (
+            <PullRequestMarkdownSections
+              sections={nestedSections}
               cwd={cwd}
-              isStreaming={false}
-              parseHtml="untrusted"
               onImageExpand={onImageExpand}
+              defaultWrapCode={defaultWrapCode}
               className={className}
             />
           ) : null}
@@ -102,32 +147,13 @@ export function PullRequestMarkdown({
   }
   return (
     <div ref={containerRef}>
-      {sections.map((section, index) =>
-        section.kind === "markdown" ? (
-          <ChatMarkdown
-            // oxlint-disable-next-line no-array-index-key
-            key={index}
-            text={section.text}
-            cwd={cwd}
-            isStreaming={false}
-            parseHtml="untrusted"
-            onImageExpand={expandImage}
-            defaultWrapCode={dock}
-            className={proseClassName}
-          />
-        ) : (
-          <DetailsSection
-            // oxlint-disable-next-line no-array-index-key
-            key={index}
-            summary={section.summary}
-            body={section.body}
-            cwd={cwd}
-            onImageExpand={expandImage}
-            defaultWrapCode={dock}
-            className={proseClassName}
-          />
-        ),
-      )}
+      <PullRequestMarkdownSections
+        sections={sections}
+        cwd={cwd}
+        onImageExpand={expandImage}
+        defaultWrapCode={dock}
+        className={proseClassName}
+      />
       {expandedImage
         ? createPortal(
             <ExpandedImageOverlay

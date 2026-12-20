@@ -26,10 +26,15 @@ const harness = vi.hoisted(() => {
     api: {
       projectAgent: {
         getOverview: vi.fn(),
-        listTasks: vi.fn(async () => ({ tasks: [] })),
+
+        listTasks: vi.fn(async (_input?: { cursor?: string }) => ({
+          tasks: [] as ProjectTask[],
+          nextCursor: null as string | null,
+        })),
         listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
         listDocuments: vi.fn(async () => ({ documents: [] as ProjectDocumentHead[] })),
         listThreadIndex: vi.fn(async () => ({ threads: [] as ProjectThreadIndexEntry[] })),
+        readDocument: vi.fn(),
         subscribe: vi.fn(async () => undefined),
         unsubscribe: vi.fn(async () => undefined),
         onEvent: vi.fn((listener: (event: unknown) => void) => {
@@ -48,7 +53,12 @@ vi.mock("~/nativeApi", () => ({
   ensureNativeApi: () => harness.api,
 }));
 
-import { clearProjectAgentCacheForTests, useProjectAgent } from "./useProjectAgent";
+import {
+  clearProjectAgentCacheForTests,
+  prefetchProjectAgent,
+  readCachedProjectAgentDocument,
+  useProjectAgent,
+} from "./useProjectAgent";
 
 function overview(overrides: Partial<ProjectAgentOverview> = {}): ProjectAgentOverview {
   return {
@@ -288,5 +298,186 @@ describe("useProjectAgent", () => {
     await first.unmount();
     expect(harness.api.projectAgent.unsubscribe).toHaveBeenCalledTimes(2);
     expect(harness.listeners.size).toBe(0);
+  });
+
+  it("keeps a task-list error visible after a stream snapshot arrives", async () => {
+    const api = harness.api.projectAgent;
+    const configuredOverview = overview({
+      configured: true,
+      config: configPayload(),
+      coordinatorStatus: "idle",
+    });
+    api.getOverview.mockResolvedValue(configuredOverview);
+    api.listTasks.mockRejectedValueOnce(new Error("task list failed"));
+
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"error":"task list failed"');
+
+    emitProjectAgentEvent({ type: "snapshot", overview: configuredOverview });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await expect.element(output).toHaveTextContent('"error":"task list failed"');
+
+    await screen.unmount();
+  });
+
+  it("paginates through all task pages so assignments beyond the first 50 rows load", async () => {
+    const api = harness.api.projectAgent;
+    api.getOverview.mockResolvedValue(
+      overview({ configured: true, config: configPayload(), coordinatorStatus: "idle" }),
+    );
+    const allTasks = Array.from({ length: 51 }, (_, index) =>
+      ProjectTask.makeUnsafe({
+        id: ProjectTaskId.makeUnsafe(`task-${index}`),
+        projectId: PROJECT_ID,
+        goalId: ProjectGoalId.makeUnsafe("goal-1"),
+        title: `Task ${index}`,
+        description: null,
+        acceptanceCriteria: null,
+        status: "ready",
+        dependsOnTaskIds: [],
+        assignedThreadId: ThreadId.makeUnsafe(`worker-${index}`),
+        repairCount: 0,
+        archivedAt: null,
+        revision: 1,
+        createdAt: "2026-09-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T00:00:00.000Z",
+      }),
+    );
+    api.listTasks.mockImplementation(async (input?: { cursor?: string }) =>
+      input?.cursor
+        ? { tasks: allTasks.slice(50), nextCursor: null }
+        : { tasks: allTasks.slice(0, 50), nextCursor: "page-2" },
+    );
+
+    const screen = await render(<Probe />);
+    const output = page.getByTestId("agent-probe");
+    await expect.element(output).toHaveTextContent('"tasks":51');
+    expect(api.listTasks).toHaveBeenCalledTimes(2);
+    await screen.unmount();
+  });
+
+  it("does not let a delayed unconfigured hover prefetch overwrite a newly configured cache entry", async () => {
+    const delayedPrefetch = deferred<ProjectAgentOverview>();
+    const configuredOverview = overview({
+      configured: true,
+      config: ProjectAgentConfig.makeUnsafe({ ...configPayload(), revision: 2 }),
+      coordinatorStatus: "idle",
+    });
+    harness.api.projectAgent.getOverview
+      .mockReturnValueOnce(delayedPrefetch.promise)
+      .mockResolvedValue(configuredOverview);
+
+    prefetchProjectAgent(PROJECT_ID);
+    const first = await render(<Probe />);
+    await expect.element(page.getByTestId("agent-probe")).toHaveTextContent('"configured":true');
+    await first.unmount();
+
+    delayedPrefetch.resolve(overview({ configured: false, config: null }));
+    await delayedPrefetch.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    harness.api.projectAgent.getOverview.mockReturnValue(new Promise(() => {}));
+    const remount = await render(<Probe />);
+    await expect.element(page.getByTestId("agent-probe")).toHaveTextContent('"configured":true');
+    await remount.unmount();
+  });
+
+  it("keeps the newer document revision in cache when overlapping reads resolve out of order", async () => {
+    const slowRead = deferred<{
+      head: ProjectDocumentHead;
+      document: { logicalPath: string; content: string; revision: number };
+      history: [];
+    }>();
+    const makeDoc = (content: string, revision: number) => ({
+      head: {
+        projectId: PROJECT_ID,
+        logicalPath: "instructions.md",
+        revision,
+        contentHash: `h-${revision}`,
+        diskHash: `h-${revision}`,
+        conflictPending: false,
+        updatedAt: "2026-09-01T00:00:00.000Z",
+      },
+      document: { logicalPath: "instructions.md", content, revision },
+      history: [] as [],
+    });
+    harness.api.projectAgent.getOverview.mockResolvedValue(
+      overview({ configured: true, config: configPayload(), coordinatorStatus: "idle" }),
+    );
+    harness.api.projectAgent.readDocument
+      .mockReturnValueOnce(slowRead.promise)
+      .mockResolvedValueOnce(makeDoc("B", 2));
+
+    let readDoc!: (logicalPath: string) => Promise<unknown>;
+    function DocProbe() {
+      const agent = useProjectAgent({ projectId: PROJECT_ID, enabled: true });
+      readDoc = agent.readDocument;
+      return (
+        <output data-testid="doc-probe">{agent.overview?.configured ? "ready" : "loading"}</output>
+      );
+    }
+
+    const screen = await render(<DocProbe />);
+    await expect.element(page.getByTestId("doc-probe")).toHaveTextContent("ready");
+
+    const first = readDoc("instructions.md");
+    await readDoc("instructions.md");
+    expect(readCachedProjectAgentDocument(PROJECT_ID, "instructions.md")?.document.revision).toBe(
+      2,
+    );
+
+    slowRead.resolve(makeDoc("A", 1));
+    await first;
+    expect(readCachedProjectAgentDocument(PROJECT_ID, "instructions.md")?.document.revision).toBe(
+      2,
+    );
+    await screen.unmount();
+  });
+
+  it("reloads tasks when a reconnect snapshot arrives after offline task updates", async () => {
+    const taskAtRevision = (revision: number) =>
+      ProjectTask.makeUnsafe({
+        id: ProjectTaskId.makeUnsafe("task-offline"),
+        projectId: PROJECT_ID,
+        goalId: ProjectGoalId.makeUnsafe("goal-1"),
+        title: "offline updated task",
+        description: null,
+        acceptanceCriteria: null,
+        status: "ready",
+        dependsOnTaskIds: [],
+        assignedThreadId: ThreadId.makeUnsafe("thread-worker-1"),
+        repairCount: 0,
+        archivedAt: null,
+        revision,
+        createdAt: "2026-09-01T00:00:00.000Z",
+        updatedAt: "2026-09-01T00:00:00.000Z",
+      });
+    const configuredOverview = overview({
+      configured: true,
+      config: configPayload(),
+      coordinatorStatus: "idle",
+    });
+    harness.api.projectAgent.getOverview.mockResolvedValue(configuredOverview);
+    harness.api.projectAgent.listTasks
+      .mockResolvedValueOnce({ tasks: [taskAtRevision(1)], nextCursor: null })
+      .mockResolvedValueOnce({ tasks: [taskAtRevision(2)], nextCursor: null });
+
+    function TaskRevisionProbe() {
+      const agent = useProjectAgent({ projectId: PROJECT_ID, enabled: true });
+      return (
+        <output data-testid="task-rev-probe">
+          {JSON.stringify(agent.tasks.map((task) => task.revision))}
+        </output>
+      );
+    }
+
+    const screen = await render(<TaskRevisionProbe />);
+    const output = page.getByTestId("task-rev-probe");
+    await expect.element(output).toHaveTextContent("[1]");
+
+    emitProjectAgentEvent({ type: "snapshot", overview: configuredOverview });
+    await expect.element(output).toHaveTextContent("[2]");
+    await screen.unmount();
   });
 });

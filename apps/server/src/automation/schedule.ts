@@ -4,7 +4,8 @@ import type { AutomationId, AutomationSchedule } from "@synara/contracts";
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-const MAX_CRON_SEARCH_DAYS = 366;
+const MAX_CRON_SEARCH_DAYS = 2922;
+const CRON_SPACING_CYCLE_DAYS = 366;
 const TIMEZONE_FORMATTER_CACHE_LIMIT = 64;
 
 const timezoneFormatterCache = new Map<string, Intl.DateTimeFormat>();
@@ -466,6 +467,180 @@ export function computeNextAutomationRunAtAfter(
   return computeNextAutomationRunAt(schedule, notBeforeIso, jitterContext);
 }
 
+function findCronBoundarySlot(input: {
+  readonly timezone: string;
+  readonly localDate: { readonly year: number; readonly month: number; readonly day: number };
+  readonly hours: readonly number[];
+  readonly minutes: readonly number[];
+  readonly fromMs: number;
+  readonly reverse: boolean;
+}): Date | null {
+  const hourStep = input.reverse ? -1 : 1;
+  const hourStart = input.reverse ? input.hours.length - 1 : 0;
+  const minuteStep = input.reverse ? -1 : 1;
+  const minuteStart = input.reverse ? input.minutes.length - 1 : 0;
+
+  for (let hourIdx = hourStart; hourIdx >= 0 && hourIdx < input.hours.length; hourIdx += hourStep) {
+    const hour = input.hours[hourIdx]!;
+    for (
+      let minuteIdx = minuteStart;
+      minuteIdx >= 0 && minuteIdx < input.minutes.length;
+      minuteIdx += minuteStep
+    ) {
+      const minute = input.minutes[minuteIdx]!;
+      const candidate = zonedWallClockToUtc({
+        timezone: input.timezone,
+        ...input.localDate,
+        timeOfDay: formatTimeOfDay(hour, minute),
+      });
+      if (candidate && candidate.getTime() > input.fromMs) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function shouldStopCronSpacingSearch(input: {
+  readonly dayOffset: number;
+  readonly firstMatchingDayOffset: number | null;
+  readonly minSpacingMs: number;
+}): boolean {
+  if (input.firstMatchingDayOffset === null) {
+    return input.dayOffset > MAX_CRON_SEARCH_DAYS;
+  }
+  const maxDayOffset = Number.isFinite(input.minSpacingMs)
+    ? input.firstMatchingDayOffset + CRON_SPACING_CYCLE_DAYS
+    : input.firstMatchingDayOffset + MAX_CRON_SEARCH_DAYS;
+  return input.dayOffset > maxDayOffset;
+}
+
+function computeCronIntraDayMinimumSpacingMs(input: {
+  readonly timezone: string;
+  readonly localDate: { readonly year: number; readonly month: number; readonly day: number };
+  readonly hours: readonly number[];
+  readonly minutes: readonly number[];
+  readonly fromMs: number;
+  readonly currentMinSpacingMs: number;
+}): number {
+  let minSpacingMs = input.currentMinSpacingMs;
+  let intraPrevMs: number | null = null;
+  for (const hour of input.hours) {
+    for (const minute of input.minutes) {
+      const candidate = zonedWallClockToUtc({
+        timezone: input.timezone,
+        ...input.localDate,
+        timeOfDay: formatTimeOfDay(hour, minute),
+      });
+      const candidateMs = candidate?.getTime();
+      if (candidateMs === undefined || candidateMs <= input.fromMs) {
+        continue;
+      }
+      if (intraPrevMs !== null) {
+        const gap = candidateMs - intraPrevMs;
+        if (gap > 0 && gap < minSpacingMs) {
+          minSpacingMs = gap;
+          if (minSpacingMs <= MINUTE_MS) {
+            return minSpacingMs;
+          }
+        }
+      }
+      intraPrevMs = candidateMs;
+    }
+  }
+  return minSpacingMs;
+}
+
+function computeCronMinimumSpacingSeconds(
+  schedule: Extract<AutomationSchedule, { type: "cron" }>,
+  from: Date,
+): number | null {
+  assertValidTimezone(schedule.timezone);
+  const cron = parseCronExpression(schedule.expression);
+  const localStart = localPartsFor(from, schedule.timezone);
+  const hours = sortedCronValues(cron.hour);
+  const minutes = sortedCronValues(cron.minute);
+  const fromMs = from.getTime();
+  const hasMultipleSlotsPerDay = hours.length * minutes.length > 1;
+
+  let firstMatchingDayOffset: number | null = null;
+  let checkedFullMatchingDay = false;
+  let prevOccurrenceMs: number | null = null;
+  let minSpacingMs = Number.POSITIVE_INFINITY;
+
+  for (
+    let dayOffset = 0;
+    !shouldStopCronSpacingSearch({ dayOffset, firstMatchingDayOffset, minSpacingMs });
+    dayOffset += 1
+  ) {
+    const localDate = addLocalDays(localStart, dayOffset);
+    if (!cron.month.values.has(localDate.month) || !cronDayMatches(cron, localDate)) {
+      continue;
+    }
+
+    const firstSlot = findCronBoundarySlot({
+      timezone: schedule.timezone,
+      localDate,
+      hours,
+      minutes,
+      fromMs,
+      reverse: false,
+    });
+    if (!firstSlot) {
+      continue;
+    }
+    const lastSlot = hasMultipleSlotsPerDay
+      ? (findCronBoundarySlot({
+          timezone: schedule.timezone,
+          localDate,
+          hours,
+          minutes,
+          fromMs,
+          reverse: true,
+        }) ?? firstSlot)
+      : firstSlot;
+
+    firstMatchingDayOffset ??= dayOffset;
+
+    if (prevOccurrenceMs !== null) {
+      const crossDayGap = firstSlot.getTime() - prevOccurrenceMs;
+      if (crossDayGap > 0 && crossDayGap < minSpacingMs) {
+        minSpacingMs = crossDayGap;
+      }
+    }
+
+    if (minSpacingMs <= MINUTE_MS) {
+      return minSpacingMs / 1000;
+    }
+
+    if (hasMultipleSlotsPerDay) {
+      const isDstTransitionDay =
+        timezoneOffsetMs(firstSlot, schedule.timezone) !==
+        timezoneOffsetMs(lastSlot, schedule.timezone);
+      if (dayOffset === 0 || !checkedFullMatchingDay || isDstTransitionDay) {
+        minSpacingMs = computeCronIntraDayMinimumSpacingMs({
+          timezone: schedule.timezone,
+          localDate,
+          hours,
+          minutes,
+          fromMs,
+          currentMinSpacingMs: minSpacingMs,
+        });
+        if (minSpacingMs <= MINUTE_MS) {
+          return minSpacingMs / 1000;
+        }
+        if (dayOffset > 0 && !isDstTransitionDay) {
+          checkedFullMatchingDay = true;
+        }
+      }
+    }
+
+    prevOccurrenceMs = lastSlot.getTime();
+  }
+
+  return Number.isFinite(minSpacingMs) && minSpacingMs > 0 ? minSpacingMs / 1000 : null;
+}
+
 export function computeAutomationScheduleSpacingSeconds(
   schedule: AutomationSchedule,
   fromIso: string,
@@ -473,14 +648,30 @@ export function computeAutomationScheduleSpacingSeconds(
   if (schedule.type === "manual" || schedule.type === "once" || schedule.type === "project-event") {
     return null;
   }
-  const first = computeNextAutomationRunAt(schedule, fromIso);
-  if (first === null) {
+  const from = requireValidDate(fromIso, "timestamp");
+  if (schedule.type === "interval") {
+    return schedule.everySeconds;
+  }
+  if (schedule.type === "cron") {
+    return computeCronMinimumSpacingSeconds(schedule, from);
+  }
+
+  let prev = computeNextAutomationRunAt(schedule, fromIso);
+  if (prev === null) {
     return null;
   }
-  const second = computeNextAutomationRunAtAfter(schedule, first, first);
-  if (second === null) {
-    return null;
+  let minSpacingMs = Number.POSITIVE_INFINITY;
+  const maxPairs = schedule.type === "weekdays" ? 5 : 2;
+  for (let pair = 0; pair < maxPairs; pair += 1) {
+    const next = computeNextAutomationRunAtAfter(schedule, prev, prev);
+    if (next === null) {
+      break;
+    }
+    const spacingMs = Date.parse(next) - Date.parse(prev);
+    if (Number.isFinite(spacingMs) && spacingMs > 0 && spacingMs < minSpacingMs) {
+      minSpacingMs = spacingMs;
+    }
+    prev = next;
   }
-  const spacingMs = Date.parse(second) - Date.parse(first);
-  return Number.isFinite(spacingMs) && spacingMs > 0 ? spacingMs / 1000 : null;
+  return Number.isFinite(minSpacingMs) && minSpacingMs > 0 ? minSpacingMs / 1000 : null;
 }

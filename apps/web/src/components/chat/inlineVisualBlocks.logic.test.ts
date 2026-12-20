@@ -1,3 +1,6 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -60,6 +63,16 @@ describe("niceAxisTicks", () => {
     expect(niceAxisTicks(1.4, 4.8)).toEqual([1, 2, 3, 4, 5]);
     expect(niceAxisTicks(0, 1840)).toEqual([0, 500, 1000, 1500, 2000]);
     expect(niceAxisTicks(5, 5)).toEqual([4.5, 4.75, 5, 5.25, 5.5]);
+  });
+
+  it("preserves small spans on large epoch-scale values", () => {
+    const ticks = niceAxisTicks(1700000000000, 1700000000001);
+    expect(ticks[0]).toBeLessThanOrEqual(1700000000000);
+    expect(ticks.at(-1)).toBeGreaterThanOrEqual(1700000000001);
+    expect(ticks.at(-1)!).toBeGreaterThan(ticks[0]!);
+    for (let index = 1; index < ticks.length; index += 1) {
+      expect(ticks[index]!).toBeGreaterThan(ticks[index - 1]!);
+    }
   });
 });
 
@@ -144,6 +157,62 @@ describe("inlineVisualToMarkdown", () => {
       ].join("\n\n"),
     );
   });
+
+  it("formats percent columns in tree-table markdown exports", () => {
+    const labels = { before: "Before", after: "After", value: "Value", change: "Change" };
+    const markdown = inlineVisualToMarkdown(
+      {
+        blocks: [
+          {
+            type: "tree-table",
+            columns: [{ label: "Name" }, { label: "Rate", format: "percent" }],
+            rows: [
+              {
+                id: "parent",
+                cells: ["root", 15],
+                children: [{ id: "child", cells: ["leaf", 25] }],
+              },
+            ],
+          },
+        ],
+      },
+      "Data",
+      labels,
+    );
+    expect(markdown).toContain("| root | 15% |");
+    expect(markdown).toContain("|   ↳ leaf | 25% |");
+  });
+
+  it("escapes backslashes preceding pipes so GFM preserves table cells", () => {
+    const labels = { before: "Before", after: "After", value: "Value", change: "Change" };
+    const markdown = inlineVisualToMarkdown(
+      {
+        blocks: [
+          {
+            type: "table",
+            columns: [{ label: "Name" }, { label: "Rate", format: "percent" }],
+            rows: [["a\\|b", 15]],
+          },
+        ],
+      },
+      "Data",
+      labels,
+    );
+    expect(markdown).toContain("| a\\\\\\|b | 15% |");
+    const parsed = fromMarkdown(markdown, {
+      extensions: [gfmTable()],
+      mdastExtensions: [gfmTableFromMarkdown()],
+    });
+    const table = parsed.children.at(-1);
+    expect(table?.type).toBe("table");
+    if (table?.type === "table") {
+      const dataRow = table.children[1];
+      const cellValues = dataRow?.children.map((cell) =>
+        cell.children.map((child) => ("value" in child ? child.value : "")).join(""),
+      );
+      expect(cellValues).toEqual(["a\\|b", "15%"]);
+    }
+  });
 });
 
 describe("axisLabelIndexes", () => {
@@ -179,6 +248,23 @@ describe("sortTableRows", () => {
     expect(order(1, "desc")).toEqual([2, 0, 1]);
     expect(order(0, "desc")).toEqual([2, 0, 1]);
     expect(sortTableRows(rows, null).map((row) => row.index)).toEqual([0, 1, 2]);
+  });
+
+  it("uses a transitive total order for mixed numeric and string cells", () => {
+    const mixed: ReadonlyArray<ReadonlyArray<string | number | null>> = [[-10], [-2], ["-3"]];
+    const asc = (input: ReadonlyArray<ReadonlyArray<string | number | null>>) =>
+      sortTableRows(input, { column: 0, direction: "asc" }, "en-US").map((row) => row.cells[0]);
+    const desc = (input: ReadonlyArray<ReadonlyArray<string | number | null>>) =>
+      sortTableRows(input, { column: 0, direction: "desc" }, "en-US").map((row) => row.cells[0]);
+
+    const expectedAsc = asc(mixed);
+    const expectedDesc = desc(mixed);
+    expect(expectedAsc).toEqual([-10, -2, "-3"]);
+    expect(expectedDesc).toEqual(["-3", -2, -10]);
+    expect(asc([mixed[1]!, mixed[2]!, mixed[0]!])).toEqual(expectedAsc);
+    expect(asc([mixed[2]!, mixed[0]!, mixed[1]!])).toEqual(expectedAsc);
+    expect(desc([mixed[1]!, mixed[2]!, mixed[0]!])).toEqual(expectedDesc);
+    expect(desc([mixed[2]!, mixed[0]!, mixed[1]!])).toEqual(expectedDesc);
   });
 });
 

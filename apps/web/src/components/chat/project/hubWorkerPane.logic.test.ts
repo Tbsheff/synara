@@ -269,6 +269,40 @@ describe("resolveHubWorkerLinkedThreadAction", () => {
       }),
     ).toEqual({ kind: "navigate", threadId: EXTERNAL_THREAD });
   });
+
+  it("switches in-pane for descendants of indexed member threads even before membership refreshes", () => {
+    const childId = ThreadId.makeUnsafe("thread-worker-child");
+    const grandchildId = ThreadId.makeUnsafe("thread-worker-grandchild");
+    const parentThread = { projectId: OTHER_PROJECT_ID };
+    const childThread = { projectId: OTHER_PROJECT_ID, parentThreadId: WORKER_A };
+    const grandchildThread = { projectId: OTHER_PROJECT_ID, sourceThreadId: childId };
+    const memberOnly = new Set<ThreadId>([WORKER_A]);
+
+    expect(
+      resolveHubWorkerLinkedThreadAction({
+        targetThreadId: childId,
+        coordinatorThreadId: COORDINATOR_ID,
+        hubProjectId: HUB_PROJECT_ID,
+        memberThreadIds: memberOnly,
+        targetThread: childThread,
+      }),
+    ).toEqual({ kind: "switch", threadId: childId });
+
+    expect(
+      resolveHubWorkerLinkedThreadAction({
+        targetThreadId: grandchildId,
+        coordinatorThreadId: COORDINATOR_ID,
+        hubProjectId: HUB_PROJECT_ID,
+        memberThreadIds: memberOnly,
+        targetThread: grandchildThread,
+        threadsById: {
+          [WORKER_A]: parentThread,
+          [childId]: childThread,
+          [grandchildId]: grandchildThread,
+        },
+      }),
+    ).toEqual({ kind: "switch", threadId: grandchildId });
+  });
 });
 
 describe("resolveHubWorkerSwitchGroups", () => {

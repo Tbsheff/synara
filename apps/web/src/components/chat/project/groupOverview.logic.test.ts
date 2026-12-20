@@ -471,6 +471,34 @@ it("counts a linked worker once and ignores its unrelated neighbors and the coor
   ).toBe(0);
 });
 
+it("excludes sidechat threads from group attention counts and badges", () => {
+  const sidechat = makeThread({
+    id: ThreadId.makeUnsafe("t-sidechat"),
+    projectId: GROUP_ID,
+    sidechatSourceThreadId: COORDINATOR_THREAD_ID,
+    hasPendingUserInput: true,
+  });
+  const group = {
+    projectId: GROUP_ID,
+    coordinatorThreadId: COORDINATOR_THREAD_ID,
+    memberThreadIds: new Set<ThreadId>(),
+  };
+  const count = createGroupAttentionCountSelector(group);
+  const badge = createGroupNeedsAttentionSelector({ groups: new Map([[GROUP_ID, group]]) });
+  const state = stateWith({ [sidechat.id]: sidechat });
+
+  expect(
+    collectGroupThreadSummaries({
+      threads: [sidechat],
+      groupProjectId: GROUP_ID,
+      memberThreadIds: group.memberThreadIds,
+      coordinatorThreadId: COORDINATOR_THREAD_ID,
+    }),
+  ).toEqual([]);
+  expect(count(state)).toBe(0);
+  expect(badge(state)).toEqual(new Set());
+});
+
 describe("createGroupNeedsAttentionSelector", () => {
   it("flags the hub when a member thread waits, excluding the coordinator", () => {
     const waiting = makeThread({

@@ -22,7 +22,8 @@ export interface ExtractedPastedTexts {
 export const PASTED_TEXT_MIN_LINES = 25;
 export const PASTED_TEXT_MIN_CHARS = 4000;
 
-const TRAILING_PASTED_TEXT_BLOCK_PATTERN = /\n*<pasted_text>\n([\s\S]*?)\n<\/pasted_text>\s*$/;
+const TRAILING_PASTED_TEXT_CLOSER_PATTERN = /\n<\/pasted_text>\s*$/;
+const PASTED_TEXT_OPENER = "<pasted_text>\n";
 const PASTED_TEXT_ENTRY_PATTERN = /\[#(\d+)\]\n([\s\S]*?)\n\[\/#\1\]/g;
 
 interface SerializedPastedTextEntry {
@@ -166,16 +167,44 @@ function parsePastedTextEntries(block: string): ParsedPastedTextEntry[] {
   return parseJsonPastedTextEntries(block) ?? parseLegacyPastedTextEntries(block);
 }
 
+export function extractTrailingPastedTextBlock(prompt: string): {
+  readonly promptText: string;
+  readonly rawBlock: string;
+  readonly pastedTexts: ParsedPastedTextEntry[];
+} | null {
+  const closerMatch = TRAILING_PASTED_TEXT_CLOSER_PATTERN.exec(prompt);
+  if (!closerMatch) {
+    return null;
+  }
+  const contentEnd = closerMatch.index;
+  let searchFrom = contentEnd;
+  while (searchFrom >= 0) {
+    const openerIndex = prompt.lastIndexOf(PASTED_TEXT_OPENER, searchFrom);
+    if (openerIndex === -1) {
+      return null;
+    }
+    if (openerIndex === 0 || prompt[openerIndex - 1] === "\n") {
+      const content = prompt.slice(openerIndex + PASTED_TEXT_OPENER.length, contentEnd);
+      const pastedTexts = parsePastedTextEntries(content);
+      if (pastedTexts.length > 0) {
+        const promptText = prompt.slice(0, openerIndex).replace(/\n+$/, "");
+        return {
+          promptText,
+          rawBlock: prompt.slice(openerIndex).trim(),
+          pastedTexts,
+        };
+      }
+    }
+    searchFrom = openerIndex - 1;
+  }
+  return null;
+}
+
 export function extractTrailingPastedTexts(prompt: string): ExtractedPastedTexts {
-  const match = TRAILING_PASTED_TEXT_BLOCK_PATTERN.exec(prompt);
-  if (!match) {
+  const block = extractTrailingPastedTextBlock(prompt);
+  if (!block) {
     return { promptText: prompt, pastedTexts: [], previewTitle: null };
   }
-  const promptText = prompt.slice(0, match.index).replace(/\n+$/, "");
-  const pastedTexts = parsePastedTextEntries(match[1] ?? "");
-  const previewTitle =
-    pastedTexts.length > 0
-      ? pastedTexts.map((entry) => pastedTextTitle(entry.text)).join("\n")
-      : null;
-  return { promptText, pastedTexts, previewTitle };
+  const previewTitle = block.pastedTexts.map((entry) => pastedTextTitle(entry.text)).join("\n");
+  return { promptText: block.promptText, pastedTexts: block.pastedTexts, previewTitle };
 }

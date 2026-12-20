@@ -99,6 +99,8 @@ export function useChatProjectScripts({
         return null;
       }
       const targetTerminalId = randomTerminalId();
+      let closedBaseTerminal = false;
+      let openedReplacementTerminal = false;
 
       // React Compiler cannot lower value blocks directly inside `try`; keep them in the nested function.
       const runScriptInTargetTerminal = async () => {
@@ -114,6 +116,7 @@ export function useChatProjectScripts({
           worktreePath: options?.worktreePath ?? activeThread.worktreePath ?? null,
           ...(options?.env ? { env: options.env } : {}),
           onOpened: () => {
+            openedReplacementTerminal = true;
             storeEnsureDockTerminal(terminalThreadId, targetPaneId, targetTerminalId);
             const dockStore = useRightDockStore.getState();
             if (
@@ -136,6 +139,14 @@ export function useChatProjectScripts({
         }
       };
 
+      const restoreClosedPaneTerminal = () => {
+        if (!closedBaseTerminal || openedReplacementTerminal) return;
+        const currentDock = selectRightDockState(activeThreadId)(useRightDockStore.getState());
+        if (currentDock.panes.some((pane) => pane.id === targetPaneId)) {
+          storeEnsureDockTerminal(terminalThreadId, targetPaneId);
+        }
+      };
+
       pendingScriptThreads.current.add(activeThreadId);
       try {
         // Hydration omits client activity, so the server must verify an owned session is idle; an unmapped pane must never borrow a sibling's ID.
@@ -148,11 +159,13 @@ export function useChatProjectScripts({
             deleteHistory: false,
           });
           useTerminalStateStore.getState().closeTerminal(terminalThreadId, baseTerminalId);
+          closedBaseTerminal = true;
         }
         await runScriptInTargetTerminal();
         pendingScriptThreads.current.delete(activeThreadId);
         return { threadId: terminalThreadId, terminalId: targetTerminalId };
       } catch (error) {
+        restoreClosedPaneTerminal();
         pendingScriptThreads.current.delete(activeThreadId);
         setThreadError(
           activeThreadId,

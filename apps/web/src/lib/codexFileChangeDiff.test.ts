@@ -41,6 +41,13 @@ describe("codexFileChangeDiff", () => {
     );
   });
 
+  it("preserves trailing spaces on the final line of an update hunk", () => {
+    const hunks = "@@ -1 +1 @@\n-old\n+new  \n";
+    expect(codexFileChangeDiff([{ path: "/work/a", kind: { type: "update" }, diff: hunks }])).toBe(
+      "--- /work/a\n+++ /work/a\n@@ -1 +1 @@\n-old\n+new  ",
+    );
+  });
+
   it("leaves out what it cannot place, including the marker of a cut list", () => {
     expect(
       codexFileChangeDiff([

@@ -46,6 +46,18 @@ const LR_ROW_GAP = 22;
 const TD_COL_GAP = 32;
 const TD_ROW_GAP = 48;
 const ARROW_CLEARANCE = 2.5;
+const LABEL_HALF_HEIGHT = 10;
+const SKIP_LANE_OFFSET = 28;
+const SKIP_LANE_STEP = 26;
+const SELF_LOOP_RISE_BASE = 36;
+const SELF_LOOP_RISE_STEP = 26;
+const SELF_LOOP_OUT_BASE = 38;
+const SELF_LOOP_OUT_STEP = 28;
+const PARALLEL_LR_LABEL_STEP = 32;
+
+function estimateEdgeLabelWidth(label: string | undefined): number {
+  return label ? Math.max(40, Math.round(label.length * 6.3 + 18)) : 0;
+}
 
 function estimateNodeWidth(
   label: string,
@@ -212,13 +224,101 @@ function orderLayersBarycenter(
 interface MeasuredDiagram {
   readonly widthById: Map<string, number>;
   readonly heightById: Map<string, number>;
+  readonly selfLoopTopById: Map<string, number>;
+  readonly selfLoopRightById: Map<string, number>;
   readonly layerWidth: number[];
   readonly layerMaxHeight: number[];
   readonly lrColGaps: number[];
+  readonly padLeft: number;
+  readonly padTop: number;
   readonly contentWidth: number;
   readonly contentHeight: number;
   readonly width: number;
   readonly height: number;
+}
+
+function collectSelfLoopHeadroom(
+  edges: readonly DiagramEdgeInput[],
+  direction: "LR" | "TD",
+): {
+  readonly selfLoopTopById: Map<string, number>;
+  readonly selfLoopRightById: Map<string, number>;
+} {
+  const selfLoopTopById = new Map<string, number>();
+  const selfLoopRightById = new Map<string, number>();
+  const loopsByNode = new Map<string, DiagramEdgeInput[]>();
+
+  for (const edge of edges) {
+    if (edge.from !== edge.to) continue;
+    const list = loopsByNode.get(edge.from) ?? [];
+    list.push(edge);
+    loopsByNode.set(edge.from, list);
+  }
+
+  for (const [nodeId, loops] of loopsByNode) {
+    if (direction === "LR") {
+      const topRise = SELF_LOOP_RISE_BASE + (loops.length - 1) * SELF_LOOP_RISE_STEP;
+      selfLoopTopById.set(nodeId, topRise + LABEL_HALF_HEIGHT + 8);
+    } else {
+      let maxRight = 0;
+      loops.forEach((edge, loopIndex) => {
+        const labelW = estimateEdgeLabelWidth(edge.label);
+        const loopOut =
+          Math.max(SELF_LOOP_OUT_BASE, labelW / 2 + 16) + loopIndex * SELF_LOOP_OUT_STEP;
+        maxRight = Math.max(maxRight, loopOut + Math.max(labelW / 2, 10) + 10);
+      });
+      selfLoopRightById.set(nodeId, Math.ceil(maxRight));
+    }
+  }
+
+  return { selfLoopTopById, selfLoopRightById };
+}
+
+function computeParallelEdgeMargins(
+  edges: readonly DiagramEdgeInput[],
+  layerById: ReadonlyMap<string, number>,
+  direction: "LR" | "TD",
+  widthById: ReadonlyMap<string, number>,
+  heightById: ReadonlyMap<string, number>,
+): { readonly extraTop: number; readonly extraLeft: number } {
+  const groups = new Map<
+    string,
+    { readonly srcId: string; readonly dstId: string; count: number; maxLabelW: number }
+  >();
+  for (const edge of edges) {
+    if (edge.from === edge.to) continue;
+    const fromLayer = layerById.get(edge.from);
+    const toLayer = layerById.get(edge.to);
+    if (fromLayer === undefined || toLayer === undefined || toLayer - fromLayer !== 1) continue;
+    const key = `${edge.from}\x1f${edge.to}`;
+    const existing = groups.get(key);
+    const labelW = estimateEdgeLabelWidth(edge.label);
+    if (existing) {
+      existing.count += 1;
+      existing.maxLabelW = Math.max(existing.maxLabelW, labelW);
+    } else {
+      groups.set(key, { srcId: edge.from, dstId: edge.to, count: 1, maxLabelW: labelW });
+    }
+  }
+
+  let extraTop = 0;
+  let extraLeft = 0;
+  for (const group of groups.values()) {
+    if (group.count <= 1) continue;
+    const halfSpan = (group.count - 1) / 2;
+    if (direction === "LR") {
+      const minH = Math.min(heightById.get(group.srcId) ?? 52, heightById.get(group.dstId) ?? 52);
+      const needed = halfSpan * PARALLEL_LR_LABEL_STEP + LABEL_HALF_HEIGHT - minH / 2;
+      extraTop = Math.max(extraTop, Math.ceil(needed));
+    } else {
+      const minW = Math.min(widthById.get(group.srcId) ?? 156, widthById.get(group.dstId) ?? 156);
+      const spreadX = Math.max(48, group.maxLabelW + 14);
+      const needed = halfSpan * spreadX + group.maxLabelW / 2 - minW / 2;
+      extraLeft = Math.max(extraLeft, Math.ceil(needed));
+    }
+  }
+
+  return { extraTop, extraLeft };
 }
 
 function computeLrColumnGaps(
@@ -260,6 +360,8 @@ function computeDiagramContentSize(
   direction: "LR" | "TD",
   widthById: ReadonlyMap<string, number>,
   heightById: ReadonlyMap<string, number>,
+  selfLoopTopById: ReadonlyMap<string, number>,
+  selfLoopRightById: ReadonlyMap<string, number>,
   layerWidth: readonly number[],
   layerMaxHeight: readonly number[],
   lrColGaps: readonly number[],
@@ -271,7 +373,11 @@ function computeDiagramContentSize(
     for (let layer = 0; layer < layerCount; layer += 1) {
       const items = layers.get(layer) ?? [];
       const colH =
-        items.reduce((sum, node) => sum + (heightById.get(node.id) ?? 56), 0) +
+        items.reduce(
+          (sum, node) =>
+            sum + (selfLoopTopById.get(node.id) ?? 0) + (heightById.get(node.id) ?? 56),
+          0,
+        ) +
         Math.max(0, items.length - 1) * LR_ROW_GAP;
       contentHeight = Math.max(contentHeight, colH);
     }
@@ -281,7 +387,11 @@ function computeDiagramContentSize(
   for (let layer = 0; layer < layerCount; layer += 1) {
     const items = layers.get(layer) ?? [];
     const rowSpan =
-      items.reduce((sum, node) => sum + (widthById.get(node.id) ?? 180), 0) +
+      items.reduce(
+        (sum, node) =>
+          sum + (widthById.get(node.id) ?? 180) + (selfLoopRightById.get(node.id) ?? 0),
+        0,
+      ) +
       Math.max(0, items.length - 1) * TD_COL_GAP;
     contentWidth = Math.max(contentWidth, rowSpan);
   }
@@ -322,8 +432,18 @@ function measureDiagramLayers(
     layerMaxHeight.push(maxH);
   }
 
+  const { selfLoopTopById, selfLoopRightById } = collectSelfLoopHeadroom(block.edges, direction);
+  const { extraTop, extraLeft } = computeParallelEdgeMargins(
+    block.edges,
+    layerById,
+    direction,
+    widthById,
+    heightById,
+  );
+  const padLeft = PAD + extraLeft;
+  const padTop = PAD + extraTop;
   const skipEdgeCount = countSkipEdges(block.edges, layerById);
-  const extraGutter = skipEdgeCount > 0 ? 32 + Math.min(4, skipEdgeCount) * 26 : 0;
+  const extraGutter = skipEdgeCount > 0 ? 32 + skipEdgeCount * SKIP_LANE_STEP : 0;
   const lrColGaps = direction === "LR" ? computeLrColumnGaps(layerCount, block, layerById) : [];
   const { contentWidth, contentHeight } = computeDiagramContentSize(
     layers,
@@ -331,6 +451,8 @@ function measureDiagramLayers(
     direction,
     widthById,
     heightById,
+    selfLoopTopById,
+    selfLoopRightById,
     layerWidth,
     layerMaxHeight,
     lrColGaps,
@@ -339,13 +461,21 @@ function measureDiagramLayers(
   return {
     widthById,
     heightById,
+    selfLoopTopById,
+    selfLoopRightById,
     layerWidth,
     layerMaxHeight,
     lrColGaps,
+    padLeft,
+    padTop,
     contentWidth,
     contentHeight,
-    width: Math.round(PAD * 2 + contentWidth + (direction === "TD" ? extraGutter : 0)),
-    height: Math.round(PAD * 2 + contentHeight + (direction === "LR" ? extraGutter : 0)),
+    width: Math.round(
+      padLeft + PAD + extraLeft + contentWidth + (direction === "TD" ? extraGutter : 0),
+    ),
+    height: Math.round(
+      padTop + PAD + extraTop + contentHeight + (direction === "LR" ? extraGutter : 0),
+    ),
   };
 }
 
@@ -386,34 +516,47 @@ function positionDiagramNodes(
 } {
   const nodeById = new Map<string, PositionedDiagramNode>();
   const positionedNodes: PositionedDiagramNode[] = [];
-  let cursorX = PAD;
-  let cursorY = PAD;
+  let cursorX = measured.padLeft;
+  let cursorY = measured.padTop;
 
   for (let layer = 0; layer < layerCount; layer += 1) {
     const items = layers.get(layer) ?? [];
     if (direction === "TD") {
       const rowH = measured.layerMaxHeight[layer] ?? 56;
       const rowSpan =
-        items.reduce((sum, node) => sum + (measured.widthById.get(node.id) ?? 180), 0) +
+        items.reduce(
+          (sum, node) =>
+            sum +
+            (measured.widthById.get(node.id) ?? 180) +
+            (measured.selfLoopRightById.get(node.id) ?? 0),
+          0,
+        ) +
         Math.max(0, items.length - 1) * TD_COL_GAP;
-      let x = PAD + Math.max(0, (measured.contentWidth - rowSpan) / 2);
+      let x = measured.padLeft + Math.max(0, (measured.contentWidth - rowSpan) / 2);
       for (const node of items) {
         const w = measured.widthById.get(node.id) ?? 180;
         const h = measured.heightById.get(node.id) ?? 56;
         const positioned = makePositionedNode(node, layer, x, cursorY + (rowH - h) / 2, w, h);
         nodeById.set(node.id, positioned);
         positionedNodes.push(positioned);
-        x += w + TD_COL_GAP;
+        x += w + (measured.selfLoopRightById.get(node.id) ?? 0) + TD_COL_GAP;
       }
       cursorY += rowH + TD_ROW_GAP;
     } else {
       const colW = measured.layerWidth[layer] ?? 160;
       const colH =
-        items.reduce((sum, node) => sum + (measured.heightById.get(node.id) ?? 56), 0) +
+        items.reduce(
+          (sum, node) =>
+            sum +
+            (measured.selfLoopTopById.get(node.id) ?? 0) +
+            (measured.heightById.get(node.id) ?? 56),
+          0,
+        ) +
         Math.max(0, items.length - 1) * LR_ROW_GAP;
-      let y = PAD + Math.max(0, (measured.contentHeight - colH) / 2);
+      let y = measured.padTop + Math.max(0, (measured.contentHeight - colH) / 2);
       for (const node of items) {
         const h = measured.heightById.get(node.id) ?? 56;
+        y += measured.selfLoopTopById.get(node.id) ?? 0;
         const positioned = makePositionedNode(node, layer, cursorX, y, colW, h);
         nodeById.set(node.id, positioned);
         positionedNodes.push(positioned);
@@ -425,20 +568,61 @@ function positionDiagramNodes(
   return { nodeById, positionedNodes };
 }
 
+function routeSelfLoopEdge(
+  node: PositionedDiagramNode,
+  direction: "LR" | "TD",
+  loopIndex: number,
+  labelWidth: number,
+): { readonly path: string; readonly labelX: number; readonly labelY: number } {
+  if (direction === "LR") {
+    const spread = Math.min(26, node.width * 0.22);
+    const x1 = node.cx - spread;
+    const y1 = node.y;
+    const x2 = node.cx + spread;
+    const y2 = node.y - ARROW_CLEARANCE;
+    const rise = SELF_LOOP_RISE_BASE + loopIndex * SELF_LOOP_RISE_STEP;
+    const controlY = y1 - (rise * 4) / 3;
+    const path = `M ${x1.toFixed(1)} ${y1} C ${(x1 - 14).toFixed(1)} ${controlY.toFixed(1)}, ${(x2 + 14).toFixed(1)} ${controlY.toFixed(1)}, ${x2.toFixed(1)} ${y2}`;
+    return { path, labelX: node.cx, labelY: node.y - rise };
+  }
+  const spread = Math.min(16, node.height * 0.25);
+  const x1 = node.x + node.width;
+  const y1 = node.cy - spread;
+  const x2 = node.x + node.width + ARROW_CLEARANCE;
+  const y2 = node.cy + spread;
+  const out = Math.max(SELF_LOOP_OUT_BASE, labelWidth / 2 + 16) + loopIndex * SELF_LOOP_OUT_STEP;
+  const controlX = x1 + (out * 4) / 3;
+  const path = `M ${x1} ${y1.toFixed(1)} C ${controlX.toFixed(1)} ${(y1 - 12).toFixed(1)}, ${controlX.toFixed(1)} ${(y2 + 12).toFixed(1)}, ${x2} ${y2.toFixed(1)}`;
+  return { path, labelX: x1 + out, labelY: node.cy };
+}
+
 function routeAdjacentTdEdge(
   src: PositionedDiagramNode,
   dst: PositionedDiagramNode,
+  parallel: { readonly slot: number; readonly count: number; readonly maxLabelWidth: number },
 ): { readonly path: string; readonly labelX: number; readonly labelY: number } {
-  const x1 = src.cx;
   const y1 = src.y + src.height;
-  const x2 = dst.cx;
   const y2 = dst.y - ARROW_CLEARANCE;
   const dy = Math.max(12, y2 - y1);
-  const path =
-    Math.abs(x1 - x2) < 2
-      ? `M ${x1} ${y1} L ${x2} ${y2}`
-      : `M ${x1} ${y1} C ${x1} ${(y1 + dy * 0.48).toFixed(1)}, ${x2} ${(y2 - dy * 0.48).toFixed(1)}, ${x2} ${y2}`;
-  return { path, labelX: (x1 + x2) / 2, labelY: (y1 + y2) / 2 };
+  if (parallel.count <= 1) {
+    const x1 = src.cx;
+    const x2 = dst.cx;
+    const path =
+      Math.abs(x1 - x2) < 2
+        ? `M ${x1} ${y1} L ${x2} ${y2}`
+        : `M ${x1} ${y1} C ${x1} ${(y1 + dy * 0.48).toFixed(1)}, ${x2} ${(y2 - dy * 0.48).toFixed(1)}, ${x2} ${y2}`;
+    return { path, labelX: (x1 + x2) / 2, labelY: (y1 + y2) / 2 };
+  }
+  const offsetIndex = parallel.slot - (parallel.count - 1) / 2;
+  const portSpan = Math.min(22, (Math.min(src.width, dst.width) * 0.55) / (parallel.count - 1));
+  const portOffset = offsetIndex * portSpan;
+  const x1 = src.cx + portOffset;
+  const x2 = dst.cx + portOffset;
+  const spreadX = Math.max(48, parallel.maxLabelWidth + 14);
+  const midX = (src.cx + dst.cx) / 2 + offsetIndex * spreadX;
+  const cx = (x1 + x2) / 2 + (midX - (x1 + x2) / 2) / 0.75;
+  const path = `M ${x1.toFixed(1)} ${y1} C ${cx.toFixed(1)} ${(y1 + dy * 0.35).toFixed(1)}, ${cx.toFixed(1)} ${(y2 - dy * 0.35).toFixed(1)}, ${x2.toFixed(1)} ${y2}`;
+  return { path, labelX: midX, labelY: (y1 + y2) / 2 };
 }
 
 function routeSkipTdEdge(
@@ -462,17 +646,29 @@ function routeSkipTdEdge(
 function routeAdjacentLrEdge(
   src: PositionedDiagramNode,
   dst: PositionedDiagramNode,
+  parallel: { readonly slot: number; readonly count: number },
 ): { readonly path: string; readonly labelX: number; readonly labelY: number } {
   const x1 = src.x + src.width;
-  const y1 = src.cy;
   const x2 = dst.x - ARROW_CLEARANCE;
-  const y2 = dst.cy;
   const dx = Math.max(12, x2 - x1);
-  const flat = Math.abs(y1 - y2) < 2;
-  const path = flat
-    ? `M ${x1} ${y1} L ${x2} ${y2}`
-    : `M ${x1} ${y1} C ${(x1 + dx * 0.48).toFixed(1)} ${y1}, ${(x2 - dx * 0.48).toFixed(1)} ${y2}, ${x2} ${y2}`;
-  return { path, labelX: (x1 + x2) / 2, labelY: flat ? y1 - 12 : (y1 + y2) / 2 };
+  if (parallel.count <= 1) {
+    const y1 = src.cy;
+    const y2 = dst.cy;
+    const flat = Math.abs(y1 - y2) < 2;
+    const path = flat
+      ? `M ${x1} ${y1} L ${x2} ${y2}`
+      : `M ${x1} ${y1} C ${(x1 + dx * 0.48).toFixed(1)} ${y1}, ${(x2 - dx * 0.48).toFixed(1)} ${y2}, ${x2} ${y2}`;
+    return { path, labelX: (x1 + x2) / 2, labelY: flat ? y1 - 12 : (y1 + y2) / 2 };
+  }
+  const offsetIndex = parallel.slot - (parallel.count - 1) / 2;
+  const portSpan = Math.min(14, (Math.min(src.height, dst.height) * 0.5) / (parallel.count - 1));
+  const portOffset = offsetIndex * portSpan;
+  const y1 = src.cy + portOffset;
+  const y2 = dst.cy + portOffset;
+  const midY = (src.cy + dst.cy) / 2 + offsetIndex * PARALLEL_LR_LABEL_STEP;
+  const cy = (y1 + y2) / 2 + (midY - (y1 + y2) / 2) / 0.75;
+  const path = `M ${x1} ${y1.toFixed(1)} C ${(x1 + dx * 0.35).toFixed(1)} ${cy.toFixed(1)}, ${(x2 - dx * 0.35).toFixed(1)} ${cy.toFixed(1)}, ${x2} ${y2.toFixed(1)}`;
+  return { path, labelX: (x1 + x2) / 2, labelY: midY };
 }
 
 function routeSkipLrEdge(
@@ -511,30 +707,91 @@ function buildPositionedEdges(
     edgeKeySets.set(node.id, new Set<string>());
   }
 
+  const adjacentGroups = new Map<string, { count: number; maxLabelWidth: number }>();
+  for (const edge of edges) {
+    const src = nodeById.get(edge.from);
+    const dst = nodeById.get(edge.to);
+    if (!src || !dst || src.id === dst.id || dst.layer - src.layer !== 1) continue;
+    const pairKey = `${src.id}\x1f${dst.id}`;
+    const group = adjacentGroups.get(pairKey);
+    const labelW = estimateEdgeLabelWidth(edge.label);
+    if (group) {
+      group.count += 1;
+      group.maxLabelWidth = Math.max(group.maxLabelWidth, labelW);
+    } else {
+      adjacentGroups.set(pairKey, { count: 1, maxLabelWidth: labelW });
+    }
+  }
+
+  const adjacentSlotByPair = new Map<string, number>();
+  const selfLoopCountByNode = new Map<string, number>();
   const positionedEdges: PositionedDiagramEdge[] = [];
   let skipLaneIndex = 0;
 
   edges.forEach((edge, index) => {
     const src = nodeById.get(edge.from);
     const dst = nodeById.get(edge.to);
-    if (!src || !dst || src.id === dst.id) return;
+    if (!src || !dst) return;
 
     const key = `${edge.from}->${edge.to}:${index}`;
+    const labelWidth = estimateEdgeLabelWidth(edge.label);
+    edgeKeySets.get(src.id)?.add(key);
+
+    if (src.id === dst.id) {
+      const loopIndex = selfLoopCountByNode.get(src.id) ?? 0;
+      selfLoopCountByNode.set(src.id, loopIndex + 1);
+      const routed = routeSelfLoopEdge(src, direction, loopIndex, labelWidth);
+      positionedEdges.push({
+        key,
+        from: edge.from,
+        to: edge.to,
+        label: edge.label,
+        style: edge.style ?? "solid",
+        path: routed.path,
+        labelX: Math.round(routed.labelX),
+        labelY: Math.round(routed.labelY),
+        labelWidth,
+      });
+      return;
+    }
+
     neighborSets.get(src.id)?.add(dst.id);
     neighborSets.get(dst.id)?.add(src.id);
-    edgeKeySets.get(src.id)?.add(key);
     edgeKeySets.get(dst.id)?.add(key);
 
     const isAdjacent = dst.layer - src.layer === 1;
     let routed: { readonly path: string; readonly labelX: number; readonly labelY: number };
-    if (direction === "TD") {
-      routed = isAdjacent
-        ? routeAdjacentTdEdge(src, dst)
-        : routeSkipTdEdge(src, dst, PAD + measured.contentWidth + 28 + skipLaneIndex++ * 26);
+    if (isAdjacent) {
+      const pairKey = `${src.id}\x1f${dst.id}`;
+      const group = adjacentGroups.get(pairKey) ?? { count: 1, maxLabelWidth: labelWidth };
+      const slot = adjacentSlotByPair.get(pairKey) ?? 0;
+      adjacentSlotByPair.set(pairKey, slot + 1);
+      routed =
+        direction === "TD"
+          ? routeAdjacentTdEdge(src, dst, {
+              slot,
+              count: group.count,
+              maxLabelWidth: group.maxLabelWidth,
+            })
+          : routeAdjacentLrEdge(src, dst, { slot, count: group.count });
+    } else if (direction === "TD") {
+      routed = routeSkipTdEdge(
+        src,
+        dst,
+        measured.padLeft +
+          measured.contentWidth +
+          SKIP_LANE_OFFSET +
+          skipLaneIndex++ * SKIP_LANE_STEP,
+      );
     } else {
-      routed = isAdjacent
-        ? routeAdjacentLrEdge(src, dst)
-        : routeSkipLrEdge(src, dst, PAD + measured.contentHeight + 28 + skipLaneIndex++ * 26);
+      routed = routeSkipLrEdge(
+        src,
+        dst,
+        measured.padTop +
+          measured.contentHeight +
+          SKIP_LANE_OFFSET +
+          skipLaneIndex++ * SKIP_LANE_STEP,
+      );
     }
 
     positionedEdges.push({
@@ -546,7 +803,7 @@ function buildPositionedEdges(
       path: routed.path,
       labelX: Math.round(routed.labelX),
       labelY: Math.round(routed.labelY),
-      labelWidth: edge.label ? Math.max(40, Math.round(edge.label.length * 6.3 + 18)) : 0,
+      labelWidth,
     });
   });
 
@@ -656,9 +913,18 @@ export function layoutInlineVisualDiagram(block: InlineVisualDiagramBlock): Diag
     measured,
   );
 
+  let width = measured.width;
+  let height = measured.height;
+  for (const edge of positionedEdges) {
+    const labelRight = edge.labelX + edge.labelWidth / 2 + PAD;
+    const labelBottom = edge.labelY + LABEL_HALF_HEIGHT + PAD;
+    if (labelRight > width) width = Math.ceil(labelRight);
+    if (labelBottom > height) height = Math.ceil(labelBottom);
+  }
+
   const layout: DiagramLayout = {
-    width: measured.width,
-    height: measured.height,
+    width,
+    height,
     nodes: positionedNodes,
     edges: positionedEdges,
     neighborIdsByNode: neighborSets,

@@ -83,6 +83,7 @@ export type AutomationFormState = {
   readonly timeOfDay: string;
   readonly dayOfWeek: string;
   readonly onceRunAt: string;
+  readonly onceRunAtIso?: string;
   readonly cronExpression: string;
   readonly timezone: string;
   readonly runtimeMode: RuntimeMode;
@@ -181,6 +182,80 @@ export function scheduleFromKind(
   }
 }
 
+const DATETIME_LOCAL_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+
+interface LocalWallClockParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+  readonly millisecond: number;
+}
+
+function isInRange(value: number, min: number, max: number): boolean {
+  return value >= min && value <= max;
+}
+
+function isValidWallClockRange(parts: LocalWallClockParts): boolean {
+  return (
+    isInRange(parts.month, 1, 12) &&
+    isInRange(parts.day, 1, 31) &&
+    isInRange(parts.hour, 0, 23) &&
+    isInRange(parts.minute, 0, 59) &&
+    isInRange(parts.second, 0, 59)
+  );
+}
+
+function matchesWallClockDate(date: Date, parts: LocalWallClockParts): boolean {
+  return (
+    date.getFullYear() === parts.year &&
+    date.getMonth() + 1 === parts.month &&
+    date.getDate() === parts.day &&
+    date.getHours() === parts.hour &&
+    date.getMinutes() === parts.minute &&
+    date.getSeconds() === parts.second
+  );
+}
+
+export function parseDatetimeLocal(value: string): Date | null {
+  const match = DATETIME_LOCAL_PATTERN.exec(value.trim());
+  if (!match) {
+    return null;
+  }
+  const parts: LocalWallClockParts = {
+    year: Number.parseInt(match[1] ?? "", 10),
+    month: Number.parseInt(match[2] ?? "", 10),
+    day: Number.parseInt(match[3] ?? "", 10),
+    hour: Number.parseInt(match[4] ?? "", 10),
+    minute: Number.parseInt(match[5] ?? "", 10),
+    second: match[6] ? Number.parseInt(match[6], 10) : 0,
+    millisecond: match[7] ? Number.parseInt(match[7].padEnd(3, "0"), 10) : 0,
+  };
+  if (!isValidWallClockRange(parts)) {
+    return null;
+  }
+  const date = new Date(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+    parts.millisecond,
+  );
+  return !Number.isNaN(date.getTime()) && matchesWallClockDate(date, parts) ? date : null;
+}
+
+export function automationOnceRunAtError(value: string): string | null {
+  if (!value.trim()) {
+    return t("automation:pickARunTime");
+  }
+  return parseDatetimeLocal(value) ? null : t("automation:setAValidTime");
+}
+
 export function datetimeLocalFromIso(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -190,10 +265,8 @@ export function datetimeLocalFromIso(value: string): string {
 }
 
 export function isoFromDatetimeLocal(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? new Date(Date.now() + 15 * 60_000).toISOString()
-    : date.toISOString();
+  const date = parseDatetimeLocal(value);
+  return date ? date.toISOString() : new Date(Date.now() + 15 * 60_000).toISOString();
 }
 
 export function updateWeeklyScheduleDay(
@@ -475,6 +548,8 @@ export function formFromDefinition(
     schedule,
     definition ? LEGACY_WALL_CLOCK_TIMEZONE : localTimezone(),
   );
+  const defaultOnceRunAtIso =
+    schedule.type === "once" ? schedule.runAt : new Date(Date.now() + 15 * 60_000).toISOString();
   return {
     name: definition?.name ?? "",
     projectId: definition?.projectId ?? fallbackProjectId,
@@ -494,10 +569,8 @@ export function formFromDefinition(
         ? schedule.timeOfDay
         : "09:00",
     dayOfWeek: schedule.type === "weekly" ? String(schedule.dayOfWeek) : "1",
-    onceRunAt:
-      schedule.type === "once"
-        ? datetimeLocalFromIso(schedule.runAt)
-        : datetimeLocalFromIso(new Date(Date.now() + 15 * 60_000).toISOString()),
+    onceRunAt: datetimeLocalFromIso(defaultOnceRunAtIso),
+    onceRunAtIso: defaultOnceRunAtIso,
     cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 * * *",
     timezone,
     runtimeMode: definition?.runtimeMode ?? "approval-required",
@@ -539,6 +612,11 @@ export function applyScheduleToForm(
         : form.timeOfDay,
     dayOfWeek: schedule.type === "weekly" ? String(schedule.dayOfWeek) : form.dayOfWeek,
     onceRunAt: schedule.type === "once" ? datetimeLocalFromIso(schedule.runAt) : form.onceRunAt,
+    ...(schedule.type === "once"
+      ? { onceRunAtIso: schedule.runAt }
+      : form.onceRunAtIso !== undefined
+        ? { onceRunAtIso: form.onceRunAtIso }
+        : {}),
     cronExpression: schedule.type === "cron" ? schedule.expression : form.cronExpression,
     timezone,
   };
@@ -551,8 +629,18 @@ export function scheduleFromForm(form: AutomationFormState): AutomationSchedule 
       return { type: "interval", everySeconds: 3600 };
     case "manual":
       return { type: "manual" };
-    case "once":
+    case "once": {
+      if (form.onceRunAtIso) {
+        const preservedDate = new Date(form.onceRunAtIso);
+        if (
+          !Number.isNaN(preservedDate.getTime()) &&
+          datetimeLocalFromIso(form.onceRunAtIso) === form.onceRunAt
+        ) {
+          return { type: "once", runAt: preservedDate.toISOString() };
+        }
+      }
       return { type: "once", runAt: isoFromDatetimeLocal(form.onceRunAt) };
+    }
     case "custom": {
       const amount = Math.max(1, Number.parseInt(form.intervalAmount, 10) || 1);
       return {
@@ -580,8 +668,8 @@ export function scheduleFromForm(form: AutomationFormState): AutomationSchedule 
 function maxIterationsFromForm(form: Pick<AutomationFormState, "maxIterations">): number | null {
   const trimmed = form.maxIterations.trim();
   if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number.parseInt(trimmed, 10);
-  return parsed > 0 ? parsed : null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function automationFastIntervalLimitMessage(form: AutomationFormState): string | null {
@@ -775,7 +863,10 @@ export function automationFormSubmitBlockReason(
   }
   if (form.scheduleKind === "cron" && !form.cronExpression.trim())
     return t("automation:addACronExpression");
-  if (form.scheduleKind === "once" && !form.onceRunAt.trim()) return t("automation:pickARunTime");
+  if (form.scheduleKind === "once") {
+    const onceRunAtError = automationOnceRunAtError(form.onceRunAt);
+    if (onceRunAtError) return onceRunAtError;
+  }
   if (
     (form.scheduleKind === "daily" ||
       form.scheduleKind === "weekdays" ||

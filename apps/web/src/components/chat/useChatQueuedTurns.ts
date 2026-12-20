@@ -232,6 +232,7 @@ export function useChatQueuedTurns({
         queuedTurn.kind === "chat" ? queuedTurn.browserAnnotations : [];
       const restoredFileComments = queuedTurn.kind === "chat" ? queuedTurn.fileComments : [];
       promptRef.current = nextPrompt;
+      useComposerDraftStore.getState().stashComposerDraftForQueueEdit(activeThread.id);
       clearComposerDraftContent(activeThread.id);
       setComposerDraftPrompt(activeThread.id, nextPrompt);
       setDraftThreadContext(activeThread.id, {
@@ -381,12 +382,6 @@ export function useChatQueuedTurns({
             removeQueuedComposerTurnFromDraft(threadId, queuedTurnForSend.id);
             return;
           }
-          if (
-            getThreadFromState(useStore.getState(), threadId)?.claudeCacheReview == null &&
-            getThreadFromState(useStore.getState(), threadId)?.usageLimitRecovery == null
-          ) {
-            recordQueuedComposerAutoDispatchFailure(threadId, queuedTurnForSend.id);
-          }
           setQueuedAutoDispatchTick((tick) => tick + 1);
         },
       });
@@ -427,6 +422,7 @@ export function useChatQueuedTurns({
     if (!queuePause || activeThread?.usageLimitRecovery) {
       return;
     }
+    clearQueuedComposerAutoDispatchRetry(threadId);
     useComposerDraftStore.getState().resumeQueuedTurns(threadId, queuePause.turnId);
   }, [activeThread?.usageLimitRecovery, queuePause, threadId]);
 

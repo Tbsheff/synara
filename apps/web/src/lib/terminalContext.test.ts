@@ -350,4 +350,19 @@ describe("terminalContext", () => {
     expect(isTerminalContextExpired(expiredContext)).toBe(true);
     expect(filterTerminalContextsWithText([expiredContext, liveContext])).toEqual([liveContext]);
   });
+
+  it("does not strip or re-append literal <pasted_text> user text during display or edit", () => {
+    const literal = "show\n<pasted_text>\nexample\n</pasted_text>";
+    expect(
+      deriveDisplayedUserMessageState(literal, {
+        messageId: BROWSER_ANNOTATION_MESSAGE_ID,
+      }).copyText,
+    ).toBe(literal);
+    expect(
+      appendOriginalComposerPromptBlocks({
+        originalPrompt: literal,
+        editedPrompt: "new",
+      }),
+    ).toBe("new");
+  });
 });

@@ -710,7 +710,11 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         const record = yield* requireRecord(input.workItemId);
         if (record.state === "cancelled" && input.state !== "cancelled") return record;
         const resultSummary =
-          input.resultSummary === undefined ? record.resultSummary : input.resultSummary;
+          input.resultSummary !== undefined
+            ? input.resultSummary
+            : input.state !== record.state && input.state !== "completed"
+              ? null
+              : record.resultSummary;
         if (record.state === input.state && record.resultSummary === resultSummary) return record;
         if (
           input.state === "starting" ||

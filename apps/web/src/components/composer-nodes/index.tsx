@@ -253,9 +253,8 @@ export class ComposerMentionNode extends TextNode {
     threadId?: string,
     key?: NodeKey,
   ) {
-    const normalizedPath = path.startsWith("@") ? path.slice(1) : path;
-    super(formatComposerMentionToken(normalizedPath), key);
-    this.__path = normalizedPath;
+    super(formatComposerMentionToken(path), key);
+    this.__path = path;
     this.__kind = kind;
     this.__provider = provider;
     this.__threadId = threadId;

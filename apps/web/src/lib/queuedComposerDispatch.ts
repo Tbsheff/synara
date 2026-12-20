@@ -2,8 +2,12 @@ import type { AssistantDeliveryMode, MessageId, ThreadId } from "@synara/contrac
 
 import {
   persistModelSelectionBeforeRuntimeMode,
+  resolveQueuedTurnDispatchSettings,
   retargetQueuedTurnToThreadProvider,
+  turnStartDispatchFields,
 } from "../components/ChatView.logic";
+import { resolveComputerControlMode } from "../computerControlMode";
+import { useComputerStateStore } from "../computerStateStore";
 import { useComposerDraftStore, type QueuedComposerTurn } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
 import { clearPendingTurnDispatch, markPendingTurnDispatch } from "../pendingTurnDispatch";
@@ -38,6 +42,50 @@ import {
 import { waitForDraftThreadDispatchToSettle } from "./draftThreadDispatch";
 import { newCommandId, newMessageId } from "./utils";
 
+function hasQueuedTurnInDraftStore(threadId: ThreadId, queuedTurnId: string): boolean {
+  return (
+    useComposerDraftStore
+      .getState()
+      .draftsByThreadId[threadId]?.queuedTurns.some((entry) => entry.id === queuedTurnId) ?? false
+  );
+}
+
+function buildHeadlessQueuedTurnDispatchFields(
+  threadId: ThreadId,
+  queuedTurn: QueuedComposerTurn,
+  dispatchMode: "queue" | "steer",
+  assistantDeliveryMode: AssistantDeliveryMode,
+) {
+  const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
+  const queuedComputerMode = resolveComputerControlMode(
+    queuedTurn.computerControlMode,
+    queuedTurn.enableComputerControl,
+  );
+  const hasExplicitDraftComputerMode =
+    draft?.computerControlMode !== undefined || draft?.enableComputerControl !== undefined;
+  const liveComputerMode = hasExplicitDraftComputerMode
+    ? resolveComputerControlMode(draft?.computerControlMode, draft?.enableComputerControl)
+    : queuedComputerMode;
+  const liveComputerGeneration =
+    useComputerStateStore.getState().threadStatesByThreadId[threadId]?.controlGeneration ??
+    draft?.computerControlGeneration;
+  const dispatchSettings = resolveQueuedTurnDispatchSettings(
+    {
+      modelSelection: queuedTurn.modelSelection,
+      providerOptions: queuedTurn.providerOptionsForDispatch,
+      enableComputerControl: liveComputerMode !== "off",
+      computerControlMode: liveComputerMode,
+      computerControlGeneration: liveComputerGeneration,
+      assistantDeliveryMode,
+      runtimeMode: queuedTurn.runtimeMode,
+      interactionMode: queuedTurn.interactionMode,
+      envMode: queuedTurn.kind === "chat" ? queuedTurn.envMode : "local",
+    },
+    queuedTurn,
+  );
+  return turnStartDispatchFields(dispatchSettings, dispatchMode);
+}
+
 export async function dispatchQueuedComposerTurnHeadless(input: {
   threadId: ThreadId;
   queuedTurn: QueuedComposerTurn;
@@ -46,15 +94,19 @@ export async function dispatchQueuedComposerTurnHeadless(input: {
   messageId?: MessageId;
   onReconciledMessage?: (messageId: MessageId) => void;
 }): Promise<boolean> {
+  const wasQueuedAtStart = hasQueuedTurnInDraftStore(input.threadId, input.queuedTurn.id);
   return runComposerSendOnce(input.threadId, async () => {
     await waitForDraftThreadDispatchToSettle(input.threadId);
-    return dispatchQueuedComposerTurnOnce(input);
+    return dispatchQueuedComposerTurnOnce(input, wasQueuedAtStart);
   });
 }
 
 async function dispatchQueuedComposerTurnOnce(
   input: Parameters<typeof dispatchQueuedComposerTurnHeadless>[0],
+  wasQueuedAtStart: boolean,
 ): Promise<boolean> {
+  const isQueuedTurnStillPresent = () =>
+    !wasQueuedAtStart || hasQueuedTurnInDraftStore(input.threadId, input.queuedTurn.id);
   const api = readNativeApi();
   if (!api) {
     return false;
@@ -68,6 +120,10 @@ async function dispatchQueuedComposerTurnOnce(
     return true;
   }
 
+  if (!isQueuedTurnStillPresent()) {
+    return false;
+  }
+
   const thread = getThreadFromState(useStore.getState(), input.threadId);
   if (!thread || thread.claudeCacheReview != null || thread.usageLimitRecovery != null) {
     return false;
@@ -76,6 +132,12 @@ async function dispatchQueuedComposerTurnOnce(
   const createdAt = new Date().toISOString();
   const messageId = input.messageId ?? newMessageId();
   const queuedTurn = retargetQueuedTurnToThreadProvider(input.queuedTurn, thread);
+  const dispatchFields = buildHeadlessQueuedTurnDispatchFields(
+    input.threadId,
+    queuedTurn,
+    input.dispatchMode,
+    input.assistantDeliveryMode,
+  );
 
   if (queuedTurn.kind === "plan-follow-up") {
     const trimmed = queuedTurn.text.trim();
@@ -108,6 +170,13 @@ async function dispatchQueuedComposerTurnOnce(
         queuedTurn,
         createdAt,
       });
+      if (
+        !isQueuedTurnStillPresent() ||
+        getThreadFromState(useStore.getState(), input.threadId)?.usageLimitRecovery
+      ) {
+        clearPendingTurnDispatch(input.threadId);
+        return false;
+      }
       useComposerDraftStore
         .getState()
         .setInteractionMode(input.threadId, queuedTurn.interactionMode);
@@ -123,14 +192,7 @@ async function dispatchQueuedComposerTurnOnce(
             text: outgoingMessageText,
             attachments: [],
           },
-          modelSelection: queuedTurn.modelSelection,
-          ...(queuedTurn.providerOptionsForDispatch
-            ? { providerOptions: queuedTurn.providerOptionsForDispatch }
-            : {}),
-          assistantDeliveryMode: input.assistantDeliveryMode,
-          dispatchMode: input.dispatchMode,
-          runtimeMode: queuedTurn.runtimeMode,
-          interactionMode: queuedTurn.interactionMode,
+          ...dispatchFields,
           ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
           createdAt,
         },
@@ -172,7 +234,7 @@ async function dispatchQueuedComposerTurnOnce(
   );
   const outgoingTextSeed =
     messageText || (queuedTurn.images.length > 0 ? IMAGE_ONLY_BOOTSTRAP_PROMPT : "");
-  if (!outgoingTextSeed.trim() && queuedTurn.images.length === 0) {
+  if (!outgoingTextSeed.trim() && queuedTurn.images.length === 0 && queuedTurn.files.length === 0) {
     return false;
   }
   const outgoingMessageText = formatOutgoingComposerPrompt({
@@ -208,7 +270,10 @@ async function dispatchQueuedComposerTurnOnce(
       createdAt,
     });
     const stagedTurnAttachments = await turnAttachmentsPromise;
-    if (getThreadFromState(useStore.getState(), input.threadId)?.usageLimitRecovery) {
+    if (
+      !isQueuedTurnStillPresent() ||
+      getThreadFromState(useStore.getState(), input.threadId)?.usageLimitRecovery
+    ) {
       await stagedTurnAttachments.cleanup();
       clearPendingTurnDispatch(input.threadId);
       return false;
@@ -228,14 +293,7 @@ async function dispatchQueuedComposerTurnOnce(
             ...(mentionedSkills.length > 0 ? { skills: mentionedSkills } : {}),
             ...(mentionedMentions.length > 0 ? { mentions: mentionedMentions } : {}),
           },
-          modelSelection: queuedTurn.modelSelection,
-          ...(queuedTurn.providerOptionsForDispatch
-            ? { providerOptions: queuedTurn.providerOptionsForDispatch }
-            : {}),
-          assistantDeliveryMode: input.assistantDeliveryMode,
-          dispatchMode: input.dispatchMode,
-          runtimeMode: queuedTurn.runtimeMode,
-          interactionMode: queuedTurn.interactionMode,
+          ...dispatchFields,
           ...(queuedTurn.sourceProposedPlan
             ? { sourceProposedPlan: queuedTurn.sourceProposedPlan }
             : {}),

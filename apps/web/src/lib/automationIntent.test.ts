@@ -638,4 +638,115 @@ describe("parseChatAutomationIntent", () => {
       }),
     ).toBeNull();
   });
+
+  it("preserves verbs starting with connector prefixes after schedules (S1-76)", () => {
+    expect(parseChatAutomationIntent("/automation every 10 minutes toggle the flag")).toMatchObject(
+      {
+        prompt: "toggle the flag",
+        schedule: { type: "interval", everySeconds: 600 },
+      },
+    );
+    expect(parseChatAutomationIntent("/automation daily at 9am toggle the flag")).toMatchObject({
+      prompt: "toggle the flag",
+      schedule: { type: "daily", timeOfDay: "09:00" },
+    });
+    expect(parseChatAutomationIntent("/automation ogni 10 minuti esegui la build")).toMatchObject({
+      prompt: "esegui la build",
+      schedule: { type: "interval", everySeconds: 600 },
+    });
+    expect(
+      parseChatAutomationIntent("/automation make an automation every 5m toggle the flag"),
+    ).toMatchObject({
+      prompt: "toggle the flag",
+      schedule: { type: "interval", everySeconds: 300 },
+    });
+  });
+
+  it("rejects out-of-range minutes instead of matching only the hour before a colon (S1-77)", () => {
+    expect(parseChatAutomationIntent("/automation daily at 10:99 check builds")).toBeNull();
+    expect(parseChatAutomationIntent("/automation weekdays at 10:60 check builds")).toBeNull();
+    expect(parseChatAutomationIntent("/automation every Monday at 10:99 check builds")).toBeNull();
+    expect(parseChatAutomationIntent("/automation daily at 10:5 check builds")).toBeNull();
+  });
+
+  it("prefers explicit recurring schedules over relative due-time phrases in the task (S1-78)", () => {
+    expect(
+      parseChatAutomationIntent("/automation daily at 9am check reports due in 2 hours", {
+        nowIso: "2027-11-07T08:00:00.000Z",
+      }),
+    ).toMatchObject({
+      prompt: "check reports due in 2 hours",
+      schedule: { type: "daily", timeOfDay: "09:00" },
+    });
+    expect(
+      parseChatAutomationIntent("/automation every 10 minutes check certs expiring in 2 hours", {
+        nowIso: "2027-11-07T08:00:00.000Z",
+      }),
+    ).toMatchObject({
+      prompt: "check certs expiring in 2 hours",
+      schedule: { type: "interval", everySeconds: 600 },
+    });
+  });
+
+  it("does not treat standalone as an execution scope when it modifies a task noun (S1-79)", () => {
+    expect(parseChatAutomationIntent("/automation check standalone builds daily")).toMatchObject({
+      prompt: "check standalone builds",
+      executionScope: "thread",
+      schedule: { type: "daily", timeOfDay: "09:00" },
+    });
+    expect(
+      parseChatAutomationIntent("/automation check CI daily as a standalone automation"),
+    ).toMatchObject({
+      prompt: "check CI",
+      executionScope: "standalone",
+      schedule: { type: "daily", timeOfDay: "09:00" },
+    });
+  });
+
+  it("parses five-digit run caps and rejects zero or unsafe run limits (S1-80)", () => {
+    expect(
+      parseChatAutomationIntent("/automation every 5 minutes check tests for 10000 runs"),
+    ).toMatchObject({
+      prompt: "check tests",
+      maxIterations: 10_000,
+      schedule: { type: "interval", everySeconds: 300 },
+    });
+    expect(
+      parseChatAutomationIntent("/automation every 5 minutes check tests for 0 runs"),
+    ).toBeNull();
+    expect(
+      parseChatAutomationIntent(
+        "/automation every 5 minutes check tests for 99999999999999999999 runs",
+      ),
+    ).toBeNull();
+  });
+
+  it("parses explicit schedule timezones and leaves non-zone paths in the prompt (S1-81)", () => {
+    expect(parseChatAutomationIntent("/automation daily at 17:00 UTC check tests")).toMatchObject({
+      prompt: "check tests",
+      schedule: { type: "daily", timeOfDay: "17:00", timezone: "UTC" },
+    });
+    expect(
+      parseChatAutomationIntent("/automation weekdays at 09:30 America/New_York check PRs"),
+    ).toMatchObject({
+      prompt: "check PRs",
+      schedule: { type: "weekdays", timeOfDay: "09:30", timezone: "America/New_York" },
+    });
+    expect(
+      parseChatAutomationIntent("/automation every Monday at 09:00 Europe/Rome check deploy"),
+    ).toMatchObject({
+      prompt: "check deploy",
+      schedule: { type: "weekly", dayOfWeek: 1, timeOfDay: "09:00", timezone: "Europe/Rome" },
+    });
+    expect(parseChatAutomationIntent("/automation cron 0 17 * * * UTC check tests")).toMatchObject({
+      prompt: "check tests",
+      schedule: { type: "cron", expression: "0 17 * * *", timezone: "UTC" },
+    });
+    expect(
+      parseChatAutomationIntent("/automation daily at 17:00 src/app check tests"),
+    ).toMatchObject({
+      prompt: "src/app check tests",
+      schedule: { type: "daily", timeOfDay: "17:00" },
+    });
+  });
 });

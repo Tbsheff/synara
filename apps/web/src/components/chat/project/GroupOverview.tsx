@@ -1,6 +1,13 @@
 import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
 import type { AutomationDefinition, ProjectId, ThreadId } from "@synara/contracts";
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "~/threadDetailResumeCursors";
@@ -50,10 +57,12 @@ import {
   type GroupThreadRow as GroupThreadRowData,
   type GroupThreadSectionId,
 } from "./groupOverview.logic";
-import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
+import { reopenHubThread, resolveHubThread, resolveHubThreadMenuAction } from "./hubThreadResolve";
 import {
   filterHubThreadRows,
   groupHubThreadRows,
+  msUntilNextLocalMidnight,
+  startOfLocalDayMs,
   type HubThreadGroupBy,
   type HubThreadSortBy,
 } from "./hubThreads.logic";
@@ -80,6 +89,29 @@ const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2.5 py-2 text-left 
 
 const HUB_ROW_ACTION_BUTTON_CLASS =
   "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
+
+const NOOP_LOCAL_DAY_SUBSCRIBE = () => () => {};
+const NOOP_LOCAL_DAY_SNAPSHOT = () => undefined;
+
+function subscribeToLocalDayChange(onStoreChange: () => void): () => void {
+  let timerId: number | null = null;
+  const scheduleNext = () => {
+    timerId = window.setTimeout(() => {
+      onStoreChange();
+      scheduleNext();
+    }, msUntilNextLocalMidnight());
+  };
+  scheduleNext();
+  return () => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+    }
+  };
+}
+
+function getLocalDaySnapshot(): number {
+  return startOfLocalDayMs();
+}
 
 export function GroupThreadsSection({
   projectId: projectIdProp,
@@ -203,9 +235,21 @@ export function GroupThreadsSection({
         : filteredRows.filter((row) => !pinnedIdSet.has(row.thread.id)),
     [filteredRows, pinnedIdSet, pinnedRows.length],
   );
+  const dateBucketDayStartMs = useSyncExternalStore(
+    groupBy === "date" ? subscribeToLocalDayChange : NOOP_LOCAL_DAY_SUBSCRIBE,
+    groupBy === "date" ? getLocalDaySnapshot : NOOP_LOCAL_DAY_SNAPSHOT,
+    NOOP_LOCAL_DAY_SNAPSHOT,
+  );
+
   const groups = useMemo(
-    () => groupHubThreadRows(unpinnedFilteredRows, { groupBy, sortBy, sectionIds }),
-    [unpinnedFilteredRows, groupBy, sortBy, sectionIds],
+    () =>
+      groupHubThreadRows(unpinnedFilteredRows, {
+        groupBy,
+        sortBy,
+        sectionIds,
+        ...(dateBucketDayStartMs !== undefined ? { nowMs: dateBucketDayStartMs } : {}),
+      }),
+    [unpinnedFilteredRows, groupBy, sortBy, sectionIds, dateBucketDayStartMs],
   );
 
   if (allRows.length === 0) {
@@ -522,6 +566,13 @@ export function GroupThreadRow({
   const dotClassName = section?.dotClass ?? "bg-muted-foreground/40";
   const pulse = section?.pulse === true;
 
+  const threadArchived = row.thread.archivedAt != null || row.indexArchived === true;
+  const resolutionAction = resolveHubThreadMenuAction({
+    state: row.state,
+    threadArchived,
+    task: row.task,
+  });
+
   const markResolved = () => {
     void resolveHubThread({
       threadId: row.thread.id,
@@ -540,6 +591,7 @@ export function GroupThreadRow({
     void reopenHubThread({
       threadId: row.thread.id,
       task: row.task,
+      threadArchived,
       updateTaskStatus: agent.updateTaskStatus,
       errorTitle: row.task
         ? t("workspace:couldNotReopenTheTask")
@@ -561,13 +613,17 @@ export function GroupThreadRow({
               },
             ]
           : []),
-        row.state === "resolved"
-          ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
-          : {
-              id: "resolve" as const,
-              label: row.task ? t("workspace:completeHubTask") : t("workspace:archiveHubChat"),
-              icon: getResolveMenuIcon(),
-            },
+        ...(resolutionAction === "reopen"
+          ? [{ id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }]
+          : resolutionAction === "resolve"
+            ? [
+                {
+                  id: "resolve" as const,
+                  label: row.task ? t("workspace:completeHubTask") : t("workspace:archiveHubChat"),
+                  icon: getResolveMenuIcon(),
+                },
+              ]
+            : []),
         {
           id: "full" as const,
           label: t("workspace:hubOpenFull"),
@@ -700,7 +756,7 @@ export function GroupThreadRow({
         {updatedLabel}
       </span>
       <span className="pointer-events-none absolute inset-y-0 end-0 inline-flex items-center gap-1 rounded-r-xl bg-gradient-to-l from-[color-mix(in_srgb,var(--foreground)_5%,var(--app-pane-surface-opaque,var(--background)))] via-[color-mix(in_srgb,var(--foreground)_5%,var(--app-pane-surface-opaque,var(--background)))] via-80% to-transparent pe-1.5 ps-8 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:pointer-events-auto group-focus-within/grouprow:opacity-100 group-hover/grouprow:pointer-events-auto group-hover/grouprow:opacity-100">
-        {row.state === "resolved" ? (
+        {resolutionAction === "reopen" ? (
           <IconButton
             type="button"
             label={t("git:reopen")}
@@ -711,7 +767,7 @@ export function GroupThreadRow({
           >
             <RotateCcwIcon className="size-3.5" aria-hidden />
           </IconButton>
-        ) : (
+        ) : resolutionAction === "resolve" ? (
           <IconButton
             type="button"
             label="Mark as resolved"
@@ -722,7 +778,7 @@ export function GroupThreadRow({
           >
             <CheckIcon className="size-3.5" aria-hidden />
           </IconButton>
-        )}
+        ) : null}
         {onTogglePin && (row.state !== "resolved" || pinned) ? (
           <IconButton
             type="button"

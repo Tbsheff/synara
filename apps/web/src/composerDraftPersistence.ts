@@ -290,6 +290,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   pendingUserInputDrafts: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   prompt: Schema.String,
   promptHistorySavedDraft: Schema.optionalKey(PersistedComposerPromptHistorySavedDraft),
+  queueEditSavedDraft: Schema.optionalKey(PersistedComposerPromptHistorySavedDraft),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   assistantSelections: Schema.optionalKey(
     Schema.Array(
@@ -994,6 +995,9 @@ function normalizePersistedDraftsByThreadId(
     const promptHistorySavedDraft = normalizePersistedPromptHistorySavedDraft(
       draftCandidate.promptHistorySavedDraft,
     );
+    const queueEditSavedDraft = normalizePersistedPromptHistorySavedDraft(
+      draftCandidate.queueEditSavedDraft,
+    );
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
           const normalized = normalizePersistedAttachment(entry);
@@ -1131,6 +1135,7 @@ function normalizePersistedDraftsByThreadId(
       Object.keys(pendingUserInputDrafts).length === 0 &&
       promptCandidate.length === 0 &&
       promptHistorySavedDraft === null &&
+      queueEditSavedDraft === null &&
       attachments.length === 0 &&
       terminalContexts.length === 0 &&
       assistantSelections.length === 0 &&
@@ -1154,6 +1159,7 @@ function normalizePersistedDraftsByThreadId(
       ...(Object.keys(pendingUserInputDrafts).length > 0 ? { pendingUserInputDrafts } : {}),
       prompt,
       ...(promptHistorySavedDraft !== null ? { promptHistorySavedDraft } : {}),
+      ...(queueEditSavedDraft !== null ? { queueEditSavedDraft } : {}),
       attachments,
       ...(assistantSelections.length > 0 ? { assistantSelections } : {}),
       ...(browserAnnotations.length > 0 ? { browserAnnotations } : {}),
@@ -1188,6 +1194,69 @@ export function migratePersistedComposerDraftStoreState(
   persistedState: unknown,
 ): PersistedComposerDraftStoreState {
   return normalizeCurrentPersistedComposerDraftStoreState(persistedState);
+}
+
+function partializeSavedDraftSnapshot(
+  savedDraft: NonNullable<ComposerThreadDraftState["promptHistorySavedDraft"]>,
+): DeepMutable<PersistedComposerPromptHistorySavedDraft> {
+  return {
+    prompt: savedDraft.prompt,
+    attachments: savedDraft.persistedAttachments.map(toStorageSafePersistedAttachment),
+    ...(savedDraft.assistantSelections.length > 0
+      ? {
+          assistantSelections: savedDraft.assistantSelections.map((selection) => ({
+            id: selection.id,
+            assistantMessageId: selection.assistantMessageId,
+            text: selection.text,
+          })),
+        }
+      : {}),
+    ...(savedDraft.browserAnnotations.length > 0
+      ? {
+          browserAnnotations: savedDraft.browserAnnotations.map(cloneBrowserAnnotation),
+        }
+      : {}),
+    ...(savedDraft.terminalContexts.length > 0
+      ? {
+          terminalContexts: savedDraft.terminalContexts.map((context) => ({
+            id: context.id,
+            threadId: context.threadId,
+            createdAt: context.createdAt,
+            terminalId: context.terminalId,
+            terminalLabel: context.terminalLabel,
+            lineStart: context.lineStart,
+            lineEnd: context.lineEnd,
+          })),
+        }
+      : {}),
+    ...(savedDraft.fileComments.length > 0
+      ? {
+          fileComments: savedDraft.fileComments.map((comment) => ({
+            id: comment.id,
+            path: comment.path,
+            startLine: comment.startLine,
+            endLine: comment.endLine,
+            text: comment.text,
+          })),
+        }
+      : {}),
+    ...(savedDraft.pastedTexts.length > 0
+      ? {
+          pastedTexts: savedDraft.pastedTexts.map((pasted) => ({
+            id: pasted.id,
+            createdAt: pasted.createdAt,
+            text: pasted.text,
+          })),
+        }
+      : {}),
+    ...(savedDraft.pullRequestContexts.length > 0
+      ? {
+          pullRequestContexts: savedDraft.pullRequestContexts.map(toPersistedPullRequestContext),
+        }
+      : {}),
+    ...(savedDraft.skills.length > 0 ? { skills: [...savedDraft.skills] } : {}),
+    ...(savedDraft.mentions.length > 0 ? { mentions: [...savedDraft.mentions] } : {}),
+  };
 }
 
 export function partializeComposerDraftStoreState(
@@ -1335,6 +1404,7 @@ export function partializeComposerDraftStoreState(
       Object.keys(draft.pendingUserInputDrafts ?? {}).length === 0 &&
       draft.prompt.length === 0 &&
       draft.promptHistorySavedDraft === null &&
+      (draft.queueEditSavedDraft ?? null) === null &&
       draft.persistedAttachments.length === 0 &&
       draft.assistantSelections.length === 0 &&
       draft.browserAnnotations.length === 0 &&
@@ -1361,77 +1431,12 @@ export function partializeComposerDraftStoreState(
       prompt: draft.prompt,
       ...(draft.promptHistorySavedDraft !== null
         ? {
-            promptHistorySavedDraft: {
-              prompt: draft.promptHistorySavedDraft.prompt,
-              attachments: draft.promptHistorySavedDraft.persistedAttachments.map(
-                toStorageSafePersistedAttachment,
-              ),
-              ...(draft.promptHistorySavedDraft.assistantSelections.length > 0
-                ? {
-                    assistantSelections: draft.promptHistorySavedDraft.assistantSelections.map(
-                      (selection) => ({
-                        id: selection.id,
-                        assistantMessageId: selection.assistantMessageId,
-                        text: selection.text,
-                      }),
-                    ),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.browserAnnotations.length > 0
-                ? {
-                    browserAnnotations:
-                      draft.promptHistorySavedDraft.browserAnnotations.map(cloneBrowserAnnotation),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.terminalContexts.length > 0
-                ? {
-                    terminalContexts: draft.promptHistorySavedDraft.terminalContexts.map(
-                      (context) => ({
-                        id: context.id,
-                        threadId: context.threadId,
-                        createdAt: context.createdAt,
-                        terminalId: context.terminalId,
-                        terminalLabel: context.terminalLabel,
-                        lineStart: context.lineStart,
-                        lineEnd: context.lineEnd,
-                      }),
-                    ),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.fileComments.length > 0
-                ? {
-                    fileComments: draft.promptHistorySavedDraft.fileComments.map((comment) => ({
-                      id: comment.id,
-                      path: comment.path,
-                      startLine: comment.startLine,
-                      endLine: comment.endLine,
-                      text: comment.text,
-                    })),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.pastedTexts.length > 0
-                ? {
-                    pastedTexts: draft.promptHistorySavedDraft.pastedTexts.map((pasted) => ({
-                      id: pasted.id,
-                      createdAt: pasted.createdAt,
-                      text: pasted.text,
-                    })),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.pullRequestContexts.length > 0
-                ? {
-                    pullRequestContexts: draft.promptHistorySavedDraft.pullRequestContexts.map(
-                      toPersistedPullRequestContext,
-                    ),
-                  }
-                : {}),
-              ...(draft.promptHistorySavedDraft.skills.length > 0
-                ? { skills: [...draft.promptHistorySavedDraft.skills] }
-                : {}),
-              ...(draft.promptHistorySavedDraft.mentions.length > 0
-                ? { mentions: [...draft.promptHistorySavedDraft.mentions] }
-                : {}),
-            },
+            promptHistorySavedDraft: partializeSavedDraftSnapshot(draft.promptHistorySavedDraft),
+          }
+        : {}),
+      ...(draft.queueEditSavedDraft
+        ? {
+            queueEditSavedDraft: partializeSavedDraftSnapshot(draft.queueEditSavedDraft),
           }
         : {}),
       attachments: draft.persistedAttachments.map(toStorageSafePersistedAttachment),
@@ -1696,6 +1701,11 @@ export function toHydratedThreadDraft(
       : {}),
     prompt: persistedDraft.prompt,
     promptHistorySavedDraft: hydratePromptHistorySavedDraft(persistedDraft.promptHistorySavedDraft),
+    ...(persistedDraft.queueEditSavedDraft
+      ? {
+          queueEditSavedDraft: hydratePromptHistorySavedDraft(persistedDraft.queueEditSavedDraft),
+        }
+      : {}),
     images: hydrateImagesFromPersisted(persistedDraft.attachments),
     files: [],
     nonPersistedImageIds: [],
@@ -1722,6 +1732,9 @@ export function toHydratedThreadDraft(
     restoredSourceProposedPlan: persistedDraft.restoredSourceProposedPlan ?? null,
     modelSelectionByProvider,
     activeProvider,
+    ...(persistedDraft.providerOptionsForDispatch
+      ? { providerOptionsForDispatch: persistedDraft.providerOptionsForDispatch }
+      : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
     computerControlMode: persistedDraft.computerControlMode,

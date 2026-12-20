@@ -6,6 +6,7 @@ import {
   DESKTOP_ACTIVITY_ROUTE_PATH,
   fetchDesktopServerActivity,
   parseReloadConfirmationResponse,
+  runGuardedBackendReload,
   type DesktopServerActivity,
 } from "./liveReloadBackendReload";
 
@@ -187,6 +188,125 @@ describe("createLiveReloadBackendReloadController", () => {
 
     expect(await controller.confirmManualReload()).toBe(true);
     expect(confirmWithNativeDialog).toHaveBeenCalledTimes(1);
+    controller.dispose();
+  });
+
+  it("admits manual and force reloads when idle without self-blocking on backendReloadInFlight", async () => {
+    let backendReloadInFlight = false;
+    let shuttingDown = false;
+    let quitPromptOpen = false;
+    const queryActivity = vi.fn<() => Promise<DesktopServerActivity>>(async () => ({
+      activeTurnCount: 0,
+      backgroundTaskCount: 0,
+      busy: false,
+      activeThreads: [],
+    }));
+    const performReload = vi.fn(async () => {
+      expect(backendReloadInFlight).toBe(true);
+      return true;
+    });
+
+    const controller = createLiveReloadBackendReloadController({
+      queryActivity,
+      executeReload: async () =>
+        runGuardedBackendReload({
+          isAllowedNow: () => !shuttingDown && !quitPromptOpen,
+          isInFlight: () => backendReloadInFlight,
+          setInFlight: (value) => {
+            backendReloadInFlight = value;
+          },
+          confirmManualReload: (opts) => controller.confirmManualReload(opts),
+          performReload,
+          skipConfirm: true,
+        }),
+      isReloadAllowedNow: () => !shuttingDown && !backendReloadInFlight && !quitPromptOpen,
+      onActivityUpdate: vi.fn(),
+      sendConfirmationRequest: vi.fn(() => true),
+      confirmWithNativeDialog: vi.fn(async () => true),
+    });
+
+    const reload = (options?: { readonly force?: boolean; readonly skipConfirm?: boolean }) =>
+      runGuardedBackendReload({
+        isAllowedNow: () => !shuttingDown && !quitPromptOpen,
+        isInFlight: () => backendReloadInFlight,
+        setInFlight: (value) => {
+          backendReloadInFlight = value;
+        },
+        confirmManualReload: (opts) => controller.confirmManualReload(opts),
+        performReload,
+        ...options,
+      });
+
+    expect(await reload({ force: false })).toBe(true);
+    expect(queryActivity).toHaveBeenCalledTimes(1);
+    expect(performReload).toHaveBeenCalledTimes(1);
+    expect(backendReloadInFlight).toBe(false);
+
+    expect(await reload({ force: true })).toBe(true);
+    expect(queryActivity).toHaveBeenCalledTimes(1);
+    expect(performReload).toHaveBeenCalledTimes(2);
+    expect(backendReloadInFlight).toBe(false);
+
+    let resolveActivity: ((value: DesktopServerActivity) => void) | undefined;
+    queryActivity.mockImplementationOnce(
+      () =>
+        new Promise<DesktopServerActivity>((resolve) => {
+          resolveActivity = resolve;
+        }),
+    );
+    const first = reload({ force: false });
+    const concurrent = await reload({ force: false });
+    expect(concurrent).toBe(false);
+    quitPromptOpen = true;
+    resolveActivity!({
+      activeTurnCount: 0,
+      backgroundTaskCount: 0,
+      busy: false,
+      activeThreads: [],
+    });
+    expect(await first).toBe(false);
+    expect(performReload).toHaveBeenCalledTimes(2);
+
+    controller.dispose();
+  });
+
+  it("reschedules polling when the idle window fires during a transient block and reloads once unblocked", async () => {
+    vi.useFakeTimers();
+    let reloadAllowed = true;
+    const executeReload = vi.fn(async () => true);
+    const onActivityUpdate = vi.fn();
+
+    const controller = createLiveReloadBackendReloadController({
+      queryActivity: vi.fn(async () => ({
+        activeTurnCount: 0,
+        backgroundTaskCount: 0,
+        busy: false,
+        activeThreads: [],
+      })),
+      executeReload,
+      isReloadAllowedNow: () => reloadAllowed,
+      onActivityUpdate,
+      sendConfirmationRequest: vi.fn(() => true),
+      confirmWithNativeDialog: vi.fn(async () => true),
+      idleAutoReloadDelayMs: 3_000,
+      busyPollIntervalMs: 2_000,
+    });
+
+    controller.notifyPendingSnapshot();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(executeReload).not.toHaveBeenCalled();
+
+    reloadAllowed = false;
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(executeReload).not.toHaveBeenCalled();
+
+    reloadAllowed = true;
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(executeReload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(executeReload).toHaveBeenCalledTimes(1);
+    expect(executeReload).toHaveBeenCalledWith("auto-idle");
+
     controller.dispose();
   });
 });

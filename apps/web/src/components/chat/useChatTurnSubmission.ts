@@ -747,6 +747,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
             scheduleComposerFocus();
           } else {
             clearComposerDraftContent(activeThread.id);
+            useComposerDraftStore.getState().restoreQueueEditSavedDraft(activeThread.id);
           }
         }
         return true;

@@ -17,6 +17,7 @@ import {
   getWorkspaceEditorSession,
   hasUnsavedWorkspaceEditors,
   recoverWorkspaceEditors,
+  WORKSPACE_EDITOR_AUTOSAVE_MS,
 } from "./workspaceEditorSession";
 import { projectQueryKeys } from "./projectReactQuery";
 import { initializeExecutionContext } from "./hosts/executionContext";
@@ -247,5 +248,111 @@ describe("workspace editor autosave", () => {
     expect(getWorkspaceEditorSession(client, "/repo", "src/file.ts").getSnapshot().value).toBe(
       "draft",
     );
+  });
+
+  it("flushes buffers edited while another buffer's flush is in flight and blocks if unsaved work remains", async () => {
+    const client = new QueryClient();
+    const sessionA = getWorkspaceEditorSession(client, "/repo", "a.ts");
+    const sessionB = getWorkspaceEditorSession(client, "/repo", "b.ts");
+    sessionA.subscribe(() => undefined);
+    sessionB.subscribe(() => undefined);
+    sessionA.load(source("base", "sha256:a0"));
+    sessionB.load(source("base", "sha256:b0"));
+
+    const pendingA = deferred<ProjectWriteFileResult>();
+    api.projects.writeFile
+      .mockReturnValueOnce(pendingA.promise)
+      .mockResolvedValueOnce({ relativePath: "b.ts", version: "sha256:b1" });
+
+    sessionA.change("one");
+    const flushing = flushWorkspaceEditors(client);
+    await vi.advanceTimersByTimeAsync(0);
+    sessionB.change("two");
+    pendingA.resolve({ relativePath: "a.ts", version: "sha256:a1" });
+
+    expect(await flushing).toBe(true);
+    expect(hasUnsavedWorkspaceEditors(client)).toBe(false);
+    expect(api.projects.writeFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops saving subsequent edits once recoverWorkspaceEditors pauses a session mid-write", async () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("sessionStorage", storage);
+    const { client, session } = setup();
+    const pending = deferred<ProjectWriteFileResult>();
+    api.projects.writeFile.mockReturnValueOnce(pending.promise);
+
+    session.change("one");
+    const flushing = session.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    session.change("two");
+    const resume = recoverWorkspaceEditors(client);
+    pending.resolve({ relativePath: "src/file.ts", version: "sha256:one" });
+
+    expect(await flushing).toBe(false);
+    expect(api.projects.writeFile).toHaveBeenCalledTimes(1);
+    expect(session.dirty).toBe(true);
+
+    resume?.();
+    await vi.advanceTimersByTimeAsync(WORKSPACE_EDITOR_AUTOSAVE_MS);
+    expect(api.projects.writeFile).toHaveBeenCalledTimes(2);
+    expect(api.projects.writeFile).toHaveBeenLastCalledWith(
+      expect.objectContaining({ contents: "two", expectedVersion: "sha256:one" }),
+    );
+  });
+
+  it("clears dirty and conflict state when reloading a file whose disk format became read-only", async () => {
+    const { client, session } = setup();
+    api.projects.writeFile.mockRejectedValueOnce(
+      Object.assign(new Error("Changed on disk"), { code: "WORKSPACE_FILE_CONFLICT" }),
+    );
+    api.projects.readFile.mockResolvedValueOnce({
+      ...source("changed\r\nmixed\n", "sha256:mixed"),
+      lineEnding: "mixed",
+    });
+
+    session.change("mine");
+    expect(await session.flush()).toBe(false);
+    expect(session.getSnapshot().conflict).toBe(true);
+
+    await session.reload();
+    expect(session.dirty).toBe(false);
+    expect(session.getSnapshot().conflict).toBe(false);
+    expect(session.getSnapshot().saveError).toBeNull();
+    expect(await flushWorkspaceEditors(client)).toBe(true);
+  });
+
+  it("applies a deferred external load once unsaved edits undo back to the prior baseline", () => {
+    const { session } = setup();
+    session.change("draft edit");
+    session.load(source("external disk edit", "sha256:external"));
+    expect(session.getSnapshot().value).toBe("draft edit");
+    expect(session.dirty).toBe(true);
+
+    session.change("original");
+    expect(session.getSnapshot().value).toBe("external disk edit");
+    expect(session.getSnapshot().baseline).toBe("external disk edit");
+    expect(session.getSnapshot().format?.expectedVersion).toBe("sha256:external");
+    expect(session.dirty).toBe(false);
+  });
+
+  it("clears deferred external loads after a newer save succeeds", async () => {
+    const { session } = setup();
+    session.change("draft edit");
+    session.load(source("stale external", "sha256:external"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(session.dirty).toBe(false);
+    expect(session.getSnapshot().value).toBe("draft edit");
+
+    session.change("second edit");
+    session.change("draft edit");
+    expect(session.getSnapshot().value).toBe("draft edit");
+    expect(session.dirty).toBe(false);
   });
 });

@@ -236,7 +236,7 @@ export function startQueuedComposerDrainWatcher(options?: {
       if (!haveQueuedTurnsChanged(current.draftsByThreadId, previous.draftsByThreadId)) {
         return;
       }
-      resetRetriesForChangedQueueHeads(current.draftsByThreadId);
+      resetRetriesForChangedQueueHeads(current.draftsByThreadId, previous.draftsByThreadId);
       requestQueuedComposerDrainPass();
     });
     const unsubscribeStore = useStore.subscribe((current, previous) => {
@@ -358,10 +358,15 @@ function haveQueuedTurnsChanged(
 
 function resetRetriesForChangedQueueHeads(
   draftsByThreadId: ReturnType<typeof useComposerDraftStore.getState>["draftsByThreadId"],
+  previousDraftsByThreadId?: ReturnType<typeof useComposerDraftStore.getState>["draftsByThreadId"],
 ): void {
   for (const [threadId, retryState] of retryStateByThreadId) {
     const queuedTurnId = draftsByThreadId[threadId]?.queuedTurns[0]?.id;
-    if (queuedTurnId !== retryState.queuedTurnId) {
+    const resumedChanged =
+      previousDraftsByThreadId !== undefined &&
+      draftsByThreadId[threadId]?.queueResumedTurnId !==
+        previousDraftsByThreadId[threadId]?.queueResumedTurnId;
+    if (queuedTurnId !== retryState.queuedTurnId || resumedChanged) {
       retryStateByThreadId.delete(threadId);
     }
   }
@@ -701,6 +706,11 @@ function runQueuedComposerDrainPass(): void {
           return;
         }
         if (
+          useComposerDraftStore
+            .getState()
+            .draftsByThreadId[threadId]?.queuedTurns.some(
+              (entry) => entry.id === nextQueuedTurn.id,
+            ) &&
           getThreadFromState(useStore.getState(), threadId)?.claudeCacheReview == null &&
           getThreadFromState(useStore.getState(), threadId)?.usageLimitRecovery == null
         ) {

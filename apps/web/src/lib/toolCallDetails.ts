@@ -205,7 +205,7 @@ function extractUnifiedDiff(payload: Record<string, unknown> | null): string | u
   const resultDetails = asRecord(result?.details);
   const item = asRecord(data?.item);
   const itemResult = asRecord(item?.result);
-  return firstString(
+  return firstOutputText(
     data?.unifiedDiff,
     data?.diff,
     data?.patch,

@@ -3123,6 +3123,36 @@ describe("WsTransport", () => {
     expect(internals.projectAgentSubscriptions.has(projectId)).toBe(false);
   });
 
+  it("cancels a failed project-agent stream reconnect timer when unsubscribed", async () => {
+    vi.useFakeTimers();
+    const { transport, internals } = makeBareTransport();
+    const otherCleanup = vi.fn();
+    const reconnect = vi.fn(async () => ({}));
+    const restart = vi.fn();
+    Object.assign(internals, {
+      reconnect,
+    });
+    internals.projectAgentSubscriptions.set("project-abandoned", {
+      projectId: "project-abandoned",
+    });
+    internals.streamCleanups.set("other.stream", otherCleanup);
+
+    internals.startStream(
+      {},
+      "projectAgent.events:project-abandoned",
+      Stream.fail(new Error("stream failed")),
+      () => undefined,
+      restart,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await transport.unsubscribeProjectAgentEvents("project-abandoned");
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(reconnect).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+    expect(otherCleanup).not.toHaveBeenCalled();
+  });
+
   it("starts only the newest registered project-agent subscription after the connect wait", async () => {
     const { transport, internals } = makeBareTransport();
     const client = {};

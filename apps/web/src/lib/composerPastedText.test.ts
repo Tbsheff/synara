@@ -84,6 +84,19 @@ describe("appendPastedTextsToPrompt / extractTrailingPastedTexts", () => {
     expect(extracted.promptText).toBe("do it");
     expect(extracted.pastedTexts.map((entry) => entry.text)).toEqual([pastedText]);
   });
+
+  it("leaves literal <pasted_text> tags in user text untouched and extracts a real trailing paste after them", () => {
+    const literal = "show\n<pasted_text>\nexample\n</pasted_text>";
+    const literalOnly = extractTrailingPastedTexts(literal);
+    expect(literalOnly.promptText).toBe(literal);
+    expect(literalOnly.pastedTexts).toEqual([]);
+
+    const withRealPaste = appendPastedTextsToPrompt(literal, [makeDraft("p1", "x".repeat(4000))]);
+    const extracted = extractTrailingPastedTexts(withRealPaste);
+    expect(extracted.promptText).toBe(literal);
+    expect(extracted.pastedTexts).toHaveLength(1);
+    expect(extracted.pastedTexts[0]?.text).toBe("x".repeat(4000));
+  });
 });
 
 it("formats pasted-text UI counts without changing pasted content", () => {

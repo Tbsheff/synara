@@ -93,3 +93,26 @@ it("restores all question-answer pairs after the existing normal draft", () => {
     "Existing draft\n\nWhich color?\nBlue\n\nWhich features?\nSearch, Tabs\n\nAnything else?\nKeep it simple",
   );
 });
+
+it("restores human-readable option labels instead of opaque provider option values", () => {
+  const opaqueDraft: PendingUserInputRecoveryDraft = {
+    request: {
+      requestId,
+      lifecycleGeneration: "generation-a",
+      createdAt: "2026-09-10T10:00:00.000Z",
+      questions: [
+        {
+          id: "q",
+          header: "Planner",
+          question: "Which?",
+          allowCustomAnswer: false,
+          options: [{ label: "Use planner", description: "Planner", value: "op-742" }],
+        },
+      ],
+    },
+    answers: {
+      q: { selectedOptionLabels: ["op-742"] },
+    },
+  };
+  expect(restoreUserInputDraft("", opaqueDraft)).toBe("Which?\nUse planner");
+});

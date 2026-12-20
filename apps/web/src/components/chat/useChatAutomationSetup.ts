@@ -27,6 +27,7 @@ import type { ChatMessage, Thread } from "../../types";
 export interface PendingAutomationConversation {
   readonly threadId: ThreadId;
   readonly accumulatedMessage: string;
+  readonly originalMessage?: string;
   readonly bubbles: ChatMessage[];
 }
 
@@ -34,6 +35,7 @@ export interface AutomationDraftWarningContext {
   readonly hasEphemeralContext: boolean;
   readonly generatedConfidence: number | null;
   readonly generatedNeedsConfirmation: boolean;
+  readonly submittedPrompt?: string;
 }
 
 interface UseChatAutomationSetupInput {
@@ -98,9 +100,8 @@ export function useChatAutomationSetup({
   const restorePendingAutomationConversationDraft = useCallback(
     (conversation: PendingAutomationConversation) => {
       const draft = promptRef.current.trim();
-      const restored = draft
-        ? `${conversation.accumulatedMessage}\n${draft}`
-        : conversation.accumulatedMessage;
+      const baseMessage = conversation.originalMessage ?? conversation.accumulatedMessage;
+      const restored = draft ? `${baseMessage}\n${draft}` : baseMessage;
       setComposerDraftPrompt(conversation.threadId, restored);
     },
     [promptRef, setComposerDraftPrompt],
@@ -126,9 +127,10 @@ export function useChatAutomationSetup({
   const cancelAutomationConversation = useCallback(() => {
     if (pendingAutomationConversation) {
       const draft = promptRef.current.trim();
-      const restored = draft
-        ? `${pendingAutomationConversation.accumulatedMessage}\n${draft}`
-        : pendingAutomationConversation.accumulatedMessage;
+      const baseMessage =
+        pendingAutomationConversation.originalMessage ??
+        pendingAutomationConversation.accumulatedMessage;
+      const restored = draft ? `${baseMessage}\n${draft}` : baseMessage;
       if (pendingAutomationConversation.threadId === threadId) {
         promptRef.current = restored;
       }

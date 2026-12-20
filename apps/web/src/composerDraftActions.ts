@@ -802,6 +802,105 @@ export const createComposerDraftStoreState =
         return withThreadDraft(state, threadId, nextDraft);
       });
     },
+    stashComposerDraftForQueueEdit: (threadId) => {
+      if (threadId.length === 0) {
+        return;
+      }
+      set((state) => {
+        const current = state.draftsByThreadId[threadId];
+        if (!current || current.queueEditSavedDraft) {
+          return state;
+        }
+        const hasContent =
+          current.prompt.length > 0 ||
+          current.images.length > 0 ||
+          current.files.length > 0 ||
+          current.persistedAttachments.length > 0 ||
+          current.assistantSelections.length > 0 ||
+          current.browserAnnotations.length > 0 ||
+          current.terminalContexts.length > 0 ||
+          current.fileComments.length > 0 ||
+          current.pastedTexts.length > 0 ||
+          current.pullRequestContexts.length > 0;
+        if (!hasContent) {
+          return state;
+        }
+        const savedDraft = {
+          prompt: current.prompt,
+          images: [...current.images],
+          files: [...current.files],
+          nonPersistedImageIds: [...current.nonPersistedImageIds],
+          persistedAttachments: [...current.persistedAttachments],
+          assistantSelections: [...current.assistantSelections],
+          browserAnnotations: [...current.browserAnnotations],
+          terminalContexts: [...current.terminalContexts],
+          fileComments: [...current.fileComments],
+          pastedTexts: [...current.pastedTexts],
+          pullRequestContexts: [...current.pullRequestContexts],
+          skills: [...current.skills],
+          mentions: [...current.mentions],
+        };
+        const nextDraft: ComposerThreadDraftState = {
+          ...current,
+          queueEditSavedDraft: savedDraft,
+          images: [],
+          files: [],
+          nonPersistedImageIds: [],
+          persistedAttachments: [],
+          assistantSelections: [],
+          browserAnnotations: [],
+          terminalContexts: [],
+          fileComments: [],
+          pastedTexts: [],
+          pullRequestContexts: [],
+          skills: [],
+          mentions: [],
+        };
+        return withThreadDraft(state, threadId, nextDraft);
+      });
+    },
+    restoreQueueEditSavedDraft: (threadId) => {
+      if (threadId.length === 0) {
+        return false;
+      }
+      let restored = false;
+      set((state) => {
+        const current = state.draftsByThreadId[threadId];
+        const savedDraft = current?.queueEditSavedDraft ?? null;
+        if (!current || !savedDraft) {
+          return state;
+        }
+        restored = true;
+        const restoredImageIds = new Set(savedDraft.images.map((image) => image.id));
+        for (const image of current.images) {
+          if (!restoredImageIds.has(image.id)) {
+            revokeObjectPreviewUrl(image.previewUrl);
+          }
+        }
+        const nextDraft: ComposerThreadDraftState = {
+          ...current,
+          prompt: savedDraft.prompt,
+          queueEditSavedDraft: null,
+          images: savedDraft.images,
+          files: [...savedDraft.files],
+          nonPersistedImageIds: [...savedDraft.nonPersistedImageIds],
+          persistedAttachments: [...savedDraft.persistedAttachments],
+          assistantSelections: normalizeAssistantSelections(savedDraft.assistantSelections),
+          browserAnnotations: normalizeBrowserAnnotations(savedDraft.browserAnnotations),
+          terminalContexts: normalizeTerminalContextsForThread(
+            threadId,
+            savedDraft.terminalContexts,
+          ),
+          fileComments: normalizeFileComments(savedDraft.fileComments),
+          pastedTexts: normalizePastedTexts(savedDraft.pastedTexts),
+          pullRequestContexts: normalizePullRequestContexts(savedDraft.pullRequestContexts),
+          skills: [...savedDraft.skills],
+          mentions: [...savedDraft.mentions],
+        };
+        return withThreadDraft(state, threadId, nextDraft);
+      });
+      return restored;
+    },
     addPromptHistorySavedDraftImage: (threadId, image) => {
       if (threadId.length === 0) {
         revokeObjectPreviewUrl(image.previewUrl);
@@ -1384,17 +1483,22 @@ export const createComposerDraftStoreState =
       }
       set((state) => {
         const current = state.draftsByThreadId[threadId];
-        if (
-          !current ||
-          current.queuedTurns.length === 0 ||
-          (current.queueStoppedTurnId ?? null) === stoppedTurnId
-        ) {
+        if ((current?.queueStoppedTurnId ?? null) === stoppedTurnId) {
           return state;
+        }
+        if (stoppedTurnId === null) {
+          if (!current) {
+            return state;
+          }
+          return withThreadDraft(state, threadId, { ...current, queueStoppedTurnId: null });
         }
         return {
           draftsByThreadId: {
             ...state.draftsByThreadId,
-            [threadId]: { ...current, queueStoppedTurnId: stoppedTurnId },
+            [threadId]: {
+              ...(current ?? createEmptyThreadDraft()),
+              queueStoppedTurnId: stoppedTurnId,
+            },
           },
         };
       });
@@ -1405,25 +1509,24 @@ export const createComposerDraftStoreState =
       }
       set((state) => {
         const current = state.draftsByThreadId[threadId];
-        const nextResumedTurnId = pausedTurnId ?? current?.queueResumedTurnId ?? null;
+        if (!current) {
+          return state;
+        }
+        const nextResumedTurnId =
+          current.queuedTurns.length > 0
+            ? (pausedTurnId ?? current.queueResumedTurnId ?? null)
+            : null;
         if (
-          !current ||
-          current.queuedTurns.length === 0 ||
-          ((current.queueStoppedTurnId ?? null) === null &&
-            (current.queueResumedTurnId ?? null) === nextResumedTurnId)
+          (current.queueStoppedTurnId ?? null) === null &&
+          (current.queueResumedTurnId ?? null) === nextResumedTurnId
         ) {
           return state;
         }
-        return {
-          draftsByThreadId: {
-            ...state.draftsByThreadId,
-            [threadId]: {
-              ...current,
-              queueStoppedTurnId: null,
-              queueResumedTurnId: nextResumedTurnId,
-            },
-          },
-        };
+        return withThreadDraft(state, threadId, {
+          ...current,
+          queueStoppedTurnId: null,
+          queueResumedTurnId: nextResumedTurnId,
+        });
       });
     },
     addImage: (threadId, image) => {

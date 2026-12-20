@@ -1,6 +1,7 @@
 import type {
   OrchestrationThreadPullRequest,
   ProjectId,
+  ProjectTask,
   ThreadId,
   TurnId,
 } from "@synara/contracts";
@@ -75,11 +76,21 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { resolveGroupThreadState, type GroupThreadSectionId } from "./groupOverview.logic";
+import {
+  buildTaskByThreadIdMap,
+  resolveGroupThreadState,
+  type GroupThreadSectionId,
+} from "./groupOverview.logic";
 import { HUB_HEADER_ICON_BUTTON_CLASS, HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import { HubRightPaneShell } from "./HubRightPaneShell";
-import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
+import {
+  reopenHubThread,
+  resolveHubThread,
+  resolveHubThreadMenuAction,
+  type HubThreadResolveTaskUpdater,
+} from "./hubThreadResolve";
 import { resolveHubThreadStatusBadge, type HubThreadStatusBadgeSpec } from "./hubThreads.logic";
+import { useProjectAgent } from "./useProjectAgent";
 import {
   resolveHubWorkerEscapeAction,
   resolveHubWorkerLinkedThreadAction,
@@ -96,6 +107,9 @@ export interface HubWorkerPaneProps {
   readonly memberThreadIds: ReadonlySet<ThreadId>;
   readonly needsYouThreadIds: ReadonlySet<ThreadId>;
   readonly queuedThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly taskByThreadId?: ReadonlyMap<ThreadId, ProjectTask> | undefined;
+  readonly indexArchivedThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly updateTaskStatus?: HubThreadResolveTaskUpdater | undefined;
   readonly pullRequestsByThreadId?: ReadonlyMap<ThreadId, ThreadPullRequest> | undefined;
   readonly fit: HubWorkerFit;
   readonly zoomed?: boolean | undefined;
@@ -125,6 +139,9 @@ export function HubWorkerPane({
   memberThreadIds,
   needsYouThreadIds,
   queuedThreadIds,
+  taskByThreadId: taskByThreadIdProp,
+  indexArchivedThreadIds: indexArchivedThreadIdsProp,
+  updateTaskStatus: updateTaskStatusProp,
   pullRequestsByThreadId,
   fit,
   zoomed: zoomedProp,
@@ -233,6 +250,28 @@ export function HubWorkerPane({
     return map;
   }, [pullRequestsByThreadId, sidebarThreads]);
 
+  const hasExternalTaskContext =
+    taskByThreadIdProp !== undefined && indexArchivedThreadIdsProp !== undefined;
+  const projectAgent = useProjectAgent({
+    projectId,
+    enabled: isActive && !hasExternalTaskContext,
+  });
+  const taskByThreadId = useMemo(
+    () => taskByThreadIdProp ?? buildTaskByThreadIdMap(projectAgent.tasks),
+    [projectAgent.tasks, taskByThreadIdProp],
+  );
+  const indexArchivedThreadIds = useMemo(
+    () =>
+      indexArchivedThreadIdsProp ??
+      new Set(
+        projectAgent.threads.filter((entry) => entry.archived).map((entry) => entry.threadId),
+      ),
+    [indexArchivedThreadIdsProp, projectAgent.threads],
+  );
+  const effectiveUpdateTaskStatus =
+    updateTaskStatusProp ??
+    (readNativeApi()?.projectAgent ? projectAgent.updateTaskStatus : undefined);
+
   const switchGroups = useMemo(
     () =>
       resolveHubWorkerSwitchGroups({
@@ -243,11 +282,14 @@ export function HubWorkerPane({
         memberThreadIds,
         needsYouThreadIds,
         ...(queuedThreadIds ? { queuedThreadIds } : {}),
+        taskByThreadId,
+        indexArchivedThreadIds,
         pullRequests: resolvedPullRequestsByThreadId,
         projectNameById,
       }),
     [
       coordinatorThreadId,
+      indexArchivedThreadIds,
       memberThreadIds,
       needsYouThreadIds,
       projectId,
@@ -256,6 +298,7 @@ export function HubWorkerPane({
       queuedThreadIds,
       resolvedPullRequestsByThreadId,
       sidebarThreads,
+      taskByThreadId,
     ],
   );
 
@@ -267,8 +310,13 @@ export function HubWorkerPane({
     return null;
   }, [switchGroups, workerThreadId]);
 
+  const activeTask = activeRow?.task ?? taskByThreadId.get(workerThreadId) ?? null;
   const activeWorkerPullRequest =
     activeRow?.pullRequest ?? resolvedPullRequestsByThreadId.get(workerThreadId) ?? null;
+  const activeWorkerThreadArchived =
+    activeWorkerSummary?.archivedAt != null ||
+    activeRow?.indexArchived === true ||
+    indexArchivedThreadIds.has(workerThreadId);
   const activeState: GroupThreadSectionId =
     activeRow?.state ??
     (activeWorkerSummary
@@ -278,11 +326,19 @@ export function HubWorkerPane({
             needsYou: needsYouThreadIds.has(workerThreadId),
             isQueued: queuedThreadIds?.has(workerThreadId) === true,
           },
-          task: null,
-          indexArchived: false,
+          task: activeTask,
+          indexArchived: indexArchivedThreadIds.has(workerThreadId),
           pullRequest: activeWorkerPullRequest,
         })
       : "idle");
+  const activeResolutionAction =
+    activeWorkerSummary !== null
+      ? resolveHubThreadMenuAction({
+          state: activeState,
+          threadArchived: activeWorkerThreadArchived,
+          task: activeTask,
+        })
+      : null;
   const activeStatusBadge = resolveHubThreadStatusBadge(activeState);
   const linkedPullRequests = useMemo<readonly OrchestrationThreadPullRequest[]>(
     () =>
@@ -364,15 +420,26 @@ export function HubWorkerPane({
   const handleResolveWorker = () => {
     void resolveHubThread({
       threadId: workerThreadId,
-      resolveErrorTitle: t("workspace:couldNotArchiveTheThread"),
-      reopenErrorTitle: t("workspace:couldNotReopenTheThread"),
+      task: activeTask,
+      updateTaskStatus: activeTask ? effectiveUpdateTaskStatus : undefined,
+      resolveErrorTitle: activeTask
+        ? t("workspace:couldNotMarkTheTaskResolved")
+        : t("workspace:couldNotArchiveTheThread"),
+      reopenErrorTitle: activeTask
+        ? t("workspace:couldNotReopenTheTask")
+        : t("workspace:couldNotReopenTheThread"),
     });
   };
 
   const handleReopenWorker = () => {
     void reopenHubThread({
       threadId: workerThreadId,
-      errorTitle: t("workspace:couldNotReopenTheThread"),
+      task: activeTask,
+      threadArchived: activeWorkerThreadArchived,
+      updateTaskStatus: activeTask ? effectiveUpdateTaskStatus : undefined,
+      errorTitle: activeTask
+        ? t("workspace:couldNotReopenTheTask")
+        : t("workspace:couldNotReopenTheThread"),
     });
   };
 
@@ -411,9 +478,10 @@ export function HubWorkerPane({
   };
 
   const handleWorkerLinkedThread = (targetThreadId: ThreadId) => {
+    const storeState = useStore.getState();
     const targetShell =
-      useStore.getState().sidebarThreadSummaryById[targetThreadId] ??
-      useStore.getState().threadShellById?.[targetThreadId] ??
+      storeState.sidebarThreadSummaryById[targetThreadId] ??
+      storeState.threadShellById?.[targetThreadId] ??
       null;
     const action = resolveHubWorkerLinkedThreadAction({
       targetThreadId,
@@ -421,6 +489,7 @@ export function HubWorkerPane({
       hubProjectId: projectId,
       memberThreadIds,
       targetThread: targetShell,
+      threadsById: storeState.sidebarThreadSummaryById,
     });
     if (action.kind === "close") {
       onClose();
@@ -462,12 +531,8 @@ export function HubWorkerPane({
         onPrewarmThread={prewarmThreadDetailForActivation}
         onSelectThread={onSelectThread}
         onOpenFullThread={onOpenFullThread}
-        onResolve={
-          activeWorkerSummary !== null && activeState !== "resolved"
-            ? handleResolveWorker
-            : undefined
-        }
-        onReopen={activeState === "resolved" ? handleReopenWorker : undefined}
+        onResolve={activeResolutionAction === "resolve" ? handleResolveWorker : undefined}
+        onReopen={activeResolutionAction === "reopen" ? handleReopenWorker : undefined}
         onBackToThreads={onBackToThreads ?? onClose}
         onOpenContext={onOpenContext ?? onClose}
         onClose={onClose}
