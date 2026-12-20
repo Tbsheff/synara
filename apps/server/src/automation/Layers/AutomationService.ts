@@ -1214,13 +1214,16 @@ export const AutomationServiceLive = Layer.effect(
           return beforeWorktreeCreate().pipe(
             Effect.flatMap(() =>
               git
-                .createDetachedWorktree({
-                  cwd: project.workspaceRoot,
-                  ref: "HEAD",
-                  path: null,
-                  copyChangesFrom: project.workspaceRoot,
-                  newBranch: buildTemporaryWorktreeBranchName(),
-                })
+                .createDetachedWorktree(
+                  {
+                    cwd: project.workspaceRoot,
+                    ref: "HEAD",
+                    path: null,
+                    copyChangesFrom: project.workspaceRoot,
+                    newBranch: buildTemporaryWorktreeBranchName(),
+                  },
+                  { worker: true },
+                )
                 .pipe(
                   Effect.mapError(toServiceError("Failed to create automation worktree.")),
                   Effect.map(

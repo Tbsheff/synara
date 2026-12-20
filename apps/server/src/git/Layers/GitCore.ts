@@ -18,6 +18,7 @@ import {
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { makeEffectProcessCommand } from "../../platform/effectProcessRuntime.ts";
+import { claimDevWorktree, isPoolTarget, releaseDevWorktree } from "../devWorktree.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import * as nodeFs from "node:fs/promises";
@@ -4129,6 +4130,18 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         ),
       );
 
+    const managedOperation = <A>(cwd: string, run: () => Promise<A>) =>
+      Effect.tryPromise({
+        try: run,
+        catch: () =>
+          createGitCommandError(
+            "GitCore.devWorktree",
+            cwd,
+            ["dev-worktree"],
+            "Could not verify dev-worktree operation. Inspect the pool before retrying.",
+          ),
+      }).pipe(Effect.uninterruptible);
+
     const createDetachedWorktree: GitCoreShape["createDetachedWorktree"] = (input, options) =>
       Effect.gen(function* () {
         const onPhase = options?.onPhase ?? (() => Effect.void);
@@ -4185,7 +4198,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ).pipe(Effect.map((result) => result.stdout.trim()));
           }
         }
+        const leased = options?.worker
+          ? yield* managedOperation(input.cwd, () =>
+              claimDevWorktree(worktreesDir, input.cwd, resolvedRef),
+            )
+          : null;
         const worktreePath =
+          leased ??
           input.path ??
           (yield* buildGeneratedDetachedWorktreePath().pipe(
             Effect.mapError((cause: unknown) =>
@@ -4199,6 +4218,30 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ));
 
+        if (leased) {
+          yield* Effect.gen(function* () {
+            if (newBranch) yield* onPhase("branch");
+            yield* onPhase("worktree");
+            if (newBranch)
+              yield* executeGit(
+                "GitCore.createDetachedWorktree.attach",
+                leased,
+                ["switch", "--no-track", "-c", newBranch, resolvedRef],
+                GIT_MUTATION_OPTIONS,
+              );
+            if (input.copyChangesFrom) {
+              yield* onPhase("copy-changes");
+              yield* copyCheckoutChanges(input.copyChangesFrom, leased);
+            }
+          }).pipe(
+            Effect.onError(() =>
+              managedOperation(input.cwd, () =>
+                releaseDevWorktree(worktreesDir, input.cwd, leased),
+              ).pipe(Effect.ignore),
+            ),
+          );
+          return { worktree: { path: leased, ref: resolvedRef, branch: newBranch } };
+        }
         if (newBranch) {
           yield* onPhase("branch");
           yield* executeGit("GitCore.createDetachedWorktree.createBranch", input.cwd, [
@@ -4352,8 +4395,20 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         input.branch,
       ]);
 
-    const removeWorktree: GitCoreShape["removeWorktree"] = (input) =>
+    const removeWorktree: GitCoreShape["removeWorktree"] = (input, options) =>
       Effect.gen(function* () {
+        if (yield* managedOperation(input.cwd, () => isPoolTarget(input.cwd, input.path))) {
+          if (!options?.releaseLease)
+            return yield* createGitCommandError(
+              "GitCore.removeWorktree",
+              input.cwd,
+              ["dev-worktree"],
+              "Only verified cleanup can release a leased worktree.",
+            );
+          return yield* managedOperation(input.cwd, () =>
+            releaseDevWorktree(worktreesDir, input.cwd, input.path),
+          );
+        }
         // Resolve the branch and HEAD before removal, since the checkout is gone afterwards; only temporary synara branches are reclaimed.
         const temporaryBranch = input.reclaimTemporaryBranch
           ? yield* executeGit(

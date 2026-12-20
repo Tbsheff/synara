@@ -1222,15 +1222,18 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   entry.workspaceRoot,
                   Effect.uninterruptible(
                     Effect.gen(function* () {
-                      const created = yield* git.createDetachedWorktree({
-                        cwd: entry.workspaceRoot,
-                        ref: entry.worktreeRef!,
-                        path: entry.plannedWorktreePath,
-                        ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
-                        ...(entry.copyChangesFrom
-                          ? { copyChangesFrom: entry.copyChangesFrom }
-                          : {}),
-                      });
+                      const created = yield* git.createDetachedWorktree(
+                        {
+                          cwd: entry.workspaceRoot,
+                          ref: entry.worktreeRef!,
+                          path: entry.plannedWorktreePath,
+                          ...(entry.newBranch ? { newBranch: entry.newBranch } : {}),
+                          ...(entry.copyChangesFrom
+                            ? { copyChangesFrom: entry.copyChangesFrom }
+                            : {}),
+                        },
+                        { worker: true },
+                      );
                       const trackedWorktree = {
                         cwd: entry.workspaceRoot,
                         path: created.worktree.path,
