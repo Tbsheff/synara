@@ -82,6 +82,11 @@ export const SynaraCreateThreadSpec = Schema.Struct({
   enableComputerControl: Schema.optional(Schema.Boolean),
   // The Hub routing service freezes the normalized key at the first decision, so a retry reuses the same worker.
   taskKey: Schema.optional(Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(128))),
+  dependsOn: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128))).check(
+      Schema.isMaxLength(20),
+    ),
+  ),
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
 });
 export type SynaraCreateThreadSpec = typeof SynaraCreateThreadSpec.Type;

@@ -77,6 +77,21 @@ export function resolveHubWorkLifecycle(
   if (shell.session?.status === "error" || shell.latestTurn?.state === "error")
     return { ...update, state: "failed" };
   if (
+    worker?.settleOutcome === "failed" ||
+    worker?.settleOutcome === "missing" ||
+    worker?.settleOutcome === "interrupted" ||
+    worker?.settleOutcome === "stopped"
+  ) {
+    return {
+      ...update,
+      state: "failed",
+      resultSummary: `Worker ${worker.settleOutcome}. Check the thread before continuing.`,
+    };
+  }
+  const result = record.progress?.result;
+  if (shell.latestTurn?.state === "completed" && result?.turnId === shell.latestTurn.turnId)
+    return { ...update, state: result.outcome, resultSummary: record.progress?.summary ?? null };
+  if (
     shell.latestTurn?.state === "completed" &&
     worker?.resultAt &&
     worker.resultAt >= shell.latestTurn.requestedAt

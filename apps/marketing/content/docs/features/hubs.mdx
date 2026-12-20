@@ -56,3 +56,11 @@ A task accepted into the Hub queue inherits the coordinator's access mode unless
 Delegated work retains the original human request and attachment references alongside the coordinator's brief. Keep source messages and their files until queued tasks start. A stable task key identifies each decision: retries and wakes reuse it instead of creating duplicate workers; a different plan under that key is refused.
 
 Workers receive shared instructions and memory, while coordinator-only playbooks, monitoring rules and reports stay with the coordinator. Context labels identify human instructions, server state, Hub records and other agents' reports. Only the user grants authority for external actions. Ordinary follow-ups **queue** after the current turn; **steer** is for an immediate correction and can interrupt where native steering is unavailable. Non-Git workers can complete normally, and pausing/resuming a Hub no longer strands a settings save.
+
+## Task dependencies and recovery
+
+In a Hub batch, a coordinator can set `dependsOn` to earlier task keys in the same plan. Independent tasks can start while a prerequisite runs. A dependency controls start order only. Set the base branch separately when work needs another task's changes.
+
+Workers report a final `outcome` of `completed` or `failed` with `synara_hub_update_progress`. A checklist alone cannot release dependent work. Synara checks that the report belongs to the completed turn. If a prerequisite fails or is cancelled, its dependents fail before starting. If a report is missing, the coordinator can use the task's `hub-work:` ID as the target of `synara_send_message` to request it from the same worker.
+
+The Hub configuration field `limits.maxRepairRoundsPerTask` sets the automatic recovery budget per worker. Zero disables automatic attempts. One permits one attempt. The default and hard limit are two. A nudge counts as an attempt. A refused recovery stops further automatic attempts and calls for user input. Approval and input requests still require a person.

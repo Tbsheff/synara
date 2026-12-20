@@ -5096,6 +5096,42 @@ const liveProviderSession = (
     updatedAt,
   }) as ProviderSession;
 
+for (const recoveryLimit of [0, 1, 2]) {
+  it.effect(`respects a recovery limit of ${recoveryLimit} and never repeats a refusal`, () => {
+    const harness = makeTestLayer({ failCommandTypes: ["thread.turn.start"] });
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* ProjectAgentRepository;
+      const overview = yield* service.configure(
+        {
+          requestId: "req-refusal-setup",
+          projectId: groupId,
+          coordinatorModelSelection: modelSelection,
+          limits: { ...limits, maxRepairRoundsPerTask: recoveryLimit },
+        },
+        { kind: "user" },
+      );
+      const config = overview.config!;
+      const workerThreadId = ThreadId.makeUnsafe("thread-refusal-worker");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "req-refusal-record",
+        callerThreadId: config.coordinatorThreadId!,
+        threadIds: [workerThreadId],
+        titles: ["Stalled worker"],
+      });
+      harness.threadShells[workerThreadId] = quietRunningShell("1970-01-01T00:00:00.000Z");
+      harness.providerSessions.push(liveProviderSession(workerThreadId));
+      yield* TestClock.adjust("11 minutes");
+      yield* service.inspectWorkerHealth();
+      yield* TestClock.adjust("7 minutes");
+      yield* service.inspectWorkerHealth();
+      assert.equal(recoveryCommands(harness).length, Math.min(1, recoveryLimit));
+      const worker = yield* repository.findManagedWorkerByThread(workerThreadId);
+      assert.isTrue(Option.isSome(worker) && worker.value.needsYou);
+    }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+  });
+}
+
 it.effect("nudges a silent worker once per stall episode, then holds", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
@@ -5338,6 +5374,11 @@ it.effect("re-dispatches a worker that never starts once, then waits on you", ()
     assert.equal(harness.dispatched.length, 0);
 
     yield* TestClock.adjust("2 minutes");
+    const unstarted = harness.threadShells[workerThreadId]!;
+    harness.threadShells[workerThreadId] = { ...unstarted, hasPendingApprovals: true };
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 0);
+    harness.threadShells[workerThreadId] = unstarted;
     yield* service.inspectWorkerHealth();
     assert.equal(
       stuckRowSummaries(harness).includes(

@@ -504,6 +504,9 @@ export const makeAgentGateway = Effect.gen(function* () {
         Queue.offerUnsafe(hubWake, undefined);
         return hubResult;
       }
+      if (input.threads.some((task) => task.dependsOn?.length)) {
+        return mcpToolResultError("Task dependencies require a Hub coordinator.");
+      }
       const result = yield* runCreateThreads(input, {
         kind: "provider-session",
         callerThreadId: context.callerThreadId,
@@ -568,6 +571,13 @@ export const makeAgentGateway = Effect.gen(function* () {
                 },
                 contextMessageIds: contextMessageIdsSchema,
                 taskKey: taskKeySchema,
+                dependsOn: {
+                  type: "array",
+                  items: { type: "string", maxLength: 128 },
+                  maxItems: 20,
+                  description:
+                    "Hub only. List earlier taskKeys in this plan that must complete successfully before this task starts. Independent tasks run in parallel. This does not copy files or change baseRef.",
+                },
                 routingReason: routingReasonSchema,
                 prompt: { type: "string" },
                 title: { type: "string" },
@@ -740,7 +750,11 @@ export const makeAgentGateway = Effect.gen(function* () {
       inputSchema: {
         type: "object",
         properties: {
-          threadId: { type: "string", description: "Target thread." },
+          threadId: {
+            type: "string",
+            description:
+              "Target thread ID, or for Hub coordinators the hub-work: ID from synara_hub_list_work.",
+          },
           message: { type: "string", description: "Message text." },
           contextMessageIds: contextMessageIdsSchema,
           mode: {
@@ -756,7 +770,14 @@ export const makeAgentGateway = Effect.gen(function* () {
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const threadId = readStringArg(args, "threadId", { required: true })!;
+        const targetId = readStringArg(args, "threadId", { required: true })!;
+        const threadId =
+          hubGateway && !context.remoteCaller && targetId.startsWith("hub-work:")
+            ? yield* hubGateway.service.resolveFollowupTarget(
+                ThreadId.makeUnsafe(context.callerThreadId),
+                targetId,
+              )
+            : targetId;
         const message = readStringArg(args, "message", { required: true })!;
         const modeArg = readStringArg(args, "mode") ?? DEFAULT_FOLLOW_UP_MODE;
         if (!isFollowUpMode(modeArg)) {

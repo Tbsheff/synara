@@ -224,6 +224,14 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                   AND linked.linked_project_id = json_extract(queued.record_json, '$.targetProjectId')
               )
             )
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(queued.record_json, '$.dependencyIds') dependency
+              LEFT JOIN project_agent_work_items prerequisite
+                ON prerequisite.work_item_id = dependency.value
+                AND prerequisite.project_id = queued.project_id
+                AND prerequisite.scope_key = queued.scope_key
+              WHERE prerequisite.state IS NOT 'completed'
+            )
             AND ${availableCapacity}
           ORDER BY queued.sequence LIMIT 1
         )
