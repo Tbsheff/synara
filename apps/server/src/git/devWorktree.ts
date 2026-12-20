@@ -93,12 +93,13 @@ async function eligibleManager(repo: string, ref: string) {
   const head = await invoke("/usr/bin/git", ["-C", repo, "rev-parse", "--verify", "HEAD^{commit}"]);
   if (head.code !== 0 || head.stdout.trim() !== ref) return null;
 
-  return { command, project };
+  return { command, project, branchLease: status.branchLeaseV1 === true };
 }
 
-async function readClaim(repo: string, stdout: string) {
-  const { id, path, base, token } = JSON.parse(stdout);
+async function readClaim(repo: string, stdout: string, expectedBranch: string | null) {
+  const { id, path, base, token, branch = null } = JSON.parse(stdout);
   if (
+    branch !== expectedBranch ||
     typeof path !== "string" ||
     !isDevSlot(repo, path) ||
     basename(path) !== id ||
@@ -110,12 +111,36 @@ async function readClaim(repo: string, stdout: string) {
   ) {
     throw new Error("Invalid dev-worktree claim.");
   }
+  if (expectedBranch !== null) {
+    const admin = join(repo, ".git/worktrees", id);
+    const head = await fs.readFile(join(admin, "HEAD"), "utf8");
+    const commit = await invoke("/usr/bin/git", [
+      "-C",
+      path,
+      "rev-parse",
+      "--verify",
+      "HEAD^{commit}",
+    ]);
+    if (
+      head.trim() !== "ref: refs/heads/" + expectedBranch ||
+      commit.code !== 0 ||
+      commit.stdout.trim() !== base
+    )
+      throw new Error("Unexpected branch checkout.");
+  }
   return { id, path, base, token };
 }
 
-export async function claimDevWorktree(worktreesDir: string, repo: string, ref: string) {
+export async function claimDevWorktree(
+  worktreesDir: string,
+  repo: string,
+  ref: string,
+  branch: string | null = null,
+  threadId?: string,
+) {
   const manager = await eligibleManager(repo, ref);
   if (!manager) return null;
+  if (branch !== null && (!manager.branchLease || !branch.startsWith("synara/"))) return null;
   const { command, project } = manager;
   const dir = receipts(worktreesDir);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -126,7 +151,11 @@ export async function claimDevWorktree(worktreesDir: string, repo: string, ref: 
     (directory.mode & 0o077) !== 0
   )
     throw new Error("Unsafe lease directory.");
-  const result = await invoke(command, ["claim", project]);
+  const result = await invoke(command, [
+    "claim",
+    project,
+    ...(branch === null ? [] : ["--branch", branch, "--base", ref]),
+  ]);
   if (
     result.code === 1 &&
     !result.timedOut &&
@@ -135,19 +164,24 @@ export async function claimDevWorktree(worktreesDir: string, repo: string, ref: 
   )
     return null;
   if (result.code !== 0 || result.timedOut) throw new Error("Claim outcome unknown.");
-  const { id, path, base, token } = await readClaim(repo, result.stdout);
-  await fs.writeFile(join(dir, id), JSON.stringify({ repo, path, token }), {
+  const { id, path, base, token } = await readClaim(repo, result.stdout, branch);
+  await fs.writeFile(join(dir, id), JSON.stringify({ repo, path, token, branch, threadId }), {
     flag: "wx",
     mode: 0o600,
   });
   if (base !== ref) {
-    await releaseDevWorktree(worktreesDir, repo, path);
+    await releaseDevWorktree(worktreesDir, repo, path, threadId);
     throw new Error("Base changed during claim.");
   }
   return path;
 }
 
-export async function releaseDevWorktree(worktreesDir: string, repo: string, path: string) {
+export async function releaseDevWorktree(
+  worktreesDir: string,
+  repo: string,
+  path: string,
+  deletedThreadId?: string,
+) {
   const id = basename(path);
   const command = await executable();
   if (!command || !isDevSlot(repo, path) || (await fs.realpath(path)) !== path)
@@ -158,12 +192,18 @@ export async function releaseDevWorktree(worktreesDir: string, repo: string, pat
     throw new Error("Unsafe lease file.");
   const receipt = JSON.parse(await fs.readFile(file, "utf8"));
   if (
+    (receipt.threadId !== undefined && receipt.threadId !== deletedThreadId) ||
     receipt.path !== path ||
     receipt.repo !== repo ||
     typeof receipt.token !== "string" ||
     !tokenPattern.test(receipt.token)
   )
     throw new Error("Missing lease.");
+  if (receipt.branch != null) {
+    const head = await fs.readFile(join(repo, ".git/worktrees", id, "HEAD"), "utf8");
+    if (head.trim() !== "ref: refs/heads/" + receipt.branch)
+      throw new Error("Worker branch changed.");
+  }
   const result = await invoke(command, ["release", basename(repo), id], receipt.token + "\n");
   if (result.code !== 0 || result.timedOut) throw new Error("Manager refused release.");
   await fs.unlink(file);

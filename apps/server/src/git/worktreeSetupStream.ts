@@ -7,6 +7,7 @@ import type {
 } from "@synara/contracts";
 import { type Cause, Effect, Queue, Stream } from "effect";
 
+import { isDevSlot } from "./devWorktree.ts";
 import { bufferLiveUiStream } from "../wsStreamBackpressure";
 import type { GitCoreShape } from "./Services/GitCore";
 
@@ -59,7 +60,7 @@ export const createDetachedWorktreeForSetup = (
                     { cwd: input.cwd, path, force: true },
                     { releaseLease: true },
                   );
-                  if (branch !== null) {
+                  if (branch !== null && !isDevSlot(input.cwd, path)) {
                     yield* git.deleteBranchIfUnchanged({
                       cwd: input.cwd,
                       branch,

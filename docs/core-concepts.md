@@ -192,10 +192,16 @@ actual slot path with the worker's ownership proof. If a claim fails with an unk
 inspect `dev-worktree pool <project>` before retrying. A crash before proof recording can
 leave a slot for manual review.
 
-After task deletion, Synara checks for other owners and asks the CLI to release the slot.
-The CLI requires an idle, clean, unpinned checkout with the original detached HEAD and
-unchanged history. Switching to a worker branch prevents automatic release, even with no edits.
-These slots count toward the pool limit. Synara never resets their history or forces removal.
+For a new `synara/` branch, the pool must report `"branchLeaseV1": true`. Synara requests
+`dev-worktree claim <project> --branch <name> --base <commit>` and checks the returned branch.
+The CLI creates the branch and records its initial history under the pool lock. Older CLIs
+can still supply detached slots. Synara uses native Git for branch workers on those CLIs.
+
+After deletion, Synara checks the recorded worker ID when available and checks both checkout
+paths for other owners. The CLI verifies the token, checkout identity, original branch or
+detached HEAD, and unchanged history. It keeps dirty, pinned, active or changed slots.
+A successful release frees capacity and keeps the branch and its commits. A checkout switched
+to a branch after an older detached claim still needs manual review. Synara never resets it.
 
 Git repositories unlock the complete delivery workflow:
 

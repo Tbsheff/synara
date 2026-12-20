@@ -1232,7 +1232,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                             ? { copyChangesFrom: entry.copyChangesFrom }
                             : {}),
                         },
-                        { worker: true },
+                        { worker: true, workerThreadId: entry.ids.threadId },
                       );
                       const trackedWorktree = {
                         cwd: entry.workspaceRoot,

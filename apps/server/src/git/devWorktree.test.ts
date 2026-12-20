@@ -3,7 +3,12 @@ import { Effect, Layer } from "effect";
 import { GitCoreLive } from "./Layers/GitCore.ts";
 import { GitCore } from "./Services/GitCore.ts";
 import { ServerConfig } from "../config.ts";
-import { archivedWorktreeHasNoOtherOwners } from "../managedWorktrees.ts";
+import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  archivedWorktreeHasNoOtherOwners,
+  pruneProjectedArchivedManagedWorktrees,
+  type ManagedWorktreeThreadRef,
+} from "../managedWorktrees.ts";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -72,6 +77,7 @@ echo '{"slots":[],"limit":2}'`,
     );
     expect(await claimDevWorktree(dir, repo, "0".repeat(40))).toBeNull();
     expect(await claimDevWorktree(dir, home, head)).toBeNull();
+    expect(await claimDevWorktree(dir, repo, head, "synara/12345678")).toBeNull();
     await expect(claim()).rejects.toThrow("unknown");
   });
 
@@ -83,11 +89,17 @@ set -eu
 repo="$HOME/devroot/projects/$2"
 pool="$HOME/devroot/scratch/dev-worktrees/$2"
 case "$1" in
-pool) echo '{"slots":[],"limit":2}' ;;
+pool) echo '{"slots":[],"limit":2,"branchLeaseV1":true}' ;;
 claim)
  id=$(printf '%024x' $$)
  slot="$pool/$id/$id"
  mkdir -p "$pool/$id"
+ if [ "$#" = 6 ]; then
+   [ "$3" = --branch ] && [ "$5" = --base ]
+   git -C "$repo" worktree add -q -b "$4" "$slot" "$6"
+   printf '{"id":"%s","path":"%s","base":"%s","branch":"%s","token":"%064x"}' "$id" "$slot" "$6" "$4" 7
+   exit 0
+ fi
  git -C "$repo" worktree add -q --detach "$slot" HEAD
  printf '{"id":"%s","path":"%s","base":"%s","token":"%064x"}' "$id" "$slot" "$(git -C "$repo" rev-parse HEAD)" 7 ;;
 release)
@@ -149,6 +161,54 @@ esac`,
             ],
           }),
         ).toBe(false);
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
+  it("recycles clean worker slots only for their sole deleted owner and preserves each branch", async () => {
+    await writeManager();
+    const layer = GitCoreLive.pipe(
+      Layer.provide(ServerConfig.layerTest(repo, join(home, ".synara"))),
+      Layer.provide(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const git = yield* GitCore;
+        const prune = (threads: ManagedWorktreeThreadRef[]) =>
+          pruneProjectedArchivedManagedWorktrees({
+            git,
+            homeDir: join(home, ".synara"),
+            worktreesDir: dir,
+            snapshotQuery: {
+              listManagedWorktreeThreads: () => Effect.succeed(threads),
+            } as unknown as ProjectionSnapshotQueryShape,
+          });
+        for (let i = 0; i < 3; i++) {
+          const id = "worker-" + i;
+          const branch = "synara/0000000" + i;
+          const { worktree } = yield* git.createDetachedWorktree(
+            { cwd: repo, path: null, ref: "HEAD", newBranch: branch },
+            { worker: true, workerThreadId: id },
+          );
+          const slot = worktree.path;
+          expect(slot).toContain("dev-worktrees/synara/");
+          const owner = { id, worktreePath: slot, deletedAt: "now" };
+          if (i === 0) {
+            yield* prune([{ ...owner, id: "wrong" }]);
+            yield* prune([{ ...owner, deletedAt: null }]);
+            yield* prune([owner, { id: "shared", associatedWorktreePath: slot }]);
+            yield* Effect.promise(() => fs.stat(slot));
+          }
+          yield* prune([owner]);
+          yield* prune([owner]);
+          yield* Effect.promise(async () => {
+            await expect(fs.stat(slot)).rejects.toMatchObject({ code: "ENOENT" });
+            expect(await fs.readdir(join(home, ".synara/dev-worktree-leases"))).toEqual([]);
+            expect(
+              (await runProcess("git", ["rev-parse", branch], { cwd: repo })).stdout.trim(),
+            ).toBe(head);
+          });
+        }
       }).pipe(Effect.provide(layer)),
     );
   });

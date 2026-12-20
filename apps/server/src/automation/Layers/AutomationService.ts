@@ -1180,6 +1180,7 @@ export const AutomationServiceLive = Layer.effect(
       );
 
     const resolveThreadEnvironment = (
+      workerThreadId: ThreadId,
       definition: AutomationDefinition,
       project: OrchestrationProjectShell,
       beforeWorktreeCreate: () => Effect.Effect<void, AutomationServiceError> = () => Effect.void,
@@ -1222,7 +1223,7 @@ export const AutomationServiceLive = Layer.effect(
                     copyChangesFrom: project.workspaceRoot,
                     newBranch: buildTemporaryWorktreeBranchName(),
                   },
-                  { worker: true },
+                  { worker: true, workerThreadId },
                 )
                 .pipe(
                   Effect.mapError(toServiceError("Failed to create automation worktree.")),
@@ -1496,10 +1497,14 @@ export const AutomationServiceLive = Layer.effect(
           );
         }
         const started = yield* markRunDispatchStarted(plannedThreadId, threadCreateCommandId);
-        const environment = yield* resolveThreadEnvironment(definition, project, () =>
-          requireRunStillDispatching(
-            "Automation run was cancelled before creating the automation worktree.",
-          ).pipe(Effect.asVoid),
+        const environment = yield* resolveThreadEnvironment(
+          plannedThreadId,
+          definition,
+          project,
+          () =>
+            requireRunStillDispatching(
+              "Automation run was cancelled before creating the automation worktree.",
+            ).pipe(Effect.asVoid),
         );
         yield* requireRunStillDispatching(
           "Automation run was cancelled before creating the automation thread.",

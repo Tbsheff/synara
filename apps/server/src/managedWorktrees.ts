@@ -437,11 +437,24 @@ export function pruneProjectedArchivedManagedWorktrees(input: {
         .withMutation(
           cwd,
           Effect.gen(function* () {
-            const current = yield* input.snapshotQuery.listManagedWorktreeThreads();
             if (
-              !current.some(
-                (owner) => owner.id === thread.id && isDeletedManagedWorktreeThread(owner),
-              ) ||
+              !(yield* Effect.promise(() =>
+                fs.realpath(slot).then(
+                  (actual) => actual === slot,
+                  () => false,
+                ),
+              ))
+            )
+              return;
+            const current = yield* input.snapshotQuery.listManagedWorktreeThreads();
+            const owners = current.filter((owner) => owner.id === thread.id);
+            const owner = owners[0];
+            if (
+              owners.length !== 1 ||
+              !owner ||
+              !isDeletedManagedWorktreeThread(owner) ||
+              threadManagedWorktreePath(owner) !== slot ||
+              (owner.worktreePath && owner.worktreePath !== slot) ||
               !(yield* archivedWorktreeHasNoOtherOwners({
                 worktreePath: slot,
                 threadId: thread.id,
@@ -451,7 +464,7 @@ export function pruneProjectedArchivedManagedWorktrees(input: {
               return;
             yield* input.git.removeWorktree(
               { cwd, path: slot, force: false },
-              { releaseLease: true },
+              { releaseLease: true, deletedThreadId: thread.id },
             );
           }),
         )

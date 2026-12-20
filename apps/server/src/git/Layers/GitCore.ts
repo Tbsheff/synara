@@ -4200,7 +4200,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         }
         const leased = options?.worker
           ? yield* managedOperation(input.cwd, () =>
-              claimDevWorktree(worktreesDir, input.cwd, resolvedRef),
+              claimDevWorktree(
+                worktreesDir,
+                input.cwd,
+                resolvedRef,
+                newBranch,
+                options.workerThreadId,
+              ),
             )
           : null;
         const worktreePath =
@@ -4222,13 +4228,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           yield* Effect.gen(function* () {
             if (newBranch) yield* onPhase("branch");
             yield* onPhase("worktree");
-            if (newBranch)
-              yield* executeGit(
-                "GitCore.createDetachedWorktree.attach",
-                leased,
-                ["switch", "--no-track", "-c", newBranch, resolvedRef],
-                GIT_MUTATION_OPTIONS,
-              );
             if (input.copyChangesFrom) {
               yield* onPhase("copy-changes");
               yield* copyCheckoutChanges(input.copyChangesFrom, leased);
@@ -4236,7 +4235,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }).pipe(
             Effect.onError(() =>
               managedOperation(input.cwd, () =>
-                releaseDevWorktree(worktreesDir, input.cwd, leased),
+                releaseDevWorktree(worktreesDir, input.cwd, leased, options?.workerThreadId),
               ).pipe(Effect.ignore),
             ),
           );
@@ -4406,7 +4405,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               "Only verified cleanup can release a leased worktree.",
             );
           return yield* managedOperation(input.cwd, () =>
-            releaseDevWorktree(worktreesDir, input.cwd, input.path),
+            releaseDevWorktree(worktreesDir, input.cwd, input.path, options.deletedThreadId),
           );
         }
         // Resolve the branch and HEAD before removal, since the checkout is gone afterwards; only temporary synara branches are reclaimed.
