@@ -2,6 +2,7 @@ import {
   INLINE_VISUAL_EMBED_FENCE,
   INLINE_VISUAL_MAX_HEIGHT,
   INLINE_VISUAL_MIN_HEIGHT,
+  type InlineVisualBlock,
 } from "@synara/contracts";
 
 import {
@@ -15,6 +16,15 @@ export {
   buildHtmlFilePreviewDocument,
   INLINE_VISUAL_CONTENT_SECURITY_POLICY,
 } from "./htmlFilePreview";
+
+export function isCollapsedVisualList(block: InlineVisualBlock): boolean {
+  return (
+    block.type === "list" &&
+    block.collapsed === true &&
+    !!block.title?.trim() &&
+    (block.style === undefined || block.style === "bullets" || block.style === "numbered")
+  );
+}
 
 export type InlineVisualAppearance = "light" | "dark";
 

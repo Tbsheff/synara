@@ -18,7 +18,6 @@ export interface ArcTabsProps {
   readonly onValueChange: (value: string) => void;
   readonly tabs: ReadonlyArray<ArcTabOption>;
   readonly ariaLabel: string;
-  readonly keepMounted?: boolean;
   readonly listClassName?: string;
   readonly panelHostClassName?: string;
   readonly className?: string;
@@ -29,7 +28,6 @@ export function ArcTabs({
   onValueChange,
   tabs,
   ariaLabel,
-  keepMounted,
   listClassName,
   panelHostClassName,
   className,
@@ -39,9 +37,7 @@ export function ArcTabs({
   const shellRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ overflow: false, left: false, right: false });
-  const [minPanelHeight, setMinPanelHeight] = useState(0);
 
   const updateEdges = useCallback(() => {
     const shell = shellRef.current;
@@ -101,22 +97,6 @@ export function ArcTabs({
     );
     revealTab(activeTab ?? null);
   }, [value, revealTab]);
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const measure = () => {
-      const height = Math.ceil(panel.offsetHeight);
-      if (height > 0) {
-        setMinPanelHeight((previous) => (height > previous ? height : previous));
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [value]);
 
   const scrollTabs = (direction: number) => {
     const viewport = viewportRef.current;
@@ -198,23 +178,17 @@ export function ArcTabs({
             </button>
           ) : null}
         </div>
-        <div
-          className={cn(styles.panelHost, panelHostClassName)}
-          style={minPanelHeight > 0 ? { minHeight: minPanelHeight } : undefined}
-        >
+        <div className={cn(styles.panelHost, panelHostClassName)}>
           {tabs.map((tab) => (
             <BaseTabs.Panel
               key={tab.value}
               value={tab.value}
-              keepMounted={keepMounted}
+              keepMounted
+              hidden={false}
+              aria-hidden={tab.value !== value}
               className={styles.panel}
             >
-              <div
-                ref={tab.value === value ? panelRef : undefined}
-                className="flex min-w-0 flex-col gap-4"
-              >
-                {tab.content}
-              </div>
+              <div className="flex min-w-0 flex-col gap-4">{tab.content}</div>
             </BaseTabs.Panel>
           ))}
         </div>

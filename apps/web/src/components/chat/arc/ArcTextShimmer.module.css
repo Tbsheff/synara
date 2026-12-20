@@ -1,6 +1,6 @@
 .shimmer {
   --ts-highlight: var(--foreground);
-  --ts-base: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
+  --ts-base: var(--muted-foreground);
   display: inline-flex;
   align-items: center;
   min-width: 0;

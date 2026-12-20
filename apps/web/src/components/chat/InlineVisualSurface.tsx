@@ -8,7 +8,34 @@ import {
   type ReactNode,
 } from "react";
 
+import { RotateCcwIcon } from "~/lib/icons";
+import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
+
+export function InlineVisualReset({
+  modified,
+  label,
+  onReset,
+}: {
+  readonly modified: boolean;
+  readonly label?: string | undefined;
+  readonly onReset: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      className="inline-visual-press size-9 shrink-0 rounded-full text-muted-foreground"
+      aria-label={label ? `Reset ${label}` : "Reset"}
+      title={label ? `Reset ${label}` : "Reset"}
+      disabled={!modified}
+      onClick={onReset}
+    >
+      <RotateCcwIcon aria-hidden className="size-4" />
+    </Button>
+  );
+}
 
 export function InlineVisualSurface({
   title,

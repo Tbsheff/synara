@@ -7,7 +7,7 @@ import {
   type InlineVisualStateValue,
   type ThreadId,
 } from "@synara/contracts";
-import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
+import { INLINE_VISUAL_SERIES_COLORS, isCollapsedVisualList } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
 import {
   memo,
@@ -27,6 +27,8 @@ import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ArcActivityHeatmap } from "./arc/ArcActivityHeatmap";
 import { ArcAlert } from "./arc/ArcAlert";
@@ -94,9 +96,18 @@ const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> =
 };
 function isBlockPanelled(block: InlineVisualBlock): boolean {
   if (block.type === "grid") {
-    return block.blocks.some((child) => !UNFRAMED_BLOCK_TYPES.has(child.type));
+    return block.blocks.some(isBlockPanelled);
   }
-  return !UNFRAMED_BLOCK_TYPES.has(block.type);
+  return !UNFRAMED_BLOCK_TYPES.has(block.type) && !isCollapsedVisualList(block);
+}
+
+function hasVisualHeading(spec: InlineVisualSpec, title: string) {
+  const only = spec.blocks.length === 1 ? spec.blocks[0] : undefined;
+  return (
+    title.trim().length > 0 &&
+    title !== "Visual" &&
+    !(only && "title" in only && only.title === title)
+  );
 }
 
 export const InlineVisualSpecView = memo(function InlineVisualSpecView({
@@ -158,15 +169,7 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
     ],
   );
   const isPanelled = spec.blocks.some(isBlockPanelled);
-  const resolvedUnframedTitle = title.trim().length > 0 && title !== "Visual" ? title : undefined;
-  const showUnframedTitle =
-    !isPanelled &&
-    resolvedUnframedTitle !== undefined &&
-    !(
-      spec.blocks.length === 1 &&
-      "title" in spec.blocks[0]! &&
-      spec.blocks[0]!.title === resolvedUnframedTitle
-    );
+  const showUnframedTitle = !isPanelled && hasVisualHeading(spec, title);
   return (
     <VisualFigure title={title} style={seriesStyle}>
       {isPanelled ? (
@@ -179,12 +182,12 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
           seriesStyle={seriesStyle}
         />
       ) : (
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-3">
           {showUnframedTitle || spec.subtitle ? (
             <header className="min-w-0">
               {showUnframedTitle ? (
                 <h3 className="m-0 min-w-0 text-ui-lg font-semibold tracking-[-0.018em] text-balance text-foreground">
-                  {resolvedUnframedTitle}
+                  {title}
                 </h3>
               ) : null}
               {spec.subtitle ? (
@@ -396,9 +399,9 @@ function VisualPanel({
         <div className="min-w-0 flex-1">
           {inDialog ? (
             <DialogTitle className={heading}>{title}</DialogTitle>
-          ) : (
+          ) : hasVisualHeading(spec, title) ? (
             <h3 className={heading}>{title}</h3>
-          )}
+          ) : null}
           {spec.subtitle ? (
             <p className="m-0 mt-0.5 text-chat-sm text-pretty text-muted-foreground">
               {spec.subtitle}
@@ -484,11 +487,13 @@ function BlocksNotice(props: {
 
   return (
     <div
-      className="flex items-center gap-2 border-s-2 border-[var(--rule)] py-1.5 ps-3 text-ui-sm text-muted-foreground"
+      className="flex flex-wrap items-center gap-2 border-s-2 border-[var(--rule)] py-1.5 ps-3 text-chat-sm wrap-anywhere text-muted-foreground"
       role="status"
     >
-      <span className="max-w-[40%] truncate font-medium text-foreground">{props.title}</span>
-      <span className="min-w-0 flex-1">{props.message}</span>
+      {props.title !== "Visual" ? (
+        <span className="max-w-full font-medium text-foreground">{props.title}</span>
+      ) : null}
+      <span className="min-w-0 flex-[1_1_10rem]">{props.message}</span>
       {props.onRetry ? (
         <Button size="xs" variant="outline" onClick={props.onRetry}>
           {t("common:common_retry")}
@@ -783,6 +788,19 @@ function LeafBlock({
   if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
   switch (block.type) {
     case "markdown":
+      if (block.rowLabel !== undefined) {
+        return (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-chat wrap-anywhere">
+            <span className="text-muted-foreground">{block.rowLabel}</span>
+            <output
+              aria-label={block.rowLabel}
+              className="min-w-0 text-end font-medium tabular-nums"
+            >
+              {interpolateReactiveText(block.text, reactive.state, formatLocale)}
+            </output>
+          </div>
+        );
+      }
       return (
         <div className="inline-visual-markdown">
           <ChatMarkdown
@@ -993,6 +1011,7 @@ function ListBlock({
   const { t } = useTranslation();
 
   const style = block.style ?? "bullets";
+  const [open, setOpen] = useInlineVisualState(`${stateKey}:disclosure`, false);
   const [checkedOverrides, setCheckedOverrides] = useInlineVisualState<
     Readonly<Record<number, boolean>>
   >(stateKey, () => ({}));
@@ -1087,6 +1106,20 @@ function ListBlock({
         ))}
       </ListTag>
     );
+  if (isCollapsedVisualList(block)) {
+    return (
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="flex min-h-8 max-w-full items-center gap-1.5 rounded-sm text-left text-chat-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <DisclosureChevron open={open} />
+          <span className="min-w-0 wrap-anywhere">{block.title}</span>
+          <span className="font-normal tabular-nums">({block.items.length})</span>
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div className="pt-1 pl-5 wrap-anywhere">{content}</div>
+        </CollapsiblePanel>
+      </Collapsible>
+    );
+  }
   const aside =
     style === "steps" && activeStep !== null && stepBind !== undefined ? (
       <StepNavAside

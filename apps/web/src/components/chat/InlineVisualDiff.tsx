@@ -387,7 +387,6 @@ export function InlineVisualDiff({
             }
           }}
           tabs={tabs}
-          keepMounted
           listClassName="bg-[color:color-mix(in_srgb,var(--surface)_60%,var(--background))] px-3.5 pt-1"
           panelHostClassName="!mt-0"
           ariaLabel={heading ? `${heading} view` : "Diff view"}

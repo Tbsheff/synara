@@ -18,7 +18,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
+    padding: 5px 8px;
     border: 0;
     border-radius: 999px;
     background: transparent;
@@ -36,8 +36,8 @@
   .diffToggle::after {
     content: "";
     position: absolute;
-    inset: -6px -4px;
-    min-height: 40px;
+    inset: -5px 0;
+    min-height: 36px;
   }
 
   .diffToggle:hover {
@@ -103,7 +103,7 @@
 
   .optionTitle {
     min-width: 0;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     font-size: var(--app-font-size-chat);
     font-weight: 600;
     letter-spacing: -0.012em;
@@ -118,8 +118,8 @@
     padding: 1px 7px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--chart-accent) 12%, transparent);
-    color: color-mix(in srgb, var(--chart-accent) 85%, var(--foreground));
-    font-size: var(--app-font-size-ui-2xs);
+    color: color-mix(in srgb, var(--chart-accent) 48%, var(--foreground));
+    font-size: var(--app-font-size-ui-xs);
     font-weight: 500;
     white-space: nowrap;
   }
@@ -134,7 +134,7 @@
   .optionSubtitle {
     margin-top: 2px;
     min-width: 0;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     color: var(--muted-foreground);
     font-size: var(--app-font-size-ui-xs);
     font-weight: 400;
@@ -160,7 +160,7 @@
     line-height: 1.45;
     color: var(--foreground);
     text-wrap: pretty;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
   }
 
   .tdAttr {
@@ -182,22 +182,16 @@
   .stacked {
     display: none;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 20px;
   }
 
   .stackedCard {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px 14px;
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    box-shadow: var(--visual-card-shadow);
-  }
-
-  .stackedCardHighlight {
-    background: color-mix(in srgb, var(--chart-accent) 4.5%, var(--background));
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--chart-accent) 34%, transparent);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
 
   .stackedList {

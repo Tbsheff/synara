@@ -38,6 +38,7 @@ const ConditionalBlockFields = {
 const MarkdownBlock = Schema.Struct({
   type: Schema.Literal("markdown"),
   text: Text(8_000),
+  rowLabel: OptionalText(120),
   ...ConditionalBlockFields,
 });
 
@@ -127,6 +128,7 @@ const TableBlock = Schema.Struct({
 const ListBlock = Schema.Struct({
   type: Schema.Literal("list"),
   title: OptionalText(120),
+  collapsed: Schema.optional(Schema.Boolean),
   style: Schema.optional(Schema.Literals(["bullets", "numbered", "checklist", "steps"])),
   stepBind: Schema.optional(InlineVisualStateKey),
   items: List(

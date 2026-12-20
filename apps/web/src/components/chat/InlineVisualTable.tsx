@@ -262,12 +262,12 @@ export function InlineVisualTable({
                     role="row"
                     data-highlighted={isHighlighted ? "true" : undefined}
                     className={cn(
-                      "border-b border-[color:color-mix(in_srgb,var(--rule)_75%,transparent)] transition-colors duration-100 last:border-b-0",
+                      "transition-colors duration-100 motion-reduce:transition-none",
                       isHighlighted
                         ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] font-medium shadow-[inset_2px_0_0_var(--chart-accent)]"
                         : "hover:bg-[var(--visual-surface-hover)]",
                       stacked(
-                        "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:py-2.5",
+                        "@max-lg/visual:flex @max-lg/visual:flex-col @max-lg/visual:gap-1 @max-lg/visual:border-b @max-lg/visual:border-[var(--rule)] @max-lg/visual:py-2.5 @max-lg/visual:last:border-b-0",
                       ),
                     )}
                   >

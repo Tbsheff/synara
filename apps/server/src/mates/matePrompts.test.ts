@@ -142,7 +142,7 @@ describe("renderMateContextSection", () => {
     expect(text).toMatch(/one crisp takeaway sentence \(<= 20 words\)/u);
     expect(text).toMatch(/never repeat what a visual already shows in prose/u);
     expect(text).toMatch(/proactively emit ONE matching ```synara-ui visual/u);
-    expect(text).toMatch(/Skip visuals only on simple single-sentence conversational turns/u);
+    expect(text).toMatch(/Keep direct answers plain/u);
     expect(text).toMatch(
       /raw command output, file dumps, raw JSON payloads \(outside synara-ui blocks\), and internal tool\/model names/u,
     );

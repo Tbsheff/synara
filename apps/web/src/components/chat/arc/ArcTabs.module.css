@@ -164,9 +164,9 @@
   outline: none;
 }
 
-.panel[hidden],
-.panel[data-hidden] {
-  display: none;
+.panel[aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

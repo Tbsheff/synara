@@ -34,9 +34,11 @@ describe("userSystemPrompt", () => {
     );
     expect(STREAMING_SYNARA_UI_PROMPT).toContain("one crisp takeaway sentence (<= 20 words)");
     expect(STREAMING_SYNARA_UI_PROMPT).toContain("never repeat the visual's facts in prose");
-    expect(STREAMING_SYNARA_UI_PROMPT).toContain(
-      "Skip visuals only on simple single-sentence or purely conversational turns",
-    );
+    expect(STREAMING_SYNARA_UI_PROMPT).toContain("Keep direct answers plain");
+    expect(out).toContain('<Number bind="n"');
+    expect(out).toContain('"collapsed":true');
+    expect(out).toContain("Compare verified differences");
+    expect(out).toContain("Never assume linear speedup");
     expect(out.endsWith("\n\nCompare these")).toBe(true);
     expect(
       providerUserSystemPromptOverheadChars({

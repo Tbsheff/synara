@@ -789,3 +789,32 @@ describe("buildStreamingInlineVisualKey", () => {
     ).toBeUndefined();
   });
 });
+
+describe("inline answer markup", () => {
+  const input = '<Number bind="n" label="Workers" value={4} min={1} />';
+  it("compiles complete controls before a row finishes", () => {
+    const prefix = input + '\n<Row label="Slots">';
+    const partial = parseStreamingInlineVisual(prefix, true);
+    expect(partial?.spec.state).toEqual({ n: 4 });
+    expect(partial?.spec.blocks).toHaveLength(1);
+    expect(parseStreamingInlineVisual(prefix, false)).toBeNull();
+    const full = parseStreamingInlineVisual(prefix + "{n*2}</Row>\n**Free** {n*2-1}", false);
+    expect(full?.spec.blocks.slice(1)).toEqual([
+      { type: "markdown", rowLabel: "Slots", text: "{{n*2}}" },
+      { type: "markdown", text: "**Free** {{n*2-1}}" },
+    ]);
+  });
+  it.each([
+    input,
+    '<Toggle bind="constructor" label="Bad" value={false} />',
+    '<Number bind="x" label="X" value={2} onClick="run" />',
+    "<script>alert(1)</script>",
+    "{fetch(n)}",
+    "{unknown+1}",
+    "{n.constructor}",
+    "![x](https://example.org)",
+    "{" + "-".repeat(400) + "n}",
+  ])("rejects unsupported input %s", (line) => {
+    expect(parseStreamingInlineVisual(input + "\n" + line, false)).toBeNull();
+  });
+});

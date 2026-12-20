@@ -302,7 +302,7 @@ const BLOCK_MARKDOWN_HANDLERS: {
     labels: InlineVisualExportLabels,
   ) => string;
 } = {
-  markdown: (block) => block.text,
+  markdown: (block) => (block.rowLabel ? `${block.rowLabel} — ${block.text}` : block.text),
   stats: (block) =>
     block.items
       .map(

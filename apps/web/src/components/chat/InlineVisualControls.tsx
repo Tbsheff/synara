@@ -1,3 +1,4 @@
+import { NumberField } from "@base-ui/react/number-field";
 import type {
   InlineVisualBlock,
   InlineVisualControlItem,
@@ -6,13 +7,13 @@ import type {
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useId, type KeyboardEvent } from "react";
 
-import { ChevronLeftIcon, ChevronRightIcon } from "~/lib/icons";
+import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
-import { ArcRulerSlider, ArcScrubInput } from "./arc/ArcScrubInput";
+import { ArcRulerSlider } from "./arc/ArcScrubInput";
 import type { InlineVisualReactiveScope } from "./inlineVisualReactive.logic";
-import { InlineVisualSurface } from "./InlineVisualSurface";
+import { InlineVisualReset, InlineVisualSurface } from "./InlineVisualSurface";
 
 type ControlsBlock = Extract<InlineVisualBlock, { type: "controls" }>;
 type SliderItem = Extract<InlineVisualControlItem, { kind: "slider" }>;
@@ -53,17 +54,32 @@ function SliderControl({
       />
     );
   }
+  const buttonClass =
+    "inline-visual-press grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-ring aria-disabled:cursor-default aria-disabled:opacity-35";
   return (
-    <ArcScrubInput
-      label={item.label}
-      ariaLabel={ariaLabel}
-      value={numericValue}
+    <NumberField.Root
+      value={typeof value === "number" && !Number.isFinite(value) ? null : numericValue}
       min={item.min}
       max={item.max}
       step={item.step ?? 1}
-      unit={item.unit}
-      onChange={onChange}
-    />
+      onValueChange={(next) => onChange(next ?? Number.NaN)}
+      className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+    >
+      <span className="min-w-0 text-chat font-medium wrap-anywhere">{item.label}</span>
+      <NumberField.Group className="flex min-w-0 items-center rounded-full border border-[var(--rule)]">
+        <NumberField.Decrement aria-label={`Decrease ${item.label}`} className={buttonClass}>
+          <MinusIcon aria-hidden className="size-4" />
+        </NumberField.Decrement>
+        <NumberField.Input
+          aria-label={ariaLabel}
+          className="h-9 w-[6ch] min-w-0 rounded-sm bg-transparent text-center text-chat font-medium tabular-nums focus-visible:outline-2 focus-visible:outline-ring"
+        />
+        {item.unit ? <span className="text-chat-sm text-muted-foreground">{item.unit}</span> : null}
+        <NumberField.Increment aria-label={`Increase ${item.label}`} className={buttonClass}>
+          <PlusIcon aria-hidden className="size-4" />
+        </NumberField.Increment>
+      </NumberField.Group>
+    </NumberField.Root>
   );
 }
 
@@ -161,14 +177,9 @@ function ToggleControl({
 }) {
   const checked = Boolean(value);
   return (
-    <label
-      className={cn(
-        "flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--rule)] bg-[var(--background)] px-3 transition-colors duration-150 hover:border-[color:color-mix(in_srgb,var(--foreground)_18%,transparent)]",
-        item.detail ? "py-1.5" : "h-8",
-      )}
-    >
+    <label className="flex min-h-9 min-w-0 cursor-pointer items-center justify-between gap-3">
       <span className="min-w-0">
-        <span className="block text-ui-xs font-medium whitespace-nowrap text-foreground">
+        <span className="block text-chat font-medium wrap-anywhere text-foreground">
           {item.label}
         </span>
         {item.detail ? (
@@ -177,7 +188,12 @@ function ToggleControl({
           </span>
         ) : null}
       </span>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={item.label} />
+      <Switch
+        className="motion-reduce:transition-none motion-reduce:[&>span]:transition-none"
+        checked={checked}
+        onCheckedChange={onChange}
+        aria-label={item.label}
+      />
     </label>
   );
 }
@@ -305,49 +321,30 @@ export function InlineVisualControls({
   };
 
   return (
-    <InlineVisualSurface
-      title={block.title}
-      aside={
-        block.title !== undefined || isModified ? (
-          <span
-            aria-hidden={!isModified || undefined}
-            className={cn(
-              "inline-flex items-center gap-2 text-ui-xs whitespace-nowrap text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none",
-              !isModified && "pointer-events-none opacity-0 select-none",
-            )}
-          >
-            <span className="inline-flex items-center gap-1.5" aria-live="polite">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-[var(--chart-accent)]" />
-              <span>Modified</span>
-            </span>
-            <button
-              type="button"
-              tabIndex={isModified ? 0 : -1}
-              onClick={() => onResetKeys(boundKeys)}
-              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md border border-[var(--rule)] bg-[var(--background)] px-2 py-0.5 font-medium text-foreground transition-colors duration-150 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+    <InlineVisualSurface title={block.title}>
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-end gap-x-5 gap-y-3">
+          {block.items.map((item) => (
+            <div
+              key={`${item.kind}:${item.bind}`}
+              className={cn(
+                "min-w-0",
+                item.kind === "slider" || item.kind === "toggle"
+                  ? "flex-[1_1_13rem]"
+                  : item.kind === "stepper"
+                    ? "flex-[1_1_16rem]"
+                    : "flex-initial",
+              )}
             >
-              Reset
-            </button>
-          </span>
-        ) : null
-      }
-    >
-      <div className="flex min-w-0 flex-wrap items-end gap-x-5 gap-y-3.5 rounded-xl border border-[var(--rule)] bg-[var(--surface)] px-4 py-3">
-        {block.items.map((item) => (
-          <div
-            key={`${item.kind}:${item.bind}`}
-            className={cn(
-              "min-w-0",
-              item.kind === "slider"
-                ? "min-w-44 flex-[1_1_13rem]"
-                : item.kind === "stepper"
-                  ? "min-w-52 flex-[1_1_16rem]"
-                  : "flex-initial",
-            )}
-          >
-            {renderItem(item)}
-          </div>
-        ))}
+              {renderItem(item)}
+            </div>
+          ))}
+        </div>
+        <InlineVisualReset
+          label={block.items.length === 1 ? block.items[0]?.label : block.title}
+          modified={isModified}
+          onReset={() => onResetKeys(boundKeys)}
+        />
       </div>
     </InlineVisualSurface>
   );

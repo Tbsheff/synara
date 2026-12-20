@@ -8,7 +8,7 @@ describe("projectBotPlaybook", () => {
     expect(PROJECT_BOT_PLAYBOOK).toContain("proactively emit ONE matching ```synara-ui visual");
     expect(PROJECT_BOT_PLAYBOOK).toContain("one crisp takeaway sentence (<= 20 words)");
     expect(PROJECT_BOT_PLAYBOOK).toContain("never repeat what the visual already shows in prose");
-    expect(PROJECT_BOT_PLAYBOOK).toContain("Skip visuals only on trivial turns");
+    expect(PROJECT_BOT_PLAYBOOK).toContain("Keep direct answers plain");
     expect(PROJECT_BOT_PLAYBOOK).toContain("raw JSON payloads (outside `synara-ui` blocks)");
   });
 

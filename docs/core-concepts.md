@@ -391,12 +391,29 @@ account regains access, unless the creator revoked the link.
 
 ### Inline visuals
 
-In Synara, an agent can answer with a visual inside its reply: headline numbers, a bar or
-line chart, a table, a side-by-side comparison, a checklist or step list, a note, a small
-calculator, follow-up choices, or tabs that combine them. Ask for one ("show this as a chart") and
-the agent calls the `synara_show_visual` tool, then places the visual in its answer like a
-paragraph, with text before and after it. This works with every provider that has Synara's thread
-tools (see [Providers](providers.md)).
+An agent can put a visual in a reply with a `synara-ui` fence. It can also call
+`synara_show_visual` and place the result between paragraphs when its provider supports
+[thread tools](providers.md). A direct question can get a plain answer. For a status
+check, the agent can put supporting evidence in a titled JSON list with `collapsed`
+set to `true`. The answer should state any blockers above the list.
+
+For a what-if question, the agent can combine inputs, Markdown and calculated rows
+in one fence. For example, if each worker has two slots, this answer lets you try
+different worker counts and reserve a slot.
+
+```synara-ui
+<Number bind="n" label="Workers" value={4} min={1} />
+<Row label="Total slots">{n*2}</Row>
+<Toggle bind="reserve" label="Reserve one slot" value={false} />
+**Available** {n*2-(reserve ? 1 : 0)}
+```
+
+Start with a number or toggle. Put each control, row or simple Markdown line on its
+own line. Use a unique name for each input and refer only to earlier inputs. Synara
+compiles complete lines as they arrive and uses its expression evaluator for the
+calculations. It does not run JavaScript in this format. Changes stay in this answer
+and do not change your worker settings or send a message. Existing JSON fences
+still work.
 
 Most visuals are component specs: the agent sends data, and Synara draws it with its own
 components, so a visual matches the app, the current light or dark theme, custom theme colors, and
@@ -407,9 +424,7 @@ row, with the change in percent colored when the agent says whether lower or hig
 Table cells can show status labels. Tables sort when you click a column header and fold after ten
 rows; wide tables stack each row into a card in a narrow chat.
 Calculators recompute as you move a slider or type a value. Checklists can be ticked. Clicking a
-follow-up choice sends it as your next message, or adds it to the composer for review if it already holds text, attachments, or context. What you change in a visual is kept while you scroll. Anything the components cannot draw,
-such as a diagram, the agent sends as a self-contained HTML page instead; the rest of this section
-covers those pages.
+follow-up choice sends it as your next message, or adds it to the composer for review if it already holds text, attachments, or context. What you change in a visual is kept while you scroll. For visuals beyond the built-in components, the agent can send a self-contained HTML page. The rest of this section covers those pages.
 
 While a turn runs, a visual its answer has not placed yet waits for that answer, so the reply
 does not jump. A visual the agent never places appears above the answer, under **Worked for**,

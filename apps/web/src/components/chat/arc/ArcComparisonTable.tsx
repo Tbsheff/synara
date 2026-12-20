@@ -112,10 +112,7 @@ export function ArcComparisonTable({
 
       <div className={styles.stacked}>
         {options.map((option, optionIndex) => (
-          <div
-            key={`${option.title}:${optionIndex}`}
-            className={cn(styles.stackedCard, option.highlight && styles.stackedCardHighlight)}
-          >
+          <div key={`${option.title}:${optionIndex}`} className={styles.stackedCard}>
             <div>
               <div className={styles.optionHead}>
                 <span className={styles.optionTitle}>{option.title}</span>

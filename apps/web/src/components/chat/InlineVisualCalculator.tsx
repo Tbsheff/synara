@@ -7,7 +7,7 @@ import { cn } from "~/lib/utils";
 import { ArcAnimatedCounter } from "./arc/ArcAnimatedCounter";
 import { ArcRulerSlider, ArcScrubInput } from "./arc/ArcScrubInput";
 import { useInlineVisualState } from "./inlineVisualBlocks.logic";
-import { InlineVisualSurface } from "./InlineVisualSurface";
+import { InlineVisualReset, InlineVisualSurface } from "./InlineVisualSurface";
 
 type CalculatorBlock = Extract<InlineVisualBlock, { type: "calculator" }>;
 
@@ -60,63 +60,50 @@ export function InlineVisualCalculator({
     setEdits((previous) => ({ ...previous, [id]: value }));
 
   return (
-    <InlineVisualSurface
-      title={block.title}
-      aside={
-        isModified ? (
-          <span className="flex items-center gap-2 text-ui-xs whitespace-nowrap text-muted-foreground">
-            <span aria-live="polite">Modified</span>
-            <button
-              type="button"
-              onClick={() => setEdits({})}
-              className="inline-visual-press inline-visual-hit-target cursor-pointer rounded-md px-2 py-0.5 font-medium text-foreground hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-            >
-              Reset
-            </button>
-          </span>
-        ) : null
-      }
-    >
+    <InlineVisualSurface title={block.title}>
       <div
         className={cn(
           "grid gap-x-6 gap-y-4",
           block.outputs.length > 0 && "@lg/visual:grid-cols-[minmax(0,1fr)_minmax(0,0.82fr)]",
         )}
       >
-        <div className="flex min-w-0 flex-col gap-3.5">
-          {block.inputs.map((input) => {
-            const value = values[input.id] ?? input.value;
-            const bounded = input.min !== undefined && input.max !== undefined;
-            const ariaLabel = t("common:symbol6", {
-              value0: input.label,
-              value1: input.unit ? ` (${input.unit})` : "",
-            });
-            return bounded ? (
-              <ArcRulerSlider
-                key={input.id}
-                label={input.label}
-                ariaLabel={ariaLabel}
-                value={value}
-                min={input.min!}
-                max={input.max!}
-                step={input.step ?? defaultStep(input.min!, input.max!)}
-                unit={input.unit}
-                onChange={(next) => setValue(input.id, next)}
-              />
-            ) : (
-              <ArcScrubInput
-                key={input.id}
-                label={input.label}
-                ariaLabel={ariaLabel}
-                value={value}
-                min={input.min}
-                max={input.max}
-                step={input.step ?? 1}
-                unit={input.unit}
-                onChange={(next) => setValue(input.id, next)}
-              />
-            );
-          })}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-3.5">
+            {block.inputs.map((input) => {
+              const value = values[input.id] ?? input.value;
+              const bounded = input.min !== undefined && input.max !== undefined;
+              const ariaLabel = t("common:symbol6", {
+                value0: input.label,
+                value1: input.unit ? ` (${input.unit})` : "",
+              });
+              return bounded ? (
+                <ArcRulerSlider
+                  key={input.id}
+                  label={input.label}
+                  ariaLabel={ariaLabel}
+                  value={value}
+                  min={input.min!}
+                  max={input.max!}
+                  step={input.step ?? defaultStep(input.min!, input.max!)}
+                  unit={input.unit}
+                  onChange={(next) => setValue(input.id, next)}
+                />
+              ) : (
+                <ArcScrubInput
+                  key={input.id}
+                  label={input.label}
+                  ariaLabel={ariaLabel}
+                  value={value}
+                  min={input.min}
+                  max={input.max}
+                  step={input.step ?? 1}
+                  unit={input.unit}
+                  onChange={(next) => setValue(input.id, next)}
+                />
+              );
+            })}
+          </div>
+          <InlineVisualReset modified={isModified} onReset={() => setEdits({})} />
         </div>
         {block.outputs.length > 0 ? (
           <dl className="m-0 flex min-w-0 flex-col justify-center gap-2.5 border-t border-[var(--rule)] pt-3 @lg/visual:border-t-0 @lg/visual:border-s @lg/visual:ps-5 @lg/visual:pt-0">
@@ -132,12 +119,12 @@ export function InlineVisualCalculator({
                     output.emphasis && "flex-col items-start gap-0.5",
                   )}
                 >
-                  <dt className="min-w-0 text-chat-sm text-pretty text-muted-foreground">
+                  <dt className="min-w-0 text-chat-sm wrap-anywhere text-pretty text-muted-foreground">
                     {output.label}
                   </dt>
                   <dd
                     className={cn(
-                      "m-0 shrink-0 tabular-nums [overflow-wrap:anywhere]",
+                      "m-0 min-w-0 text-end tabular-nums [overflow-wrap:anywhere]",
                       output.emphasis
                         ? "text-chat-display font-semibold tracking-[-0.025em] text-foreground"
                         : "text-chat font-semibold text-foreground",

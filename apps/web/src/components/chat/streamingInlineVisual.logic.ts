@@ -4,6 +4,7 @@ import {
   type InlineVisualSpec,
   type InlineVisualTone,
 } from "@synara/contracts";
+import { compileInlineVisualMarkup } from "./inlineVisualMarkup";
 import { decodeInlineVisualSpec } from "./inlineVisualBlocks.logic";
 
 export interface ParsedStreamingInlineVisual {
@@ -812,6 +813,7 @@ function normalizeListBlock(
   const stepBind = normalizeStateKey(raw.stepBind ?? raw.bindStep);
   return {
     type: "list",
+    ...(raw.collapsed === true ? { collapsed: true } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(style !== undefined ? { style } : {}),
     ...(stepBind !== undefined ? { stepBind } : {}),
@@ -1500,7 +1502,8 @@ const LEAF_NORMALIZERS: Readonly<
 > = {
   markdown: (raw) => {
     const text = firstOptionalText([raw.text, raw.content, raw.body], 8_000);
-    return text ? { type: "markdown", text } : null;
+    const rowLabel = toOptionalText(raw.rowLabel, 120);
+    return text ? { type: "markdown", text, ...(rowLabel ? { rowLabel } : {}) } : null;
   },
   stats: normalizeStatsBlock,
   "bar-chart": normalizeBarChartBlock,
@@ -2228,6 +2231,20 @@ export function parseStreamingInlineVisual(
     return null;
   }
 
+  if (trimmed.startsWith("<Number ") || trimmed.startsWith("<Toggle ")) {
+    const spec = compileInlineVisualMarkup(trimmed, isStreaming);
+    const result = spec ? { title: "Visual", spec, partial: isStreaming } : null;
+    if (!isStreaming) setLruEntry(settledVisualCache, SETTLED_VISUAL_CACHE_LIMIT, code, result);
+    return result;
+  }
+  return parseJsonVisual(trimmed, code, isStreaming);
+}
+
+function parseJsonVisual(
+  trimmed: string,
+  code: string,
+  isStreaming: boolean,
+): ParsedStreamingInlineVisual | null {
   const hasComments = trimmed.includes("//") || trimmed.includes("/*");
   const commentStrippedStart = (hasComments ? stripJsonComments(trimmed) : trimmed).trimStart();
   if (!commentStrippedStart.startsWith("{") && !commentStrippedStart.startsWith("[")) {

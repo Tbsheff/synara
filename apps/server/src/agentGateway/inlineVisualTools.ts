@@ -18,6 +18,7 @@ import {
   type InlineVisualFormat,
   type InlineVisualState,
 } from "@synara/contracts";
+import { isCollapsedVisualList } from "@synara/shared/inlineVisual";
 import {
   compileInlineVisualExpression,
   compileInlineVisualFormula,
@@ -39,7 +40,7 @@ const DESCRIPTION = [
   "The reader sees the visual, so keep the text around it brief: state the key finding in words and do not describe the visual or say where it is.",
   "Send blocks: a list of components the app draws with its own design system, in its font size. Use blocks for everything they can express. Data blocks share one panel headed by the title, with an optional subtitle line under it and an optional footnote (where the data comes from) at its foot; the reader can copy the data or expand the panel. Prose, callouts, and choices alone show without a panel.",
   "Block types (field? is optional): " +
-    "markdown {text} short prose, lists, links, or a code fence. " +
+    "markdown {text, rowLabel?} short prose, lists, links, or a code fence. Set rowLabel to show a plain value beside its label. " +
     "stats {items:[{label, value, detail?, trend?: up|down|flat, tone?, lead?, sparkline?: number[]}]} 1-6 headline numbers in a strip; lead: true sets the one number that answers the question large above the rest (at most one); optional sparkline draws an inline trendline. " +
     "bar-chart {title?, unit?, items:[{label, value, baseline?, highlight?, detail?}], sort?: none|value, baselineLabel?, valueLabel?, better?: lower|higher} vertical or before/after comparison bars; highlight the one that matters; detail is a short line under the label. For before/after, give each item its old value as baseline and its new value as value instead of separate before and after bars; name them with baselineLabel and valueLabel, and set better so changes are colored. " +
     "line-chart {title?, unit?, labels:[x labels], series:[{name, values:[number|null, one per label]}]} trends over time. " +
@@ -52,7 +53,7 @@ const DESCRIPTION = [
     "image-compare {title?, before:{src, label?, alt?}, after:{src, label?, alt?}, initialPosition?} interactive before/after screenshot slider. " +
     "tree-table {title?, columns:[{label, format?: text|number|percent, tones?: {cell text: tone}}], rows:[{id, cells, expanded?, children?}]} expandable hierarchical or grouped tables. " +
     "table {title?, columns:[{label, format?: text|number|percent, tones?: {cell text: tone}}], rows:[[cell per column]], highlightRow?} cells are strings, numbers, or null; tones makes a status column whose cells show as colored pills, such as {Merged: success, Blocked: danger}. " +
-    "list {title?, style?: bullets|numbered|checklist|steps, items:[{title, detail?, status?: done|current|pending|failed, tone?}]} a checklist the reader can tick, or steps on a progress rail. " +
+    "list {title?, collapsed?: true for optional evidence under a title (bullets or numbered only), style?: bullets|numbered|checklist|steps, items:[{title, detail?, status?: done|current|pending|failed, tone?}]} a checklist the reader can tick, or steps on a progress rail. " +
     "callout {tone?: info|success|warning|danger, title?, text} one important note. " +
     "compare {options:[{title, subtitle?, highlight?, points:[{label, value}]}]} 2-4 options side by side; use the same point labels in each and highlight the recommended one. " +
     "calculator {title?, inputs:[{id, label, value, min?, max?, step?, unit?}], outputs:[{id?, label, formula, prefix?, unit?, decimals?, emphasis?}]} live results as the reader edits inputs; formulas use input ids and the ids of outputs above them, + - * / % ^, parentheses, and min max round floor ceil abs sqrt. " +
@@ -350,7 +351,9 @@ function estimateLeafBlockHeight(
     "line-chart": () => titled + 220,
     table: (entry) => titled + 36 + Math.min(entry.rows.length, 12) * 34,
     list: (entry) =>
-      titled + entry.items.length * (entry.items.some((item) => item.detail) ? 48 : 30),
+      isCollapsedVisualList(entry)
+        ? 32
+        : titled + entry.items.length * (entry.items.some((item) => item.detail) ? 48 : 30),
     callout: () => 64,
     compare: (entry) => 72 + Math.max(...entry.options.map((option) => option.points.length)) * 28,
     calculator: (entry) => titled + 32 + entry.inputs.length * 52 + entry.outputs.length * 32,
@@ -406,7 +409,9 @@ function estimateSpecHeight(
   const SUBTITLE = 20;
   const PANEL_FOOTER = 36;
   const SECTION_PADDING = 32;
-  if (blocks.every((block) => UNFRAMED_BLOCK_TYPES.has(block.type))) {
+  if (
+    blocks.every((block) => UNFRAMED_BLOCK_TYPES.has(block.type) || isCollapsedVisualList(block))
+  ) {
     return clampHeight(
       blocks.reduce((sum, block) => sum + estimateBlockHeight(block) + ESTIMATE_GAP, -ESTIMATE_GAP),
     );

@@ -594,7 +594,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
     client.clear();
   };
 
-  await expect.element(screen.getByRole("radio", { name: "Overview" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Overview" })).toBeVisible();
   await waitAnimationFrames(8);
 
   const list = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
@@ -603,7 +603,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
   const assertStablePass = async () => {
     await waitAnimationFrames(6);
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
-    const tabBar = screen.getByRole("radiogroup", { name: "Views" }).element();
+    const tabBar = screen.getByRole("tablist", { name: "Views" }).element();
     const afterText = screen.getByText("Follow-up message below the tabs visual.").element();
     const initialCardHeight = card.getBoundingClientRect().height;
     const initialTabBarTop = tabBar.getBoundingClientRect().top;
@@ -620,7 +620,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
 
     try {
       for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        (screen.getByRole("tab", { name: label }).element() as HTMLButtonElement).click();
         await waitAnimationFrames(6);
         expect(card.getBoundingClientRect().height).toBeCloseTo(initialCardHeight, 2);
         expect(tabBar.getBoundingClientRect().top).toBeCloseTo(initialTabBarTop, 2);
@@ -823,4 +823,86 @@ it("keeps calculator, checklist, and tab edits while a synara-ui fence streams, 
   await expect
     .element(screen.getByRole("tab", { name: "Details" }))
     .toHaveAttribute("aria-selected", "true");
+});
+
+const recipeSource = `<Number bind="n" label="Bagels" value={7} min={1} />
+<Row label="Bread flour">{75*n} g</Row>
+<Row label="Water">{45*n} g</Row>
+<Row label="Salt">{2*n} g</Row>`;
+const splitSource = `${recipeSource}
+<Toggle bind="split" label="Split into two batches" value={false} />
+**Per batch**
+<Row label="Bread flour">{75*n/(split ? 2 : 1)} g</Row>
+<Row label="Water">{45*n/(split ? 2 : 1)} g</Row>
+<Row label="Salt">{2*n/(split ? 2 : 1)} g</Row>`;
+
+it("keeps local edits while markup streams, settles, resizes and receives a follow-up", async () => {
+  const client = new QueryClient();
+  const answer = (source: string, streaming: boolean, id = "recipe"): TimelineEntry => ({
+    id,
+    kind: "message",
+    createdAt: at(id === "split" ? 3 : 1),
+    message: {
+      id: MessageId.makeUnsafe(id),
+      role: "assistant",
+      turnId: TurnId.makeUnsafe(id),
+      createdAt: at(id === "split" ? 3 : 1),
+      streaming,
+      text: "Scale each ingredient.\n\n```synara-ui\n" + source + (streaming ? "" : "\n```"),
+    },
+  });
+  const view = (...timelineEntries: TimelineEntry[]) => (
+    <QueryClientProvider client={client}>
+      <Transcript turn={{ timelineEntries }} />
+    </QueryClientProvider>
+  );
+  const screen = await render(
+    view(answer(recipeSource.slice(0, recipeSource.indexOf("Water")), true)),
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+  const input = screen.getByLabelText("Bagels", { exact: true });
+  await expect.element(input).toBeVisible();
+  const top = input.element().getBoundingClientRect().top;
+  (input.element() as HTMLInputElement).select();
+  await userEvent.keyboard("{Backspace}8");
+  await expect.element(screen.getByText("600 g")).toBeVisible();
+  expect(input.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
+  await screen.rerender(view(answer(recipeSource, true)));
+  await expect.element(screen.getByText("360 g")).toBeVisible();
+  expect(input.element()).toBe(document.activeElement);
+  await screen.rerender(view(answer(recipeSource, false)));
+  await expect.element(screen.getByText("16 g")).toBeVisible();
+  const parent = document.querySelector<HTMLElement>("[data-follow]")!;
+  parent.style.width = "360px";
+  await userEvent.click(screen.getByRole("button", { name: "Decrease Bagels" }));
+  await expect.element(screen.getByText("525 g")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Increase Bagels" }));
+  await expect.element(screen.getByText("600 g")).toBeVisible();
+  const question: TimelineEntry = {
+    id: "question",
+    kind: "message",
+    createdAt: at(2),
+    message: {
+      id: MessageId.makeUnsafe("question"),
+      role: "user",
+      createdAt: at(2),
+      streaming: false,
+      turnId: TurnId.makeUnsafe("split"),
+      text: "Can I split this into two batches?",
+    },
+  };
+  await screen.rerender(
+    view(answer(recipeSource, false), question, answer(splitSource, false, "split")),
+  );
+  await userEvent.click(screen.getByRole("switch", { name: "Split into two batches" }));
+  await expect.element(screen.getByText("262.5 g")).toBeVisible();
+  await expect.element(screen.getByText("600 g")).toBeVisible();
+  expect(parent.scrollWidth).toBeLessThanOrEqual(parent.clientWidth);
+  await screen.rerender(view(answer(recipeSource, false)));
+  await expect.element(screen.getByText("600 g")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+  await expect.element(screen.getByText("525 g")).toBeVisible();
 });

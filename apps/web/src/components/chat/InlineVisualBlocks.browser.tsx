@@ -125,7 +125,7 @@ it("draws a before/after bar as one item with its change", async () => {
   expect(change("Cold open")).toContain("-15%");
   expect(change("Scripting")).toContain("+47%");
   const row = screen.getByRole("listitem").elements()[0]!;
-  const label = screen.getByText("Cold open").element().getBoundingClientRect();
+  const label = screen.getByText("Cold open", { exact: true }).element().getBoundingClientRect();
   const bar = row.lastElementChild!.getBoundingClientRect();
   expect(bar.top + bar.height / 2).toBeGreaterThan(label.top);
   expect(bar.top + bar.height / 2).toBeLessThan(label.bottom);
@@ -343,13 +343,13 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
       client.clear();
     };
 
-    await expect.element(screen.getByRole("radio", { name: labels[0] })).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: labels[0] })).toBeVisible();
     await waitAnimationFrames();
 
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
     const below = document.querySelector<HTMLElement>('[data-testid="after-visual"]')!;
     const buttons = labels.map(
-      (label) => screen.getByRole("radio", { name: label }).element() as HTMLButtonElement,
+      (label) => screen.getByRole("tab", { name: label }).element() as HTMLButtonElement,
     );
     const initialHeight = card.getBoundingClientRect().height;
     const initialBelowTop = below.getBoundingClientRect().top;
@@ -368,7 +368,7 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
 
     try {
       for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        (screen.getByRole("tab", { name: label }).element() as HTMLButtonElement).click();
         await waitAnimationFrames();
 
         expect(card.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
@@ -667,12 +667,16 @@ it("keeps wide LR diagrams readable with horizontal scroll containment, hover hi
             { id: "n3", label: "Valid JSON?", shape: "diamond" },
             { id: "n4", label: "Layout LRU" },
             { id: "n5", label: "SVG Renderer", tone: "success" },
+            { id: "n6", label: "Layout" },
+            { id: "n7", label: "Paint" },
           ],
           edges: [
             { from: "n1", to: "n2", label: "chunk" },
             { from: "n2", to: "n3" },
             { from: "n3", to: "n4", label: "yes" },
             { from: "n4", to: "n5" },
+            { from: "n5", to: "n6" },
+            { from: "n6", to: "n7" },
           ],
         },
       ],
@@ -1689,4 +1693,25 @@ it("renders diff code under React.StrictMode on desktop widths without requiring
       { timeout: 5_000 },
     )
     .toContain("afterValue");
+});
+
+it("reveals optional evidence by keyboard without turning results into tasks", async () => {
+  const { screen, onSendChoice } = await mountBlocks({
+    blocks: [
+      {
+        type: "list",
+        title: "Browser checks",
+        collapsed: true,
+        items: [{ title: "Scroll position held" }],
+      },
+    ],
+  });
+  const trigger = screen.getByRole("button", { name: /Browser checks/ });
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Scroll position held")).toBeVisible();
+  await userEvent.keyboard(" ");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(onSendChoice).not.toHaveBeenCalled();
 });
