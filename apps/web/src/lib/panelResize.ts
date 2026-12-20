@@ -213,7 +213,7 @@ export function attachPanelPointerOverlaySession(
   overlay: HTMLElement,
   handlers: {
     onMove: (event: PointerEvent) => void;
-    onRelease: () => void;
+    onRelease: (event: PointerEvent) => void;
     onAbort: () => void;
     captureElement?: HTMLElement | null;
     pointerId?: number;
@@ -240,7 +240,7 @@ export function attachPanelPointerOverlaySession(
     if (pointerId !== undefined && event.pointerId !== pointerId) {
       return;
     }
-    handlers.onRelease();
+    handlers.onRelease(event);
   };
   const onAbort = () => handlers.onAbort();
   const onPointerCancel = (event: PointerEvent) => {
@@ -281,4 +281,52 @@ export function attachPanelPointerOverlaySession(
       } catch {}
     }
   };
+}
+
+export function startRightPanelResize(input: {
+  panel: HTMLElement;
+  handle: HTMLElement;
+  pointerId: number;
+  startX: number;
+  startWidth: number;
+  minWidth: number;
+  maxWidth: number;
+  property: "--split-embedded-panel-width" | "--hub-right-pane-width";
+  onFinish: (width: number) => void;
+}): () => void {
+  const { panel, startX, startWidth, minWidth, maxWidth } = input;
+  panel.dataset.resizing = "true";
+  const endResize = beginGlobalPaneResize();
+  const overlay = createPanelResizeOverlay();
+  let finished = false;
+  let width = startWidth;
+  const preview = (event: PointerEvent) => {
+    const next = Math.max(
+      minWidth,
+      Math.min(maxWidth, Math.round(startWidth + (startX - event.clientX))),
+    );
+    if (next === width) return;
+    width = next;
+    panel.style.setProperty(input.property, `${width}px`);
+  };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    detach();
+    removePanelResizeOverlay(overlay);
+    delete panel.dataset.resizing;
+    input.onFinish(width);
+    endResize();
+  };
+  const detach = attachPanelPointerOverlaySession(overlay, {
+    onMove: preview,
+    onRelease: (event) => {
+      preview(event);
+      finish();
+    },
+    onAbort: finish,
+    captureElement: input.handle,
+    pointerId: input.pointerId,
+  });
+  return finish;
 }

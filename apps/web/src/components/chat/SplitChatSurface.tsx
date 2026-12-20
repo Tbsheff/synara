@@ -37,12 +37,9 @@ import { toggleDockTerminalPane } from "../../hooks/useTerminalSurfaceController
 import type { ChatRightPanel } from "../../diffRouteSearch";
 import { stripDiffSearchParams } from "../../diffRouteSearch";
 import {
-  attachPanelPointerOverlaySession,
-  beginGlobalPaneResize,
-  createPanelResizeOverlay,
   createResizeDragDeferral,
-  removePanelResizeOverlay,
   resolveComposerMaxPanelWidth,
+  startRightPanelResize,
 } from "../../lib/panelResize";
 import { splitViewPaneScopeId } from "../../lib/chatPaneScope";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
@@ -175,58 +172,20 @@ function SplitPaneEmbeddedPanel(props: {
       paneScopeId: props.paneScopeId,
     });
 
-    wrapper.dataset.resizing = "true";
-    const endGlobalResize = beginGlobalPaneResize("col-resize");
-    const resizeOverlay = createPanelResizeOverlay("col-resize");
-    let detachPointerSession = () => {};
-    let appliedWidth = startWidth;
-    let pendingWidth = startWidth;
-    let rafId: number | null = null;
-    let finished = false;
-
-    const flushWidth = () => {
-      rafId = null;
-      if (pendingWidth === appliedWidth) return;
-      wrapper.style.setProperty("--split-embedded-panel-width", `${pendingWidth}px`);
-      appliedWidth = pendingWidth;
-    };
-
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      const delta = startX - moveEvent.clientX;
-      pendingWidth = Math.max(minPanelWidth, Math.min(maxWidth, Math.round(startWidth + delta)));
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(flushWidth);
-      }
-    };
-
-    const finish = (commitPending: boolean) => {
-      if (finished) return;
-      finished = true;
-      abortResizeRef.current = null;
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (commitPending) {
-        flushWidth();
-      }
-      detachPointerSession();
-      removePanelResizeOverlay(resizeOverlay);
-      delete wrapper.dataset.resizing;
-      const finalWidth = commitPending ? pendingWidth : appliedWidth;
-      wrapper.style.setProperty("--split-embedded-panel-width", `${finalWidth}px`);
-      setPanelWidthState({ key: storageKey, value: finalWidth });
-      setLocalStorageItem(storageKey, finalWidth, Schema.Finite);
-      endGlobalResize();
-    };
-
-    abortResizeRef.current = () => finish(false);
-    detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
-      onMove: onPointerMove,
-      onRelease: () => finish(true),
-      onAbort: () => finish(false),
-      captureElement: event.currentTarget,
+    abortResizeRef.current = startRightPanelResize({
+      panel: wrapper,
+      handle: event.currentTarget,
       pointerId: event.pointerId,
+      startX,
+      startWidth,
+      minWidth: minPanelWidth,
+      maxWidth,
+      property: "--split-embedded-panel-width",
+      onFinish: (width) => {
+        abortResizeRef.current = null;
+        setPanelWidthState({ key: storageKey, value: width });
+        setLocalStorageItem(storageKey, width, Schema.Finite);
+      },
     });
   };
 
@@ -283,7 +242,7 @@ function SplitPaneEmbeddedPanel(props: {
       }
     >
       <div
-        className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize bg-transparent before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-[var(--app-surface-divider)]"
+        className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 touch-none cursor-col-resize bg-transparent before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-[var(--app-surface-divider)]"
         onPointerDown={startResize}
       />
       {subagentsPane ? (

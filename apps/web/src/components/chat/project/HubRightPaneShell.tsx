@@ -14,17 +14,13 @@ import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorag
 import { useTranslation } from "~/i18n";
 import { SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
 import {
-  attachPanelPointerOverlaySession,
-  beginGlobalPaneResize,
   canComposerHandlePanelWidth,
-  createPanelResizeOverlay,
-  removePanelResizeOverlay,
   resolveComposerMaxPanelWidth,
+  startRightPanelResize,
 } from "~/lib/panelResize";
 import { cn } from "~/lib/utils";
 
 import { PANE_SURFACE_CLASS_NAME } from "~/surfaceStyles";
-import { noopChatSurfaceAction } from "../ChatThreadSurfacePrimitives";
 import {
   clampHubWorkerPaneWidth,
   HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
@@ -126,61 +122,20 @@ export function HubRightPaneShell({
       paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
     });
 
-    pane.dataset.resizing = "true";
-    const endGlobalResize = beginGlobalPaneResize("col-resize");
-    const resizeOverlay = createPanelResizeOverlay("col-resize");
-    let detachPointerSession: () => void = noopChatSurfaceAction;
-    let appliedWidth = startWidth;
-    let pendingWidth = startWidth;
-    let rafId: number | null = null;
-    let finished = false;
-
-    const flushWidth = () => {
-      rafId = null;
-      if (pendingWidth === appliedWidth) return;
-      pane.style.setProperty("--hub-right-pane-width", `${pendingWidth}px`);
-      appliedWidth = pendingWidth;
-    };
-
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      const delta = startX - moveEvent.clientX;
-      pendingWidth = Math.max(
-        HUB_WORKER_PANE_MIN_WIDTH_PX,
-        Math.min(maxWidth, Math.round(startWidth + delta)),
-      );
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(flushWidth);
-      }
-    };
-
-    const finish = (commitPending: boolean) => {
-      if (finished) return;
-      finished = true;
-      abortResizeRef.current = null;
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (commitPending) {
-        flushWidth();
-      }
-      detachPointerSession();
-      removePanelResizeOverlay(resizeOverlay);
-      delete pane.dataset.resizing;
-      const finalWidth = commitPending ? pendingWidth : appliedWidth;
-      pane.style.setProperty("--hub-right-pane-width", `${finalWidth}px`);
-      setWidthState({ key: widthStorageKey, value: finalWidth });
-      setLocalStorageItem(widthStorageKey, finalWidth, Schema.Finite);
-      endGlobalResize();
-    };
-
-    abortResizeRef.current = () => finish(false);
-    detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
-      onMove: onPointerMove,
-      onRelease: () => finish(true),
-      onAbort: () => finish(false),
-      captureElement: event.currentTarget,
+    abortResizeRef.current = startRightPanelResize({
+      panel: pane,
+      handle: event.currentTarget,
       pointerId: event.pointerId,
+      startX,
+      startWidth,
+      minWidth: HUB_WORKER_PANE_MIN_WIDTH_PX,
+      maxWidth,
+      property: "--hub-right-pane-width",
+      onFinish: (width) => {
+        abortResizeRef.current = null;
+        setWidthState({ key: widthStorageKey, value: width });
+        setLocalStorageItem(widthStorageKey, width, Schema.Finite);
+      },
     });
   };
 
@@ -246,7 +201,7 @@ export function HubRightPaneShell({
             aria-label="Resize thread pane"
             aria-valuemin={HUB_WORKER_PANE_MIN_WIDTH_PX}
             aria-valuenow={Math.round(paneWidth)}
-            className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"
+            className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 touch-none cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"
             onPointerDown={startResize}
             onKeyDown={handleResizeKeyDown}
           />
