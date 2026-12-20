@@ -137,24 +137,12 @@ function getComposerInlineTokenTextLength(_node: ComposerInlineTokenNode): 1 {
   return 1;
 }
 
-function getComposerInlineTokenExpandedTextLength(node: ComposerInlineTokenNode): number {
-  return node.getTextContentSize();
-}
-
 function getAbsoluteOffsetForInlineTokenPoint(
   node: ComposerInlineTokenNode,
   absoluteOffset: number,
   pointOffset: number,
 ): number {
   return absoluteOffset + (pointOffset > 0 ? getComposerInlineTokenTextLength(node) : 0);
-}
-
-function getExpandedAbsoluteOffsetForInlineTokenPoint(
-  node: ComposerInlineTokenNode,
-  absoluteOffset: number,
-  pointOffset: number,
-): number {
-  return absoluteOffset + (pointOffset > 0 ? getComposerInlineTokenExpandedTextLength(node) : 0);
 }
 
 function findSelectionPointForInlineToken(
@@ -194,24 +182,6 @@ function getComposerNodeTextLength(node: LexicalNode): number {
   }
   if ($isElementNode(node)) {
     return node.getChildren().reduce((total, child) => total + getComposerNodeTextLength(child), 0);
-  }
-  return 0;
-}
-
-function getComposerNodeExpandedTextLength(node: LexicalNode): number {
-  if (isComposerInlineTokenNode(node)) {
-    return getComposerInlineTokenExpandedTextLength(node);
-  }
-  if ($isTextNode(node)) {
-    return node.getTextContentSize();
-  }
-  if ($isLineBreakNode(node)) {
-    return 1;
-  }
-  if ($isElementNode(node)) {
-    return node
-      .getChildren()
-      .reduce((total, child) => total + getComposerNodeExpandedTextLength(child), 0);
   }
   return 0;
 }
@@ -262,59 +232,6 @@ function getAbsoluteOffsetForPoint(node: LexicalNode, pointOffset: number): numb
       const child = children[i];
       if (!child) continue;
       offset += getComposerNodeTextLength(child);
-    }
-    return offset;
-  }
-
-  return offset;
-}
-
-function getExpandedAbsoluteOffsetForPoint(node: LexicalNode, pointOffset: number): number {
-  let offset = 0;
-  let current: LexicalNode | null = node;
-
-  while (current) {
-    const nextParent = current.getParent() as LexicalNode | null;
-    if (!nextParent || !$isElementNode(nextParent)) {
-      break;
-    }
-    const siblings = nextParent.getChildren();
-    const index = current.getIndexWithinParent();
-    for (let i = 0; i < index; i += 1) {
-      const sibling = siblings[i];
-      if (!sibling) continue;
-      offset += getComposerNodeExpandedTextLength(sibling);
-    }
-    current = nextParent;
-  }
-
-  if (node instanceof ComposerLinkNode || node instanceof ComposerTerminalContextNode) {
-    return getExpandedAbsoluteOffsetForInlineTokenPoint(node, offset, pointOffset);
-  }
-
-  if ($isTextNode(node)) {
-    if (
-      node instanceof ComposerMentionNode ||
-      node instanceof ComposerSkillNode ||
-      node instanceof ComposerSlashCommandNode ||
-      node instanceof ComposerAgentMentionNode
-    ) {
-      return getExpandedAbsoluteOffsetForInlineTokenPoint(node, offset, pointOffset);
-    }
-    return offset + Math.min(pointOffset, node.getTextContentSize());
-  }
-
-  if ($isLineBreakNode(node)) {
-    return offset + Math.min(pointOffset, 1);
-  }
-
-  if ($isElementNode(node)) {
-    const children = node.getChildren();
-    const clampedOffset = Math.max(0, Math.min(pointOffset, children.length));
-    for (let i = 0; i < clampedOffset; i += 1) {
-      const child = children[i];
-      if (!child) continue;
-      offset += getComposerNodeExpandedTextLength(child);
     }
     return offset;
   }
@@ -425,17 +342,6 @@ function $readSelectionOffsetFromEditorState(fallback: number): number {
   return Math.max(0, Math.min(offset, composerLength));
 }
 
-function $readExpandedSelectionOffsetFromEditorState(fallback: number): number {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
-    return fallback;
-  }
-  const anchorNode = selection.anchor.getNode();
-  const offset = getExpandedAbsoluteOffsetForPoint(anchorNode, selection.anchor.offset);
-  const expandedLength = $getRoot().getTextContent().length;
-  return Math.max(0, Math.min(offset, expandedLength));
-}
-
 function $appendTextWithLineBreaks(parent: ElementNode, text: string): void {
   const lines = text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
@@ -498,14 +404,45 @@ function $setComposerEditorPrompt(
   }
 }
 
-function collectTerminalContextIds(node: LexicalNode): string[] {
-  if (node instanceof ComposerTerminalContextNode) {
-    return [node.__context.id];
+function $readComposerSelection(fallback: { cursor: number; expandedCursor: number }) {
+  const selection = $getSelection();
+  const selectionCollapsed = !$isRangeSelection(selection) || selection.isCollapsed();
+  const anchor = $isRangeSelection(selection) && selectionCollapsed ? selection.anchor : null;
+  const anchorNode = anchor?.getNode();
+  const terminalContextIds: string[] = [];
+  let cursor = fallback.cursor;
+  let expandedCursor = fallback.expandedCursor;
+  let collapsed = 0;
+  let expanded = 0;
+
+  function visitChildren(node: ElementNode): void {
+    const children = node.getChildren();
+    for (let index = 0; index <= children.length; index++) {
+      if (node === anchorNode && index === anchor?.offset) {
+        cursor = collapsed;
+        expandedCursor = expanded;
+      }
+      if (index < children.length) visit(children[index]!);
+    }
   }
-  if ($isElementNode(node)) {
-    return node.getChildren().flatMap((child) => collectTerminalContextIds(child));
+
+  function visit(node: LexicalNode): void {
+    if ($isElementNode(node)) return visitChildren(node);
+    if (node instanceof ComposerTerminalContextNode) terminalContextIds.push(node.__context.id);
+    const token = isComposerInlineTokenNode(node);
+    const size =
+      token || $isTextNode(node) ? node.getTextContentSize() : $isLineBreakNode(node) ? 1 : 0;
+    const width = token ? getComposerInlineTokenTextLength(node) : size;
+    if (node === anchorNode && anchor) {
+      const offset = token && anchor.offset > 0 ? size : Math.min(anchor.offset, size);
+      cursor = collapsed + (token && anchor.offset > 0 ? width : offset);
+      expandedCursor = expanded + offset;
+    }
+    collapsed += width;
+    expanded += size;
   }
-  return [];
+  visit($getRoot());
+  return { cursor, expandedCursor, selectionCollapsed, terminalContextIds };
 }
 
 export interface ComposerPromptEditorHandle {
@@ -1167,18 +1104,11 @@ function ComposerPromptEditorInner({
   } => {
     let snapshot = snapshotRef.current;
     editor.getEditorState().read(() => {
-      const selection = $getSelection();
-      const selectionCollapsed = !$isRangeSelection(selection) || selection.isCollapsed();
       const nextValue = $getRoot().getTextContent();
-      const nextCursor = clampCollapsedComposerCursor(
-        nextValue,
-        $readSelectionOffsetFromEditorState(snapshotRef.current.cursor),
-      );
-      const nextExpandedCursor = clampExpandedCursor(
-        nextValue,
-        $readExpandedSelectionOffsetFromEditorState(snapshotRef.current.expandedCursor),
-      );
-      const terminalContextIds = collectTerminalContextIds($getRoot());
+      const { cursor, expandedCursor, selectionCollapsed, terminalContextIds } =
+        $readComposerSelection(snapshotRef.current);
+      const nextCursor = clampCollapsedComposerCursor(nextValue, cursor);
+      const nextExpandedCursor = clampExpandedCursor(nextValue, expandedCursor);
       snapshot = {
         value: nextValue,
         cursor: nextCursor,
@@ -1216,22 +1146,11 @@ function ComposerPromptEditorInner({
 
   const handleEditorChange = useCallback((editorState: EditorState) => {
     editorState.read(() => {
-      const selection = $getSelection();
-      const selectionCollapsed = !$isRangeSelection(selection) || selection.isCollapsed();
       const nextValue = $getRoot().getTextContent();
-      const {
-        cursor: nextCursor,
-        left,
-        right,
-      } = resolveComposerCursor(
-        nextValue,
-        $readSelectionOffsetFromEditorState(snapshotRef.current.cursor),
-      );
-      const nextExpandedCursor = clampExpandedCursor(
-        nextValue,
-        $readExpandedSelectionOffsetFromEditorState(snapshotRef.current.expandedCursor),
-      );
-      const terminalContextIds = collectTerminalContextIds($getRoot());
+      const { cursor, expandedCursor, selectionCollapsed, terminalContextIds } =
+        $readComposerSelection(snapshotRef.current);
+      const { cursor: nextCursor, left, right } = resolveComposerCursor(nextValue, cursor);
+      const nextExpandedCursor = clampExpandedCursor(nextValue, expandedCursor);
       const previousSnapshot = snapshotRef.current;
       if (
         previousSnapshot.value === nextValue &&

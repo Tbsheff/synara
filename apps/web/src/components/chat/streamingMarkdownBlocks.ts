@@ -367,6 +367,10 @@ export interface StreamingMarkdownChildren<Options extends object> {
   readonly options: Options;
   readonly parseBlock: (block: StreamingMarkdownBlock, options: Options) => readonly ReactNode[];
   readonly split: StreamingMarkdownSplit | null;
+  readonly beforeTail: {
+    readonly counts: ReadonlyMap<string, number>;
+    readonly childCount: number;
+  } | null;
   readonly blocks: readonly ParsedStreamingMarkdownBlock[];
   readonly children: readonly ReactNode[];
 }
@@ -413,6 +417,23 @@ function shallowEqualObjects(previous: object, next: object): boolean {
   return previousEntries.every(([key, value]) => (next as Record<string, unknown>)[key] === value);
 }
 
+function reuseSettledBlocks<Options extends object>(
+  reusable: StreamingMarkdownChildren<Options> | null,
+  blocks: readonly StreamingMarkdownBlock[],
+) {
+  const prefixLength = (reusable?.blocks.length ?? 1) - 1;
+  const prefix =
+    reusable &&
+    prefixLength > 0 &&
+    blocks[prefixLength - 1] === reusable.blocks[prefixLength - 1]?.block
+      ? reusable
+      : null;
+  const counts = new Map(prefix?.beforeTail?.counts);
+  const parsedBlocks = prefix ? prefix.blocks.slice(0, prefixLength) : [];
+  const children = prefix ? prefix.children.slice(0, prefix.beforeTail?.childCount) : [];
+  return { counts, parsedBlocks, children };
+}
+
 export function buildStreamingMarkdownChildren<Options extends object>(
   previous: StreamingMarkdownChildren<Options> | null,
   text: string,
@@ -432,10 +453,13 @@ export function buildStreamingMarkdownChildren<Options extends object>(
 
   const split = splitBlocks ? splitStreamingMarkdownBlocks(text, reusable?.split ?? null) : null;
   const blocks = split?.blocks ?? [{ text, offset: 0, line: 1 }];
-  const counts = new Map<string, number>();
-  const parsedBlocks: ParsedStreamingMarkdownBlock[] = [];
-  const children: ReactNode[] = [];
-  for (const [index, block] of blocks.entries()) {
+  const { counts, parsedBlocks, children } = reuseSettledBlocks(reusable, blocks);
+  let beforeTail = null;
+  for (let index = parsedBlocks.length; index < blocks.length; index++) {
+    const block = blocks[index]!;
+    if (index === blocks.length - 1 && index > 0) {
+      beforeTail = { counts, childCount: children.length };
+    }
     const cached = reusable?.blocks[index];
     const blockChildren =
       cached !== undefined &&
@@ -450,12 +474,21 @@ export function buildStreamingMarkdownChildren<Options extends object>(
       cached.keyCountsBefore === keyCountsBefore
         ? cached.keyed
         : keyBlockChildren(blockChildren, counts);
-    addKeyCounts(blockChildren, counts);
+    if (index < blocks.length - 1) addKeyCounts(blockChildren, counts);
     parsedBlocks.push({ block, children: blockChildren, keyCountsBefore, keyed });
     if (children.length > 0 && keyed.length > 0) children.push("\n");
     children.push(...keyed);
   }
-  return { text, splitBlocks, options, parseBlock, split, blocks: parsedBlocks, children };
+  return {
+    text,
+    splitBlocks,
+    options,
+    parseBlock,
+    split,
+    beforeTail,
+    blocks: parsedBlocks,
+    children,
+  };
 }
 
 const streamingMarkdownCacheByToken = new WeakMap<object, unknown>();

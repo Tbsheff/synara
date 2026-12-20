@@ -36,9 +36,10 @@ export function dedentCode(code: string): string {
   for (const line of lines) {
     if (line.trim().length === 0) continue;
     const indent = LEADING_WHITESPACE_REGEX.exec(line)?.[0].length ?? 0;
+    if (indent === 0) return code;
     if (indent < minIndent) minIndent = indent;
   }
-  if (!Number.isFinite(minIndent) || minIndent === 0) {
+  if (!Number.isFinite(minIndent)) {
     return code;
   }
   return lines.map((line) => line.slice(minIndent)).join("\n");
