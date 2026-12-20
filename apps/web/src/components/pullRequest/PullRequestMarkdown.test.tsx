@@ -120,4 +120,13 @@ describe("PullRequestMarkdown", () => {
     expect(html).toContain('alt="Safe Fallback"');
     expect(html).not.toContain("<source");
   });
+
+  it("keeps nested details content inside the outer disclosure without leaking outer tail text", () => {
+    const html = renderPullRequestMarkdown(
+      "<details><summary>A</summary><details><summary>B</summary>inside</details>outer tail</details>",
+    );
+    expect(html).toContain(">A<");
+    expect(html).not.toContain("outer tail");
+    expect(html).not.toContain("&lt;/details&gt;");
+  });
 });

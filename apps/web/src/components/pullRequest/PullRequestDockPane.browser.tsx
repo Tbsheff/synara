@@ -434,4 +434,46 @@ describe("PullRequestDockPane", () => {
     await openButtons.first().click();
     expect(openExternalMock).toHaveBeenCalledWith("https://github.com/openai/codex/pull/99");
   });
+
+  it("includes hostThreadId when reopening a closed PR from the thread dock", async () => {
+    const projectId = ProjectId.makeUnsafe("proj-reopen");
+    detailMock.mockResolvedValue(
+      makeExternalDetail({
+        projectId,
+        state: "closed",
+        closedAt: "2026-12-16T11:00:00.000Z",
+      }),
+    );
+    mockNativeApi.pullRequests.action.mockResolvedValue({
+      projectId,
+      repository: "openai/codex",
+      number: 99,
+      action: "reopen",
+      mergeOutcome: null,
+    });
+
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="flex h-[720px] w-[420px]">
+          <PullRequestDockPane
+            pane={makePrPane({ pullRequestProjectId: projectId })}
+            hostThreadId={THREAD_ID}
+            pollingEnabled={false}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await expect.element(page.getByText("Native sidebar pull request viewer")).toBeVisible();
+    await page.getByRole("button", { name: "Reopen PR" }).click();
+
+    await expect.poll(() => mockNativeApi.pullRequests.action.mock.calls.length).toBe(1);
+    expect(mockNativeApi.pullRequests.action).toHaveBeenCalledWith({
+      projectId,
+      repository: "openai/codex",
+      number: 99,
+      action: "reopen",
+      threadId: THREAD_ID,
+    });
+  });
 });

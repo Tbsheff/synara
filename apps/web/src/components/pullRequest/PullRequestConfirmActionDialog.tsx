@@ -77,6 +77,7 @@ export function PullRequestConfirmActionDialog({
   stack,
   stackMergeTargetCount,
   pending,
+  confirmDisabled = false,
   onConfirm,
   onDismiss,
 }: {
@@ -86,6 +87,7 @@ export function PullRequestConfirmActionDialog({
   stack: PullRequestStack | null;
   stackMergeTargetCount: number;
   pending: boolean;
+  confirmDisabled?: boolean;
   onConfirm: (action: PullRequestConfirmAction) => void;
   onDismiss: () => void;
 }) {
@@ -129,8 +131,9 @@ export function PullRequestConfirmActionDialog({
               <Button
                 size="sm"
                 variant={shown.kind === "close" ? "destructive" : "default"}
-                disabled={pending}
+                disabled={pending || confirmDisabled}
                 onClick={() => {
+                  if (pending || confirmDisabled) return;
                   onDismiss();
                   onConfirm(shown);
                 }}

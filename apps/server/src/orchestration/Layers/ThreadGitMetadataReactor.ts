@@ -1,6 +1,6 @@
 import {
   CommandId,
-  type OrchestrationThreadPullRequest,
+  type OrchestrationThreadPullRequestLink,
   type ProviderRuntimeEvent,
   type ThreadId,
 } from "@synara/contracts";
@@ -18,10 +18,13 @@ import { Cause, Effect, Layer, Option, Schedule, Stream } from "effect";
 
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
-import { GitManager } from "../../git/Services/GitManager.ts";
+import { GitManager, type GitManagerShape } from "../../git/Services/GitManager.ts";
 import type { ProjectionRepositoryError } from "../../persistence/Errors.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
-import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import {
+  OrchestrationEngineService,
+  type OrchestrationEngineShape,
+} from "../Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   ThreadGitMetadataReactor,
@@ -75,6 +78,108 @@ const turnKey = (threadId: ThreadId, turnId: string) => `${threadId}\0${turnId}`
 
 const serverCommandId = (): CommandId =>
   CommandId.makeUnsafe(`server:thread-git-metadata:${crypto.randomUUID()}`);
+
+export function refreshDueLinkedPullRequests(input: {
+  readonly orchestrationEngine: Pick<OrchestrationEngineShape, "getReadModel" | "dispatch">;
+  readonly gitManager: Pick<GitManagerShape, "resolvePullRequest">;
+  readonly lastRefreshAttemptByKey: Map<string, number>;
+}) {
+  return Effect.gen(function* () {
+    const readModel = yield* input.orchestrationEngine.getReadModel();
+    const now = Date.now();
+    const projectsById = new Map(readModel.projects.map((project) => [project.id, project]));
+    const dueByKey = new Map<
+      string,
+      {
+        readonly url: string;
+        readonly cwd: string;
+        intervalMs: number;
+        readonly linksByThread: Map<ThreadId, OrchestrationThreadPullRequestLink>;
+      }
+    >();
+    for (const thread of readModel.threads) {
+      if (thread.archivedAt != null || thread.deletedAt != null) continue;
+      const openLinks = visiblePullRequestLinks(thread.pullRequests).filter(
+        (link) => link.pullRequest.state === "open",
+      );
+      if (openLinks.length === 0) continue;
+      const project = projectsById.get(thread.projectId);
+      if (!project) continue;
+      const cwd = resolveThreadWorkspaceCwd({ thread, projects: [project] });
+      if (!cwd) continue;
+      const lastActivity = Date.parse(thread.latestUserMessageAt ?? thread.updatedAt);
+      const intervalMs =
+        Number.isFinite(lastActivity) && now - lastActivity < ACTIVE_THREAD_WINDOW_MS
+          ? ACTIVE_PULL_REQUEST_REFRESH_INTERVAL_MS
+          : QUIET_PULL_REQUEST_REFRESH_INTERVAL_MS;
+      for (const link of openLinks) {
+        const key = pullRequestLinkKey(link.pullRequest.url);
+        const entry = dueByKey.get(key) ?? {
+          url: link.pullRequest.url,
+          cwd,
+          intervalMs,
+          linksByThread: new Map<ThreadId, OrchestrationThreadPullRequestLink>(),
+        };
+        entry.intervalMs = Math.min(entry.intervalMs, intervalMs);
+        entry.linksByThread.set(thread.id, link);
+        dueByKey.set(key, entry);
+      }
+    }
+    for (const key of input.lastRefreshAttemptByKey.keys()) {
+      if (!dueByKey.has(key)) input.lastRefreshAttemptByKey.delete(key);
+    }
+    const due = [...dueByKey.entries()].filter(
+      ([key, entry]) => now - (input.lastRefreshAttemptByKey.get(key) ?? 0) >= entry.intervalMs,
+    );
+    yield* Effect.forEach(
+      due,
+      ([key, entry]) =>
+        Effect.gen(function* () {
+          input.lastRefreshAttemptByKey.set(key, Date.now());
+          const resolved = yield* input.gitManager
+            .resolvePullRequest({ cwd: entry.cwd, reference: entry.url }, { background: true })
+            .pipe(
+              Effect.map((result) => result.pullRequest),
+              Effect.catch(() => Effect.succeed(null)),
+            );
+          if (!resolved) return;
+          const latestReadModel = yield* input.orchestrationEngine.getReadModel();
+          const latestThreadsById = new Map(
+            latestReadModel.threads.map((thread) => [thread.id, thread] as const),
+          );
+          for (const [threadId, capturedLink] of entry.linksByThread) {
+            if (threadPullRequestsEqual(capturedLink.pullRequest, resolved)) continue;
+            const latestThread = latestThreadsById.get(threadId);
+            if (
+              !latestThread ||
+              latestThread.archivedAt != null ||
+              latestThread.deletedAt != null
+            ) {
+              continue;
+            }
+            const currentLink = findPullRequestLink(latestThread.pullRequests, entry.url);
+            if (
+              currentLink === null ||
+              !isPullRequestLinkVisible(currentLink) ||
+              currentLink.linkedAt !== capturedLink.linkedAt ||
+              !threadPullRequestsEqual(currentLink.pullRequest, capturedLink.pullRequest)
+            ) {
+              continue;
+            }
+            yield* input.orchestrationEngine
+              .dispatch({
+                type: "thread.pull-request.sync",
+                commandId: CommandId.makeUnsafe(`server:pr-refresh:${crypto.randomUUID()}`),
+                threadId,
+                snapshots: [resolved],
+              })
+              .pipe(Effect.catch(() => Effect.void));
+          }
+        }),
+      { concurrency: PULL_REQUEST_REFRESH_CONCURRENCY, discard: true },
+    );
+  });
+}
 
 const make = Effect.gen(function* () {
   const orchestrationEngine = yield* OrchestrationEngineService;
@@ -418,79 +523,10 @@ const make = Effect.gen(function* () {
 
   const lastRefreshAttemptByKey = new Map<string, number>();
 
-  const refreshLinkedPullRequests = Effect.gen(function* () {
-    const readModel = yield* orchestrationEngine.getReadModel();
-    const now = Date.now();
-    const projectsById = new Map(readModel.projects.map((project) => [project.id, project]));
-    const dueByKey = new Map<
-      string,
-      {
-        readonly url: string;
-        readonly cwd: string;
-        intervalMs: number;
-        readonly snapshotsByThread: Map<ThreadId, OrchestrationThreadPullRequest>;
-      }
-    >();
-    for (const thread of readModel.threads) {
-      if (thread.archivedAt != null || thread.deletedAt != null) continue;
-      const openLinks = visiblePullRequestLinks(thread.pullRequests).filter(
-        (link) => link.pullRequest.state === "open",
-      );
-      if (openLinks.length === 0) continue;
-      const project = projectsById.get(thread.projectId);
-      if (!project) continue;
-      const cwd = resolveThreadWorkspaceCwd({ thread, projects: [project] });
-      if (!cwd) continue;
-      const lastActivity = Date.parse(thread.latestUserMessageAt ?? thread.updatedAt);
-      const intervalMs =
-        Number.isFinite(lastActivity) && now - lastActivity < ACTIVE_THREAD_WINDOW_MS
-          ? ACTIVE_PULL_REQUEST_REFRESH_INTERVAL_MS
-          : QUIET_PULL_REQUEST_REFRESH_INTERVAL_MS;
-      for (const link of openLinks) {
-        const key = pullRequestLinkKey(link.pullRequest.url);
-        const entry = dueByKey.get(key) ?? {
-          url: link.pullRequest.url,
-          cwd,
-          intervalMs,
-          snapshotsByThread: new Map<ThreadId, OrchestrationThreadPullRequest>(),
-        };
-        entry.intervalMs = Math.min(entry.intervalMs, intervalMs);
-        entry.snapshotsByThread.set(thread.id, link.pullRequest);
-        dueByKey.set(key, entry);
-      }
-    }
-    for (const key of lastRefreshAttemptByKey.keys()) {
-      if (!dueByKey.has(key)) lastRefreshAttemptByKey.delete(key);
-    }
-    const due = [...dueByKey.entries()].filter(
-      ([key, entry]) => now - (lastRefreshAttemptByKey.get(key) ?? 0) >= entry.intervalMs,
-    );
-    yield* Effect.forEach(
-      due,
-      ([key, entry]) =>
-        Effect.gen(function* () {
-          lastRefreshAttemptByKey.set(key, Date.now());
-          const resolved = yield* gitManager
-            .resolvePullRequest({ cwd: entry.cwd, reference: entry.url }, { background: true })
-            .pipe(
-              Effect.map((result) => result.pullRequest),
-              Effect.catch(() => Effect.succeed(null)),
-            );
-          if (!resolved) return;
-          for (const [threadId, snapshot] of entry.snapshotsByThread) {
-            if (threadPullRequestsEqual(snapshot, resolved)) continue;
-            yield* orchestrationEngine
-              .dispatch({
-                type: "thread.pull-request.sync",
-                commandId: CommandId.makeUnsafe(`server:pr-refresh:${crypto.randomUUID()}`),
-                threadId,
-                snapshots: [resolved],
-              })
-              .pipe(Effect.catch(() => Effect.void));
-          }
-        }),
-      { concurrency: PULL_REQUEST_REFRESH_CONCURRENCY, discard: true },
-    );
+  const refreshLinkedPullRequests = refreshDueLinkedPullRequests({
+    orchestrationEngine,
+    gitManager,
+    lastRefreshAttemptByKey,
   });
 
   const refreshLinkedPullRequestsSafely = refreshLinkedPullRequests.pipe(

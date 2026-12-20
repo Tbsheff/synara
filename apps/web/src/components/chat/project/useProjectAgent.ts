@@ -55,6 +55,8 @@ interface CachedProjectAgentEntry {
   documents: ReadonlyArray<ProjectDocumentHead>;
   threads: ReadonlyArray<ProjectThreadIndexEntry>;
   documentsByPath: Map<string, ProjectAgentDocumentReadResult>;
+  documentCacheSeqByPath: Map<string, number>;
+  documentCachedFromSeqByPath: Map<string, number>;
 }
 
 const MAX_CACHED_PROJECT_AGENTS = 8;
@@ -100,6 +102,8 @@ function ensureCachedProjectAgentEntry(
     documents: [],
     threads: [],
     documentsByPath: new Map(),
+    documentCacheSeqByPath: new Map(),
+    documentCachedFromSeqByPath: new Map(),
   };
   map.set(projectId, entry);
   while (map.size > MAX_CACHED_PROJECT_AGENTS) {
@@ -137,21 +141,24 @@ export function prefetchProjectAgent(projectId: ProjectId): void {
     .then(async (nextOverview) => {
       if (readNativeApi()?.projectAgent !== api || nextOverview.projectId !== projectId) return;
       const entry = ensureCachedProjectAgentEntry(api, projectId);
+      if (entry.overview !== null) return;
       entry.overview = nextOverview;
       if (!nextOverview.configured) return;
       await Promise.allSettled([
         api.listTasks({ projectId, includeArchived: true }).then((list) => {
-          entry.tasks = list.tasks;
+          if (entry.overview === nextOverview) entry.tasks = list.tasks;
         }),
         api.listActivity({ projectId }).then((page) => {
-          entry.activity = page.activity;
-          entry.activityCursor = page.nextCursor;
+          if (entry.overview === nextOverview) {
+            entry.activity = page.activity;
+            entry.activityCursor = page.nextCursor;
+          }
         }),
         api.listDocuments({ projectId }).then((list) => {
-          entry.documents = list.documents;
+          if (entry.overview === nextOverview) entry.documents = list.documents;
         }),
         api.listThreadIndex({ projectId }).then((index) => {
-          entry.threads = index.threads;
+          if (entry.overview === nextOverview) entry.threads = index.threads;
         }),
       ]);
     })
@@ -290,6 +297,77 @@ export function useProjectAgent(input: {
     }
   }, [activity, activityCursor, documents, overview, owner, tasks, threads]);
 
+  const fetchCollections = useCallback(
+    async (
+      targetApi: ProjectAgentApi,
+      targetProjectId: ProjectId,
+      changes: ReadonlySet<ProjectAgentStreamEvent["type"]>,
+      current: () => boolean,
+    ) => {
+      const indexRequest = ++indexGeneration.current;
+      const results = await Promise.allSettled([
+        targetApi.listTasks({ projectId: targetProjectId, includeArchived: true }).then((list) => {
+          if (current())
+            setTasks((previous) => {
+              if (!changes.has("task-upserted")) return list.tasks;
+              const tasks = new Map(list.tasks.map((task) => [task.id, task]));
+              for (const task of previous)
+                if ((tasks.get(task.id)?.revision ?? -1) < task.revision) tasks.set(task.id, task);
+              return [...tasks.values()];
+            });
+        }),
+        targetApi.listActivity({ projectId: targetProjectId }).then((page) => {
+          if (!current()) return;
+          setActivity((previous) =>
+            changes.has("activity-appended")
+              ? mergeReloadedActivityPage(previous, page.activity)
+              : page.activity,
+          );
+          setActivityCursor(page.nextCursor);
+        }),
+        targetApi.listDocuments({ projectId: targetProjectId }).then((list) => {
+          if (current())
+            setDocuments((previous) => {
+              if (!changes.has("document-head-updated")) return list.documents;
+              const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
+              for (const doc of previous) {
+                if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
+                  heads.set(doc.logicalPath, doc);
+              }
+              return [...heads.values()];
+            });
+        }),
+        targetApi.listThreadIndex({ projectId: targetProjectId }).then((index) => {
+          if (current() && indexRequest === indexGeneration.current) setThreads(index.threads);
+        }),
+      ]);
+      if (!current()) return;
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    },
+    [],
+  );
+
+  const reloadCollections = useCallback(async () => {
+    if (!isCurrent() || !api || !projectId) return;
+    const generation = ++loadGeneration.current;
+    const changes = new Set<ProjectAgentStreamEvent["type"]>();
+    pendingLoad.current = changes;
+    const current = () => isCurrent() && generation === loadGeneration.current;
+    await settleAttempt(
+      async () => {
+        await fetchCollections(api, projectId, changes, current);
+      },
+      (cause) => {
+        if (!current()) return;
+        reportError(cause instanceof Error ? cause.message : "Failed to load project coordinator.");
+      },
+      () => {
+        if (current()) pendingLoad.current = null;
+      },
+    );
+  }, [api, fetchCollections, isCurrent, projectId, reportError]);
+
   const load = useCallback(async () => {
     const runLoad = async (retryOnTimeout: boolean): Promise<void> => {
       if (!isCurrent() || !api || !projectId) return;
@@ -318,48 +396,7 @@ export function useProjectAgent(input: {
             });
           }
           if (next.configured || changes.has("snapshot")) {
-            const indexRequest = ++indexGeneration.current;
-            const results = await Promise.allSettled([
-              api.listTasks({ projectId, includeArchived: true }).then((list) => {
-                if (current())
-                  setTasks((previous) => {
-                    if (!changes.has("task-upserted")) return list.tasks;
-                    const tasks = new Map(list.tasks.map((task) => [task.id, task]));
-                    for (const task of previous)
-                      if ((tasks.get(task.id)?.revision ?? -1) < task.revision)
-                        tasks.set(task.id, task);
-                    return [...tasks.values()];
-                  });
-              }),
-              api.listActivity({ projectId }).then((page) => {
-                if (!current()) return;
-                setActivity((previous) =>
-                  changes.has("activity-appended")
-                    ? mergeReloadedActivityPage(previous, page.activity)
-                    : page.activity,
-                );
-                setActivityCursor(page.nextCursor);
-              }),
-              api.listDocuments({ projectId }).then((list) => {
-                if (current())
-                  setDocuments((previous) => {
-                    if (!changes.has("document-head-updated")) return list.documents;
-                    const heads = new Map(list.documents.map((doc) => [doc.logicalPath, doc]));
-                    for (const doc of previous) {
-                      if ((heads.get(doc.logicalPath)?.revision ?? 0) < doc.revision)
-                        heads.set(doc.logicalPath, doc);
-                    }
-                    return [...heads.values()];
-                  });
-              }),
-              api.listThreadIndex({ projectId }).then((index) => {
-                if (current() && indexRequest === indexGeneration.current)
-                  setThreads(index.threads);
-              }),
-            ]);
-            if (!current()) return;
-            const failure = results.find((result) => result.status === "rejected");
-            if (failure) throw failure.reason;
+            await fetchCollections(api, projectId, changes, current);
           } else {
             setTasks([]);
             setActivity([]);
@@ -391,7 +428,7 @@ export function useProjectAgent(input: {
       );
     };
     await runLoad(true);
-  }, [isCurrent, api, projectId, mergeWorkItems, reportError]);
+  }, [isCurrent, api, projectId, fetchCollections, mergeWorkItems, reportError]);
 
   const refreshThreadIndex = useCallback(() => {
     if (!readNativeApi()?.projectAgent || !projectIdRef.current) return;
@@ -435,9 +472,21 @@ export function useProjectAgent(input: {
       if (!current || !isCurrent()) return;
       if (event.type === "snapshot") {
         if (event.overview.projectId === current) {
+          const hadPendingLoad = pendingLoad.current !== null;
           pendingLoad.current?.add(event.type);
           applyOverview(event.overview);
           reportError(null);
+          if (!hadPendingLoad) {
+            if (event.overview.configured) {
+              void reloadCollections();
+            } else {
+              setTasks([]);
+              setActivity([]);
+              setActivityCursor(null);
+              setDocuments([]);
+              setThreads([]);
+            }
+          }
         }
         return;
       }
@@ -568,6 +617,7 @@ export function useProjectAgent(input: {
     input.projectId,
     isCurrent,
     load,
+    reloadCollections,
     refreshThreadIndex,
     applyOverview,
     mergeWorkItems,
@@ -967,16 +1017,35 @@ export function useProjectAgent(input: {
       const api = readNativeApi();
       const projectId = projectIdRef.current;
       if (!isCurrent() || !api?.projectAgent || !projectId) return null;
-      const result = await api.projectAgent.readDocument({
+      const projectAgent = api.projectAgent;
+      const requestSeq =
+        revision === undefined
+          ? (() => {
+              const entry = ensureCachedProjectAgentEntry(projectAgent, projectId);
+              const nextSeq = (entry.documentCacheSeqByPath.get(logicalPath) ?? 0) + 1;
+              entry.documentCacheSeqByPath.set(logicalPath, nextSeq);
+              return nextSeq;
+            })()
+          : null;
+      const result = await projectAgent.readDocument({
         projectId,
         logicalPath,
         ...(revision ? { revision } : {}),
       });
-      if (revision === undefined && result) {
-        ensureCachedProjectAgentEntry(api.projectAgent, projectId).documentsByPath.set(
-          logicalPath,
-          result,
-        );
+      if (requestSeq !== null && result) {
+        const entry = ensureCachedProjectAgentEntry(projectAgent, projectId);
+        const existing = entry.documentsByPath.get(logicalPath);
+        const cachedFromSeq = entry.documentCachedFromSeqByPath.get(logicalPath) ?? 0;
+        const staleRevision =
+          existing !== undefined && existing.document.revision > result.document.revision;
+        const staleOrder =
+          existing !== undefined &&
+          existing.document.revision === result.document.revision &&
+          cachedFromSeq > requestSeq;
+        if (!staleRevision && !staleOrder) {
+          entry.documentsByPath.set(logicalPath, result);
+          entry.documentCachedFromSeqByPath.set(logicalPath, requestSeq);
+        }
       }
       return result;
     },
@@ -1005,24 +1074,22 @@ export function useProjectAgent(input: {
           : {}),
         ...(input.importExternal ? { importExternal: true } : {}),
       });
-      const cachedDoc = readCachedProjectAgentEntry(
-        api.projectAgent,
-        projectId,
-      )?.documentsByPath.get(input.logicalPath);
-      if (cachedDoc) {
-        ensureCachedProjectAgentEntry(api.projectAgent, projectId).documentsByPath.set(
-          input.logicalPath,
-          {
-            ...cachedDoc,
-            document: saved,
-            head: {
-              ...cachedDoc.head,
-              revision: saved.revision,
-              contentHash: saved.contentHash,
-              conflictPending: false,
-            },
+      const entry = ensureCachedProjectAgentEntry(api.projectAgent, projectId);
+      const cachedDoc = entry.documentsByPath.get(input.logicalPath);
+      if (cachedDoc && saved.revision >= cachedDoc.document.revision) {
+        const nextSeq = (entry.documentCacheSeqByPath.get(input.logicalPath) ?? 0) + 1;
+        entry.documentCacheSeqByPath.set(input.logicalPath, nextSeq);
+        entry.documentCachedFromSeqByPath.set(input.logicalPath, nextSeq);
+        entry.documentsByPath.set(input.logicalPath, {
+          ...cachedDoc,
+          document: saved,
+          head: {
+            ...cachedDoc.head,
+            revision: saved.revision,
+            contentHash: saved.contentHash,
+            conflictPending: false,
           },
-        );
+        });
       }
       return saved;
     },

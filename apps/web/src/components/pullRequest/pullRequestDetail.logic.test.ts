@@ -299,4 +299,35 @@ describe("buildPullRequestReadinessSummary", () => {
     expect(result.tone).toBe("failure");
     expect(result.headline).toBe("2/2 checks passed · Conflicts with main");
   });
+
+  it("reports BLOCKED policy status as blocked instead of ready to merge", () => {
+    const blockedDetail = {
+      ...baseDetail,
+      mergeability: "mergeable" as const,
+      mergeStateStatus: "BLOCKED",
+    };
+    const withBlocker = buildPullRequestReadinessSummary(blockedDetail, {
+      mergeBlocker: "Merging is blocked by repository rules or required checks",
+      stackLabel: null,
+    });
+    expect(withBlocker.tone).toBe("failure");
+    expect(withBlocker.headline).toBe("2/2 checks passed · Merge blocked");
+    expect(withBlocker.headline).not.toContain("Ready to merge");
+
+    const withoutExplicitBlocker = buildPullRequestReadinessSummary(blockedDetail, {
+      mergeBlocker: null,
+      stackLabel: null,
+    });
+    expect(withoutExplicitBlocker.tone).toBe("failure");
+    expect(withoutExplicitBlocker.headline).toBe("2/2 checks passed · Merge blocked");
+  });
+
+  it("preserves snake_case identifiers in timeline comment previews", () => {
+    const events = buildPullRequestTimelineEvents({
+      ...makeTimelineSource(),
+      commits: [],
+      comments: [makeComment({ body: "Fix user_id before merging" })],
+    });
+    expect(events[1]?.body).toBe("Fix user_id before merging");
+  });
 });

@@ -199,12 +199,15 @@ function resolveReadinessPhrase(
   if (detail.state === "closed") return "Closed";
   if (detail.isDraft) return "Draft";
   if (detail.mergeability === "conflicting") return `Conflicts with ${detail.baseBranch}`;
-  if (mergeBlocker !== null) return "Merge blocked";
+  if (mergeBlocker !== null || detail.mergeStateStatus === "BLOCKED") return "Merge blocked";
   if (counts.failingChecks.length > 0) return `${counts.failingChecks.length} failing`;
   if (counts.pendingChecks.length > 0) return `${counts.pendingChecks.length} pending`;
   if (detail.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
   if (detail.reviewDecision === "REVIEW_REQUIRED") return "Review required";
-  if (detail.mergeability === "mergeable" || detail.mergeStateStatus === "CLEAN") {
+  if (
+    detail.mergeStateStatus === "CLEAN" ||
+    (detail.mergeability === "mergeable" && detail.mergeStateStatus !== "DIRTY")
+  ) {
     return "Ready to merge";
   }
   return "Open for review";
@@ -262,6 +265,8 @@ function resolveReadinessTone(
   const hasBlocker =
     counts.failingChecks.length > 0 ||
     detail.mergeability === "conflicting" ||
+    detail.mergeStateStatus === "BLOCKED" ||
+    detail.mergeStateStatus === "DIRTY" ||
     detail.reviewDecision === "CHANGES_REQUESTED" ||
     mergeBlocker !== null;
   if (hasBlocker) return "failure";
