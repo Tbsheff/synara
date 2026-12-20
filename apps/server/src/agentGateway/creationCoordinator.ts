@@ -1,3 +1,4 @@
+import { bindCloudWorker } from "../provider/cloudWorkspace.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -201,6 +202,7 @@ export type GatewayCreationContext =
     }
   | {
       readonly kind: "hub-work";
+      readonly cloudRoute?: string | undefined;
       readonly inheritedRuntimeMode?: RuntimeMode | undefined;
       readonly allowWorktreeEscalation?: boolean | undefined;
       readonly callerThreadId: string;
@@ -726,6 +728,19 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
               );
             }
           }
+          const cloudRoute = context.kind === "hub-work" ? context.cloudRoute : undefined;
+          if (
+            cloudRoute &&
+            (environment !== "worktree" ||
+              target.provider !== "claudeAgent" ||
+              (target.instanceId && target.instanceId !== target.provider))
+          )
+            return yield* Effect.fail(new ToolInputError("Cloud worker target changed."));
+          const ids = makeAgentCreationIds(operationId, index);
+          if (cloudRoute)
+            ids.threadId = ThreadId.makeUnsafe(
+              "agent-cloud-" + ids.threadId.slice("agent-".length),
+            );
           const title = spec.title ?? buildPromptThreadTitleFallback(spec.prompt);
           let worktreeRef: string | null = null;
           let copyChangesFrom: string | null = null;
@@ -820,7 +835,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                       ),
                       Effect.mapError((error) => new ToolInputError(errorText(error))),
                     );
-            copyChangesFrom = sourceHead === worktreeRef ? sourceCwd : null;
+            copyChangesFrom = !cloudRoute && sourceHead === worktreeRef ? sourceCwd : null;
             plannedWorktreePath = join(
               serverConfig.worktreesDir,
               stableGatewayDigest({ operationId, index }, 12),
@@ -852,7 +867,8 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                 : null,
             plannedWorktreePath,
             ownershipPreflightPassed: true,
-            ids: makeAgentCreationIds(operationId, index),
+            ids,
+            cloudRoute,
           };
         }),
       );
@@ -1211,6 +1227,46 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
           );
 
           const worktreePlanWriteLock = yield* Semaphore.make(1);
+          const prepareWorkerCheckout = (entry: (typeof prepared)[number], worktreePath: string) =>
+            Effect.gen(function* () {
+              if (entry.cloudRoute) {
+                const origin = yield* git.execute({
+                  operation: "AgentGateway.cloudOrigin",
+                  cwd: entry.workspaceRoot,
+                  args: ["remote", "get-url", "origin"],
+                  timeoutMs: 5000,
+                });
+                const route = entry.cloudRoute;
+                yield* Effect.tryPromise({
+                  try: () =>
+                    bindCloudWorker(
+                      serverConfig.secretsDir,
+                      entry.ids.threadId,
+                      {
+                        route,
+                        commit: entry.worktreeRef!,
+                        branch: entry.newBranch!,
+                        cwd: worktreePath,
+                      },
+                      origin.stdout.trim(),
+                    ),
+                  catch: (error) => new Error(errorText(error)),
+                });
+                return;
+              }
+              yield* Effect.tryPromise({
+                try: (signal) =>
+                  runWorktreeSetupScript(
+                    {
+                      scripts: entry.projectScripts,
+                      projectRoot: entry.workspaceRoot,
+                      worktreePath,
+                    },
+                    signal,
+                  ),
+                catch: (cause) => new Error(`Worktree setup script failed: ${errorText(cause)}`),
+              });
+            });
           const dispatchWorker = (entry: (typeof prepared)[number]) =>
             Effect.gen(function* () {
               yield* context.assertAuthority();
@@ -1243,18 +1299,7 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   ),
                 );
                 // The setup script can run for minutes, so it stays interruptible: abort kills the child and the ownerless worktree is compensated.
-                yield* Effect.tryPromise({
-                  try: (signal) =>
-                    runWorktreeSetupScript(
-                      {
-                        scripts: entry.projectScripts,
-                        projectRoot: entry.workspaceRoot,
-                        worktreePath: trackedWorktree.path,
-                      },
-                      signal,
-                    ),
-                  catch: (cause) => new Error(`Worktree setup script failed: ${errorText(cause)}`),
-                });
+                yield* prepareWorkerCheckout(entry, trackedWorktree.path);
                 yield* Effect.uninterruptible(
                   Effect.gen(function* () {
                     const proof = yield* git.recordWorktreeOwnership({

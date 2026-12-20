@@ -1,3 +1,4 @@
+import { selectCloudRoute } from "../provider/cloudWorkspace.ts";
 import type { ProjectId } from "@synara/contracts";
 import {
   isTerminalAgentGatewayOperationStatus,
@@ -175,7 +176,7 @@ export function makeHubWorkGateway(dependencies: {
       // A started worker may outlive a rolled-back link; keep its reservation until cleanup is confirmed, or the scanner blocks.
       if (yield* hasUnfinishedCreation(record)) return;
       if (mateHub && !canStartMateWork()) return;
-      const spec = record.creationSpec;
+      const { cloudRoute, ...spec } = record.creationSpec;
       const result = yield* dependencies.createThreads(
         {
           requestId: record.id,
@@ -194,6 +195,7 @@ export function makeHubWorkGateway(dependencies: {
         },
         {
           kind: "hub-work",
+          cloudRoute,
           inheritedRuntimeMode: spec.inheritedRuntimeMode,
           allowWorktreeEscalation: mateHub,
           workItemId: record.id,
@@ -357,6 +359,24 @@ export function makeHubWorkGateway(dependencies: {
             ),
           );
         const environment = spec.environment ?? (repositoryContext?.isRepo ? "worktree" : "local");
+        const cloudRoute =
+          environment === "worktree"
+            ? yield* Effect.tryPromise({
+                try: () =>
+                  selectCloudRoute(dependencies.serverConfig.secretsDir, {
+                    environment: spec.environment,
+                    provider: spec.target.provider,
+                    instanceId: spec.target.instanceId,
+                    hubId: principal.projectId,
+                    projectId: spec.projectId ?? principal.projectId,
+                    hasAttachments: sourcesByTask[taskIndex]!.some(
+                      (message) => message.attachments.length > 0,
+                    ),
+                  }),
+                catch: () =>
+                  new ToolInputError("Check cloud-worker.json or select a local environment."),
+              })
+            : undefined;
         const mateTaskRuntimeMode =
           mateHub && environment === "worktree" && spec.runtimeMode === undefined
             ? ("full-access" as const)
@@ -364,6 +384,7 @@ export function makeHubWorkGateway(dependencies: {
         tasks.push({
           spec: {
             ...spec,
+            ...(cloudRoute ? { cloudRoute } : {}),
             environment,
             ...(mateTaskRuntimeMode ? { runtimeMode: mateTaskRuntimeMode } : {}),
             ...(spec.runtimeMode === undefined && !mateTaskRuntimeMode

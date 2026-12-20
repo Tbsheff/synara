@@ -1,3 +1,4 @@
+import { isCloudWorker } from "../../provider/cloudWorkspace.ts";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -5863,6 +5864,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
           {
             label: sectionLabel("Linked repositories", "server-state"),
             text: yield* Effect.gen(function* () {
+              if (principal.kind === "worker" && isCloudWorker(threadId))
+                return "Use the current directory in your Cloudflare sandbox. Host checkouts are unavailable. Deliver files to the Library with relative paths before the sandbox expires.";
               const linkedIds = Option.isSome(config) ? (config.value.linkedProjectIds ?? []) : [];
               if (linkedIds.length === 0) return "None linked yet.";
               const shells = yield* snapshotQuery
@@ -5893,7 +5896,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 ? `${config.value.workerRouting.modelSelection.provider} ${config.value.workerRouting.modelSelection.model}`
                 : "Provider default.",
           },
-          { label: sectionLabel("Library root", "server-state"), text: groupLibraryRoot },
+          {
+            label: sectionLabel("Library root", "server-state"),
+            text: isCloudWorker(threadId) ? "Use Hub Library tools." : groupLibraryRoot,
+          },
           ...(isCoordinator && !isMate
             ? [{ label: sectionLabel("Watch", "host-policy"), text: getProjectBotWatchRules() }]
             : []),

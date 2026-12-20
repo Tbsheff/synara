@@ -1,3 +1,5 @@
+import { CloudClaudeProcess, sandboxMcpServers } from "../cloudClaudeProcess.ts";
+import { isCloudWorker, resolveCloudWorker } from "../cloudWorkspace.ts";
 import { isDeepStrictEqual } from "node:util";
 import { providerProcessPriorityEnabled } from "../../providerProcessPriority";
 import { claudeTurnResultUsage, type ClaudeResultUsageBaseline } from "../claudeResultUsage.ts";
@@ -2599,7 +2601,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return Effect.void;
       }
       return Effect.tryPromise({
-        try: () => teardownChildProcessTree(process, teardownProcessTree),
+        try: async () => {
+          if (process instanceof CloudClaudeProcess) await process.teardown();
+          else await teardownChildProcessTree(process, teardownProcessTree);
+        },
         catch: (cause) =>
           new ProviderAdapterProcessError({
             provider: PROVIDER,
@@ -6988,7 +6993,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       preflight?: ClaudePreflight,
     ) =>
       Effect.gen(function* () {
-        if (!input.cwd || !input.interactiveChat || !shouldCheckClaudeChatIdentity(input)) {
+        if (
+          isCloudWorker(input.threadId) ||
+          !input.cwd ||
+          !input.interactiveChat ||
+          !shouldCheckClaudeChatIdentity(input)
+        ) {
           return { preflight, synaraChatIdentity: false };
         }
         const checked = preflight ?? (yield* resolveClaudeStartPreflight(input));
@@ -7274,6 +7284,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         Effect.gen(function* () {
           if (
             (input.provider !== undefined && input.provider !== PROVIDER) ||
+            isCloudWorker(input.threadId) ||
             input.resumeCursor !== undefined ||
             input.runtimeMode === "auto" ||
             sessions.has(input.threadId) ||
@@ -7385,8 +7396,19 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const cacheProcessId = crypto.randomUUID();
         const { claudeSdkEnv, snapshotSupported } =
           preflight ?? (yield* resolveClaudeStartPreflight(input));
+        const cloud = isCloudWorker(input.threadId)
+          ? yield* Effect.tryPromise({
+              try: () => resolveCloudWorker(serverConfig.secretsDir, input.threadId, input.cwd),
+              catch: () =>
+                new ProviderAdapterValidationError({
+                  provider: PROVIDER,
+                  operation: "startSession",
+                  issue: "Cloud workspace unavailable. Check the approved settings and checkout.",
+                }),
+            })
+          : undefined;
         let resumeState = readClaudeResumeState(input.resumeCursor);
-        if (resumeState?.resume) {
+        if (!cloud && resumeState?.resume) {
           const sessionId = resumeState.resume;
           const configDir = claudeConfigDirForEnvironment(claudeSdkEnv);
           const found = yield* Effect.tryPromise(() =>
@@ -7908,10 +7930,16 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           PROVIDER,
           input,
         );
+        const servers = gatewaySessionLease
+          ? buildClaudeMcpServers(gatewaySessionLease.connection)
+          : {};
         const queryOptions: ClaudeQueryOptions = {
           ...(input.cwd ? { cwd: input.cwd } : {}),
           ...(apiModelId ? { model: apiModelId } : {}),
-          pathToClaudeCodeExecutable: claudeExecutable(providerOptions?.binaryPath),
+          ...(cloud ? { strictMcpConfig: true } : {}),
+          pathToClaudeCodeExecutable: cloud
+            ? "claude"
+            : claudeExecutable(providerOptions?.binaryPath),
           settingSources: [...CLAUDE_SETTING_SOURCES],
           systemPrompt: {
             type: "preset",
@@ -7945,16 +7973,21 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           },
           abortController: controller,
           canUseTool,
-          env: withClaudeArtifactOptIn(
-            synaraChatIdentity ? { ...claudeSdkEnv, ...SYNARA_CLAUDE_CHAT_ENV } : claudeSdkEnv,
-            providerOptions?.enableArtifacts,
-          ),
-          spawnClaudeCodeProcess: bindClaudeProcessOwner(
-            processOwner,
-            lowerPriority,
-            controller.signal,
-          ),
-          ...(input.cwd || input.additionalDirectories?.length
+          env: cloud
+            ? {}
+            : withClaudeArtifactOptIn(
+                synaraChatIdentity ? { ...claudeSdkEnv, ...SYNARA_CLAUDE_CHAT_ENV } : claudeSdkEnv,
+                providerOptions?.enableArtifacts,
+              ),
+          spawnClaudeCodeProcess: cloud
+            ? (spawnOptions) => {
+                controller.signal.throwIfAborted();
+                const process = new CloudClaudeProcess(cloud, spawnOptions, servers);
+                processOwner.process = process;
+                return process;
+              }
+            : bindClaudeProcessOwner(processOwner, lowerPriority, controller.signal),
+          ...(!cloud && (input.cwd || input.additionalDirectories?.length)
             ? {
                 additionalDirectories: [
                   ...(input.cwd ? [input.cwd] : []),
@@ -7964,7 +7997,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             : {}),
           ...(agentGatewayCredentials
             ? {
-                mcpServers: buildClaudeMcpServers(gatewaySessionLease!.connection),
+                mcpServers: cloud ? sandboxMcpServers(servers) : servers,
               }
             : {}),
         };
@@ -8214,13 +8247,23 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             ...(claudeSdkEnv.CLAUDE_CONFIG_DIR
               ? { claudeConfigDir: claudeSdkEnv.CLAUDE_CONFIG_DIR }
               : {}),
-            credentialRefresh: {
-              binaryPath: providerOptions?.binaryPath ?? "claude",
-              env: claudeSdkEnv,
-            },
+            ...(!cloud
+              ? {
+                  credentialRefresh: {
+                    binaryPath: providerOptions?.binaryPath ?? "claude",
+                    env: claudeSdkEnv,
+                  },
+                }
+              : {}),
             monitorEventCursor: makeClaudeMonitorEventCursor(),
           };
-          if (input.backgroundCompactionEnabled && input.cwd && modelSelection && apiModelId) {
+          if (
+            !cloud &&
+            input.backgroundCompactionEnabled &&
+            input.cwd &&
+            modelSelection &&
+            apiModelId
+          ) {
             const cwd = input.cwd;
             const owner: ClaudeProcessOwner = {};
             const store = (options?.makeCompactionStore ?? makeClaudeCompactionCopyStore)({

@@ -1,0 +1,9 @@
+{
+  "name": "synara-claude-sandbox",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "containers": [{ "class_name": "ClaudeSandbox", "image": "./Dockerfile", "max_instances": 4 }],
+  "durable_objects": { "bindings": [{ "name": "SANDBOX", "class_name": "ClaudeSandbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClaudeSandbox"] }],
+}
