@@ -13,6 +13,11 @@ describe("projectBotPlaybook", () => {
   });
 
   it("preserves delegation, approval, safety, and memory rules in the playbook", () => {
+    expect(PROJECT_BOT_PLAYBOOK).toContain(
+      "only when the user explicitly asks you to record a decision",
+    );
+    expect(PROJECT_BOT_PLAYBOOK.match(/decisions\.md/g)).toHaveLength(1);
+    expect(PROJECT_BOT_HEARTBEAT_PROMPT).toContain("Do not write decisions.md");
     expect(PROJECT_BOT_PLAYBOOK).toContain("synara_create_threads");
     expect(PROJECT_BOT_PLAYBOOK).toContain("contextMessageIds");
     expect(PROJECT_BOT_PLAYBOOK).toContain("synara_project_remember");

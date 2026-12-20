@@ -156,11 +156,19 @@ export const makeHubWorkRepository = Effect.gen(function* () {
         )
         .pipe(Effect.mapError(storageError)),
 
-    list: (projectId) =>
-      sql<RecordRow>`
+    list: (projectId, options) =>
+      (options
+        ? sql<RecordRow>`
+        SELECT record_json AS "recordJson" FROM project_agent_work_items
+        WHERE project_id = ${projectId}
+        ORDER BY state IN ('working','waiting','starting','queued','idle') DESC, sequence DESC
+        LIMIT ${options.recentLimit}
+      `
+        : sql<RecordRow>`
       SELECT record_json AS "recordJson" FROM project_agent_work_items
       WHERE project_id = ${projectId} ORDER BY sequence
-    `.pipe(Effect.flatMap(decodeRows), Effect.mapError(storageError)),
+    `
+      ).pipe(Effect.flatMap(decodeRows), Effect.mapError(storageError)),
 
     listByScope: (projectId, scopeKey) => readScope(projectId, scopeKey),
 
