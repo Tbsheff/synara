@@ -55,6 +55,7 @@ import {
   type ProjectAgentConfig,
   type ProviderKind,
 } from "@synara/contracts";
+import { parseGitHubRepositoryNameWithOwnerFromRemoteUrl } from "@synara/shared/githubRepository";
 import { MATE_TEMPLATES, economyModelSlug, suggestMateDrafts } from "@synara/shared/mates";
 import { slugifyGroupTitle } from "@synara/shared/groupSlug";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
@@ -138,7 +139,9 @@ import { briefWithPlacement } from "../delegationPlan.ts";
 import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
 import { summarizeChecks } from "../mergeProof.ts";
 import {
+  canDirectPublishTaskPr,
   decideDirectMerge,
+  evaluateLinkedPrUpdate,
   MERGE_CARD_OPTION_ID,
   mergeCardDue,
   mergeCardFor,
@@ -150,6 +153,9 @@ import {
   shipCardFor,
   shipCardId,
   shipReadiness,
+  UPDATE_PR_CARD_WAITING_NOTE,
+  updatePrCardFor,
+  updatePrCardId,
   withinShipWindow,
 } from "../taskPullRequest.ts";
 import {
@@ -2489,11 +2495,78 @@ const make = Effect.gen(function* () {
 
   const shipTried = new Set<string>();
   const mergeCardsPosted = new Set<string>();
+  const COMMIT_OID_PATTERN = /^[0-9a-f]{7,64}$/iu;
+
+  const readLocalHeadSha = (cwd: string) =>
+    git
+      .execute({
+        operation: "mates.ship.headSha",
+        cwd,
+        args: ["rev-parse", "--verify", "HEAD^{commit}"],
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+      })
+      .pipe(
+        Effect.map((result) => {
+          if (result.code !== 0) return null;
+          const sha = result.stdout.trim();
+          return COMMIT_OID_PATTERN.test(sha) ? sha : null;
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+
+  const readRemoteRepositorySlug = (cwd: string, remoteName: string | null) =>
+    remoteName
+      ? git
+          .execute({
+            operation: "mates.ship.remoteUrl",
+            cwd,
+            args: ["remote", "get-url", remoteName],
+            allowNonZeroExit: true,
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.map((result) =>
+              result.code === 0
+                ? parseGitHubRepositoryNameWithOwnerFromRemoteUrl(result.stdout.trim())
+                : null,
+            ),
+            Effect.orElseSucceed(() => null),
+          )
+      : Effect.succeed(null);
+
+  const isAncestorCommit = (cwd: string, ancestorSha: string, descendantRef: string) =>
+    git
+      .execute({
+        operation: "mates.ship.prHeadAncestor",
+        cwd,
+        args: ["merge-base", "--is-ancestor", ancestorSha, descendantRef],
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+      })
+      .pipe(
+        Effect.map((result) => result.code === 0),
+        Effect.orElseSucceed(() => false),
+      );
 
   const shipGitReadiness = (
     mate: Mate,
     shell: OrchestrationThreadShell,
-  ): Effect.Effect<{ readonly ready: true } | { readonly ready: false; readonly reason: string }> =>
+    options?: { readonly allowZeroAhead?: boolean },
+  ): Effect.Effect<
+    | {
+        readonly ready: true;
+        readonly details: Awaited<ReturnType<typeof git.statusDetails>> extends Effect.Effect<
+          infer A,
+          any,
+          any
+        >
+          ? A
+          : never;
+        readonly pushRemoteName: string | null;
+      }
+    | { readonly ready: false; readonly reason: string }
+  > =>
     Effect.gen(function* () {
       if (Option.isNone(gitManager)) return { ready: false, reason: "Git is unavailable" } as const;
       if (!shell.worktreePath || !shell.branch) {
@@ -2501,20 +2574,33 @@ const make = Effect.gen(function* () {
       }
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
-      const hasRemote =
-        details.hasOriginRemote ||
-        (yield* git
-          .execute({
-            operation: "mates.ship.remotes",
-            cwd,
-            args: ["remote"],
-            allowNonZeroExit: true,
-            timeoutMs: 10_000,
-          })
-          .pipe(
-            Effect.map((result) => result.code === 0 && result.stdout.trim().length > 0),
-            Effect.orElseSucceed(() => false),
-          ));
+      const upstreamRemote =
+        details.upstreamRef && details.upstreamRef.includes("/")
+          ? details.upstreamRef.slice(0, details.upstreamRef.indexOf("/"))
+          : null;
+      const firstRemote = details.hasOriginRemote
+        ? "origin"
+        : yield* git
+            .execute({
+              operation: "mates.ship.remotes",
+              cwd,
+              args: ["remote"],
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.code === 0
+                  ? (result.stdout
+                      .split(/\r?\n/u)
+                      .map((line) => line.trim())
+                      .find(Boolean) ?? null)
+                  : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+      const hasRemote = details.hasOriginRemote || firstRemote !== null;
+      const pushRemoteName = upstreamRemote ?? firstRemote;
       const githubReady =
         Option.isSome(githubCli) &&
         (yield* githubCli.value.getViewerLogin({ cwd }).pipe(
@@ -2530,6 +2616,8 @@ const make = Effect.gen(function* () {
         hasRemote,
         hasWorkingTreeChanges: details.hasWorkingTreeChanges,
         aheadCount: details.aheadCount,
+        behindCount: details.behindCount ?? 0,
+        ...(options?.allowZeroAhead ? { allowZeroAhead: true } : {}),
         githubReady,
       });
       if (!readiness.ready) {
@@ -2541,7 +2629,7 @@ const make = Effect.gen(function* () {
         });
         return { ready: false, reason: readiness.reason } as const;
       }
-      return { ready: true } as const;
+      return { ready: true, details, pushRemoteName } as const;
     }).pipe(
       Effect.catch((error: unknown) => {
         const message =
@@ -2559,11 +2647,26 @@ const make = Effect.gen(function* () {
   const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
     shipGitReadiness(mate, shell).pipe(Effect.map((readiness) => readiness.ready));
 
-  const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+  const shipTask = (
+    mate: Mate,
+    item: HubWorkRecord,
+    shell: OrchestrationThreadShell,
+    expectedHeadSha?: string | null,
+  ) =>
     Effect.gen(function* () {
       if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
       if (!(yield* shipGitReady(mate, shell))) return null;
       const cwd = shell.worktreePath;
+      if (expectedHeadSha) {
+        const currentHeadSha = yield* readLocalHeadSha(cwd);
+        if (currentHeadSha !== expectedHeadSha) {
+          shipNotes.set(
+            shell.id,
+            "the worktree commits changed since this question; look at the new commits first",
+          );
+          return null;
+        }
+      }
       const text = pullRequestTextFor({
         taskTitle: item.title,
         result: yield* taskOutcome(item),
@@ -2612,16 +2715,71 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const pushTaskPrUpdate = (
+    mate: Mate,
+    shell: OrchestrationThreadShell,
+    input: {
+      readonly prNumber: number;
+      readonly expectedLocalHeadSha: string;
+    },
+  ) =>
+    Effect.gen(function* () {
+      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) {
+        return yield* Effect.fail(fail("Git is unavailable.", "conflict"));
+      }
+      const cwd = shell.worktreePath;
+      const currentHeadSha = yield* readLocalHeadSha(cwd);
+      if (currentHeadSha !== input.expectedLocalHeadSha) {
+        return yield* Effect.fail(
+          fail(
+            "The worktree commits changed since validation. Look at the new commits first.",
+            "conflict",
+          ),
+        );
+      }
+      const result = yield* gitManager.value
+        .runStackedAction({
+          actionId: `mates-update-pr:${shell.id}:${input.prNumber}:${input.expectedLocalHeadSha.slice(0, 12)}`,
+          cwd,
+          action: "push",
+          threadId: shell.id,
+        })
+        .pipe(
+          Effect.mapError((error) => {
+            const detail =
+              error && typeof error === "object" && "message" in error ? String(error.message) : "";
+            const reason = `pushing updates to pull request #${input.prNumber} failed${detail ? `: ${detail}` : ""}`;
+            shipNotes.set(shell.id, reason);
+            return fail(`Synara did not push it: ${reason}.`, "conflict", error);
+          }),
+        );
+      if (result.push.status !== "pushed") {
+        const reason =
+          "Git reported the branch up to date while the pull request head did not match; fetch and check the branch first";
+        shipNotes.set(shell.id, reason);
+        return yield* Effect.fail(fail(`Synara did not push it: ${reason}.`, "conflict"));
+      }
+      shipNotes.delete(shell.id);
+      yield* Effect.logInfo("mates.ship.updated", {
+        mateId: mate.id,
+        threadId: shell.id,
+        number: input.prNumber,
+        headSha: input.expectedLocalHeadSha,
+      });
+    });
+
   const taskShipCandidate = (
     item: HubWorkRecord,
     shell: OrchestrationThreadShell,
     origin: "automatic" | "requested",
+    options?: { readonly allowExistingPr?: boolean },
   ) =>
     shipCandidate({
       state: item.state,
       updatedAt: item.updatedAt,
       nowMs: Date.now(),
       requested: origin === "requested",
+      ...(options?.allowExistingPr ? { allowExistingPr: true } : {}),
       worktreePath: shell.worktreePath,
       branch: shell.branch,
       hasPullRequest: shell.lastKnownPr != null,
@@ -2630,19 +2788,109 @@ const make = Effect.gen(function* () {
       lastTurnCompleted: shell.latestTurn?.state === "completed",
     });
 
-  const shipCardLock = yield* Semaphore.make(1);
-  const postShipCard = (
+  const evaluateTaskPrUpdate = (
     mate: Mate,
     item: HubWorkRecord,
     shell: OrchestrationThreadShell,
-    request?: {
-      readonly createdAt: string;
-      readonly assertActive: () => Effect.Effect<void, unknown>;
+    linkedPr: OrchestrationThreadPullRequest,
+    expected?: {
+      readonly expectedPrHeadSha?: string | null;
+      readonly expectedLocalHeadSha?: string | null;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const candidate = taskShipCandidate(item, shell, "requested", { allowExistingPr: true });
+      if (!candidate.ship) {
+        return yield* Effect.fail(fail(candidate.reason, "conflict"));
+      }
+      const linkedRepo = repositoryFromPrUrl(linkedPr.url);
+      if (!linkedRepo) {
+        return yield* Effect.fail(
+          fail("The linked pull request is not a GitHub pull request.", "conflict"),
+        );
+      }
+      if (Option.isNone(pullRequests)) {
+        return yield* Effect.fail(fail("Pull requests are unavailable.", "unavailable"));
+      }
+      const readiness = yield* shipGitReadiness(mate, shell, { allowZeroAhead: true });
+      if (!readiness.ready) {
+        return yield* Effect.fail(fail(readiness.reason, "conflict"));
+      }
+      const cwd = shell.worktreePath!;
+      const [localHeadSha, remoteRepo, detail] = yield* Effect.all([
+        readLocalHeadSha(cwd),
+        readRemoteRepositorySlug(cwd, readiness.pushRemoteName),
+        pullRequests.value
+          .detail({
+            projectId: shell.projectId,
+            repository: linkedRepo,
+            number: linkedPr.number,
+            forceRefresh: true,
+          })
+          .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable"))),
+      ]);
+      const prHeadSha = detail.commits.at(-1)?.oid ?? null;
+      const prHeadIsAncestorOfLocalHead =
+        localHeadSha !== null && prHeadSha !== null && localHeadSha !== prHeadSha
+          ? yield* isAncestorCommit(cwd, prHeadSha, "HEAD")
+          : false;
+      const decision = evaluateLinkedPrUpdate({
+        linkedRepo,
+        remoteRepo,
+        threadBranch: shell.branch!,
+        linkedPrHeadBranch: linkedPr.headBranch,
+        localHeadSha,
+        upstreamRef: readiness.details.upstreamRef,
+        aheadCount: readiness.details.aheadCount,
+        behindCount: readiness.details.behindCount ?? 0,
+        prHeadIsAncestorOfLocalHead,
+        detail,
+        ...(expected?.expectedPrHeadSha !== undefined
+          ? { expectedPrHeadSha: expected.expectedPrHeadSha }
+          : {}),
+        ...(expected?.expectedLocalHeadSha !== undefined
+          ? { expectedLocalHeadSha: expected.expectedLocalHeadSha }
+          : {}),
+      });
+      return { decision, detail } as const;
+    });
+
+  const directPublishAllowedFor = (caller: MateCaller, owner: Mate) =>
+    Effect.gen(function* () {
+      const callerShell = yield* threadShellOption(caller.mate.threadId);
+      const sourceThreadIds = [...new Set(caller.sourceMessages.map((source) => source.threadId))];
+      const sourceRuntimeModes = yield* Effect.forEach(sourceThreadIds, (sourceThreadId) =>
+        threadShellOption(sourceThreadId).pipe(
+          Effect.map((shell) => (Option.isSome(shell) ? shell.value.runtimeMode : null)),
+        ),
+      );
+      return canDirectPublishTaskPr({
+        humanRooted: caller.humanRooted,
+        callerRuntimeMode: Option.isSome(callerShell) ? callerShell.value.runtimeMode : null,
+        sourceRuntimeModes,
+        ownerAutonomy: owner.autonomy,
+        sourceMessages: caller.sourceMessages,
+      });
+    });
+
+  const shipCardLock = yield* Semaphore.make(1);
+
+  const postShipCardLocked = (
+    mate: Mate,
+    item: HubWorkRecord,
+    shell: OrchestrationThreadShell,
+    options?: {
+      readonly localHeadSha?: string | null;
+      readonly request?: {
+        readonly createdAt: string;
+        readonly assertActive: () => Effect.Effect<void, unknown>;
+      };
     },
   ) =>
     Effect.gen(function* () {
       const branch = shell.branch;
       if (!branch) return yield* Effect.fail(fail("The task has no branch.", "conflict"));
+      const request = options?.request;
       const baseId = shipCardId(shell.id);
       const cardId = request
         ? yield* nextCardId(mate.threadId, baseId, "dismissed", request.createdAt)
@@ -2655,6 +2903,12 @@ const make = Effect.gen(function* () {
       const project = existing
         ? null
         : yield* requireProjectShell(shell.projectId).pipe(Effect.orElseSucceed(() => null));
+      const headSha =
+        existing || options?.localHeadSha !== undefined
+          ? (options?.localHeadSha ?? null)
+          : shell.worktreePath
+            ? yield* readLocalHeadSha(shell.worktreePath)
+            : null;
       // Finish the lookups before rechecking a request from a turn that may have stopped.
       if (request) {
         yield* request
@@ -2677,6 +2931,7 @@ const make = Effect.gen(function* () {
           mateId: mate.id,
           branch,
           projectName: project?.title ?? null,
+          ...(headSha ? { headSha } : {}),
           taskTitle: item.title,
           createdAt: isoNow(),
         });
@@ -2688,7 +2943,215 @@ const make = Effect.gen(function* () {
       }
       shipNotes.set(shell.id, SHIP_CARD_WAITING_NOTE);
       return { status: "awaiting-approval", mateName: mate.name, branch } as const;
-    }).pipe(shipCardLock.withPermits(1));
+    });
+
+  const postShipCard = (
+    mate: Mate,
+    item: HubWorkRecord,
+    shell: OrchestrationThreadShell,
+    request?: {
+      readonly createdAt: string;
+      readonly assertActive: () => Effect.Effect<void, unknown>;
+    },
+  ) =>
+    postShipCardLocked(mate, item, shell, request ? { request } : undefined).pipe(
+      shipCardLock.withPermits(1),
+    );
+
+  const postUpdatePrCardLocked = (input: {
+    readonly owner: Mate;
+    readonly item: HubWorkRecord;
+    readonly shell: OrchestrationThreadShell;
+    readonly detail: {
+      readonly number: number;
+      readonly url: string;
+      readonly baseBranch: string;
+      readonly headBranch: string;
+    };
+    readonly prHeadSha: string;
+    readonly localHeadSha: string;
+    readonly cardId: string;
+    readonly existing: { readonly card: MateCard; readonly resolved: boolean } | null;
+    readonly assertActive: () => Effect.Effect<void, unknown>;
+  }) =>
+    Effect.gen(function* () {
+      const { owner, item, shell, detail, prHeadSha, localHeadSha, cardId, existing } = input;
+      const project = existing
+        ? null
+        : yield* requireProjectShell(shell.projectId).pipe(Effect.orElseSucceed(() => null));
+      yield* input
+        .assertActive()
+        .pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
+      if (existing) {
+        if (
+          existing.card.pullRequest?.number !== detail.number ||
+          existing.card.pullRequest.headSha !== prHeadSha ||
+          existing.card.pullRequest.localHeadSha !== localHeadSha
+        ) {
+          return yield* Effect.fail(
+            fail("The pending PR update request is for different commits.", "conflict"),
+          );
+        }
+      } else {
+        const card = updatePrCardFor({
+          taskId: item.id,
+          taskThreadId: shell.id,
+          mateId: owner.id,
+          projectName: project?.title ?? null,
+          taskTitle: item.title,
+          pr: detail,
+          prHeadSha,
+          localHeadSha,
+          createdAt: isoNow(),
+        });
+        yield* postCard({
+          threadId: owner.threadId,
+          card: { ...card, id: cardId },
+          summary: card.title,
+        });
+      }
+      shipNotes.set(shell.id, UPDATE_PR_CARD_WAITING_NOTE);
+      return {
+        status: "awaiting-approval",
+        mateName: owner.name,
+        branch: shell.branch!,
+        url: detail.url,
+        number: detail.number,
+      } as const;
+    });
+
+  const requestLinkedPrUpdateLocked = (input: {
+    readonly caller: MateCaller;
+    readonly owner: Mate;
+    readonly item: HubWorkRecord;
+    readonly shell: OrchestrationThreadShell;
+    readonly linkedPr: OrchestrationThreadPullRequest;
+    readonly requestCreatedAt: string;
+    readonly assertActive: () => Effect.Effect<void, unknown>;
+  }) =>
+    Effect.gen(function* () {
+      const { caller, owner, item, shell, linkedPr, requestCreatedAt, assertActive } = input;
+      if (linkedPr.state !== "open") {
+        return { status: "linked", url: linkedPr.url, state: linkedPr.state } as const;
+      }
+      const { decision, detail } = yield* evaluateTaskPrUpdate(owner, item, shell, linkedPr);
+      if (decision.action === "noop") {
+        return { status: "linked", url: decision.url, state: decision.state } as const;
+      }
+      if (decision.action === "refuse") {
+        return yield* Effect.fail(fail(decision.reason, "conflict"));
+      }
+      const baseId = updatePrCardId(shell.id, detail.number);
+      const cardId = yield* nextCardId(owner.threadId, baseId, "answered", requestCreatedAt);
+      const existing = yield* findCard(owner.threadId, cardId).pipe(
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
+        ),
+      );
+      if (existing?.resolved) {
+        return yield* Effect.fail(fail("The user already answered this PR request.", "conflict"));
+      }
+      if (!(yield* directPublishAllowedFor(caller, owner))) {
+        return yield* postUpdatePrCardLocked({
+          owner,
+          item,
+          shell,
+          detail,
+          prHeadSha: decision.prHeadSha,
+          localHeadSha: decision.localHeadSha,
+          cardId,
+          existing,
+          assertActive,
+        });
+      }
+      yield* assertActive().pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
+      yield* pushTaskPrUpdate(owner, shell, {
+        prNumber: detail.number,
+        expectedLocalHeadSha: decision.localHeadSha,
+      });
+      if (existing) {
+        yield* resolveCardSilently(
+          owner.threadId,
+          existing.card.id,
+          SHIP_CARD_OPTION_ID,
+          "Yes now",
+        );
+      }
+      return {
+        status: "updated",
+        url: detail.url,
+        number: detail.number,
+        state: detail.state,
+        branch: shell.branch!,
+        headSha: decision.localHeadSha,
+      } as const;
+    });
+
+  const requestNewTaskPrLocked = (input: {
+    readonly caller: MateCaller;
+    readonly owner: Mate;
+    readonly item: HubWorkRecord;
+    readonly shell: OrchestrationThreadShell;
+    readonly requestCreatedAt: string;
+    readonly assertActive: () => Effect.Effect<void, unknown>;
+  }) =>
+    Effect.gen(function* () {
+      const { caller, owner, item, shell, requestCreatedAt, assertActive } = input;
+      const candidate = taskShipCandidate(item, shell, "requested");
+      if (!candidate.ship) return yield* Effect.fail(fail(candidate.reason, "conflict"));
+      const readiness = yield* shipGitReadiness(owner, shell);
+      if (!readiness.ready) return yield* Effect.fail(fail(readiness.reason, "conflict"));
+      const localHeadSha = yield* readLocalHeadSha(shell.worktreePath!);
+      if (!(yield* directPublishAllowedFor(caller, owner))) {
+        return yield* postShipCardLocked(owner, item, shell, {
+          localHeadSha,
+          request: { createdAt: requestCreatedAt, assertActive },
+        });
+      }
+      const baseId = shipCardId(shell.id);
+      const cardId = yield* nextCardId(owner.threadId, baseId, "dismissed", requestCreatedAt);
+      const existing = yield* findCard(owner.threadId, cardId).pipe(
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
+        ),
+      );
+      if (existing?.resolved) {
+        return yield* Effect.fail(fail("The user already answered this PR request.", "conflict"));
+      }
+      if (
+        existing &&
+        (existing.card.task?.branch !== shell.branch || existing.card.task.id !== item.id)
+      ) {
+        return yield* Effect.fail(
+          fail("The pending PR request is for different work.", "conflict"),
+        );
+      }
+      yield* assertActive().pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
+      shipNotes.delete(shell.id);
+      const pr = yield* shipTask(owner, item, shell, localHeadSha);
+      if (!pr) {
+        const why = shipNotes.get(shell.id);
+        return yield* Effect.fail(
+          fail(why ? `Synara did not push it: ${why}.` : "Synara did not push it.", "conflict"),
+        );
+      }
+      if (existing) {
+        yield* resolveCardSilently(
+          owner.threadId,
+          existing.card.id,
+          SHIP_CARD_OPTION_ID,
+          "Yes now",
+        );
+      }
+      yield* postMergeCard(owner, shell.id, shell.projectId, pr);
+      return {
+        status: "opened",
+        url: pr.url,
+        number: pr.number,
+        state: pr.state,
+        branch: shell.branch!,
+      } as const;
+    });
 
   const requestTaskPr: MateServiceShape["requestTaskPr"] = ({ caller, threadId, assertActive }) =>
     Effect.gen(function* () {
@@ -2710,27 +3173,38 @@ const make = Effect.gen(function* () {
       const owner = yield* requireMate(item.projectId);
       if (owner.status === "paused")
         return yield* Effect.fail(fail("The mate is paused.", "conflict"));
-      const shell = yield* requireTaskShell(threadId);
-      if (shell.projectId !== item.targetProjectId || item.sourceThreadId !== owner.threadId) {
-        return yield* Effect.fail(
-          fail("The task no longer matches its project or mate.", "conflict"),
-        );
-      }
-      if (shell.lastKnownPr) {
-        return {
-          status: "linked",
-          url: shell.lastKnownPr.url,
-          state: shell.lastKnownPr.state,
-        } as const;
-      }
-      const candidate = taskShipCandidate(item, shell, "requested");
-      if (!candidate.ship) return yield* Effect.fail(fail(candidate.reason, "conflict"));
-      const readiness = yield* shipGitReadiness(owner, shell);
-      if (!readiness.ready) return yield* Effect.fail(fail(readiness.reason, "conflict"));
-      return yield* postShipCard(owner, item, shell, {
-        createdAt: caller.sourceMessages[0]!.createdAt,
-        assertActive,
-      });
+      const requestCreatedAt = caller.sourceMessages.reduce(
+        (latest, message) =>
+          Date.parse(message.createdAt) > Date.parse(latest) ? message.createdAt : latest,
+        caller.sourceMessages[0]!.createdAt,
+      );
+      return yield* Effect.gen(function* () {
+        const shell = yield* requireTaskShell(threadId);
+        if (shell.projectId !== item.targetProjectId || item.sourceThreadId !== owner.threadId) {
+          return yield* Effect.fail(
+            fail("The task no longer matches its project or mate.", "conflict"),
+          );
+        }
+        const linkedPr = shell.lastKnownPr ?? null;
+        return linkedPr
+          ? yield* requestLinkedPrUpdateLocked({
+              caller,
+              owner,
+              item,
+              shell,
+              linkedPr,
+              requestCreatedAt,
+              assertActive,
+            })
+          : yield* requestNewTaskPrLocked({
+              caller,
+              owner,
+              item,
+              shell,
+              requestCreatedAt,
+              assertActive,
+            });
+      }).pipe(shipCardLock.withPermits(1));
     });
 
   const postMergeCard = (
@@ -3529,6 +4003,11 @@ const make = Effect.gen(function* () {
         return yield* Effect.fail(fail("The task was not found.", "not-found"));
       }
       const shell = yield* requireTaskShell(task.threadId);
+      if (shell.projectId !== item.targetProjectId || item.sourceThreadId !== mate.threadId) {
+        return yield* Effect.fail(
+          fail("The task no longer matches its project or mate.", "conflict"),
+        );
+      }
       if (shell.branch !== task.branch) {
         return yield* Effect.fail(
           fail(`The task is no longer on ${task.branch}. Look at it first.`, "conflict"),
@@ -3549,7 +4028,7 @@ const make = Effect.gen(function* () {
       if (!readiness.ready) {
         return yield* Effect.fail(fail(`Synara did not push it: ${readiness.reason}.`, "conflict"));
       }
-      const pr = yield* shipTask(mate, item, shell);
+      const pr = yield* shipTask(mate, item, shell, task.headSha ?? null);
       if (!pr) {
         const why = shipNotes.get(shell.id);
         return yield* Effect.fail(
@@ -3557,6 +4036,55 @@ const make = Effect.gen(function* () {
         );
       }
       yield* postMergeCard(mate, shell.id, shell.projectId, pr);
+    });
+
+  const updatePrFromCard = (mateId: ProjectId, pr: MateCardPullRequest) =>
+    Effect.gen(function* () {
+      const mate = yield* requireMate(mateId);
+      const item = pr.taskId
+        ? yield* workItemOrNull(pr.taskId)
+        : yield* hubWorkRepository.findByWorker(pr.threadId).pipe(Effect.orElseSucceed(() => null));
+      if (!item || item.workerThreadId !== pr.threadId) {
+        return yield* Effect.fail(fail("The task was not found.", "not-found"));
+      }
+      const shell = yield* requireTaskShell(pr.threadId);
+      if (shell.projectId !== item.targetProjectId || item.sourceThreadId !== mate.threadId) {
+        return yield* Effect.fail(
+          fail("The task no longer matches its project or mate.", "conflict"),
+        );
+      }
+      const linkedPr = shell.lastKnownPr ?? null;
+      if (!linkedPr || linkedPr.number !== pr.number) {
+        return yield* Effect.fail(
+          fail(
+            linkedPr
+              ? `The task's pull request is now #${linkedPr.number}, not #${pr.number}. Look at it first.`
+              : `Pull request #${pr.number} is no longer linked to this task.`,
+            "conflict",
+          ),
+        );
+      }
+      if (!pr.headSha || !pr.localHeadSha) {
+        return yield* Effect.fail(
+          fail(
+            "The pull request update question did not record exact commits. Ask again.",
+            "conflict",
+          ),
+        );
+      }
+      shipNotes.delete(shell.id);
+      const { decision, detail } = yield* evaluateTaskPrUpdate(mate, item, shell, linkedPr, {
+        expectedPrHeadSha: pr.headSha,
+        expectedLocalHeadSha: pr.localHeadSha,
+      });
+      if (decision.action === "noop") return;
+      if (decision.action === "refuse") {
+        return yield* Effect.fail(fail(`Synara did not push it: ${decision.reason}`, "conflict"));
+      }
+      yield* pushTaskPrUpdate(mate, shell, {
+        prNumber: detail.number,
+        expectedLocalHeadSha: decision.localHeadSha,
+      });
     });
 
   const cardAction: MateServiceShape["cardAction"] = (input) =>
@@ -3627,15 +4155,20 @@ const make = Effect.gen(function* () {
           break;
         }
         case "ship-pr": {
-          if (!card.task) break;
+          if (!card.task && !card.pullRequest) break;
           if (option.id !== SHIP_CARD_OPTION_ID) {
-            shipNotes.set(card.task.threadId, "the user chose not to push it yet");
+            const targetThreadId = card.task?.threadId ?? card.pullRequest?.threadId;
+            if (targetThreadId) {
+              shipNotes.set(targetThreadId, "the user chose not to push it yet");
+            }
             break;
           }
           mergingCards.add(card.id);
-          yield* shipFromCard(card.mateId, card.task).pipe(
-            Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
-          );
+          yield* (
+            card.pullRequest
+              ? updatePrFromCard(card.mateId, card.pullRequest)
+              : shipFromCard(card.mateId, card.task!)
+          ).pipe(Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))));
           break;
         }
         case "merge-pr": {

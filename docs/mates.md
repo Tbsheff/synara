@@ -168,14 +168,17 @@ A window closed on the Mates page reopens there, on the same mate.
    second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
    has commits, the mate's chat asks **Open a pull request for \<branch\> in \<project\>?** with
-   **Yes now** and **Not now**. The automatic question appears once per task. You can also ask a mate
-   to open a PR for an existing task, even after the first hour. It returns a linked PR or uses
-   the same question in the owning mate's chat. After **Not now**, a later user request can
-   ask again. No new task is needed. Nothing is pushed until you choose **Yes now** on the
-   card. A reply in chat cannot authorize it. **Yes now** checks the task again, pushes the branch
-   and opens its pull request, linked to the task's chat; if it cannot, it
+   **Yes now** and **Not now**. The automatic question appears once per task and never pushes on its own. You can also ask a mate
+   to open or update a PR for an existing task, even after the first hour. If a linked open PR is already at the worktree's exact
+   head commit, Synara returns the linked PR without pushing; if the matching clean worktree has new fast-forward commits ahead of
+   the live PR head (verified against repository, branch, and ancestry, with no force-push), Synara either asks on a card in the
+   owning mate's chat or, when the user's chat is in Full Access mode (`full-access`) with an explicit human request and the owning
+   mate is not set to ask-before-starting, opens or pushes the update directly without a redundant card. Automations, reports, and
+   non-human turns can never authorize publishing. After **Not now**, only a later user request can
+   ask or publish again. No new task is needed. **Yes now** checks the task and exact commits again, pushes the branch
+   and opens or updates its pull request, linked to the task's chat; if it cannot, it
    says why and the card stays open. Synara never pushes the default branch, a branch that tracks
-   another branch, or a worktree with uncommitted changes, and does not ask for projects without a
+   another branch, a behind or diverged branch, or a worktree with uncommitted changes, and does not ask for projects without a
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
    open and ready for review, the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
    question was about and only a pull request GitHub can merge (no conflicts, not behind, not

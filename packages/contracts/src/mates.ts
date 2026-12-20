@@ -248,6 +248,8 @@ export const MateCardPullRequest = Schema.Struct({
   baseBranch: TrimmedNonEmptyString,
   headBranch: TrimmedNonEmptyString,
   headSha: Schema.optional(TrimmedNonEmptyString),
+  localHeadSha: Schema.optional(TrimmedNonEmptyString),
+  taskId: Schema.optional(TrimmedNonEmptyString),
 });
 export type MateCardPullRequest = typeof MateCardPullRequest.Type;
 
@@ -256,6 +258,7 @@ export const MateCardTask = Schema.Struct({
   threadId: ThreadId,
   branch: TrimmedNonEmptyString,
   projectName: Schema.optional(TrimmedNonEmptyString),
+  headSha: Schema.optional(TrimmedNonEmptyString),
 });
 export type MateCardTask = typeof MateCardTask.Type;
 

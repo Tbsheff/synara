@@ -3,7 +3,10 @@ import { Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  canDirectPublishTaskPr,
   decideDirectMerge,
+  evaluateLinkedPrUpdate,
+  hasExplicitPrPublishIntent,
   mergeCardDue,
   mergeCardFor,
   mergeCardId,
@@ -13,6 +16,8 @@ import {
   shipCardFor,
   shipCardId,
   shipReadiness,
+  updatePrCardFor,
+  updatePrCardId,
   type ShipGitState,
 } from "./taskPullRequest.ts";
 
@@ -69,8 +74,160 @@ describe("shipCandidate", () => {
     const stale = { ...base, updatedAt: ago(SHIP_WINDOW_MS + 1_000), requested: true };
     expect(shipCandidate(stale)).toEqual({ ship: true });
     expect(shipCandidate({ ...stale, hasPullRequest: true })).toMatchObject({ ship: false });
+    expect(shipCandidate({ ...stale, hasPullRequest: true, allowExistingPr: true })).toEqual({
+      ship: true,
+    });
+    expect(
+      shipCandidate({ ...stale, hasPullRequest: true, allowExistingPr: true, turnRunning: true }),
+    ).toMatchObject({ ship: false });
     expect(shipCandidate({ ...stale, lastTurnCompleted: false })).toMatchObject({ ship: false });
     expect(shipCandidate({ ...stale, state: "failed" })).toMatchObject({ ship: false });
+  });
+});
+
+describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
+  it("recognizes explicit PR open, publish, push, and update requests", () => {
+    for (const text of [
+      "publish #53 and make synara allow prs",
+      "open a PR for this task",
+      "create the pull request",
+      "update #53",
+      "push the new commits to PR #53",
+      "Creami tu la PR della task work-a",
+      "Don't merge #53, just publish #53",
+      "ship it",
+    ]) {
+      expect(hasExplicitPrPublishIntent([{ text }]), text).toBe(true);
+    }
+  });
+
+  it("rejects non-PR requests, read-only checks, merges, and negated publish instructions", () => {
+    for (const text of [
+      "Fix the picker bug",
+      "Check the status of #53",
+      "Review PR #53",
+      "Merge #53",
+      "Make a plan for PR #53",
+      "Update the README for PR #53",
+      "Don't open a PR yet",
+      "Do not push #53",
+      "Fix the bug without opening a PR",
+      "Fix it, no PR",
+      "Non aprire la PR",
+      "",
+    ]) {
+      expect(hasExplicitPrPublishIntent([{ text }]), text).toBe(false);
+    }
+  });
+
+  it("permits direct publishing only for human-rooted full-access requests with explicit intent", () => {
+    const base = {
+      humanRooted: true,
+      callerRuntimeMode: "full-access" as const,
+      sourceRuntimeModes: ["full-access" as const],
+      ownerAutonomy: "auto" as const,
+      sourceMessages: [{ text: "publish #53" }],
+    };
+    expect(canDirectPublishTaskPr(base)).toBe(true);
+    expect(canDirectPublishTaskPr({ ...base, humanRooted: false })).toBe(false);
+    expect(canDirectPublishTaskPr({ ...base, callerRuntimeMode: "approval-required" })).toBe(false);
+    expect(canDirectPublishTaskPr({ ...base, callerRuntimeMode: "auto" })).toBe(false);
+    expect(canDirectPublishTaskPr({ ...base, sourceRuntimeModes: ["approval-required"] })).toBe(
+      false,
+    );
+    expect(canDirectPublishTaskPr({ ...base, ownerAutonomy: "ask" })).toBe(false);
+    expect(
+      canDirectPublishTaskPr({ ...base, sourceMessages: [{ text: "Fix the picker bug" }] }),
+    ).toBe(false);
+  });
+});
+
+describe("update PR card & evaluateLinkedPrUpdate", () => {
+  const detail = {
+    repository: "o/r",
+    number: 53,
+    url: "https://github.com/o/r/pull/53",
+    state: "open" as const,
+    headBranch: "fix-picker",
+    commits: [{ oid: "abc1234" }] as unknown as PullRequestDetail["commits"],
+  };
+
+  it("builds a decodable update-PR card recording exact remote and local commits", () => {
+    const card = updatePrCardFor({
+      taskId: "work-a",
+      taskThreadId: ThreadId.makeUnsafe("worker-a"),
+      mateId: ProjectId.makeUnsafe("mate-frontend"),
+      projectName: "synara",
+      taskTitle: "Fix the picker",
+      pr: {
+        number: 53,
+        url: detail.url,
+        baseBranch: "main",
+        headBranch: "fix-picker",
+      },
+      prHeadSha: "abc1234",
+      localHeadSha: "def5678",
+      createdAt: ago(0),
+    });
+    expect(card.id).toBe(updatePrCardId("worker-a", 53));
+    expect(card.kind).toBe("ship-pr");
+    expect(card.title).toBe("Push new commits to PR #53 on fix-picker in synara?");
+    expect(card.pullRequest).toEqual({
+      threadId: "worker-a",
+      number: 53,
+      url: detail.url,
+      baseBranch: "main",
+      headBranch: "fix-picker",
+      headSha: "abc1234",
+      localHeadSha: "def5678",
+      taskId: "work-a",
+    });
+    expect(Option.isSome(Schema.decodeUnknownOption(MateCard)(card))).toBe(true);
+  });
+
+  it("distinguishes no-op, clean fast-forward push, and stale/diverged refusals", () => {
+    const base = {
+      linkedRepo: "o/r",
+      remoteRepo: "o/r",
+      threadBranch: "fix-picker",
+      linkedPrHeadBranch: "fix-picker",
+      localHeadSha: "def5678",
+      upstreamRef: "origin/fix-picker",
+      aheadCount: 1,
+      behindCount: 0,
+      prHeadIsAncestorOfLocalHead: true,
+      detail,
+    };
+    expect(evaluateLinkedPrUpdate(base)).toEqual({
+      action: "push",
+      prHeadSha: "abc1234",
+      localHeadSha: "def5678",
+    });
+    expect(evaluateLinkedPrUpdate({ ...base, localHeadSha: "abc1234", aheadCount: 0 })).toEqual({
+      action: "noop",
+      url: detail.url,
+      state: "open",
+    });
+    expect(evaluateLinkedPrUpdate({ ...base, prHeadIsAncestorOfLocalHead: false })).toMatchObject({
+      action: "refuse",
+    });
+    expect(evaluateLinkedPrUpdate({ ...base, behindCount: 1 })).toMatchObject({ action: "refuse" });
+    expect(evaluateLinkedPrUpdate({ ...base, aheadCount: 0 })).toMatchObject({ action: "refuse" });
+    expect(evaluateLinkedPrUpdate({ ...base, remoteRepo: "other/r" })).toMatchObject({
+      action: "refuse",
+    });
+    expect(
+      evaluateLinkedPrUpdate({ ...base, detail: { ...detail, headBranch: "other" } }),
+    ).toMatchObject({ action: "refuse" });
+    expect(
+      evaluateLinkedPrUpdate({ ...base, detail: { ...detail, state: "merged" } }),
+    ).toMatchObject({ action: "refuse" });
+    expect(evaluateLinkedPrUpdate({ ...base, expectedPrHeadSha: "old0000" })).toMatchObject({
+      action: "refuse",
+    });
+    expect(evaluateLinkedPrUpdate({ ...base, expectedLocalHeadSha: "old9999" })).toMatchObject({
+      action: "refuse",
+    });
   });
 });
 
