@@ -88,6 +88,7 @@ export const HubWorkRecord = Schema.Struct({
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   creationSpec: Schema.Struct({
     ...SynaraCreateThreadSpec.fields,
+    cloudRoute: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))),
     inheritedRuntimeMode: Schema.optional(RuntimeMode),
   }),
   sourceMessages: Schema.Array(HubWorkSourceMessage),

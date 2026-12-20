@@ -1,3 +1,5 @@
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import { bindCloudWorker, selectCloudRoute } from "../cloudWorkspace.ts";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -223,6 +225,60 @@ const prewarm = (adapter: ClaudeAdapterShape, input: StartInput) => {
   if (!adapter.prewarmSession) return assert.fail("Claude must support draft prewarm.");
   return adapter.prewarmSession(input);
 };
+
+it.effect(
+  "keeps cloud resume and approvals without reading a local transcript or exporting the gateway bearer",
+  () => {
+    const harness = makeHarness({ gateway: true });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const { secretsDir } = yield* ServerConfig;
+      const threadId = ThreadId.makeUnsafe("agent-cloud-" + "b".repeat(32));
+      const input = startInput(threadId, {
+        cwd: baseDir,
+        runtimeMode: "approval-required",
+        resumeCursor: { resume: "20ff13ee-f757-4804-a2a8-7780965154d0" },
+        additionalDirectories: ["/private"],
+      });
+      const file = path.join(secretsDir, "cloud-worker.json");
+      const settings = {
+        hubId: "hub",
+        projectId: "project",
+        repository: "org/repo",
+        allowCloudPrompts: true,
+        token: "t".repeat(40),
+        endpoint: "wss://example.test",
+      };
+      yield* Effect.promise(async () => {
+        await mkdir(secretsDir, { recursive: true });
+        await writeFile(file, JSON.stringify(settings));
+        const route = await selectCloudRoute(secretsDir, {
+          ...settings,
+          provider: "claudeAgent",
+          hasAttachments: false,
+        });
+        await bindCloudWorker(
+          secretsDir,
+          threadId,
+          { route: route!, branch: "synara/1234abcd", commit: "c".repeat(40), cwd: baseDir },
+          "git@github.com:org/repo.git",
+        );
+      });
+      assert.isFalse(yield* prewarm(adapter, startInput(threadId)));
+      yield* adapter.startSession(input);
+      const launch = harness.launches[0]!;
+      assert.equal(launch.resume, "20ff13ee-f757-4804-a2a8-7780965154d0");
+      assert.isFunction(launch.canUseTool);
+      assert.isUndefined(launch.additionalDirectories);
+      assert.deepEqual(launch.env, {});
+      assert.notInclude(JSON.stringify(launch.mcpServers), "gateway-token");
+      assert.include(JSON.stringify(launch.mcpServers), "127.0.0.1:8788");
+      yield* Effect.promise(() => rm(file));
+      assert.isTrue(yield* Effect.isFailure(adapter.startSession(input)));
+      assert.lengthOf(harness.launches, 1);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 describe("Claude chat identity", () => {
   beforeEach(() => {

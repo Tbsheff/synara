@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
@@ -56,6 +59,7 @@ function harness(
   name: string,
   options?: {
     readonly maxConcurrentWorkers?: number;
+    readonly secretsDir?: string;
     readonly mate?: boolean;
     readonly mateProfile?: boolean;
     readonly onCreateThreadStart?: () => Effect.Effect<void>;
@@ -159,10 +163,19 @@ function harness(
             Option.some({ id: coordinator, messages } as unknown as OrchestrationThread),
           ),
         getProjectShellById: () =>
-          Effect.succeed(Option.some({ id: projectId, kind: "group", workspaceRoot: "/fixture" })),
+          Effect.succeed(
+            Option.some({
+              id: projectId,
+              kind: options?.secretsDir ? "project" : "group",
+              workspaceRoot: "/fixture",
+            }),
+          ),
       } as unknown as Dependencies["snapshotQuery"],
       attachments: {} as Dependencies["attachments"],
-      serverConfig: { attachmentsDir: "/unused" } as Dependencies["serverConfig"],
+      serverConfig: {
+        secretsDir: options?.secretsDir,
+        attachmentsDir: "/unused",
+      } as Dependencies["serverConfig"],
       git: {
         readBranchContext: () =>
           Effect.sync(() => ({ isRepo, branch: isRepo ? "main" : null, upstreamRef: null })),
@@ -234,6 +247,55 @@ function harness(
 }
 
 tests("Hub work gateway integration", (it) => {
+  it.effect("freezes the approved Claude route only for implicit Git workers", () =>
+    Effect.gen(function* () {
+      const secretsDir = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "hub-cloud-"))),
+        (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+      );
+      const h = yield* harness("cloud", { secretsDir, maxConcurrentWorkers: 4 });
+      h.setRepository(true);
+      const token = "a".repeat(40);
+      yield* Effect.promise(() =>
+        writeFile(
+          join(secretsDir, "cloud-worker.json"),
+          JSON.stringify({
+            endpoint: "wss://example.test",
+            token,
+            hubId: h.projectId,
+            projectId: h.projectId,
+            repository: "org/repo",
+            allowCloudPrompts: true,
+          }),
+        ),
+      );
+      const target = { provider: "claudeAgent", model: "claude" } as const;
+      const result = yield* h.gateway.submit(
+        {
+          ...h.input,
+          threads: [
+            { prompt: "Implicit", target },
+            { prompt: "Local", target, environment: "local" },
+            { prompt: "Worktree", target, environment: "worktree" },
+            h.input.threads[0]!,
+          ],
+        },
+        h.context,
+      );
+      assert.notEqual(result?.isError, true);
+      const records = yield* h.repository.list(h.projectId);
+      assert.equal(records.length, 4);
+      assert.deepEqual(
+        records
+          .filter((record) => record.creationSpec.cloudRoute)
+          .map((record) => record.creationSpec.prompt),
+        ["Implicit"],
+      );
+      assert.isFalse(JSON.stringify(records).includes(token));
+      yield* h.recreate().tick;
+      assert.equal(h.calls.length, 4);
+    }),
+  );
   it.effect("pauses Mate work during an Alto lapse and lets ordinary Hubs continue", () =>
     Effect.gen(function* () {
       let pro = false;

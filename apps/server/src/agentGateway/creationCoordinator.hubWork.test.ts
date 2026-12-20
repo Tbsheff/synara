@@ -1,3 +1,7 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { selectCloudRoute, resolveCloudWorker } from "../provider/cloudWorkspace.ts";
 import { OrchestrationCommandInternalError } from "../orchestration/Errors";
 import { assert, it } from "@effect/vitest";
 import {
@@ -101,6 +105,7 @@ function work(workId: string): HubWorkRecord {
 const makeFixture = Effect.fn(function* (
   scenario: string,
   runtimeMode: RuntimeMode = "approval-required",
+  cloud?: { secretsDir: string; git: Partial<GitCoreShape> },
 ) {
   const workId = `${WORK_ID}:${scenario}`;
   const operationRepository = yield* AgentGatewayOperationRepository;
@@ -162,8 +167,11 @@ const makeFixture = Effect.fn(function* (
     providerDiscovery: {
       listModels: () => Effect.succeed({ models: [{ slug: TARGET.model, name: TARGET.model }] }),
     } as unknown as ProviderDiscoveryServiceShape,
-    git: {} as GitCoreShape,
-    serverConfig: { worktreesDir: "/tmp/hub-saga-worktrees" } as ServerConfigShape,
+    git: (cloud?.git ?? {}) as GitCoreShape,
+    serverConfig: {
+      secretsDir: cloud?.secretsDir,
+      worktreesDir: cloud?.secretsDir ?? "/tmp/hub-saga-worktrees",
+    } as ServerConfigShape,
     loadProviderAvailabilities: Effect.succeed(new Map()),
     requireThreadShell: () => Effect.succeed({ ...caller, runtimeMode }),
   });
@@ -235,6 +243,83 @@ const layer = it.layer(
 );
 
 layer("Hub work creation saga", (it) => {
+  it.effect(
+    "binds the dispatch revision and branch to the cloud worker without copying local edits",
+    () =>
+      Effect.gen(function* () {
+        const secretsDir = yield* Effect.acquireRelease(
+          Effect.promise(() => mkdtemp(join(tmpdir(), "hub-binding-"))),
+          (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+        );
+        const settings = {
+          hubId: PROJECT_ID,
+          projectId: PROJECT_ID,
+          repository: "org/public",
+          allowCloudPrompts: true,
+          endpoint: "wss://example.test",
+          token: "t".repeat(40),
+        };
+        yield* Effect.promise(() =>
+          writeFile(join(secretsDir, "cloud-worker.json"), JSON.stringify(settings)),
+        );
+        const cloudRoute = yield* Effect.promise(() =>
+          selectCloudRoute(secretsDir, {
+            ...settings,
+            provider: "claudeAgent",
+            hasAttachments: false,
+          }),
+        );
+        const commit = "a".repeat(40);
+        const requests: unknown[] = [];
+        const fixture = yield* makeFixture("cloud-binding", "approval-required", {
+          secretsDir,
+          git: {
+            withMutation: (_, effect) => effect,
+            execute: ({ args }) =>
+              Effect.succeed({
+                code: 0,
+                stdout: args[0] === "remote" ? "https://github.com/org/public.git" : commit,
+                stderr: "",
+              }),
+            createDetachedWorktree: (request) => {
+              requests.push(request);
+              return Effect.succeed({
+                worktree: { path: request.path!, branch: request.newBranch!, ref: request.ref },
+              });
+            },
+            recordWorktreeOwnership: ({ path, branch, token }) =>
+              Effect.succeed({ gitDir: join(path, ".git"), branch, token, head: commit }),
+          },
+        });
+        const result = yield* fixture.handler(
+          {
+            ...INPUT,
+            threads: [
+              {
+                prompt: "Cloud",
+                environment: "worktree",
+                target: { provider: "claudeAgent", model: TARGET.model },
+              },
+            ],
+          },
+          {
+            ...fixture.context,
+            cloudRoute,
+            prepareAttachments: () => Effect.succeed([]),
+          } as GatewayCreationContext,
+        );
+        assert.notEqual(result.isError, true, JSON.stringify(result.content));
+        const create = fixture.commands.find((command) => command.type === "thread.create")!;
+        assert.match(create.threadId, /^agent-cloud-/);
+        const binding = yield* Effect.promise(() =>
+          resolveCloudWorker(secretsDir, create.threadId, create.worktreePath!),
+        );
+        assert.equal(binding.branch, create.branch);
+        assert.equal(binding.commit, commit);
+        assert.equal(requests.length, 1);
+        assert.notProperty(requests[0], "copyChangesFrom");
+      }),
+  );
   for (const { target, explicit, expected } of [
     { target: TARGET, explicit: undefined, expected: "auto" },
     { target: TARGET, explicit: "approval-required", expected: "approval-required" },
