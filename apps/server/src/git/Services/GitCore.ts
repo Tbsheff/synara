@@ -308,6 +308,7 @@ export interface GitCoreShape {
   readonly createDetachedWorktree: (
     input: GitCreateDetachedWorktreeInput,
     options?: {
+      readonly worker?: boolean;
       readonly onPhase?: (phase: GitWorktreeSetupPhase) => Effect.Effect<void>;
     },
   ) => Effect.Effect<GitCreateDetachedWorktreeResult, GitCommandError>;
@@ -352,6 +353,7 @@ export interface GitCoreShape {
 
   readonly removeWorktree: (
     input: GitRemoveWorktreeInput & { readonly timeoutMs?: number },
+    options?: { readonly releaseLease: true },
   ) => Effect.Effect<void, GitCommandError>;
 
   readonly deleteBranch: (input: GitDeleteBranchInput) => Effect.Effect<void, GitCommandError>;

@@ -180,6 +180,23 @@ The project picker shows registered projects and local folders. Creating a task 
 add another project entry. If the current draft already uses an unregistered folder, the picker keeps
 that folder visible with its path.
 
+For local workers, including Mate and Hub tasks, Synara checks for the user-owned
+`~/.local/bin/dev-worktree` link to `~/devroot/bin/dev-worktree`. It can claim a slot for
+`~/devroot/projects/<project>` when the CLI supports the project and the selected commit
+matches the main checkout's HEAD. Synara uses Git directly for other commits, explicit user
+paths, unsupported projects, missing tools and full pools. Existing Git and `bp-worktree`
+checkouts keep their original manager.
+
+Synara saves the lease under `dev-worktree-leases` in its own data directory. It records the
+actual slot path with the worker's ownership proof. If a claim fails with an unknown outcome,
+inspect `dev-worktree pool <project>` before retrying. A crash before proof recording can
+leave a slot for manual review.
+
+After task deletion, Synara checks for other owners and asks the CLI to release the slot.
+The CLI requires an idle, clean, unpinned checkout with the original detached HEAD and
+unchanged history. Switching to a worker branch prevents automatic release, even with no edits.
+These slots count toward the pool limit. Synara never resets their history or forces removal.
+
 Git repositories unlock the complete delivery workflow:
 
 - Branches
