@@ -13,16 +13,23 @@ export function ChatText({
   text,
   tone = "mate",
   threadId,
+  messageId,
+  cwd,
   streaming = false,
   mentions,
+  onOpenThread,
 }: {
   readonly text: string;
   readonly tone?: "mate" | "user";
   readonly threadId?: ThreadId | null;
+  readonly messageId?: string | null | undefined;
+  readonly cwd?: string | undefined;
   readonly streaming?: boolean;
   readonly mentions?: ReadonlyArray<ProviderMentionReference>;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
-  const openThread = useOpenThreadLink();
+  const defaultOpenThread = useOpenThreadLink();
+  const openThread = onOpenThread ?? defaultOpenThread;
   const mates = useMatesStore((store) => store.data.mates);
   const others = useMemo(
     () =>
@@ -59,8 +66,9 @@ export function ChatText({
   return (
     <ChatMarkdown
       text={shown}
-      cwd={undefined}
+      cwd={cwd}
       threadId={threadId ?? null}
+      messageId={messageId}
       variant={tone === "user" ? "user" : "assistant"}
       isStreaming={streaming}
       defaultWrapCode

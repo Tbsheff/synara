@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import type { TimelineEntry } from "../../session-logic";
+import { clearInlineVisualReaderStateForTests } from "./inlineVisualBlocks.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { useChatTranscriptScroll } from "./useChatTranscriptScroll";
 
@@ -117,6 +118,7 @@ let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
+  clearInlineVisualReaderStateForTests();
   vi.unstubAllGlobals();
 });
 
@@ -636,4 +638,189 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
   await userEvent.wheel(list, { delta: { y: -120 } });
   await expect.poll(followState).toBe("detached");
   await assertStablePass();
+});
+
+it("keeps calculator, checklist, and tab edits while a synara-ui fence streams, appends blocks, settles, and remounts", async () => {
+  const STREAM_TURN_ID = TurnId.makeUnsafe("turn-streaming-controls");
+  const STREAM_MSG_ID = MessageId.makeUnsafe("answer-streaming-controls");
+  const calculatorBlock = {
+    type: "calculator",
+    title: "Release sizing",
+    inputs: [
+      { id: "workers", label: "Workers", value: 2 },
+      { id: "rate", label: "Rate", value: 10, min: 0, max: 100, step: 1 },
+    ],
+    outputs: [{ label: "Throughput", formula: "workers * rate" }],
+  };
+  const checklistBlock = {
+    type: "list",
+    title: "Phase 1 checks",
+    style: "checklist",
+    items: [{ title: "Keep slider state" }, { title: "Verify settle" }],
+  };
+  const tabsBlock = {
+    type: "tabs",
+    tabs: [
+      { label: "Overview", blocks: [{ type: "markdown", text: "Overview tab body." }] },
+      { label: "Details", blocks: [{ type: "markdown", text: "Details tab body." }] },
+    ],
+  };
+  const appendedBlock = {
+    type: "callout",
+    tone: "info",
+    title: "Late update",
+    text: "Appended while still streaming.",
+  };
+
+  const makeStreamEntries = (text: string, streaming: boolean): TimelineEntry[] => [
+    {
+      id: "entry-stream-user",
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: MessageId.makeUnsafe("request-streaming-controls"),
+        role: "user",
+        text: "Build an interactive rollout calculator.",
+        createdAt: at(0),
+        streaming: false,
+        turnId: STREAM_TURN_ID,
+      },
+    },
+    {
+      id: "entry-stream-assistant",
+      kind: "message",
+      createdAt: at(1),
+      message: {
+        id: STREAM_MSG_ID,
+        role: "assistant",
+        text,
+        createdAt: at(1),
+        streaming,
+        turnId: STREAM_TURN_ID,
+        ...(streaming ? {} : { completedAt: at(5) }),
+      },
+    },
+  ];
+
+  const streamingInitialText =
+    `Here is the live plan:\n\n\`\`\`synara-ui\n` +
+    `{"title":"Phase 1 Live Plan","blocks":[` +
+    `${JSON.stringify(calculatorBlock)},` +
+    `${JSON.stringify(checklistBlock)},` +
+    `${JSON.stringify(tabsBlock)},` +
+    `{"type":"callout","tone":"info","text":"Still strea`;
+
+  const streamingAppendedText =
+    `Here is the live plan:\n\n\`\`\`synara-ui\n` +
+    `{"title":"Phase 1 Live Plan","blocks":[` +
+    `${JSON.stringify(calculatorBlock)},` +
+    `${JSON.stringify(checklistBlock)},` +
+    `${JSON.stringify(tabsBlock)},` +
+    `${JSON.stringify(appendedBlock)},` +
+    `{"type":"markdown","text":"More text strea`;
+
+  const settledText =
+    `Here is the live plan:\n\n\`\`\`synara-ui\n` +
+    `${JSON.stringify({
+      title: "Phase 1 Live Plan",
+      blocks: [calculatorBlock, checklistBlock, tabsBlock, appendedBlock],
+    })}\n\`\`\`\n\nAll blocks have settled.`;
+
+  const client = new QueryClient();
+  const view = (turn: TurnState) => (
+    <QueryClientProvider client={client}>
+      <Transcript turn={turn} />
+    </QueryClientProvider>
+  );
+  const screen = await render(
+    view({
+      timelineEntries: makeStreamEntries(streamingInitialText, true),
+      activeTurnId: STREAM_TURN_ID,
+      activeTurnStartedAt: at(0),
+    }),
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+
+  const workersInput = screen.getByLabelText("Workers");
+  await expect.element(workersInput).toBeVisible();
+  await expect.element(screen.getByText("20", { exact: true })).toBeVisible();
+
+  await userEvent.clear(workersInput);
+  await userEvent.type(workersInput, "5");
+  await expect.element(screen.getByText("50", { exact: true })).toBeVisible();
+
+  const slider = screen.getByRole("slider", { name: "Rate" }).element() as HTMLInputElement;
+  slider.focus();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+  await expect.poll(() => Number(slider.value)).toBe(12);
+  await expect.element(screen.getByText("60", { exact: true })).toBeVisible();
+
+  const checkbox = screen.getByRole("checkbox").first();
+  await userEvent.click(checkbox);
+  await expect.element(checkbox).toBeChecked();
+
+  const detailsTab = screen.getByRole("tab", { name: "Details" });
+  await userEvent.click(detailsTab);
+  await expect.element(detailsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Details tab body.")).toBeVisible();
+
+  await screen.rerender(
+    view({
+      timelineEntries: makeStreamEntries(streamingAppendedText, true),
+      activeTurnId: STREAM_TURN_ID,
+      activeTurnStartedAt: at(0),
+    }),
+  );
+
+  await expect.element(screen.getByText("Appended while still streaming.")).toBeVisible();
+  expect((screen.getByLabelText("Workers").element() as HTMLInputElement).value).toBe("5");
+  expect((screen.getByRole("slider", { name: "Rate" }).element() as HTMLInputElement).value).toBe(
+    "12",
+  );
+  await expect.element(screen.getByText("60", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("checkbox").first()).toBeChecked();
+  await expect
+    .element(screen.getByRole("tab", { name: "Details" }))
+    .toHaveAttribute("aria-selected", "true");
+
+  await screen.rerender(
+    view({
+      timelineEntries: makeStreamEntries(settledText, false),
+    }),
+  );
+
+  await expect.element(screen.getByText("All blocks have settled.")).toBeVisible();
+  expect((screen.getByLabelText("Workers").element() as HTMLInputElement).value).toBe("5");
+  expect((screen.getByRole("slider", { name: "Rate" }).element() as HTMLInputElement).value).toBe(
+    "12",
+  );
+  await expect.element(screen.getByText("60", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("checkbox").first()).toBeChecked();
+  await expect
+    .element(screen.getByRole("tab", { name: "Details" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Details tab body.")).toBeVisible();
+
+  await screen.rerender(view({ timelineEntries: baseEntries }));
+  await expect.element(screen.getByText("All blocks have settled.")).not.toBeInTheDocument();
+
+  await screen.rerender(
+    view({
+      timelineEntries: makeStreamEntries(settledText, false),
+    }),
+  );
+
+  await expect.element(screen.getByText("All blocks have settled.")).toBeVisible();
+  expect((screen.getByLabelText("Workers").element() as HTMLInputElement).value).toBe("5");
+  expect((screen.getByRole("slider", { name: "Rate" }).element() as HTMLInputElement).value).toBe(
+    "12",
+  );
+  await expect.element(screen.getByText("60", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("checkbox").first()).toBeChecked();
+  await expect
+    .element(screen.getByRole("tab", { name: "Details" }))
+    .toHaveAttribute("aria-selected", "true");
 });

@@ -6,6 +6,8 @@ const INLINE_VISUAL_MODULES: readonly HotPathModule[] = [
   { relativePath: "InlineVisualTable.tsx", allowedBailoutReasons: [] },
   { relativePath: "InlineVisualCharts.tsx", allowedBailoutReasons: [] },
   { relativePath: "InlineVisualCalculator.tsx", allowedBailoutReasons: [] },
+  { relativePath: "InlineVisualControls.tsx", allowedBailoutReasons: [] },
+  { relativePath: "InlineVisualDiff.tsx", allowedBailoutReasons: [] },
   { relativePath: "InlineVisualSurface.tsx", allowedBailoutReasons: [] },
   { relativePath: "StreamingInlineVisual.tsx", allowedBailoutReasons: [] },
   { relativePath: "arc/ArcActivityHeatmap.tsx", allowedBailoutReasons: [] },

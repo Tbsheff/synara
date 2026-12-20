@@ -4,15 +4,24 @@ import {
   type InlineVisualBlock,
   type InlineVisualLeafBlock,
   type InlineVisualSpec,
+  type InlineVisualStateValue,
   type ThreadId,
 } from "@synara/contracts";
 import { INLINE_VISUAL_SERIES_COLORS } from "@synara/shared/inlineVisual";
 import { useQuery } from "@tanstack/react-query";
-import { memo, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { useTheme } from "~/hooks/useTheme";
 import { useTranslation } from "~/i18n";
-import { CheckIcon, Maximize2, XIcon } from "~/lib/icons";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2, XIcon } from "~/lib/icons";
 import { inlineVisualQueryOptions } from "~/lib/providerReactQuery";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -36,7 +45,9 @@ import { ArcTimeline } from "./arc/ArcTimeline";
 import { ArcTreeTable } from "./arc/ArcTreeTable";
 import { InlineVisualCalculator } from "./InlineVisualCalculator";
 import { InlineVisualBarChart, InlineVisualLineChart } from "./InlineVisualCharts";
+import { InlineVisualControls } from "./InlineVisualControls";
 import { InlineVisualDiagram } from "./InlineVisualDiagram";
+import { InlineVisualDiff } from "./InlineVisualDiff";
 import { InlineVisualSurface, toneColor, toneTextClassName } from "./InlineVisualSurface";
 import { InlineVisualCellContent, InlineVisualTable } from "./InlineVisualTable";
 import {
@@ -45,6 +56,27 @@ import {
   useInlineVisualState,
 } from "./inlineVisualBlocks.logic";
 import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
+import {
+  collectStepNodeIdsByBind,
+  evaluateInlineVisualWhen,
+  interpolateReactiveText,
+  mergeInlineVisualReactiveState,
+  resolveDiagramActiveNodeId,
+  resolveReactiveDiagramBlock,
+  resolveReactiveStatItems,
+  resolveSynchronizedStepIndex,
+  resolveSynchronizedStepStatus,
+  type InlineVisualReactiveScope,
+} from "./inlineVisualReactive.logic";
+
+interface InlineVisualReactiveBinding {
+  readonly state: InlineVisualReactiveScope;
+  readonly defaults: Readonly<Record<string, InlineVisualStateValue>> | undefined;
+  readonly stepNodeIdsByBind: ReadonlyMap<string, ReadonlyArray<string | undefined>>;
+  readonly isStreaming: boolean;
+  readonly setValue: (key: string, value: InlineVisualStateValue) => void;
+  readonly resetKeys: (keys: ReadonlyArray<string>) => void;
+}
 
 export interface InlineVisualBlocksActions {
   readonly cwd: string | undefined;
@@ -60,20 +92,81 @@ const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> =
     INLINE_VISUAL_SERIES_COLORS.dark.map((color, index) => [`--series-${index + 2}`, color]),
   ) as CSSProperties,
 };
+function isBlockPanelled(block: InlineVisualBlock): boolean {
+  if (block.type === "grid") {
+    return block.blocks.some((child) => !UNFRAMED_BLOCK_TYPES.has(child.type));
+  }
+  return !UNFRAMED_BLOCK_TYPES.has(block.type);
+}
+
 export const InlineVisualSpecView = memo(function InlineVisualSpecView({
   visualId,
   title,
   spec,
   actions,
+  isStreaming: isStreamingProp,
 }: {
   readonly visualId: string;
   readonly title: string;
   readonly spec: InlineVisualSpec;
   readonly actions: InlineVisualBlocksActions;
+  readonly isStreaming?: boolean;
 }) {
+  const isStreaming = isStreamingProp ?? false;
   const { resolvedTheme } = useTheme();
   const seriesStyle = SERIES_STYLE_BY_THEME[resolvedTheme];
-  const isPanelled = spec.blocks.some((block) => !UNFRAMED_BLOCK_TYPES.has(block.type));
+  const [stateOverrides, setStateOverrides] = useInlineVisualState<
+    Readonly<Record<string, InlineVisualStateValue>>
+  >(`${visualId}:state`, () => ({}));
+  const reactiveState = useMemo(
+    () => mergeInlineVisualReactiveState(spec.state, stateOverrides),
+    [spec.state, stateOverrides],
+  );
+  const setReactiveValue = useCallback(
+    (key: string, value: InlineVisualStateValue) => {
+      setStateOverrides((previous) => ({ ...previous, [key]: value }));
+    },
+    [setStateOverrides],
+  );
+  const resetReactiveKeys = useCallback(
+    (keys: ReadonlyArray<string>) => {
+      setStateOverrides((previous) => {
+        const next: Record<string, InlineVisualStateValue> = { ...previous };
+        for (const key of keys) delete next[key];
+        return next;
+      });
+    },
+    [setStateOverrides],
+  );
+  const stepNodeIdsByBind = useMemo(() => collectStepNodeIdsByBind(spec.blocks), [spec.blocks]);
+  const reactive = useMemo<InlineVisualReactiveBinding>(
+    () => ({
+      state: reactiveState,
+      defaults: spec.state,
+      stepNodeIdsByBind,
+      isStreaming,
+      setValue: setReactiveValue,
+      resetKeys: resetReactiveKeys,
+    }),
+    [
+      reactiveState,
+      spec.state,
+      stepNodeIdsByBind,
+      isStreaming,
+      setReactiveValue,
+      resetReactiveKeys,
+    ],
+  );
+  const isPanelled = spec.blocks.some(isBlockPanelled);
+  const resolvedUnframedTitle = title.trim().length > 0 && title !== "Visual" ? title : undefined;
+  const showUnframedTitle =
+    !isPanelled &&
+    resolvedUnframedTitle !== undefined &&
+    !(
+      spec.blocks.length === 1 &&
+      "title" in spec.blocks[0]! &&
+      spec.blocks[0]!.title === resolvedUnframedTitle
+    );
   return (
     <VisualFigure title={title} style={seriesStyle}>
       {isPanelled ? (
@@ -82,15 +175,38 @@ export const InlineVisualSpecView = memo(function InlineVisualSpecView({
           title={title}
           spec={spec}
           actions={actions}
+          reactive={reactive}
           seriesStyle={seriesStyle}
         />
       ) : (
-        <div className="flex min-w-0 flex-col gap-5">
-          {spec.subtitle ? (
-            <p className="m-0 text-chat-sm text-pretty text-muted-foreground">{spec.subtitle}</p>
+        <div className="flex min-w-0 flex-col gap-4">
+          {showUnframedTitle || spec.subtitle ? (
+            <header className="min-w-0">
+              {showUnframedTitle ? (
+                <h3 className="m-0 min-w-0 text-ui-lg font-semibold tracking-[-0.018em] text-balance text-foreground">
+                  {resolvedUnframedTitle}
+                </h3>
+              ) : null}
+              {spec.subtitle ? (
+                <p
+                  className={cn(
+                    "m-0 text-chat-sm text-pretty text-muted-foreground",
+                    showUnframedTitle && "mt-0.5",
+                  )}
+                >
+                  {spec.subtitle}
+                </p>
+              ) : null}
+            </header>
           ) : null}
           {spec.blocks.map((block, index) => (
-            <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+            <Block
+              key={index}
+              block={block}
+              stateKey={`${visualId}:${index}`}
+              actions={actions}
+              reactive={reactive}
+            />
           ))}
           {spec.footnote ? (
             <figcaption className="m-0 text-ui-xs text-pretty text-muted-foreground/85">
@@ -163,7 +279,7 @@ function VisualFigure({
 }) {
   return (
     <figure
-      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-5 text-chat"
+      className="inline-visual-blocks @container/visual m-0 flex min-w-0 flex-col gap-5 overflow-x-clip text-chat"
       style={style}
       aria-label={title}
       data-inline-visual-blocks=""
@@ -182,12 +298,14 @@ function PanelledVisual({
   title,
   spec,
   actions,
+  reactive,
   seriesStyle,
 }: {
   readonly visualId: string;
   readonly title: string;
   readonly spec: InlineVisualSpec;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
   readonly seriesStyle: CSSProperties;
 }) {
   const { t } = useTranslation();
@@ -208,6 +326,7 @@ function PanelledVisual({
           block={block}
           stateKey={`${visualId}:${index}`}
           actions={actions}
+          reactive={reactive}
         />
       ))}
     </VisualPanel>
@@ -218,7 +337,13 @@ function PanelledVisual({
       {indexed
         .filter((entry) => entry.block.type === "choices")
         .map(({ block, index }) => (
-          <Block key={index} block={block} stateKey={`${visualId}:${index}`} actions={actions} />
+          <Block
+            key={index}
+            block={block}
+            stateKey={`${visualId}:${index}`}
+            actions={actions}
+            reactive={reactive}
+          />
         ))}
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogPopup
@@ -263,7 +388,7 @@ function VisualPanel({
   const copyLabel = t("settings:copy", { value0: t("chat:visualData") });
   const copiedLabel = t("common:copied", { value0: t("chat:visualData") });
   const heading =
-    "m-0 min-w-0 text-chat font-semibold tracking-[-0.015em] text-balance text-foreground";
+    "m-0 min-w-0 text-ui-lg font-semibold tracking-[-0.018em] text-balance text-foreground";
 
   return (
     <section className="group/visual flex min-w-0 flex-col gap-4">
@@ -300,7 +425,7 @@ function VisualPanel({
               aria-label={t("chat:expandVisual")}
               title={t("chat:expandVisual")}
               onClick={onExpand}
-              className="inline-visual-press inline-visual-hit-target inline-flex size-[26px] cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="inline-visual-press inline-visual-hit-target-y inline-flex size-[26px] cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--visual-surface-hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               <Maximize2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -321,23 +446,33 @@ function PanelSection({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
-  if (block.type === "stats") return <ArcMetricStrip items={block.items} />;
+  const { formatLocale } = useTranslation();
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
+  if (block.type === "stats") {
+    return (
+      <ArcMetricStrip items={resolveReactiveStatItems(block.items, reactive.state, formatLocale)} />
+    );
+  }
   if (block.type === "table") {
     return (
       <InlineVisualTable
         block={block}
         stateKey={stateKey}
         edgeToEdge
+        isStreaming={reactive.isStreaming}
+        reactiveState={reactive.state}
         onOpenThread={actions.onOpenThread}
       />
     );
   }
-  return <Block block={block} stateKey={stateKey} actions={actions} />;
+  return <Block block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
 }
 
 function BlocksNotice(props: {
@@ -363,19 +498,70 @@ function BlocksNotice(props: {
   );
 }
 
+function GridBlock({
+  block,
+  stateKey,
+  actions,
+  reactive,
+}: {
+  readonly block: BlockOf<"grid">;
+  readonly stateKey: string;
+  readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
+}) {
+  const cols = block.columns ?? 2;
+  const visibleChildren = block.blocks
+    .map((child, childIndex) => ({ child, childIndex }))
+    .filter(({ child }) => evaluateInlineVisualWhen(child.when, reactive.state));
+  if (visibleChildren.length === 0) return null;
+  const balancesVertically =
+    visibleChildren.some(({ child }) => child.type === "diagram") &&
+    visibleChildren.some(
+      ({ child }) =>
+        child.type === "stats" || child.type === "markdown" || child.type === "callout",
+    );
+  return (
+    <div
+      data-inline-visual-grid={cols}
+      className={cn(
+        "grid min-w-0 gap-x-6 gap-y-5",
+        balancesVertically ? "items-center" : "items-start",
+        cols === 3 ? "@md/visual:grid-cols-2 @2xl/visual:grid-cols-3" : "@lg/visual:grid-cols-2",
+      )}
+    >
+      {visibleChildren.map(({ child, childIndex }) => (
+        <div key={childIndex} className="min-w-0">
+          <LeafBlock
+            block={child}
+            stateKey={`${stateKey}:g:${childIndex}`}
+            actions={actions}
+            reactive={reactive}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Block({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
   if (block.type === "tabs") {
-    return <TabsBlock block={block} stateKey={stateKey} actions={actions} />;
+    return <TabsBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
   }
-  return <LeafBlock block={block} stateKey={stateKey} actions={actions} />;
+  if (block.type === "grid") {
+    return <GridBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
+  }
+  return <LeafBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
 }
 
 type ArcExtendedBlock = Extract<
@@ -393,12 +579,105 @@ type ArcExtendedBlock = Extract<
   }
 >;
 
+function StepNavAside({
+  activeStep,
+  totalSteps,
+  onStepChange,
+}: {
+  readonly activeStep: number;
+  readonly totalSteps: number;
+  readonly onStepChange: (next: number) => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="text-ui-xs font-medium text-muted-foreground tabular-nums">
+        {activeStep + 1} / {totalSteps}
+      </span>
+      <div className="inline-flex items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={activeStep <= 0}
+          aria-label="Previous step"
+          onClick={() => onStepChange(Math.max(0, activeStep - 1))}
+          className="inline-visual-press h-7 gap-1 px-2.5 text-ui-xs disabled:opacity-40"
+        >
+          <ChevronLeftIcon className="-ms-0.5 size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          <span>Prev</span>
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={activeStep >= totalSteps - 1}
+          aria-label="Next step"
+          onClick={() => onStepChange(Math.min(totalSteps - 1, activeStep + 1))}
+          className="inline-visual-press h-7 gap-1 px-2.5 text-ui-xs disabled:opacity-40"
+        >
+          <span>Next</span>
+          <ChevronRightIcon className="-me-0.5 size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TimelineVisualBlock({
+  block,
+  actions,
+  reactive,
+}: {
+  readonly block: BlockOf<"timeline">;
+  readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
+}) {
+  const activeStep = resolveSynchronizedStepIndex(
+    block.stepBind,
+    block.items.length,
+    reactive.state,
+  );
+  const items =
+    activeStep === null
+      ? block.items
+      : block.items.map((item, index) => ({
+          ...item,
+          status: resolveSynchronizedStepStatus(index, activeStep, item.status),
+        }));
+  const stepBind = block.stepBind;
+  return (
+    <InlineVisualSurface
+      title={block.title}
+      aside={
+        activeStep !== null && stepBind !== undefined ? (
+          <StepNavAside
+            activeStep={activeStep}
+            totalSteps={block.items.length}
+            onStepChange={(next) => reactive.setValue(stepBind, next)}
+          />
+        ) : null
+      }
+    >
+      <ArcTimeline
+        items={items}
+        activeIndex={activeStep ?? undefined}
+        onSelectIndex={
+          stepBind !== undefined ? (index) => reactive.setValue(stepBind, index) : undefined
+        }
+        renderDetail={(text) => <InlineVisualDetail text={text} actions={actions} />}
+      />
+    </InlineVisualSurface>
+  );
+}
+
 function ArcExtendedLeafBlock({
   block,
   actions,
+  reactive,
 }: {
   readonly block: ArcExtendedBlock;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { formatLocale } = useTranslation();
   switch (block.type) {
@@ -452,14 +731,7 @@ function ArcExtendedLeafBlock({
         </InlineVisualSurface>
       );
     case "timeline":
-      return (
-        <InlineVisualSurface title={block.title}>
-          <ArcTimeline
-            items={block.items}
-            renderDetail={(text) => <InlineVisualDetail text={text} actions={actions} />}
-          />
-        </InlineVisualSurface>
-      );
+      return <TimelineVisualBlock block={block} actions={actions} reactive={reactive} />;
     case "json-viewer":
       return (
         <InlineVisualSurface title={block.title}>
@@ -500,17 +772,21 @@ function LeafBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: InlineVisualLeafBlock;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
+  const { formatLocale } = useTranslation();
+  if (!evaluateInlineVisualWhen(block.when, reactive.state)) return null;
   switch (block.type) {
     case "markdown":
       return (
         <div className="inline-visual-markdown">
           <ChatMarkdown
-            text={block.text}
+            text={interpolateReactiveText(block.text, reactive.state, formatLocale)}
             cwd={actions.cwd}
             isStreaming={false}
             {...(actions.onOpenThread ? { onOpenThread: actions.onOpenThread } : {})}
@@ -518,19 +794,39 @@ function LeafBlock({
         </div>
       );
     case "stats":
-      return <ArcMetricStrip items={block.items} />;
+      return (
+        <ArcMetricStrip
+          items={resolveReactiveStatItems(block.items, reactive.state, formatLocale)}
+        />
+      );
     case "bar-chart":
       return <InlineVisualBarChart block={block} />;
     case "line-chart":
       return <InlineVisualLineChart block={block} />;
     case "table":
       return (
-        <InlineVisualTable block={block} stateKey={stateKey} onOpenThread={actions.onOpenThread} />
+        <InlineVisualTable
+          block={block}
+          stateKey={stateKey}
+          isStreaming={reactive.isStreaming}
+          reactiveState={reactive.state}
+          onOpenThread={actions.onOpenThread}
+        />
       );
     case "list":
-      return <ListBlock block={block} stateKey={stateKey} actions={actions} />;
+      return <ListBlock block={block} stateKey={stateKey} actions={actions} reactive={reactive} />;
     case "callout":
-      return <ArcAlert tone={block.tone ?? "info"} title={block.title} text={block.text} />;
+      return (
+        <ArcAlert
+          tone={block.tone ?? "info"}
+          title={
+            block.title !== undefined
+              ? interpolateReactiveText(block.title, reactive.state, formatLocale)
+              : undefined
+          }
+          text={interpolateReactiveText(block.text, reactive.state, formatLocale)}
+        />
+      );
     case "compare":
       return <ArcComparisonTable options={block.options} />;
     case "calculator":
@@ -538,9 +834,30 @@ function LeafBlock({
     case "choices":
       return <ChoicesBlock block={block} stateKey={stateKey} onSendChoice={actions.onSendChoice} />;
     case "diagram":
-      return <InlineVisualDiagram block={block} />;
+      return (
+        <InlineVisualDiagram
+          block={resolveReactiveDiagramBlock(block, reactive.state, formatLocale)}
+          activeNodeId={resolveDiagramActiveNodeId(
+            block,
+            reactive.state,
+            reactive.stepNodeIdsByBind,
+          )}
+        />
+      );
+    case "controls":
+      return (
+        <InlineVisualControls
+          block={block}
+          state={reactive.state}
+          defaults={reactive.defaults}
+          onSetValue={reactive.setValue}
+          onResetKeys={reactive.resetKeys}
+        />
+      );
+    case "diff":
+      return <InlineVisualDiff block={block} stateKey={stateKey} />;
     default:
-      return <ArcExtendedLeafBlock block={block} actions={actions} />;
+      return <ArcExtendedLeafBlock block={block} actions={actions} reactive={reactive} />;
   }
 }
 
@@ -568,56 +885,136 @@ function InlineVisualDetail({
   );
 }
 
+function StepsListContent({
+  block,
+  activeStep,
+  actions,
+  onSelectStep,
+}: {
+  readonly block: BlockOf<"list">;
+  readonly activeStep: number | null;
+  readonly actions: InlineVisualBlocksActions;
+  readonly onSelectStep: ((index: number) => void) | undefined;
+}) {
+  return (
+    <ol className="m-0 flex list-none flex-col p-0">
+      {block.items.map((item, index) => {
+        const status =
+          activeStep === null
+            ? item.status
+            : resolveSynchronizedStepStatus(index, activeStep, item.status);
+        const isCurrent = status === "current";
+        const isDone = status === "done";
+        const hasNext = index < block.items.length - 1;
+        const body = (
+          <>
+            <div
+              className={cn(
+                "leading-snug text-pretty transition-colors duration-150",
+                isCurrent
+                  ? onSelectStep
+                    ? "font-medium text-foreground"
+                    : "font-semibold text-foreground"
+                  : isDone
+                    ? "font-medium text-foreground/80"
+                    : "font-medium text-muted-foreground",
+              )}
+            >
+              <InlineVisualDetail text={item.title} actions={actions} />
+            </div>
+            {item.detail ? (
+              <div
+                className={cn(
+                  "mt-0.5 text-chat-sm leading-snug text-pretty transition-colors duration-150",
+                  isCurrent ? "text-foreground/75" : "text-muted-foreground",
+                )}
+              >
+                <InlineVisualDetail text={item.detail} actions={actions} />
+              </div>
+            ) : null}
+          </>
+        );
+        return (
+          <li
+            key={index}
+            aria-current={activeStep === index ? "step" : undefined}
+            className="flex items-stretch gap-3"
+          >
+            <div className="flex w-6 shrink-0 flex-col items-center pt-1.5">
+              <StepMarker status={status} />
+              {hasNext ? (
+                <span
+                  aria-hidden
+                  className="mt-1.5 mb-0.5 w-px flex-1 transition-colors duration-150"
+                  style={{
+                    background: isDone
+                      ? "color-mix(in srgb, var(--success) 48%, var(--rule))"
+                      : "var(--rule)",
+                  }}
+                />
+              ) : null}
+            </div>
+            {onSelectStep ? (
+              <div className={cn("min-w-0 flex-1", hasNext && "pb-2.5")}>
+                <button
+                  type="button"
+                  onClick={() => onSelectStep(index)}
+                  className={cn(
+                    "w-full min-w-0 cursor-pointer rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                    isCurrent
+                      ? "bg-[color:color-mix(in_srgb,var(--chart-accent)_7%,transparent)] ring-1 ring-[color:color-mix(in_srgb,var(--chart-accent)_22%,transparent)]"
+                      : "hover:bg-[var(--visual-surface-hover)]",
+                  )}
+                >
+                  {body}
+                </button>
+              </div>
+            ) : (
+              <div className={cn("min-w-0 flex-1 pt-1", hasNext && "pb-3.5")}>{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function ListBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: BlockOf<"list">;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { t } = useTranslation();
 
   const style = block.style ?? "bullets";
-  const [checked, setChecked] = useInlineVisualState<ReadonlyArray<boolean>>(stateKey, () =>
-    block.items.map((item) => item.status === "done"),
-  );
-  const doneCount = style === "checklist" ? checked.filter(Boolean).length : 0;
+  const [checkedOverrides, setCheckedOverrides] = useInlineVisualState<
+    Readonly<Record<number, boolean>>
+  >(stateKey, () => ({}));
+  const isItemChecked = (index: number) =>
+    checkedOverrides[index] ?? block.items[index]?.status === "done";
+  const doneCount =
+    style === "checklist" ? block.items.filter((_, index) => isItemChecked(index)).length : 0;
+  const activeStep =
+    style === "steps"
+      ? resolveSynchronizedStepIndex(block.stepBind, block.items.length, reactive.state)
+      : null;
+  const stepBind = block.stepBind;
   const content =
     style === "steps" ? (
-      <ol className="m-0 flex list-none flex-col p-0">
-        {block.items.map((item, index) => (
-          <li key={index} className="relative flex gap-3 pb-4 last:pb-0">
-            {index < block.items.length - 1 ? (
-              <span
-                aria-hidden
-                className="absolute top-6 bottom-0.5 left-[0.6875rem] w-px bg-[var(--rule)]"
-              />
-            ) : null}
-            <StepMarker status={item.status} />
-            <div className="min-w-0 pt-0.5">
-              <div
-                className={cn(
-                  "leading-snug text-pretty",
-                  item.status === "current"
-                    ? "font-semibold text-foreground"
-                    : item.status === "pending"
-                      ? "text-muted-foreground"
-                      : "font-medium text-foreground",
-                )}
-              >
-                <InlineVisualDetail text={item.title} actions={actions} />
-              </div>
-              {item.detail ? (
-                <div className="mt-0.5 text-chat-sm leading-snug text-pretty text-muted-foreground">
-                  <InlineVisualDetail text={item.detail} actions={actions} />
-                </div>
-              ) : null}
-            </div>
-          </li>
-        ))}
-      </ol>
+      <StepsListContent
+        block={block}
+        activeStep={activeStep}
+        actions={actions}
+        onSelectStep={
+          stepBind !== undefined ? (index) => reactive.setValue(stepBind, index) : undefined
+        }
+      />
     ) : style === "checklist" ? (
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {block.items.map((item, index) => (
@@ -625,18 +1022,16 @@ function ListBlock({
             <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors duration-100 hover:bg-[var(--visual-surface-hover)]">
               <Checkbox
                 className="mt-[0.18em]"
-                checked={checked[index] ?? false}
+                checked={isItemChecked(index)}
                 onCheckedChange={(next) =>
-                  setChecked((previous) =>
-                    block.items.map((_, at) => (at === index ? next : (previous[at] ?? false))),
-                  )
+                  setCheckedOverrides((previous) => ({ ...previous, [index]: next }))
                 }
               />
               <span className="min-w-0">
                 <span
                   className={cn(
                     "leading-snug text-pretty transition-colors duration-150",
-                    checked[index]
+                    isItemChecked(index)
                       ? "text-muted-foreground line-through decoration-muted-foreground/50"
                       : "text-foreground",
                   )}
@@ -692,30 +1087,33 @@ function ListBlock({
         ))}
       </ListTag>
     );
+  const aside =
+    style === "steps" && activeStep !== null && stepBind !== undefined ? (
+      <StepNavAside
+        activeStep={activeStep}
+        totalSteps={block.items.length}
+        onStepChange={(next) => reactive.setValue(stepBind, next)}
+      />
+    ) : style === "checklist" && block.title !== undefined ? (
+      <span className="flex items-center gap-2 text-chat-sm text-muted-foreground tabular-nums">
+        <span
+          aria-hidden
+          className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--chart-grid)]"
+        >
+          <span
+            className="block h-full rounded-full bg-[var(--chart-accent)] transition-[width] duration-200 motion-reduce:transition-none"
+            style={{
+              width: `${block.items.length > 0 ? Math.round((doneCount / block.items.length) * 100) : 0}%`,
+            }}
+          />
+        </span>
+        <span>
+          {doneCount}/{block.items.length}
+        </span>
+      </span>
+    ) : null;
   return block.title !== undefined || style === "steps" || style === "checklist" ? (
-    <InlineVisualSurface
-      title={block.title}
-      aside={
-        style === "checklist" && block.title !== undefined ? (
-          <span className="flex items-center gap-2 text-chat-sm text-muted-foreground tabular-nums">
-            <span
-              aria-hidden
-              className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--chart-grid)]"
-            >
-              <span
-                className="block h-full rounded-full bg-[var(--chart-accent)] transition-[width] duration-200 motion-reduce:transition-none"
-                style={{
-                  width: `${block.items.length > 0 ? Math.round((doneCount / block.items.length) * 100) : 0}%`,
-                }}
-              />
-            </span>
-            <span>
-              {doneCount}/{block.items.length}
-            </span>
-          </span>
-        ) : null
-      }
-    >
+    <InlineVisualSurface title={block.title} aside={aside}>
       {content}
     </InlineVisualSurface>
   ) : (
@@ -813,10 +1211,12 @@ function TabsBlock({
   block,
   stateKey,
   actions,
+  reactive,
 }: {
   readonly block: BlockOf<"tabs">;
   readonly stateKey: string;
   readonly actions: InlineVisualBlocksActions;
+  readonly reactive: InlineVisualReactiveBinding;
 }) {
   const { t } = useTranslation();
   const [active, setActive] = useInlineVisualState(stateKey, "0");
@@ -832,6 +1232,7 @@ function TabsBlock({
           block={child}
           stateKey={`${stateKey}:${value}:${blockIndex}`}
           actions={actions}
+          reactive={reactive}
         />
       )),
     };

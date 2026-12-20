@@ -1,6 +1,6 @@
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo } from "react";
+import { useCallback, useContext, useMemo } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { useStableValue } from "~/hooks/useStableValue";
@@ -9,9 +9,14 @@ import type { ChatAttachment } from "~/types";
 
 import { ArtifactTurnCard } from "../../artifacts/ArtifactTurnCard";
 import { CHAT_BUBBLE_CHROME_CLASS_NAME } from "../../chat/chatTypography";
-import { InlineVisualEmbedContext } from "../../chat/inlineVisualEmbedContext";
+import {
+  InlineVisualActionsContext,
+  InlineVisualEmbedContext,
+  type InlineVisualContextActions,
+} from "../../chat/inlineVisualEmbedContext";
 import { UserMessageCollapsibleText } from "../../chat/UserMessageCollapsibleText";
 import type { ExpandedImagePreview } from "../../chat/ExpandedImagePreview";
+import { useOpenThreadLink } from "./chatLinks";
 import { ChatText } from "./ChatText";
 import { ReplyImageRow } from "./ReplyImageRow";
 import { splitReplyImages, type ReplyImage } from "./replyImages";
@@ -59,18 +64,39 @@ export function MateBubble({
   text,
   artifacts,
   threadId = null,
+  messageId,
+  cwd,
   streaming = false,
   attachments,
   onExpandImage,
+  onSendChoice,
+  onOpenThread,
 }: {
   readonly text: string;
   readonly artifacts?: readonly InlineVisualActivityPayload[] | undefined;
   readonly threadId?: ThreadId | null;
+  readonly messageId?: string | null | undefined;
+  readonly cwd?: string | undefined;
   readonly streaming?: boolean;
   readonly attachments?: readonly ChatAttachment[] | undefined;
   readonly onExpandImage?: ((preview: ExpandedImagePreview) => void) | undefined;
+  readonly onSendChoice?: ((message: string) => void) | undefined;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const { settings } = useAppSettings();
+  const inheritedActions = useContext(InlineVisualActionsContext);
+  const defaultOpenThread = useOpenThreadLink();
+  const resolvedCwd = cwd ?? inheritedActions?.cwd;
+  const resolvedOnSendChoice = onSendChoice ?? inheritedActions?.onSendChoice;
+  const resolvedOnOpenThread = onOpenThread ?? inheritedActions?.onOpenThread ?? defaultOpenThread;
+  const inlineVisualActions = useMemo<InlineVisualContextActions>(
+    () => ({
+      cwd: resolvedCwd,
+      onSendChoice: resolvedOnSendChoice,
+      onOpenThread: resolvedOnOpenThread,
+    }),
+    [resolvedCwd, resolvedOnOpenThread, resolvedOnSendChoice],
+  );
   const split = useMemo(
     () => (onExpandImage && threadId ? splitReplyImages(text, attachments) : null),
     [attachments, onExpandImage, text, threadId],
@@ -88,7 +114,14 @@ export function MateBubble({
         lineHeightPx={lineHeightPx}
         onToggle={NO_TOGGLE}
       >
-        <ChatText text={words} threadId={threadId} streaming={streaming} />
+        <ChatText
+          text={words}
+          threadId={threadId}
+          messageId={messageId}
+          cwd={resolvedCwd}
+          streaming={streaming}
+          onOpenThread={resolvedOnOpenThread}
+        />
       </UserMessageCollapsibleText>
     ) : null;
   const renderArtifact = useCallback(
@@ -98,12 +131,17 @@ export function MateBubble({
     },
     [artifacts, threadId],
   );
-  const reply = artifacts ? (
+  const embeddedReply = artifacts ? (
     <InlineVisualEmbedContext.Provider value={renderArtifact}>
       {bubble}
     </InlineVisualEmbedContext.Provider>
   ) : (
     bubble
+  );
+  const reply = (
+    <InlineVisualActionsContext.Provider value={inlineVisualActions}>
+      {embeddedReply}
+    </InlineVisualActionsContext.Provider>
   );
   if (images.length === 0 || !threadId || !onExpandImage) return reply;
   return (

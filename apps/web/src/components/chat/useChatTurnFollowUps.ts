@@ -15,7 +15,7 @@ import {
 } from "~/lib/composerTurnSettlement";
 
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { newCommandId, newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { ProviderHandoffBackgroundTasksError } from "~/lib/threadHandoff";
@@ -52,6 +52,7 @@ import {
   type TurnDispatchSettings,
 } from "../ChatView.logic";
 import type { ChatTurnSubmissionInput } from "./chatSendTypes";
+import { registerInlineVisualSendHandler } from "./inlineVisualChoiceBridge";
 import { buildWorkflowResumePrompt } from "./WorkflowRunCard.logic";
 import { useChatComposerDraft } from "./useChatComposerDraft";
 import { useChatLocalDispatch } from "./useChatLocalDispatch";
@@ -122,6 +123,82 @@ interface ChatTurnFollowUpsInput {
   navigate: ReturnType<typeof useNavigate>;
 }
 
+function canStartPlanFollowUp(input: {
+  readonly api: ReturnType<typeof readNativeApi>;
+  readonly activeThread: Thread | undefined;
+  readonly isServerThread: boolean;
+  readonly isSendBusy: boolean;
+  readonly isConnecting: boolean;
+  readonly sendInFlight: boolean;
+}): boolean {
+  return (
+    Boolean(input.api) &&
+    Boolean(input.activeThread) &&
+    input.isServerThread &&
+    !input.isSendBusy &&
+    !input.isConnecting &&
+    !input.sendInFlight
+  );
+}
+
+function shouldResetPlanComputerControlMode(input: {
+  readonly queuedTurn: PlanFollowUpSubmission["queuedTurn"];
+  readonly computerControlMode: string | undefined;
+  readonly threadId: ThreadId;
+  readonly currentSequence: number;
+  readonly sentSequence: number;
+}): boolean {
+  if (input.queuedTurn || input.computerControlMode !== "request") return false;
+  const draft = useComposerDraftStore.getState().draftsByThreadId[input.threadId];
+  return draft?.computerControlMode === "request" && input.currentSequence === input.sentSequence;
+}
+
+function shouldArmPlanSteerGate(
+  dispatchMode: PlanFollowUpSubmission["dispatchMode"],
+  activeThread: Thread | undefined,
+  fallbackProvider: ProviderKind,
+): boolean {
+  if (dispatchMode !== "steer") return false;
+  const liveProvider = activeThread?.session?.provider ?? fallbackProvider;
+  return !providerSupportsNativeTurnSteering(
+    liveProvider,
+    activeThread?.session?.supportsNativeTurnSteering,
+  );
+}
+
+function resolvePlanFollowUpResumeQueue(
+  threadId: ThreadId,
+  preparedQueueResume: PlanFollowUpSubmission["resumeQueueAfterSend"],
+  queuedTurn: PlanFollowUpSubmission["queuedTurn"],
+  dispatchMode: PlanFollowUpSubmission["dispatchMode"],
+) {
+  if (preparedQueueResume !== undefined) return preparedQueueResume;
+  if (!queuedTurn || dispatchMode === "steer") {
+    return prepareQueuedComposerResumeAfterSend(threadId);
+  }
+  return undefined;
+}
+
+function resolvePlanFollowUpErrorMessage(err: unknown): string | null {
+  if (err instanceof ProviderHandoffBackgroundTasksError) return null;
+  return err instanceof Error ? err.message : "Failed to send plan follow-up.";
+}
+
+function formatPlanFollowUpPrompt(input: {
+  readonly queuedTurn: PlanFollowUpSubmission["queuedTurn"];
+  readonly selectedProvider: ProviderKind;
+  readonly selectedModel: string;
+  readonly selectedPromptEffort: string | null | undefined;
+  readonly text: string;
+}): string {
+  return formatOutgoingComposerPrompt({
+    provider: input.queuedTurn?.selectedProvider ?? input.selectedProvider,
+    model: input.queuedTurn?.selectedModel ?? input.selectedModel,
+    effort: input.queuedTurn?.selectedPromptEffort ?? input.selectedPromptEffort ?? null,
+    text: input.text,
+  });
+}
+
 export function useChatTurnFollowUps({
   threadId,
   activeThread,
@@ -174,12 +251,16 @@ export function useChatTurnFollowUps({
   }: PlanFollowUpSubmission): Promise<boolean> {
     const api = readNativeApi();
     if (
+      !canStartPlanFollowUp({
+        api,
+        activeThread,
+        isServerThread,
+        isSendBusy,
+        isConnecting,
+        sendInFlight: sendInFlightRef.current,
+      }) ||
       !api ||
-      !activeThread ||
-      !isServerThread ||
-      isSendBusy ||
-      isConnecting ||
-      sendInFlightRef.current
+      !activeThread
     ) {
       return false;
     }
@@ -221,17 +302,19 @@ export function useChatTurnFollowUps({
     }
 
     const threadIdForSend = activeThread.id;
-    const resumeQueueAfterSend =
-      preparedQueueResume ??
-      (!queuedTurn || dispatchMode === "steer"
-        ? prepareQueuedComposerResumeAfterSend(threadIdForSend)
-        : undefined);
+    const resumeQueueAfterSend = resolvePlanFollowUpResumeQueue(
+      threadIdForSend,
+      preparedQueueResume,
+      queuedTurn,
+      dispatchMode,
+    );
     const messageIdForSend = newMessageId();
     let messageCreatedAt = new Date().toISOString();
-    const outgoingMessageText = formatOutgoingComposerPrompt({
-      provider: queuedTurn?.selectedProvider ?? selectedProvider,
-      model: queuedTurn?.selectedModel ?? selectedModel,
-      effort: queuedTurn?.selectedPromptEffort ?? selectedPromptEffort,
+    const outgoingMessageText = formatPlanFollowUpPrompt({
+      queuedTurn,
+      selectedProvider,
+      selectedModel,
+      selectedPromptEffort,
       text: trimmed,
     });
 
@@ -258,6 +341,35 @@ export function useChatTurnFollowUps({
     );
 
     const computerControlSequenceForSend = computerControlChangeSequence.current;
+
+    const finalizePlanFollowUpAfterDispatch = () => {
+      if (
+        shouldResetPlanComputerControlMode({
+          queuedTurn,
+          computerControlMode: planDispatchSettings.computerControlMode,
+          threadId: threadIdForSend,
+          currentSequence: computerControlChangeSequence.current,
+          sentSequence: computerControlSequenceForSend,
+        })
+      ) {
+        setComposerDraftComputerControlMode(threadIdForSend, "off");
+      }
+      if (
+        shouldArmPlanSteerGate(dispatchMode, activeThread, modelSelectionForPlanDispatch.provider)
+      ) {
+        const nextSteerGate = {
+          sawInterruptGap: false,
+          gapStartedAt: null,
+          armedActiveTurnId: activeThread?.session?.activeTurnId ?? null,
+        };
+        setQueuedSteerGate(nextSteerGate);
+        armQueuedComposerSteerGate(threadId, nextSteerGate);
+      }
+      if (nextInteractionMode === "default") {
+        planSidebarDismissedForTurnRef.current = null;
+        setPlanSidebarOpen(true);
+      }
+    };
 
     // Nested: React Compiler cannot lower a value block (`?.`, `??`, ternary) inside a `try`.
     const dispatchPlanFollowUpTurn = async () => {
@@ -319,36 +431,22 @@ export function useChatTurnFollowUps({
         },
         queuedTurn?.id,
       );
-      if (!queuedTurn && planDispatchSettings.computerControlMode === "request") {
-        const draft = useComposerDraftStore.getState().draftsByThreadId[threadIdForSend];
-        if (
-          draft?.computerControlMode === "request" &&
-          computerControlChangeSequence.current === computerControlSequenceForSend
-        )
-          setComposerDraftComputerControlMode(threadIdForSend, "off");
+      finalizePlanFollowUpAfterDispatch();
+    };
+
+    const handlePlanFollowUpError = (err: unknown) => {
+      setOptimisticUserMessages((existing) =>
+        existing.filter((message) => message.id !== messageIdForSend),
+      );
+      const errorMessage = resolvePlanFollowUpErrorMessage(err);
+      if (errorMessage !== null) {
+        setThreadError(threadIdForSend, errorMessage);
       }
-      // Hold queued auto-dispatch through the steer's interrupt gap; the live session provider decides the interrupt path server-side.
-      const livePlanProviderForSteerGate =
-        activeThread?.session?.provider ?? modelSelectionForPlanDispatch.provider;
-      if (
-        dispatchMode === "steer" &&
-        !providerSupportsNativeTurnSteering(
-          livePlanProviderForSteerGate,
-          activeThread?.session?.supportsNativeTurnSteering,
-        )
-      ) {
-        const nextSteerGate = {
-          sawInterruptGap: false,
-          gapStartedAt: null,
-          armedActiveTurnId: activeThread?.session?.activeTurnId ?? null,
-        };
-        setQueuedSteerGate(nextSteerGate);
-        armQueuedComposerSteerGate(threadId, nextSteerGate);
+      sendInFlightRef.current = false;
+      if (!ownsUnsettledComposerTurn(threadIdForSend, messageIdForSend)) {
+        clearPendingTurnDispatch(threadIdForSend);
       }
-      if (nextInteractionMode === "default") {
-        planSidebarDismissedForTurnRef.current = null;
-        setPlanSidebarOpen(true);
-      }
+      resetLocalDispatch();
     };
 
     try {
@@ -358,20 +456,7 @@ export function useChatTurnFollowUps({
       if (resumeQueueAfterSend) resumeQueueAfterSend();
       return true;
     } catch (err) {
-      setOptimisticUserMessages((existing) =>
-        existing.filter((message) => message.id !== messageIdForSend),
-      );
-      if (!(err instanceof ProviderHandoffBackgroundTasksError)) {
-        setThreadError(
-          threadIdForSend,
-          err instanceof Error ? err.message : "Failed to send plan follow-up.",
-        );
-      }
-      sendInFlightRef.current = false;
-      if (!ownsUnsettledComposerTurn(threadIdForSend, messageIdForSend)) {
-        clearPendingTurnDispatch(threadIdForSend);
-      }
-      resetLocalDispatch();
+      handlePlanFollowUpError(err);
       return false;
     }
   }
@@ -736,6 +821,14 @@ export function useChatTurnFollowUps({
     syncServerShellSnapshot,
     turnDispatchSettings,
   ]);
+  useEffect(
+    () =>
+      registerInlineVisualSendHandler(threadId, () => {
+        void lateComposerSendHandlersRef.current?.send();
+      }),
+    [lateComposerSendHandlersRef, threadId],
+  );
+
   return {
     onSubmitPlanFollowUp,
     onResumeTurn,
