@@ -1,10 +1,10 @@
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { LibraryEntry } from "@synara/contracts";
+import type { LibraryEntry, LibraryCommit } from "@synara/contracts";
 import { ProjectId } from "@synara/contracts";
 import { page } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const harness = vi.hoisted(() => ({
         mkdir: vi.fn(),
         rename: vi.fn(),
         delete: vi.fn(),
-        history: vi.fn(async () => ({ root: "/library", commits: [] })),
+        history: vi.fn(async () => ({ root: "/library", commits: [] as LibraryCommit[] })),
         restore: vi.fn(),
         status: vi.fn(async () => ({
           root: "/library",
@@ -33,7 +33,7 @@ const harness = vi.hoisted(() => ({
       },
     },
     contextMenu: {
-      show: vi.fn(async () => null),
+      show: vi.fn(async (): Promise<string | null> => null),
     },
     projects: {
       readFile: vi.fn(async () => ({
@@ -109,7 +109,7 @@ function renderPanel() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <div style={{ position: "relative", width: 480, height: 640 }}>
+      <div style={{ position: "relative", width: "min(100vw, 480px)", height: 640 }}>
         <LibraryPanel open variant="docked" projectId={projectId} onClose={() => {}} />
       </div>
     </QueryClientProvider>,
@@ -250,6 +250,62 @@ describe("LibraryPanel", () => {
     release();
 
     await vi.waitFor(() => expect(harness.listCalls.length).toBe(callsBeforeFocus + 4));
+  });
+
+  it.each([1280, 390])("previews and restores a worker delivery at %ipx", async (width) => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    onTestFinished(() => page.viewport(originalWidth, originalHeight));
+    harness.api.projectAgent.library.restore.mockClear();
+    await page.viewport(width, 800);
+    const folder = "Artifacts/worker-a";
+    const file = folder + "/report.md";
+    harness.rootEntries = [dirEntry("Artifacts")];
+    harness.dirEntries = {
+      Artifacts: [{ ...dirEntry("worker-a"), relativePath: folder }],
+      [folder]: [fileEntry("report.md", file)],
+    };
+    harness.api.projects.readFile.mockResolvedValueOnce({
+      relativePath: file,
+      contents:
+        "# Release report\n\nThe release includes two changes.\n\n- Keep revision history\n- Show the source thread\n\n<script>document.title='unsafe'</script>",
+      truncated: false,
+      version: null,
+      encoding: "utf8",
+      lineEnding: "lf",
+    });
+    const { container } = await renderPanel();
+    await page.getByRole("button", { name: "worker-a" }).click();
+    await page.getByRole("button", { name: "report.md" }).click();
+    await expect.element(page.getByRole("heading", { name: "Release report" })).toBeVisible();
+    expect(container.querySelector("script")).toBeNull();
+    const back = page.getByRole("button", { name: "Back to library from " + file });
+    await expect.element(back).toBeVisible();
+    await back.click();
+    const report = page.getByRole("button", { name: "report.md" });
+    await expect.element(report).toBeVisible();
+    const sha = "b".repeat(40);
+    harness.api.contextMenu.show.mockResolvedValueOnce("history");
+    harness.api.projectAgent.library.history.mockResolvedValueOnce({
+      root: "/library",
+      commits: ["a".repeat(40), sha].map((id) => ({
+        sha: id,
+        author: "Synara Library",
+        message: "Add " + file + " from Research [worker-a]",
+        at: "2026-12-20T12:00:00Z",
+      })),
+    });
+    await report.click({ button: "right" });
+    const restore = page.getByRole("button", { name: "Restore" }).nth(1);
+    await expect.element(restore).toBeVisible();
+    await restore.click();
+    expect(harness.api.projectAgent.library.restore).toHaveBeenLastCalledWith({
+      projectId,
+      relativePath: file,
+      sha,
+    });
+    await page.getByRole("button", { name: "Back to library from history" }).click();
+    await expect.element(report).toBeVisible();
   });
 
   it("goes back to the file list through the preview breadcrumb button", async () => {

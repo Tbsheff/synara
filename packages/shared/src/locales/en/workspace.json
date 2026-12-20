@@ -360,6 +360,7 @@
   "libraryGitRemote": "Library git remote",
   "moveTo": "Move to {{value0}}",
   "hubActivity": "Activity",
+  "hubOverview": "Overview",
   "hubContext": "Context",
   "hubLibrary": "Library",
   "hubMemory": "Memory",

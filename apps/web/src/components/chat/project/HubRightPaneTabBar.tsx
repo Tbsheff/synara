@@ -16,7 +16,7 @@ const HUB_TAB_BUTTON_BASE_CLASS =
 
 export interface HubRightPaneTabBarProps {
   readonly ariaLabel: string;
-  readonly activeTab: HubRightPaneTab;
+  readonly activeTab: HubRightPaneTab | null;
   readonly threadCount: number;
   readonly waitingCount?: number | undefined;
   readonly threadsTabId?: string | undefined;
@@ -32,8 +32,7 @@ export interface HubRightPaneTabBarProps {
   readonly onNewThread?: (() => void) | undefined;
 }
 
-export function HubRightPaneTabBar({
-  ariaLabel,
+export function HubPinnedTabs({
   activeTab,
   threadCount,
   waitingCount: waitingCountProp,
@@ -43,17 +42,15 @@ export function HubRightPaneTabBar({
   contextPanelId,
   threadsTestId,
   contextTestId,
-  newThreadTestId,
   onSelectThreads,
   onSelectContext,
   onJumpToNextWaiting,
-  onNewThread,
-}: HubRightPaneTabBarProps) {
+}: Omit<HubRightPaneTabBarProps, "ariaLabel" | "newThreadTestId" | "onNewThread">) {
   const waitingCount = waitingCountProp ?? 0;
   const { t } = useTranslation();
   const tabItemProps = useRadioGroupKeyboardNav<HubRightPaneTab>({
     values: HUB_RIGHT_PANE_TABS,
-    value: activeTab,
+    value: activeTab ?? "activity",
     onValueChange: (next) => {
       if (next === "context") {
         onSelectContext();
@@ -66,91 +63,110 @@ export function HubRightPaneTabBar({
   const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
 
   return (
-    <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 @[380px]/hubheader:gap-2">
-      <div
-        className="flex h-full min-w-0 items-stretch gap-3 @[380px]/hubheader:gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="tablist"
-        aria-label={ariaLabel}
-      >
-        <div className="flex h-full shrink-0 items-center gap-1.5">
-          <button
-            id={threadsTabId}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "activity"}
-            aria-controls={threadsPanelId}
-            data-testid={threadsTestId}
-            onClick={onSelectThreads}
-            {...tabItemProps("activity")}
-            className={cn(
-              HUB_TAB_BUTTON_BASE_CLASS,
-              activeTab === "activity"
-                ? "font-medium text-foreground"
-                : "font-normal text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <span>{t("chat:views_threads")}</span>
-            {threadCount > 0 ? (
-              <span className="text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                {threadCount}
-              </span>
-            ) : null}
-            {hasWaitingBadge && !onJumpToNextWaiting ? (
-              <span
-                data-testid="hub-threads-waiting-badge"
-                title={waitingLabel}
-                aria-label={waitingLabel}
-                className="ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
-              >
-                <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-                <span>{waitingCount}</span>
-              </span>
-            ) : null}
-            {activeTab === "activity" ? (
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground"
-              />
-            ) : null}
-          </button>
-          {hasWaitingBadge && onJumpToNextWaiting ? (
-            <button
-              type="button"
-              data-testid="hub-threads-waiting-badge"
-              title={`${waitingLabel} — Jump to next waiting`}
-              aria-label={`${waitingLabel}, jump to next waiting`}
-              onClick={onJumpToNextWaiting}
-              className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-              <span>{waitingCount}</span>
-            </button>
-          ) : null}
-        </div>
+    <div
+      data-testid="hub-pinned-tabs"
+      className="flex h-full shrink-0 items-stretch gap-3 @[380px]/hubheader:gap-4"
+    >
+      <div className="flex h-full shrink-0 items-center gap-1.5">
         <button
-          id={contextTabId}
+          id={threadsTabId}
           type="button"
           role="tab"
-          aria-selected={activeTab === "context"}
-          aria-controls={contextPanelId}
-          data-testid={contextTestId}
-          onClick={onSelectContext}
-          {...tabItemProps("context")}
+          aria-selected={activeTab === "activity"}
+          data-surface-tab-active={activeTab === "activity" ? "" : undefined}
+          aria-controls={threadsPanelId}
+          data-testid={threadsTestId}
+          onClick={onSelectThreads}
+          {...tabItemProps("activity")}
           className={cn(
             HUB_TAB_BUTTON_BASE_CLASS,
-            activeTab === "context"
+            activeTab === "activity"
               ? "font-medium text-foreground"
               : "font-normal text-muted-foreground hover:text-foreground",
           )}
         >
-          <span>{t("workspace:hubContext")}</span>
-          {activeTab === "context" ? (
+          <span>{t("workspace:hubOverview")}</span>
+          {threadCount > 0 ? (
+            <span className="text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]">
+              {threadCount}
+            </span>
+          ) : null}
+          {hasWaitingBadge && !onJumpToNextWaiting ? (
+            <span
+              data-testid="hub-threads-waiting-badge"
+              title={waitingLabel}
+              aria-label={waitingLabel}
+              className="ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
+              <span>{waitingCount}</span>
+            </span>
+          ) : null}
+          {activeTab === "activity" ? (
             <span
               aria-hidden
               className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground"
             />
           ) : null}
         </button>
+        {hasWaitingBadge && onJumpToNextWaiting ? (
+          <button
+            type="button"
+            data-testid="hub-threads-waiting-badge"
+            title={`${waitingLabel} — Jump to next waiting`}
+            aria-label={`${waitingLabel}, jump to next waiting`}
+            onClick={onJumpToNextWaiting}
+            className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
+            <span>{waitingCount}</span>
+          </button>
+        ) : null}
+      </div>
+      <button
+        id={contextTabId}
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "context"}
+        data-surface-tab-active={activeTab === "context" ? "" : undefined}
+        aria-controls={contextPanelId}
+        data-testid={contextTestId}
+        onClick={onSelectContext}
+        {...tabItemProps("context")}
+        className={cn(
+          HUB_TAB_BUTTON_BASE_CLASS,
+          activeTab === "context"
+            ? "font-medium text-foreground"
+            : "font-normal text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <span>{t("workspace:hubContext")}</span>
+        {activeTab === "context" ? (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground"
+          />
+        ) : null}
+      </button>
+    </div>
+  );
+}
+
+export function HubRightPaneTabBar({
+  ariaLabel,
+  newThreadTestId,
+  onNewThread,
+  ...tabs
+}: HubRightPaneTabBarProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 @[380px]/hubheader:gap-2">
+      <div
+        className="flex h-full min-w-0 items-stretch gap-3 @[380px]/hubheader:gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        aria-label={ariaLabel}
+      >
+        <HubPinnedTabs {...tabs} />
       </div>
       {onNewThread ? (
         <div className="ml-auto flex shrink-0 items-center gap-1.5 @[380px]/hubheader:gap-2">

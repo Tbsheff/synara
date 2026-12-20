@@ -170,6 +170,18 @@ describe("isHubWorkerThread", () => {
     ).toBe(true);
   });
 
+  it("previews a linked repository child of a member before the index updates", () => {
+    expect(
+      isHubWorkerThread({
+        targetThreadId: WORKER_REPO,
+        coordinatorThreadId: COORDINATOR_ID,
+        hubProjectId: HUB_PROJECT_ID,
+        memberThreadIds,
+        targetThread: { projectId: LINKED_REPO_ID, parentThreadId: WORKER_A },
+      }),
+    ).toBe(true);
+  });
+
   it("rejects the coordinator itself, sidechats, and unrelated threads", () => {
     expect(
       isHubWorkerThread({

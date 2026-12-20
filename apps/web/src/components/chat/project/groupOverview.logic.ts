@@ -1,4 +1,10 @@
-import type { AutomationDefinition, ProjectId, ProjectTask, ThreadId } from "@synara/contracts";
+import type {
+  HubWorkItem,
+  AutomationDefinition,
+  ProjectId,
+  ProjectTask,
+  ThreadId,
+} from "@synara/contracts";
 
 import type { AppState } from "../../../storeState";
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
@@ -63,8 +69,11 @@ export const groupThreadNeedsAttention: (thread: GroupThreadStateThread) => bool
   sharedGroupThreadNeedsAttention;
 export { resolveGroupThreadState };
 
-function hasIncludedAncestor(
-  thread: Pick<SidebarThreadSummary, "sourceThreadId" | "parentThreadId">,
+export function hasIncludedAncestor(
+  thread: {
+    readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly parentThreadId?: ThreadId | null | undefined;
+  },
   includedIds: ReadonlySet<ThreadId>,
 ): boolean {
   return (
@@ -123,6 +132,7 @@ export interface GroupThreadRow {
   readonly state: GroupThreadSectionId;
   readonly pullRequest: ThreadPullRequest;
   readonly projectName: string | null;
+  readonly resultLine?: string | null;
   readonly taskLine: string | null;
 }
 
@@ -140,10 +150,12 @@ export function buildGroupThreadRows(input: {
   readonly groupProjectId: ProjectId;
   readonly groupProjectName: string;
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly latestWorkByThread?: ReadonlyMap<ThreadId, HubWorkItem>;
   readonly queuedThreadIds?: ReadonlySet<ThreadId>;
 }): GroupThreadRow[] {
   const rows: GroupThreadRow[] = [];
   for (const thread of input.threads) {
+    const work = input.latestWorkByThread?.get(thread.id);
     const task = input.taskByThreadId.get(thread.id) ?? null;
     const pullRequest = input.pullRequests.get(thread.id) ?? null;
     const state = resolveGroupThreadState({
@@ -169,6 +181,12 @@ export function buildGroupThreadRows(input: {
         projectName === input.groupProjectName || thread.projectId === input.groupProjectId
           ? null
           : projectName,
+      resultLine:
+        work &&
+        (work.state === "completed" || work.state === "failed") &&
+        (!thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt)
+          ? firstLineOf(work.resultSummary)
+          : null,
       taskLine: task === null ? null : firstLineOf(task.description),
     });
   }

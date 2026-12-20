@@ -3599,7 +3599,7 @@ const make = Effect.gen(function* () {
     }
     const hubContextPacket = yield* (
       Option.isSome(projectAgentService)
-        ? projectAgentService.value.formatContextPacketForTurn(input.threadId, input.messageText)
+        ? projectAgentService.value.formatContextPacketForTurn(input.threadId, input.messageText, input.messageId)
         : Effect.succeed("")
     ).pipe(Effect.catch(() => Effect.succeed("")));
     const mateContextSection = Option.isSome(mateService)

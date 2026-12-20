@@ -13,6 +13,7 @@ import type { SidebarThreadSummary } from "../../../types";
 import {
   buildGroupThreadRows,
   collectGroupThreadSummaries,
+  hasIncludedAncestor,
   GROUP_THREAD_SECTIONS,
   partitionGroupThreadRows,
   type GroupThreadRow,
@@ -158,6 +159,7 @@ export function isHubWorkerThread(input: {
   }
   return (
     thread.projectId === input.hubProjectId ||
+    hasIncludedAncestor(thread, input.memberThreadIds) ||
     thread.parentThreadId === input.coordinatorThreadId ||
     thread.sourceThreadId === input.coordinatorThreadId
   );

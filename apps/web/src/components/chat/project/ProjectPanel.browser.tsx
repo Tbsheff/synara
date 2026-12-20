@@ -200,11 +200,11 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listTasks).toHaveBeenCalled();
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalled();
     });
-    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toBeInTheDocument();
     await expect.element(page.getByRole("tab", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    await page.getByRole("tab", { name: "Context" }).click();
 
     const threadIndexCalls = harness.api.projectAgent.listThreadIndex.mock.calls.length;
     emitProjectAgentEvent({
@@ -331,7 +331,7 @@ describe("ProjectPanel polished sections", () => {
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Library" })).toBeInTheDocument();
-    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: /^Overview/ }).click();
     await page.getByRole("button", { name: /^Automations/ }).click();
     await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
   });
@@ -366,6 +366,36 @@ describe("ProjectPanel polished sections", () => {
     expect(document.body.textContent).not.toContain("No threads in progress or waiting on you.");
     expect(document.body.textContent).not.toContain("Other threads");
     await page.getByRole("tab", { name: "Context" }).click();
+  });
+
+  it("previews a reported result and opens Library from Overview", async () => {
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("result-worker"), {
+      title: "Review the release",
+    });
+    const item = {
+      id: "check",
+      sourceThreadId: COORDINATOR_THREAD_ID,
+      sourceMessageId: null,
+      title: worker.title,
+      workerThreadId: worker.id,
+      state: "completed",
+      resultSummary: "Smoke tests passed",
+      progress: null,
+      queueReason: null,
+      revision: 1,
+      createdAt: minutesAgo(5),
+      updatedAt: minutesAgo(1),
+    } as const;
+    harness.api.projectAgent.getOverview.mockResolvedValue(overview({ hubWorkItems: [item] }));
+    setSidebarSummaries([worker]);
+    const onOpenThread = vi.fn();
+    const onOpenLibrary = vi.fn();
+    await renderPanel({ onOpenThread, onOpenLibrary, isCoordinatorThreadActive: true });
+    await page.getByTestId("hub-threads-search").fill("smoke");
+    await page.getByText("Smoke tests passed").click();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(worker.id);
+    await page.getByRole("button", { name: "Library" }).click();
+    expect(onOpenLibrary).toHaveBeenCalledOnce();
   });
 
   it("always shows Threads by state, with live threads under Working and no activity chart", async () => {
@@ -472,7 +502,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([waiting, review, resolved]);
     await renderPanel();
 
-    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
+    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toHaveTextContent("2");
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
@@ -503,7 +533,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([working, resolved]);
     await renderPanel();
 
-    const threadsTab = page.getByRole("tab", { name: /^Threads/ });
+    const threadsTab = page.getByRole("tab", { name: /^Overview/ });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
 

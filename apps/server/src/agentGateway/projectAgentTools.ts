@@ -347,7 +347,7 @@ export function makeProjectAgentTools(
     definition: {
       name: "synara_project_library_add",
       description:
-        "Copy a file or folder from this thread's own workspace into the hub's Library and commit it. sourcePath must resolve inside your workspace; destinationPath defaults to the source name at the library root.",
+        "Copy a file or folder from this thread's own workspace into the hub's Library and commit it. sourcePath must resolve inside your workspace. Omit destinationPath to collect all files under Artifacts/<worker thread>/<workspace-relative path> for workers, or the source name at the Library root for other callers. Reuse the same source path for revisions.",
       inputSchema: {
         type: "object",
         properties: {

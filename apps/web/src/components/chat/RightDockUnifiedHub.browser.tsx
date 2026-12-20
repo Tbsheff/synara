@@ -5,7 +5,7 @@ import type { ProjectAgentOverview, ProjectAgentSummary } from "@synara/contract
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const HUB_PROJECT_ID = ProjectId.makeUnsafe("project-hub-unified");
@@ -184,7 +184,16 @@ function seedHubProjectPanelState() {
   });
 }
 
-function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: number }) {
+function UnifiedHubProjectPanelHarness({
+  shellWidth,
+  onOpenThread = () => {},
+}: {
+  readonly shellWidth: number;
+  readonly onOpenThread?: (id: ThreadId) => void;
+}) {
+  const waiting = useStore(
+    (state) => state.sidebarThreadSummaryById[WORKER_B]?.hasPendingApprovals,
+  );
   const dockState = useRightDockStore(selectRightDockState(COORDINATOR_ID));
   const openPane = useRightDockStore((store) => store.openPane);
   const closePane = useRightDockStore((store) => store.closePane);
@@ -256,7 +265,7 @@ function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: nu
           ariaLabel: "SynMate",
           activePinnedTabKey: unified.activeHubTabKey,
           threadCount: 2,
-          waitingCount: 0,
+          waitingCount: waiting ? 1 : 0,
           onSelectThreads: () => {
             setGroupPanelClosed(HUB_PROJECT_ID, false);
             setHubActiveTab(HUB_PROJECT_ID, "activity");
@@ -290,7 +299,8 @@ function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: nu
                   activeThreadId={null}
                   isCoordinatorThreadActive
                   onOpenCoordinator={() => {}}
-                  onOpenThread={() => {}}
+                  onOpenThread={onOpenThread}
+                  onOpenLibrary={() => {}}
                   onOpenThreadSplit={() => {}}
                   onOpenAutomation={() => {}}
                   onClose={() => setGroupPanelClosed(HUB_PROJECT_ID, true)}
@@ -669,6 +679,56 @@ describe("RightDock unified Hub sidebar", () => {
       await screen.unmount();
     }
   });
+
+  it.each([1280, 390])(
+    "opens a waiting child from Overview and retains search at %ipx",
+    async (width) => {
+      await page.viewport(width, 800);
+      seedHubProjectPanelState();
+      const child = {
+        ...makeHubThreadSummary(WORKER_B, "Check keyboard navigation"),
+        parentThreadId: WORKER_A,
+        hasPendingApprovals: true,
+      };
+      useStore.setState((state) => ({
+        sidebarThreadSummaryById: { ...state.sidebarThreadSummaryById, [WORKER_B]: child },
+      }));
+      const onOpenThread = vi.fn();
+      const screen = await renderWithProviders(
+        <UnifiedHubProjectPanelHarness shellWidth={width} onOpenThread={onOpenThread} />,
+      );
+      try {
+        const overview = page.getByRole("tab", { name: /Overview/ });
+        await expect.element(overview).toBeVisible();
+        const worker = page.getByRole("button", { name: /^Check keyboard navigation/ });
+        await expect.element(worker).toBeVisible();
+        expect(
+          worker
+            .element()
+            .closest('[data-thread-depth="1"]')
+            ?.closest("[data-hub-thread-bucket]")
+            ?.getAttribute("data-hub-thread-bucket"),
+        ).toBe("waiting");
+        const search = page.getByTestId("hub-threads-search");
+        expect(getComputedStyle(search.element()).fontFamily).toBe(
+          getComputedStyle(overview.element()).fontFamily,
+        );
+        await worker.click();
+        expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(WORKER_B);
+        await search.fill("keyboard");
+        await overview.click();
+        await userEvent.keyboard("{ArrowRight}");
+        await expect
+          .element(page.getByRole("tab", { name: "Context" }))
+          .toHaveAttribute("aria-selected", "true");
+        await userEvent.keyboard("{ArrowLeft}");
+        await expect.element(search).toHaveValue("keyboard");
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
 
   it("renders the unified right sidebar open with ProjectPanel thread rows when 0 dock panes are open", async () => {
     await page.viewport(1280, 800);
