@@ -248,4 +248,32 @@ describe("workspace editor autosave", () => {
       "draft",
     );
   });
+
+  it("applies a deferred external load once unsaved edits undo back to the prior baseline", () => {
+    const { session } = setup();
+    session.change("draft edit");
+    session.load(source("external disk edit", "sha256:external"));
+    expect(session.getSnapshot().value).toBe("draft edit");
+    expect(session.dirty).toBe(true);
+
+    session.change("original");
+    expect(session.getSnapshot().value).toBe("external disk edit");
+    expect(session.getSnapshot().baseline).toBe("external disk edit");
+    expect(session.getSnapshot().format?.expectedVersion).toBe("sha256:external");
+    expect(session.dirty).toBe(false);
+  });
+
+  it("clears deferred external loads after a newer save succeeds", async () => {
+    const { session } = setup();
+    session.change("draft edit");
+    session.load(source("stale external", "sha256:external"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(session.dirty).toBe(false);
+    expect(session.getSnapshot().value).toBe("draft edit");
+
+    session.change("second edit");
+    session.change("draft edit");
+    expect(session.getSnapshot().value).toBe("draft edit");
+    expect(session.dirty).toBe(false);
+  });
 });

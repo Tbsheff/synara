@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { useQuery } from "@tanstack/react-query";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type BrowserTabState,
   type ServerLocalServerProcess,
   type ThreadBrowserState,
   type ThreadId,
@@ -872,32 +873,43 @@ export function BrowserPanel({
     };
   }, [api, isLiveRuntime, runBrowserAction, threadId, upsertThreadState]);
 
-  useEffect(() => {
-    const activeTabId = activeTab?.id ?? null;
-    const nextDisplayValue = browserAddressDisplayValue(activeTab);
-    const decision = resolveBrowserAddressSync({
-      activeTabId,
-      previousActiveTabId: previousActiveTabIdRef.current,
-      savedDraft: activeTabId ? addressDraftsByTabIdRef.current.get(activeTabId) : undefined,
-      nextDisplayValue,
-      lastSyncedValue: activeTabId
-        ? lastSyncedAddressByTabIdRef.current.get(activeTabId)
-        : undefined,
-      isEditing: isAddressEditingRef.current,
-    });
+  const syncAddressFromTab = useCallback(
+    (tab: Pick<BrowserTabState, "id" | "url"> | null | undefined) => {
+      const activeTabId = tab?.id ?? null;
+      const nextDisplayValue = browserAddressDisplayValue(tab);
+      const decision = resolveBrowserAddressSync({
+        activeTabId,
+        previousActiveTabId: previousActiveTabIdRef.current,
+        savedDraft: activeTabId ? addressDraftsByTabIdRef.current.get(activeTabId) : undefined,
+        nextDisplayValue,
+        lastSyncedValue: activeTabId
+          ? lastSyncedAddressByTabIdRef.current.get(activeTabId)
+          : undefined,
+        isEditing: isAddressEditingRef.current,
+      });
 
-    if (decision.type === "replace") {
-      setAddressValue(decision.value);
-      if (activeTabId) {
-        addressDraftsByTabIdRef.current.set(activeTabId, decision.value);
-        if (decision.syncedValue !== undefined) {
-          lastSyncedAddressByTabIdRef.current.set(activeTabId, decision.syncedValue);
+      if (decision.type === "replace") {
+        setAddressValue(decision.value);
+        if (activeTabId) {
+          if (decision.syncedValue !== undefined && decision.value === decision.syncedValue) {
+            addressDraftsByTabIdRef.current.delete(activeTabId);
+          } else {
+            addressDraftsByTabIdRef.current.set(activeTabId, decision.value);
+          }
+          if (decision.syncedValue !== undefined) {
+            lastSyncedAddressByTabIdRef.current.set(activeTabId, decision.syncedValue);
+          }
         }
       }
-    }
 
-    previousActiveTabIdRef.current = activeTabId;
-  }, [activeTab]);
+      previousActiveTabIdRef.current = activeTabId;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    syncAddressFromTab(activeTab);
+  }, [activeTab, syncAddressFromTab]);
 
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
   useLayoutEffect(() => {
@@ -1127,6 +1139,10 @@ export function BrowserPanel({
     for (const tabId of addressDraftsByTabIdRef.current.keys()) {
       if (!liveTabIds.has(tabId)) {
         addressDraftsByTabIdRef.current.delete(tabId);
+      }
+    }
+    for (const tabId of lastSyncedAddressByTabIdRef.current.keys()) {
+      if (!liveTabIds.has(tabId)) {
         lastSyncedAddressByTabIdRef.current.delete(tabId);
       }
     }
@@ -1841,6 +1857,7 @@ export function BrowserPanel({
               isAddressEditingRef.current = false;
               setIsAddressFocused(false);
               setAddressSuggestionsSuppressed(false);
+              syncAddressFromTab(activeTab);
             }}
             onMouseDown={() => {
               setAddressSuggestionsSuppressed(false);

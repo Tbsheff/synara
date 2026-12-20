@@ -101,6 +101,52 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: "/repo", start: 29, end: 34 },
     ]);
   });
+
+  it("trims trailing diagnostic colons from paths with line and column numbers", () => {
+    expect(extractTerminalLinks("/tmp/a.ts:12:3: error")).toEqual([
+      { kind: "path", text: "/tmp/a.ts:12:3", start: 0, end: 14 },
+    ]);
+    expect(resolvePathLinkTarget("/tmp/a.ts:12:3", "/repo")).toBe("/tmp/a.ts:12:3");
+  });
+
+  it("iteratively strips nested unbalanced closing delimiters around links", () => {
+    expect(extractTerminalLinks("[(https://example.test/a)]")).toEqual([
+      { kind: "url", text: "https://example.test/a", start: 2, end: 24 },
+    ]);
+    expect(extractTerminalLinks("{[(https://en.wikipedia.org/wiki/Foo_(bar))]},")).toEqual([
+      { kind: "url", text: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 3, end: 42 },
+    ]);
+  });
+
+  it("matches uppercase and mixed-case HTTP(S) URL schemes as external links", () => {
+    expect(extractTerminalLinks("HTTPS://example.test/a")).toEqual([
+      { kind: "url", text: "HTTPS://example.test/a", start: 0, end: 22 },
+    ]);
+    expect(extractTerminalLinks("Http://example.test/b")).toEqual([
+      { kind: "url", text: "Http://example.test/b", start: 0, end: 21 },
+    ]);
+  });
+
+  it("preserves whitespace inside quoted absolute and relative file paths", () => {
+    expect(extractTerminalLinks('open "/tmp/Project Notes.md"')).toEqual([
+      { kind: "path", text: "/tmp/Project Notes.md", start: 6, end: 27 },
+    ]);
+    expect(extractTerminalLinks("open '/tmp/Project Notes.md:12:3'")).toEqual([
+      { kind: "path", text: "/tmp/Project Notes.md:12:3", start: 6, end: 32 },
+    ]);
+    expect(extractTerminalLinks('open "C:\\Program Files\\Synara\\main.ts"')).toEqual([
+      { kind: "path", text: "C:\\Program Files\\Synara\\main.ts", start: 6, end: 37 },
+    ]);
+  });
+
+  it("keeps leading @ segments on scoped relative paths", () => {
+    const links = extractTerminalLinks("@scope/src/a.ts:12");
+    expect(links).toEqual([{ kind: "path", text: "@scope/src/a.ts:12", start: 0, end: 18 }]);
+    expect(resolvePathLinkTarget(links[0]!.text, "/repo")).toBe("/repo/@scope/src/a.ts:12");
+    expect(extractTerminalLinks("packages/@scope/src/a.ts:4")).toEqual([
+      { kind: "path", text: "packages/@scope/src/a.ts:4", start: 0, end: 26 },
+    ]);
+  });
 });
 
 describe("resolvePathLinkTarget", () => {
@@ -210,6 +256,60 @@ describe("resolveWrappedTerminalLinkRange", () => {
     expect(wrappedTerminalLinkRangeIntersectsBufferLine(range, 2)).toBe(true);
     expect(wrappedTerminalLinkRangeIntersectsBufferLine(range, 3)).toBe(true);
     expect(wrappedTerminalLinkRangeIntersectsBufferLine(range, 4)).toBe(false);
+  });
+
+  it("maps link columns using terminal cell widths for wide CJK and emoji prefixes", () => {
+    const cjkLine = "界 /tmp/a.ts";
+    const cjkWrapped = collectWrappedTerminalLinkLine(1, (index) =>
+      index === 0 ? createBufferLine(cjkLine) : null,
+    );
+    expect(cjkWrapped).not.toBeNull();
+    const [cjkMatch] = extractTerminalLinks(cjkLine);
+    expect(resolveWrappedTerminalLinkRange(cjkWrapped!, cjkMatch!)).toEqual({
+      start: { x: 4, y: 1 },
+      end: { x: 12, y: 1 },
+    });
+
+    const emojiLine = "🚀 /tmp/a.ts";
+    const emojiWrapped = collectWrappedTerminalLinkLine(1, (index) =>
+      index === 0 ? createBufferLine(emojiLine) : null,
+    );
+    const [emojiMatch] = extractTerminalLinks(emojiLine);
+    expect(resolveWrappedTerminalLinkRange(emojiWrapped!, emojiMatch!)).toEqual({
+      start: { x: 4, y: 1 },
+      end: { x: 12, y: 1 },
+    });
+
+    const wideEndLine = "/tmp/界";
+    const wideEndWrapped = collectWrappedTerminalLinkLine(1, (index) =>
+      index === 0 ? createBufferLine(wideEndLine) : null,
+    );
+    const [wideEndMatch] = extractTerminalLinks(wideEndLine);
+    expect(resolveWrappedTerminalLinkRange(wideEndWrapped!, wideEndMatch!)).toEqual({
+      start: { x: 1, y: 1 },
+      end: { x: 7, y: 1 },
+    });
+  });
+
+  it("uses xterm buffer cells directly when getCell is available", () => {
+    const cells = [
+      { getChars: () => "界", getWidth: () => 2 },
+      { getChars: () => "", getWidth: () => 0 },
+      { getChars: () => "", getWidth: () => 1 },
+      ..."/tmp/a.ts".split("").map((ch) => ({ getChars: () => ch, getWidth: () => 1 })),
+    ];
+    const line: TerminalBufferLineLike = {
+      isWrapped: false,
+      length: cells.length,
+      getCell: (x) => cells[x],
+      translateToString: () => "界 /tmp/a.ts",
+    };
+    const wrapped = collectWrappedTerminalLinkLine(1, (index) => (index === 0 ? line : null));
+    const [match] = extractTerminalLinks(wrapped!.text);
+    expect(resolveWrappedTerminalLinkRange(wrapped!, match!)).toEqual({
+      start: { x: 4, y: 1 },
+      end: { x: 12, y: 1 },
+    });
   });
 });
 
