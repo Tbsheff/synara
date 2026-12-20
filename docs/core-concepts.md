@@ -180,6 +180,29 @@ The project picker shows registered projects and local folders. Creating a task 
 add another project entry. If the current draft already uses an unregistered folder, the picker keeps
 that folder visible with its path.
 
+For local workers, including Mate and Hub tasks, Synara checks for the user-owned
+`~/.local/bin/dev-worktree` link to `~/devroot/bin/dev-worktree`. It can claim a slot for
+`~/devroot/projects/<project>` when the CLI supports the project and the selected commit
+matches the main checkout's HEAD. Synara uses Git directly for other commits, explicit user
+paths, unsupported projects, missing tools and full pools. Existing Git and `bp-worktree`
+checkouts keep their original manager.
+
+Synara saves the lease under `dev-worktree-leases` in its own data directory. It records the
+actual slot path with the worker's ownership proof. If a claim fails with an unknown outcome,
+inspect `dev-worktree pool <project>` before retrying. A crash before proof recording can
+leave a slot for manual review.
+
+For a new `synara/` branch, the pool must report `"branchLeaseV1": true`. Synara requests
+`dev-worktree claim <project> --branch <name> --base <commit>` and checks the returned branch.
+The CLI creates the branch and records its initial history under the pool lock. Older CLIs
+can still supply detached slots. Synara uses native Git for branch workers on those CLIs.
+
+After deletion, Synara checks the recorded worker ID when available and checks both checkout
+paths for other owners. The CLI verifies the token, checkout identity, original branch or
+detached HEAD, and unchanged history. It keeps dirty, pinned, active or changed slots.
+A successful release frees capacity and keeps the branch and its commits. A checkout switched
+to a branch after an older detached claim still needs manual review. Synara never resets it.
+
 Git repositories unlock the complete delivery workflow:
 
 - Branches

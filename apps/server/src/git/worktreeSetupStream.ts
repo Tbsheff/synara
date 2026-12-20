@@ -7,6 +7,7 @@ import type {
 } from "@synara/contracts";
 import { type Cause, Effect, Queue, Stream } from "effect";
 
+import { isDevSlot } from "./devWorktree.ts";
 import { bufferLiveUiStream } from "../wsStreamBackpressure";
 import type { GitCoreShape } from "./Services/GitCore";
 
@@ -16,7 +17,7 @@ export const createDetachedWorktreeForSetup = (
   onPhase: (phase: GitWorktreeSetupPhase) => Effect.Effect<void>,
   armRollback: (rollback: Effect.Effect<void>) => Effect.Effect<void>,
 ) => {
-  const create = git.createDetachedWorktree(input, { onPhase });
+  const create = git.createDetachedWorktree(input, { onPhase, worker: input.path == null });
   // The network fetch runs before the repository mutation guard is taken.
   const refreshBase = input.startFromUpstream ? git.refreshWorktreeBase(input) : Effect.void;
   if (input.seedDependencies !== true || process.platform !== "darwin") {
@@ -55,8 +56,11 @@ export const createDetachedWorktreeForSetup = (
                     });
                     return;
                   }
-                  yield* git.removeWorktree({ cwd: input.cwd, path, force: true });
-                  if (branch !== null) {
+                  yield* git.removeWorktree(
+                    { cwd: input.cwd, path, force: true },
+                    { releaseLease: true },
+                  );
+                  if (branch !== null && !isDevSlot(input.cwd, path)) {
                     yield* git.deleteBranchIfUnchanged({
                       cwd: input.cwd,
                       branch,
