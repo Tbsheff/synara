@@ -42,6 +42,7 @@ import { OrchestrationEngineService } from "../../orchestration/Services/Orchest
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { checkpointRefForThreadTurn } from "../../checkpointing/Utils.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
+import { makeHubWorkService } from "../hubWorkService.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
@@ -509,7 +510,7 @@ function makeTestLayer(options?: {
     toolInFlightByThread,
     shellBatchCalls: () => shellBatchCalls,
     layer: ProjectAgentServiceLive.pipe(
-      Layer.provide(snapshotLayer),
+      Layer.provideMerge(snapshotLayer),
       Layer.provide(orchestrationLayer),
       Layer.provide(automationLayer),
       Layer.provide(serverSettingsLayer),
@@ -5196,6 +5197,162 @@ const liveProviderSession = (
     createdAt: updatedAt,
     updatedAt,
   }) as ProviderSession;
+
+it.effect(
+  "keeps ranked Hub context scoped while a prerequisite waits for approval and settles",
+  () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* HubWorkRepository;
+      const projectAgentRepository = yield* ProjectAgentRepository;
+      const snapshotQuery = yield* ProjectionSnapshotQuery;
+      const hub = yield* service.configure(
+        {
+          requestId: "integrated",
+          projectId: groupId,
+          coordinatorModelSelection: modelSelection,
+          limits: { ...limits, maxRepairRoundsPerTask: 1 },
+        },
+        { kind: "user" },
+      );
+      yield* configureTestGroup(service, "outside", { projectId: groupId2 });
+      const callerThreadId = hub.config!.coordinatorThreadId!;
+      const decisionPath = { projectId: groupId, logicalPath: "decisions.md" };
+      const decision = yield* service.writeDocument(
+        {
+          ...decisionPath,
+          requestId: "record",
+          expectedRevision: 1,
+          content: "Require local tests.",
+        },
+        coordinatorPrincipal(callerThreadId),
+      );
+      const restart = () =>
+        makeHubWorkService({
+          repository,
+          projectAgentService: service,
+          projectAgentRepository,
+          snapshotQuery,
+          queuedTurnPromotions: { listPendingThreadIds: Effect.succeed([]) },
+        });
+      const work = restart();
+      const spec = { prompt: "Private dispatch text", target: modelSelection };
+      const plan = {
+        callerThreadId,
+        requestId: "batch",
+        sourceMessages: [
+          {
+            threadId: callerThreadId,
+            messageId: MessageId.makeUnsafe("source"),
+            turnId: TurnId.makeUnsafe("original"),
+            text: "Private user text",
+            attachments: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        tasks: [
+          { title: "Build Zircon", spec: { ...spec, taskKey: "build" } },
+          { title: "Test package", spec: { ...spec, taskKey: "verify", dependsOn: ["build"] } },
+          { title: "Write handbook", spec: { ...spec, taskKey: "docs" } },
+        ],
+      };
+      const { items } = yield* work.submit(plan);
+      const build = ThreadId.makeUnsafe("build-worker");
+      const docs = ThreadId.makeUnsafe("docs-worker");
+      const turnId = TurnId.makeUnsafe("build-turn");
+      for (const [index, workerThreadId] of [
+        [0, build],
+        [2, docs],
+      ] as const) {
+        const item = items[index]!;
+        assert.equal((yield* work.claimNext(groupId))?.id, item.id);
+        yield* service.recordManagedWorkerThreads({
+          requestId: "record-" + index,
+          callerThreadId,
+          threadIds: [workerThreadId],
+          titles: [item.title],
+        });
+        yield* work.attachWorker({ workItemId: item.id, workerThreadId });
+        harness.threadShells[workerThreadId] = quietRunningShell("1970-01-01T00:00:00.000Z");
+        yield* work.updateProgress({
+          workItemId: item.id,
+          callerThreadId: workerThreadId,
+          steps: [],
+          expectedRevision: 0,
+          summary: index === 0 ? "Compiled locally" : "Edited chapter",
+        });
+      }
+      const resumed = restart();
+      const replay = yield* resumed.submit(plan);
+      assert.deepEqual(
+        replay.items.map((item) => item.id),
+        items.map((item) => item.id),
+      );
+      const workItemId = items[0]!.id;
+      assert.equal(yield* resumed.resolveFollowupTarget(callerThreadId, workItemId), build);
+      const ranked = yield* service.formatContextPacketForTurn(callerThreadId, "Zircon");
+      assert.include(ranked, "Compiled locally");
+      assert.include(ranked, "Edited chapter");
+      assert.isBelow(ranked.indexOf("Compiled locally"), ranked.indexOf("Edited chapter"));
+      const reversed = yield* service.formatContextPacketForTurn(callerThreadId, "handbook");
+      assert.include(reversed, "Edited chapter");
+      assert.isBelow(reversed.indexOf("Edited chapter"), reversed.indexOf("Compiled locally"));
+      const peer = yield* service.formatContextPacketForTurn(docs, "Zircon");
+      assert.include(peer, "Compiled locally");
+      assert.include(peer, items[2]!.id);
+      assert.isAtMost(peer.length, 32000);
+      for (const secret of [
+        "Private dispatch text",
+        "Private user text",
+        "Hub coordinator playbook",
+      ]) {
+        assert.notInclude(peer, secret);
+      }
+      assert.notInclude(
+        yield* service.formatContextPacketForTurn(group2MemberThreadId, "Zircon"),
+        workItemId,
+      );
+      harness.threadShells[build] = { ...harness.threadShells[build]!, hasPendingApprovals: true };
+      harness.providerSessions.push(liveProviderSession(build), liveProviderSession(docs));
+      yield* TestClock.adjust("11 minutes");
+      yield* service.inspectWorkerHealth();
+      yield* TestClock.adjust("7 minutes");
+      yield* service.inspectWorkerHealth();
+      assert.deepEqual(
+        recoveryCommands(harness)
+          .filter((command) => command.type === "thread.turn.start")
+          .map((command) => command.threadId),
+        [docs],
+      );
+      yield* resumed.reconcile(groupId);
+      assert.equal((yield* repository.get(workItemId))?.state, "waiting");
+      assert.isNull(yield* resumed.claimNext(groupId));
+      yield* resumed.updateProgress({
+        workItemId,
+        callerThreadId: build,
+        steps: [],
+        expectedRevision: 1,
+        summary: "Built locally",
+        result: { turnId, outcome: "completed" },
+      });
+      harness.threadShells[build] = {
+        projectId: groupId,
+        title: "Build",
+        session: null,
+        latestTurn: { turnId, state: "completed", completedAt: new Date().toISOString() },
+      };
+      yield* resumed.reconcile(groupId);
+      assert.equal((yield* repository.get(workItemId))?.resultSummary, "Built locally");
+      assert.equal((yield* resumed.claimNext(groupId))?.id, items[1]!.id);
+      assert.deepEqual(
+        Option.getOrThrow(yield* projectAgentRepository.readDocumentRevision(decisionPath)),
+        decision,
+      );
+    }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+  },
+);
 
 for (const recoveryLimit of [0, 1, 2]) {
   it.effect(`respects a recovery limit of ${recoveryLimit} and never repeats a refusal`, () => {
