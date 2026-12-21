@@ -656,7 +656,7 @@ export function LibraryPanel({
                 )}
               </PanelStateMessage>
             ) : viewMode === "grid" ? (
-              <div className="grid grid-cols-2 gap-1 p-1">
+              <div className="grid grid-cols-2 gap-2 p-1.5">
                 {rows.map((row) => (
                   <LibraryGridTile
                     key={row.entry.relativePath}
@@ -808,7 +808,7 @@ function LibraryListRow(props: {
           <span className="min-w-0 truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
         </button>
       )}
-      <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+      <span className="pr-1.5 text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
         {entry.kind === "file"
           ? t("common:symbol9", {
               value0: formatBytes(entry.sizeBytes),
@@ -831,7 +831,7 @@ function LibraryGridTile(props: {
   onOpen: (entry: LibraryEntry) => void;
   onContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLElement>) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, formatLocale } = useTranslation();
 
   const { entry, depth } = props.row;
   if (props.renaming) {
@@ -853,26 +853,50 @@ function LibraryGridTile(props: {
       </div>
     );
   }
+  const tileMeta =
+    depth > 0
+      ? entry.relativePath
+      : entry.kind === "file"
+        ? t("common:symbol9", {
+            value0: formatBytes(entry.sizeBytes),
+            value1: formatRelativeTime(entry.modifiedAt, undefined, formatLocale),
+          })
+        : t("workspace:folder2");
   return (
     <button
       type="button"
-      className={cn(fileRowClassName(false, "h-9 px-2"), depth > 0 && "col-start-auto")}
+      data-interactive="true"
+      className={cn(
+        "hub-card flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-xl p-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring",
+        depth > 0 && "col-start-auto",
+      )}
       title={entry.relativePath}
+      aria-label={props.deliveryTitle ?? entry.name}
       onClick={() => props.onOpen(entry)}
       onContextMenu={(event) => props.onContextMenu(entry, event)}
     >
-      <FileEntryIcon
-        pathValue={entry.name}
-        kind={entry.kind}
-        className="size-4 shrink-0 opacity-80"
-      />
-      <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
-        <span className="w-full truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
-        {depth > 0 ? (
-          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            {entry.relativePath}
-          </span>
-        ) : null}
+      <span
+        className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.04]"
+        aria-hidden
+      >
+        <FileEntryIcon
+          pathValue={entry.name}
+          kind={entry.kind}
+          className="size-4 shrink-0 opacity-85"
+        />
+      </span>
+      <span className="flex w-full min-w-0 flex-col gap-0.5 overflow-hidden">
+        <span className="line-clamp-2 w-full text-ui-sm font-medium leading-snug text-foreground wrap-anywhere">
+          {props.deliveryTitle ?? entry.name}
+        </span>
+        <span
+          className={cn(
+            "w-full truncate text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]",
+            depth === 0 && entry.kind === "directory" && "capitalize",
+          )}
+        >
+          {tileMeta}
+        </span>
       </span>
     </button>
   );
