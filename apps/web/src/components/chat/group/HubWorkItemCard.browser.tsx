@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { HubWorkItemCard } from "./HubWorkItemCard";
+import { HubWorkItemCard, HubWorkItemCards } from "./HubWorkItemCard";
 
 const sourceThreadId = ThreadId.makeUnsafe("hub-coordinator");
 const sourceMessageId = MessageId.makeUnsafe("msg-1");
@@ -162,4 +162,89 @@ describe("HubWorkItemCard", () => {
       await screen.unmount();
     }
   });
+
+  it.each(["light", "dark"] as const)(
+    "distinguishes clickable task links from non-linked rows at rest in %s theme",
+    async (theme) => {
+      const hadDark = document.documentElement.classList.contains("dark");
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      const onOpenThread = vi.fn();
+      const linkedItem = makeWorkItem({
+        id: `hub-work-linked-${theme}`,
+        title: "Restore task-link affordance on inline rows",
+        state: "working",
+      });
+      const completedItem = makeWorkItem({
+        id: `hub-work-completed-${theme}`,
+        title: "Fix login",
+        state: "completed",
+        progress: null,
+        resultSummary: "Login repaired",
+      });
+      const queuedItem = makeWorkItem({
+        id: `hub-work-queued-${theme}`,
+        title: "Wait for free worker slot",
+        workerThreadId: null,
+        state: "queued",
+        queueReason: "Waiting for a free thread slot",
+        progress: null,
+      });
+
+      const screen = await render(
+        <div className="w-[640px] bg-background p-4 text-foreground">
+          <HubWorkItemCards
+            items={[linkedItem, completedItem, queuedItem]}
+            onOpenThread={onOpenThread}
+          />
+        </div>,
+      );
+      try {
+        const linkedButton = page.getByRole("button", {
+          name: linkedItem.title,
+          exact: true,
+        });
+        await expect.element(linkedButton).toBeInTheDocument();
+
+        const linkedEl = linkedButton.element() as HTMLElement;
+        const linkedTitleEl = linkedEl.querySelector("span")!;
+        const linkIconEl = linkedEl.querySelector("svg");
+        expect(linkIconEl).not.toBeNull();
+        expect(linkIconEl!.getAttribute("aria-hidden")).toBe("true");
+
+        const queuedTextEl = page.getByText(queuedItem.title, { exact: true }).element();
+        const queuedRowEl = queuedTextEl.parentElement!;
+        expect(queuedRowEl.tagName).toBe("P");
+        expect(queuedRowEl.querySelector("svg")).toBeNull();
+
+        const linkedStyle = getComputedStyle(linkedEl);
+        const linkedTitleStyle = getComputedStyle(linkedTitleEl);
+        const queuedStyle = getComputedStyle(queuedRowEl);
+        const queuedTitleStyle = getComputedStyle(queuedTextEl);
+
+        expect(Number.parseInt(linkedStyle.fontWeight, 10)).toBeGreaterThanOrEqual(500);
+        expect(Number.parseInt(queuedStyle.fontWeight, 10)).toBeLessThan(500);
+        expect(linkedTitleStyle.textDecorationLine).toContain("underline");
+        expect(queuedTitleStyle.textDecorationLine).toBe("none");
+        expect(linkedStyle.color).not.toBe(queuedStyle.color);
+        expect(linkedStyle.boxShadow).toBe("none");
+        expect(linkedStyle.borderTopWidth).toBe("0px");
+
+        const linkedTitleRect = linkedTitleEl.getBoundingClientRect();
+        const iconRect = linkIconEl!.getBoundingClientRect();
+        const queuedTitleRect = queuedTextEl.getBoundingClientRect();
+
+        expect(iconRect.width).toBeGreaterThan(0);
+        expect(iconRect.height).toBeGreaterThan(0);
+        expect(iconRect.left).toBeGreaterThanOrEqual(linkedTitleRect.right);
+        expect(linkedTitleRect.left).toBeCloseTo(queuedTitleRect.left);
+
+        const restingBg = linkedStyle.backgroundColor;
+        await userEvent.hover(linkedButton);
+        await expect.poll(() => getComputedStyle(linkedEl).backgroundColor).not.toBe(restingBg);
+      } finally {
+        await screen.unmount();
+        document.documentElement.classList.toggle("dark", hadDark);
+      }
+    },
+  );
 });
