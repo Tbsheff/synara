@@ -1,7 +1,14 @@
+import { constants } from "node:fs";
+import { fileURLToPath } from "node:url";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import type { LibraryEntry, ProjectId } from "@synara/contracts";
+import { pngDimensions } from "../pngHeader.ts";
+import {
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type LibraryEntry,
+  type ProjectId,
+} from "@synara/contracts";
 import { normalizeProjectDocumentPath } from "@synara/shared/projectAgent";
 import { Effect } from "effect";
 
@@ -172,6 +179,65 @@ export function resolveLibraryTarget(
       return yield* fail(`Library path "${normalized}" escapes the library root.`, "forbidden");
     }
     return yield* rejectGitMetadata(root, resolved, normalized);
+  });
+}
+
+export function readLibraryScreenshot(root: string, source: string, managedStateDir?: string) {
+  return Effect.gen(function* () {
+    const invalid = fail("Screenshot unavailable.", "not-found");
+    const requested = yield* Effect.try({
+      try: () => {
+        if (
+          !/^file:\/\/\/[^/]/i.test(source) ||
+          /[?#\\]|%2f|%5c/i.test(source) ||
+          decodeURIComponent(source)
+            .split("/")
+            .some((part) => part === "." || part === "..")
+        )
+          throw invalid;
+        return fileURLToPath(source);
+      },
+      catch: () => invalid,
+    });
+    if (!isContainedPath(root, requested) || path.extname(requested).toLowerCase() !== ".png")
+      return yield* invalid;
+    const relative = path.relative(root, requested);
+    const target = yield* resolveLibraryTarget(root, relative);
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const realRoot = await fs.realpath(root);
+        if (
+          managedStateDir &&
+          realRoot !==
+            path.resolve(await fs.realpath(managedStateDir), path.relative(managedStateDir, root))
+        )
+          throw invalid;
+        if (target !== path.join(realRoot, relative)) throw invalid;
+        const file = await fs.open(
+          target,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile() || stat.nlink !== 1 || stat.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
+            throw invalid;
+          const current = await fs.lstat(target);
+          if (
+            stat.dev !== current.dev ||
+            stat.ino !== current.ino ||
+            (await fs.realpath(target)) !== target
+          )
+            throw invalid;
+          const bytes = Buffer.alloc(stat.size);
+          const read = await file.read(bytes);
+          if (read.bytesRead !== stat.size || !pngDimensions(bytes)) throw invalid;
+          return bytes;
+        } finally {
+          await file.close();
+        }
+      },
+      catch: () => invalid,
+    });
   });
 }
 

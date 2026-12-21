@@ -6,6 +6,7 @@ export const InlineVisualEmbedContext = createContext<((visualId: string) => Rea
 );
 
 export interface InlineVisualContextActions {
+  readonly threadId?: ThreadId | undefined;
   readonly cwd: string | undefined;
   readonly onSendChoice?: ((message: string) => void) | undefined;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;

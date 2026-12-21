@@ -848,6 +848,8 @@
   "synaraCouldnTReadABoardCard": "Synara couldn't read a board card",
   "synaraIsReadingThreadActivity": "Synara is reading thread activity",
   "synaraReadThreadRuntimeEvents": "Synara read thread runtime events",
+  "comparisonImageUnavailable": "Can’t load both images. Check the links or Library access.",
+  "comparisonSlider": "Compare before and after",
   "thisVisualNeedsANewerSynara": "This visual needs a newer Synara.",
   "unableToPrepareANewHubChat": "Unable to prepare a new hub chat.",
   "generatedImage_couldNotDownload": "Could not download generated image",

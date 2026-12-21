@@ -983,11 +983,12 @@ export function MessageList({
   );
   const inlineVisualActions = useMemo<InlineVisualContextActions>(
     () => ({
+      threadId,
       cwd: threadCwd,
       onSendChoice: onSendVisualChoice,
       onOpenThread: openThread,
     }),
-    [onSendVisualChoice, openThread, threadCwd],
+    [threadId, onSendVisualChoice, openThread, threadCwd],
   );
   const visibleRows = shownRows.filter((row) => !hidden(row.key));
   return (
