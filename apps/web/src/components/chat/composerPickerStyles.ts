@@ -46,7 +46,7 @@ export const COMPOSER_PICKER_MODEL_ROW_LABEL_INDENT_CLASS_NAME = "pl-[1.125rem]"
 
 export const COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME = MUTED_LABEL_TEXT_CLASS_NAME;
 
-export const COMPOSER_MAX_WIDTH_CLASS_NAME = "max-w-[var(--app-chat-max-width,46rem)]";
+export const COMPOSER_MAX_WIDTH_CLASS_NAME = "max-w-[var(--app-chat-max-width,42rem)]";
 export const CHAT_BACKGROUND_CLASS_NAME = "app-content-surface";
 
 export const FILE_DROP_HIGHLIGHT_CLASS_NAME =
@@ -160,7 +160,8 @@ export const COMPOSER_EDITOR_PADDING_CLASS_NAME = [
   "pt-[var(--app-density-composer-editor-padding-top,0.75rem)]",
   "pb-[var(--app-density-composer-editor-padding-bottom,0.5rem)]",
 ].join(" ");
-export const COMPOSER_ACTION_CIRCLE_CLASS_NAME = "size-7 shrink-0 rounded-full sm:size-7";
+export const COMPOSER_ACTION_CIRCLE_CLASS_NAME =
+  "size-[var(--composer-action-size,1.75rem)] shrink-0 rounded-full sm:size-[var(--composer-action-size,1.75rem)]";
 
 export const COMPOSER_SINGLE_ROW_SURFACE_CLASS_NAME =
   "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 p-1.5";

@@ -187,7 +187,7 @@ export function ComposerCapsulePopover({
         positionerStyle={positionerStyle}
         positionerClassName={
           hasCapsuleRow
-            ? "w-[min(var(--anchor-width,var(--composer-capsule-anchor-width,var(--app-chat-max-width,46rem))),var(--available-width))] max-w-(--available-width)"
+            ? "w-[min(var(--anchor-width,var(--composer-capsule-anchor-width,var(--app-chat-max-width,42rem))),var(--available-width))] max-w-(--available-width)"
             : "w-[min(28rem,var(--available-width))] max-w-(--available-width)"
         }
         className="w-full min-w-0 max-w-full ring-1 ring-border/70 duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [&_[data-slot=popover-viewport]]:p-1.5"
