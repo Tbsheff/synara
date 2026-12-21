@@ -361,6 +361,7 @@
   "moveTo": "Move to {{value0}}",
   "hubActivity": "Activity",
   "hubContext": "Context",
+  "hubOverview": "Overview",
   "hubLibrary": "Library",
   "hubMemory": "Memory",
   "loadingHub": "Loading Hub…",

@@ -1,5 +1,6 @@
 import {
   type AutomationDefinition,
+  type HubWorkItem,
   type ModelSelection,
   type ProjectId,
   type ProjectTask,
@@ -406,6 +407,16 @@ export function ProjectPanel({
     [agent.overview?.hubWorkItems],
   );
 
+  const latestWorkByThread = useMemo(() => {
+    const latest = new Map<ThreadId, HubWorkItem>();
+    for (const item of agent.overview?.hubWorkItems ?? []) {
+      if (!item.workerThreadId) continue;
+      const previous = latest.get(item.workerThreadId);
+      if (!previous || item.createdAt > previous.createdAt) latest.set(item.workerThreadId, item);
+    }
+    return latest;
+  }, [agent.overview?.hubWorkItems]);
+
   const threadRows = useMemo(
     () =>
       projectId === null
@@ -420,6 +431,7 @@ export function ProjectPanel({
             groupProjectName: projectName,
             needsYouThreadIds,
             queuedThreadIds,
+            latestWorkByThread,
           }),
     [
       projectId,
@@ -431,6 +443,7 @@ export function ProjectPanel({
       projectName,
       needsYouThreadIds,
       queuedThreadIds,
+      latestWorkByThread,
     ],
   );
   const threadSections = useMemo(() => partitionGroupThreadRows(threadRows), [threadRows]);
@@ -484,6 +497,14 @@ export function ProjectPanel({
         }
       : undefined;
 
+  const libraryRow = onOpenLibrary ? (
+    <EnvironmentRow
+      icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
+      label={t("workspace:hubLibrary")}
+      className={HUB_PANEL_NAV_ROW_CLASS_NAME}
+      onClick={onOpenLibrary}
+    />
+  ) : null;
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
       {hideHeader ? null : (
@@ -677,14 +698,7 @@ export function ProjectPanel({
               className="mx-auto flex w-full max-w-[44rem] flex-col gap-5"
             >
               <div className="flex flex-col gap-1">
-                {onOpenLibrary ? (
-                  <EnvironmentRow
-                    icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
-                    label={t("workspace:hubLibrary")}
-                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
-                    onClick={onOpenLibrary}
-                  />
-                ) : null}
+                {libraryRow}
                 <EnvironmentRow
                   icon={<PageTextIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                   label={t("workspace:hubMemory")}
@@ -738,7 +752,7 @@ export function ProjectPanel({
           id={configured && !hideHeader ? threadsPanelId : undefined}
           role={configured && tab !== "context" ? "tabpanel" : undefined}
           aria-labelledby={configured && !hideHeader ? threadsTabId : undefined}
-          aria-label={configured && hideHeader ? t("chat:views_threads") : undefined}
+          aria-label={configured && hideHeader ? t("workspace:hubOverview") : undefined}
           aria-hidden={(configured && tab === "context") || undefined}
           inert={configured && tab === "context"}
           className={cn(
@@ -845,14 +859,35 @@ export function ProjectPanel({
 
                 {configured && projectId !== null ? (
                   <>
-                    {agent.overview?.blockers.map((blocker) => (
-                      <p
-                        key={blocker.taskId}
-                        className="px-2.5 text-ui-sm text-pretty text-destructive"
-                      >
-                        {t("workspace:blocked")} {blocker.title} — {blocker.reason}
-                      </p>
-                    ))}
+                    {agent.overview?.blockers.map((blocker) => {
+                      const worker = agent.tasks.find(
+                        (task) => task.id === blocker.taskId,
+                      )?.assignedThreadId;
+                      return (
+                        <div
+                          key={blocker.taskId}
+                          className="flex flex-col items-start gap-1 rounded-lg bg-status-waiting/5 px-2.5 py-2 [overflow-wrap:anywhere]"
+                        >
+                          <p className="text-ui font-medium">
+                            <span className="text-status-waiting">{t("workspace:blocked")}</span>{" "}
+                            {blocker.title}
+                          </p>
+                          <p className="text-ui-sm text-pretty text-muted-foreground">
+                            {blocker.reason}
+                          </p>
+                          {worker ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => onOpenThread(worker)}
+                            >
+                              {t("workspace:hubReviewThread")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
 
                     {queuedWorkItems.length > 0 ? (
                       <section
@@ -869,18 +904,22 @@ export function ProjectPanel({
                       </section>
                     ) : null}
 
-                    <GroupThreadsSection
-                      projectId={projectId}
-                      rows={threadRows}
-                      sections={threadSections}
-                      agent={agent}
-                      activeThreadId={activeThreadId}
-                      onOpenThread={onOpenThread}
-                      onOpenFullThread={onOpenFullThread}
-                      onOpenThreadSplit={onOpenThreadSplit}
-                    />
+                    {threadRows.length > 0 ||
+                    (!queuedWorkItems.length && !agent.overview?.blockers.length) ? (
+                      <GroupThreadsSection
+                        projectId={projectId}
+                        rows={threadRows}
+                        sections={threadSections}
+                        agent={agent}
+                        activeThreadId={activeThreadId}
+                        onOpenThread={onOpenThread}
+                        onOpenFullThread={onOpenFullThread}
+                        onOpenThreadSplit={onOpenThreadSplit}
+                      />
+                    ) : null}
 
                     <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--app-surface-divider)] pt-3">
+                      {libraryRow}
                       {GROUP_PANEL_SECTIONS.map((section) => {
                         const isOpen = openSection === section.id;
                         const regionId = `${sectionsRegionId}-${section.id}`;

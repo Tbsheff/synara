@@ -47,6 +47,7 @@ import {
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { CompletionToastSlot } from "../ui/toast";
 import { UnifiedRightDockTabBar } from "./UnifiedRightDockTabBar";
 import {
   getRightDockPaneMeta,
@@ -56,6 +57,7 @@ import {
 } from "./rightDockPaneMeta";
 import { DockedNavigationSpace } from "../SidebarHeaderNavigationControls";
 import {
+  HUB_PINNED_THREADS_TAB_KEY,
   type HubPinnedTabKey,
   RIGHT_DOCK_OVERLAY_SHELL_MIN_WIDTH_PX,
   resolveRightDockWidthPx,
@@ -636,6 +638,12 @@ export function RightDock(props: RightDockProps) {
               );
             })}
           </div>
+          {useOverlaySheet &&
+          props.state.open &&
+          activePane === null &&
+          hubConfig?.activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY ? (
+            <CompletionToastSlot />
+          ) : null}
         </div>
       </Sidebar>
     </SidebarProvider>

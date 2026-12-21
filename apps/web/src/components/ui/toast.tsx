@@ -57,6 +57,7 @@ import { useTranslation } from "~/i18n";
 type ThreadToastData = {
   allowCrossThreadVisibility?: boolean;
   compactContextual?: boolean;
+  taskCompletion?: boolean;
   copyItems?: ReadonlyArray<ToastCopyItem>;
   copyText?: string;
   diagnosticId?: string;
@@ -201,6 +202,9 @@ function ThreadToastVisibleAutoDismiss({
   dismissAfterVisibleMs: number | undefined;
   paused?: boolean;
 }) {
+  const { hubWorker } = useDiffRouteSearch();
+  const openedWorker =
+    hubWorker != null && toast.data?.taskCompletion === true && toast.data.threadId === hubWorker;
   const paused = pausedProp ?? false;
   const toastId = toast.id;
   // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
@@ -235,6 +239,11 @@ function ThreadToastVisibleAutoDismiss({
       onNoUndo?.();
       toastManager.close(toastId);
     };
+
+    if (openedWorker) {
+      closeToast();
+      return;
+    }
 
     const pause = () => {
       if (startedAtMs === null) return;
@@ -295,7 +304,7 @@ function ThreadToastVisibleAutoDismiss({
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, openedWorker]);
 
   return null;
 }
@@ -608,26 +617,46 @@ function ToastSurface({
   );
 }
 
+const CompletionSlotContext = createContext<((slot: HTMLDivElement | null) => void) | null>(null);
+
+export function CompletionToastSlot() {
+  const setSlot = useContext(CompletionSlotContext);
+  return setSlot ? (
+    <div
+      ref={setSlot}
+      className="box-content min-h-18 shrink-0 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]"
+    />
+  ) : null;
+}
+
 function ToastProvider({
   children,
   position: positionProp,
   timeout = DEFAULT_TOAST_TIMEOUT_MS,
   ...props
 }: ToastProviderProps) {
+  const [completionSlot, setCompletionSlot] = useState<HTMLDivElement | null>(null);
   const position = positionProp ?? "top-center";
   return (
     <Toast.Provider timeout={timeout} toastManager={toastManager} {...props}>
-      {children}
-      <Toasts position={position} />
+      <CompletionSlotContext.Provider value={setCompletionSlot}>
+        {children}
+      </CompletionSlotContext.Provider>
+      <Toasts position={position} completionSlot={completionSlot} />
     </Toast.Provider>
   );
 }
 
-function Toasts({ position: positionProp }: { position: ToastPosition }) {
-  const position = positionProp ?? "top-center";
+function Toasts({
+  position: positionProp,
+  completionSlot,
+}: {
+  position: ToastPosition;
+  completionSlot: HTMLDivElement | null;
+}) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
   const visibleThreadIds = useVisibleThreadIdsFromRoute();
-  const isTop = position.startsWith("top");
+
   const visibleToasts = toasts
     .filter((toast) => shouldRenderForActiveThread(toast.data, visibleThreadIds))
     .toSorted((left, right) => {
@@ -637,6 +666,10 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
       return leftEnding ? 1 : -1;
     });
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
+  const container =
+    positionProp === "top-center" && visibleToasts[0]?.data?.taskCompletion ? completionSlot : null;
+  const position = container ? "bottom-center" : positionProp;
+  const isTop = position.startsWith("top");
 
   useEffect(() => {
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
@@ -648,19 +681,22 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
   }, [toasts]);
 
   return (
-    <Toast.Portal data-slot="toast-portal">
+    <Toast.Portal container={container ?? undefined} data-slot="toast-portal">
       <Toast.Viewport
-        className={cn(
-          "fixed z-[300] mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-sm [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
-          // 44px is CHAT_SURFACE_HEADER_HEIGHT_PX, literal so Tailwind can scan it.
-          "data-[position=top-center]:top-[calc(--spacing(2)+44px)]",
-          "data-[position=top-left]:top-[calc(var(--toast-inset)+44px)]",
-          "data-[position=top-right]:top-[calc(var(--toast-inset)+44px)]",
-          "data-[position*=bottom]:bottom-(--toast-inset)",
-          "data-[position*=left]:left-(--toast-inset)",
-          "data-[position*=right]:right-(--toast-inset)",
-          "data-[position*=center]:-translate-x-1/2 data-[position*=center]:left-1/2",
-        )}
+        className={
+          container
+            ? "relative mx-auto h-(--toast-frontmost-height) w-full max-w-sm [--toast-inset:--spacing(4)]"
+            : cn(
+                "fixed z-[300] mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-sm [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
+                "data-[position=top-center]:top-[calc(--spacing(2)+44px)]",
+                "data-[position=top-left]:top-[calc(var(--toast-inset)+44px)]",
+                "data-[position=top-right]:top-[calc(var(--toast-inset)+44px)]",
+                "data-[position*=bottom]:bottom-(--toast-inset)",
+                "data-[position*=left]:left-(--toast-inset)",
+                "data-[position*=right]:right-(--toast-inset)",
+                "data-[position*=center]:-translate-x-1/2 data-[position*=center]:left-1/2",
+              )
+        }
         data-position={position}
         data-slot="toast-viewport"
         style={
@@ -680,6 +716,9 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
           return (
             <Toast.Root
               className={cn(
+                container &&
+                  hideCollapsedContent &&
+                  "not-data-expanded:pointer-events-none not-data-expanded:opacity-0",
                 "absolute z-[calc(9999-var(--toast-index))] h-(--toast-calc-height) select-none [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s]",
                 archiveUndoToast
                   ? cn(
