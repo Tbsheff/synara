@@ -1474,7 +1474,7 @@ function MarkdownCodeBlock({
               size="icon-xs"
               variant="ghost"
             >
-              <TextWrapIcon className="size-3" />
+              <TextWrapIcon className="size-4" />
             </IconButton>
           ) : null}
           <IconButton
@@ -1485,7 +1485,7 @@ function MarkdownCodeBlock({
             size="icon-xs"
             variant="ghost"
           >
-            {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
           </IconButton>
         </div>
       </div>

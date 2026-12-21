@@ -11,16 +11,11 @@ import {
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 
-import {
-  USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
-  USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
-} from "./chatTypography";
+import { USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME } from "./chatTypography";
 import {
   USER_MESSAGE_COLLAPSED_FADE_LINES,
   USER_MESSAGE_COLLAPSED_MAX_LINES,
-  isMultiLineUserMessageHeight,
   userMessageLikelyOverflows,
-  userMessageLikelySingleLine,
 } from "./userMessageCollapse";
 import { observeUserMessageOverflow } from "./userMessageOverflowObserver";
 
@@ -46,10 +41,8 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   const contentRef = useRef<HTMLDivElement>(null);
   const contentId = useId();
   const [overflowing, setOverflowing] = useState(() => userMessageLikelyOverflows(props.text));
-  const [multiLine, setMultiLine] = useState(() => !userMessageLikelySingleLine(props.text));
   const collapsed = props.collapsible !== false && !props.expanded;
   const { lineHeightPx } = props;
-  const tracksShape = props.bubble !== undefined;
 
   const clampHeightPx = USER_MESSAGE_COLLAPSED_MAX_LINES * lineHeightPx;
   const fadeStartPx = clampHeightPx - USER_MESSAGE_COLLAPSED_FADE_LINES * lineHeightPx;
@@ -58,12 +51,11 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   // ResizeObserver reports height after layout, so mounting recycled rows never forces layout with scrollHeight/clientHeight reads.
   useEffect(() => {
     const element = contentRef.current;
-    if (!element || (!collapsed && !tracksShape)) return;
+    if (!element || !collapsed) return;
     return observeUserMessageOverflow(element, (contentHeight) => {
-      if (tracksShape) setMultiLine(isMultiLineUserMessageHeight(contentHeight, lineHeightPx));
-      if (collapsed) setOverflowing(contentHeight - clampHeightPx > 1);
+      setOverflowing(contentHeight - clampHeightPx > 1);
     });
-  }, [collapsed, clampHeightPx, lineHeightPx, tracksShape, props.text]);
+  }, [collapsed, clampHeightPx, props.text]);
 
   const body = (
     <>
@@ -116,12 +108,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
   if (!props.bubble) return body;
   return (
     <div
-      className={cn(
-        props.bubble.className,
-        multiLine || clamped || props.hasDetails || (props.collapsible !== false && props.expanded)
-          ? USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME
-          : USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
-      )}
+      className={cn(props.bubble.className, USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME)}
       data-chat-find-document-id={props.bubble.findDocumentId}
       style={props.bubble.style}
     >

@@ -1241,6 +1241,12 @@ function TabsBlock({
   });
 
   return (
-    <ArcTabs value={active} onValueChange={setActive} tabs={tabs} ariaLabel={t("chat:views")} />
+    <ArcTabs
+      value={active}
+      onValueChange={setActive}
+      tabs={tabs}
+      ariaLabel={t("chat:views")}
+      keepMounted="reserve-space"
+    />
   );
 }

@@ -343,13 +343,13 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
       client.clear();
     };
 
-    await expect.element(screen.getByRole("radio", { name: labels[0] })).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: labels[0] })).toBeVisible();
     await waitAnimationFrames();
 
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
     const below = document.querySelector<HTMLElement>('[data-testid="after-visual"]')!;
     const buttons = labels.map(
-      (label) => screen.getByRole("radio", { name: label }).element() as HTMLButtonElement,
+      (label) => screen.getByRole("tab", { name: label }).element() as HTMLButtonElement,
     );
     const initialHeight = card.getBoundingClientRect().height;
     const initialBelowTop = below.getBoundingClientRect().top;
@@ -368,7 +368,7 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
 
     try {
       for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        (screen.getByRole("tab", { name: label }).element() as HTMLButtonElement).click();
         await waitAnimationFrames();
 
         expect(card.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);

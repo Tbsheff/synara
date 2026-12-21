@@ -594,7 +594,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
     client.clear();
   };
 
-  await expect.element(screen.getByRole("radio", { name: "Overview" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Overview" })).toBeVisible();
   await waitAnimationFrames(8);
 
   const list = document.querySelector<HTMLElement>("[data-chat-scroll-container]")!;
@@ -603,7 +603,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
   const assertStablePass = async () => {
     await waitAnimationFrames(6);
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
-    const tabBar = screen.getByRole("radiogroup", { name: "Views" }).element();
+    const tabBar = screen.getByRole("tablist", { name: "Views" }).element();
     const afterText = screen.getByText("Follow-up message below the tabs visual.").element();
     const initialCardHeight = card.getBoundingClientRect().height;
     const initialTabBarTop = tabBar.getBoundingClientRect().top;
@@ -620,7 +620,7 @@ it("keeps scrollTop, card height, tab bar, and surrounding messages stable acros
 
     try {
       for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        (screen.getByRole("tab", { name: label }).element() as HTMLButtonElement).click();
         await waitAnimationFrames(6);
         expect(card.getBoundingClientRect().height).toBeCloseTo(initialCardHeight, 2);
         expect(tabBar.getBoundingClientRect().top).toBeCloseTo(initialTabBarTop, 2);

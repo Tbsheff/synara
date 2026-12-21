@@ -3,7 +3,7 @@ import { getChatTranscriptUserMessageLineHeightPx } from "./chatTypography";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { USER_MESSAGE_COLLAPSED_MAX_LINES } from "./userMessageCollapse";
 
-export const DEFAULT_TIMELINE_ROW_WIDTH_PX = 736;
+export const DEFAULT_TIMELINE_ROW_WIDTH_PX = 672;
 const MAX_TEXT_SAMPLE_CHARS = 4096;
 
 export interface TimelineRowHeightLayout {

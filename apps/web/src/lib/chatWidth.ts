@@ -4,7 +4,7 @@ export type ChatWidthMode = (typeof CHAT_WIDTH_MODES)[number];
 export const DEFAULT_CHAT_WIDTH: ChatWidthMode = "standard";
 
 const CHAT_MAX_WIDTH_BY_MODE: Record<ChatWidthMode, string> = {
-  standard: "46rem",
+  standard: "42rem",
   wide: "72rem",
   full: "100%",
 };

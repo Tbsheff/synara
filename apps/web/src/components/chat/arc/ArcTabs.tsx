@@ -18,7 +18,7 @@ export interface ArcTabsProps {
   readonly onValueChange: (value: string) => void;
   readonly tabs: ReadonlyArray<ArcTabOption>;
   readonly ariaLabel: string;
-  readonly keepMounted?: boolean;
+  readonly keepMounted?: boolean | "reserve-space";
   readonly listClassName?: string;
   readonly panelHostClassName?: string;
   readonly className?: string;
@@ -34,6 +34,7 @@ export function ArcTabs({
   panelHostClassName,
   className,
 }: ArcTabsProps) {
+  const reserveSpace = keepMounted === "reserve-space";
   const reduced = useReducedMotion() ?? false;
   const layoutId = useId();
   const shellRef = useRef<HTMLDivElement>(null);
@@ -103,6 +104,7 @@ export function ArcTabs({
   }, [value, revealTab]);
 
   useLayoutEffect(() => {
+    if (reserveSpace) return;
     const panel = panelRef.current;
     if (!panel) return;
     const measure = () => {
@@ -116,7 +118,7 @@ export function ArcTabs({
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [value]);
+  }, [value, reserveSpace]);
 
   const scrollTabs = (direction: number) => {
     const viewport = viewportRef.current;
@@ -199,14 +201,14 @@ export function ArcTabs({
           ) : null}
         </div>
         <div
-          className={cn(styles.panelHost, panelHostClassName)}
-          style={minPanelHeight > 0 ? { minHeight: minPanelHeight } : undefined}
+          className={cn(styles.panelHost, reserveSpace && styles.reserveSpace, panelHostClassName)}
+          style={!reserveSpace && minPanelHeight > 0 ? { minHeight: minPanelHeight } : undefined}
         >
           {tabs.map((tab) => (
             <BaseTabs.Panel
               key={tab.value}
               value={tab.value}
-              keepMounted={keepMounted}
+              keepMounted={Boolean(keepMounted)}
               className={styles.panel}
             >
               <div
