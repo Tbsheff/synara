@@ -57,6 +57,7 @@ import { useTranslation } from "~/i18n";
 type ThreadToastData = {
   allowCrossThreadVisibility?: boolean;
   compactContextual?: boolean;
+  dismissOnWorkerOpen?: boolean;
   copyItems?: ReadonlyArray<ToastCopyItem>;
   copyText?: string;
   diagnosticId?: string;
@@ -201,6 +202,11 @@ function ThreadToastVisibleAutoDismiss({
   dismissAfterVisibleMs: number | undefined;
   paused?: boolean;
 }) {
+  const { hubWorker } = useDiffRouteSearch();
+  const openedWorker =
+    hubWorker != null &&
+    toast.data?.dismissOnWorkerOpen === true &&
+    toast.data.threadId === hubWorker;
   const paused = pausedProp ?? false;
   const toastId = toast.id;
   // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
@@ -235,6 +241,11 @@ function ThreadToastVisibleAutoDismiss({
       onNoUndo?.();
       toastManager.close(toastId);
     };
+
+    if (openedWorker) {
+      closeToast();
+      return;
+    }
 
     const pause = () => {
       if (startedAtMs === null) return;
@@ -295,7 +306,7 @@ function ThreadToastVisibleAutoDismiss({
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, openedWorker]);
 
   return null;
 }

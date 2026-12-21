@@ -1,7 +1,7 @@
 import "~/index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProjectAgentConfig, ProjectId, ThreadId, TurnId } from "@synara/contracts";
+import { ProjectAgentConfig, ProjectId, ProjectTaskId, ThreadId, TurnId } from "@synara/contracts";
 import type {
   ProjectAgentOverview,
   ProjectAgentStreamEvent,
@@ -22,7 +22,9 @@ const harness = vi.hoisted(() => {
     projectAgent: {
       getOverview: vi.fn(),
       listSummaries: vi.fn(async () => ({ summaries: [] as ProjectAgentSummary[] })),
-      listTasks: vi.fn(async () => ({ tasks: [] })),
+      listTasks: vi.fn(async () => ({
+        tasks: [] as { id: ProjectTaskId; assignedThreadId: ThreadId }[],
+      })),
       listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
       listDocuments: vi.fn(async () => ({ documents: [] })),
       listThreadIndex: vi.fn(async () => ({ threads: [] })),
@@ -323,6 +325,30 @@ describe("ProjectPanel polished sections", () => {
       summariesByProjectId: new Map(),
       loaded: false,
     });
+  });
+
+  it("opens only the assigned worker from a blocker", async () => {
+    const id = ProjectTaskId.makeUnsafe("blocked-task");
+    const assignedThreadId = ThreadId.makeUnsafe("blocked-worker");
+    harness.api.projectAgent.listTasks.mockResolvedValueOnce({ tasks: [{ id, assignedThreadId }] });
+    harness.api.projectAgent.getOverview.mockResolvedValue(
+      overview({
+        blockers: [
+          { taskId: id, title: "Check release", reason: "Missing target" },
+          {
+            taskId: ProjectTaskId.makeUnsafe("unassigned"),
+            title: "Prepare build",
+            reason: "Needs a worker",
+          },
+        ],
+      }),
+    );
+    const onOpenThread = vi.fn();
+    await renderPanel({ onOpenThread });
+    await expect.element(page.getByText("Needs a worker")).toBeVisible();
+    await page.getByRole("button", { name: "Review thread", exact: true }).click();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(assignedThreadId);
+    expect(document.body.textContent).not.toContain("No threads yet");
   });
 
   it("keeps memory and linked repositories together, separate from threads", async () => {

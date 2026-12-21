@@ -172,14 +172,41 @@ describe("product chat critical paths", () => {
         .first()
         .waitFor({ timeout: 8000 });
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "mobile.png") });
+      const openWorker = page
+        .getByRole("tabpanel", { name: "Overview" })
+        .getByRole("button", { name: /^Review evidence/ })
+        .first();
+      await openWorker.click({ timeout: 5000 });
+      await page.getByTestId("hub-worker-status-pill").waitFor({ timeout: 5000 });
+      await page.getByText("Write the fixture report.", { exact: true }).waitFor({ timeout: 5000 });
+      await page
+        .getByText("Finished working.", { exact: true })
+        .waitFor({ state: "hidden", timeout: 5000 });
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "worker-mobile.png") });
+      const details = page.getByRole("button", { name: "Show details", exact: true });
+      await details.press("Enter", { timeout: 5000 });
+      await page
+        .getByText(/Report durable progress with/)
+        .first()
+        .waitFor({ timeout: 5000 });
+      const hide = page.getByRole("button", { name: "Hide details", exact: true });
+      expect(await hide.and(page.locator(":focus")).count()).toBe(1);
+      await hide.press("Enter", { timeout: 5000 });
       await page.setViewportSize({ width: 1440, height: 1000 });
-      expect(await composer(page).innerText()).toContain("Retain this draft");
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "worker-desktop.png") });
+      await page.getByRole("tab", { name: /Overview/ }).click({ timeout: 5000 });
+      expect(await composer(page).filter({ visible: true }).innerText()).toContain(
+        "Retain this draft",
+      );
       const current = await rpc.request<{ hubWorkItems: unknown[] }>("projectAgent.getOverview", {
         projectId,
       });
       expect(current.hubWorkItems).toHaveLength(1);
       await page.getByRole("button", { name: "Library", exact: true }).click({ timeout: 8000 });
-      await page.getByRole("button", { name: worker.id }).click({ timeout: 8000 });
+      const delivery = page.getByTitle(relativePath, { exact: true });
+      await delivery.waitFor({ timeout: 8000 });
+      expect(await delivery.innerText()).toContain("Review evidence");
+      await delivery.click({ timeout: 8000 });
       await page.getByRole("button", { name: "report.md" }).click({ timeout: 8000 });
       await page.getByRole("heading", { name: "Fixture findings" }).waitFor({ timeout: 8000 });
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "preview.png") });

@@ -553,7 +553,12 @@ export function GroupThreadRow({
         : answerable && row.thread.hasPendingUserInput
           ? t("workspace:hubAnswerQuestion")
           : t("workspace:hubReviewThread");
-  const { secondaryMeta, secondaryIsBranch, hasSecondaryLine } = threadRowDetails(row, action);
+  const nextAction =
+    action ??
+    (row.state === "review" && !row.resultLine && !row.pullRequest
+      ? t("workspace:hubReviewThread")
+      : null);
+  const { secondaryMeta, secondaryIsBranch, hasSecondaryLine } = threadRowDetails(row, nextAction);
   const nestedClassName =
     depth >= 2
       ? "ms-6 border-s border-[var(--app-surface-divider)] ps-2.5"
@@ -564,7 +569,7 @@ export function GroupThreadRow({
     <div
       data-thread-depth={depth}
       className={cn(
-        "group/grouprow relative flex min-h-10 items-start gap-3 rounded-xl px-2.5 py-2 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]",
+        "group/grouprow relative flex min-h-10 items-start gap-2 rounded-xl px-2.5 py-1 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]",
         nestedClassName,
         active &&
           "bg-[var(--color-background-elevated-secondary)] shadow-[inset_0_0_0_1px_var(--color-border-subtle,var(--color-border))]",
@@ -574,7 +579,7 @@ export function GroupThreadRow({
       <button
         type="button"
         aria-current={active ? "true" : undefined}
-        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
         title={
           row.taskLine
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
@@ -623,12 +628,13 @@ export function GroupThreadRow({
               {secondaryMeta ? (
                 <span
                   className={cn(
-                    "min-w-0 truncate",
-                    action
-                      ? "font-medium text-status-waiting"
-                      : secondaryIsBranch
-                        ? "font-mono text-[var(--color-text-foreground-tertiary)]"
-                        : "text-[var(--color-text-foreground-tertiary)]",
+                    "min-w-0 truncate text-[var(--color-text-foreground-tertiary)]",
+                    secondaryIsBranch && "font-mono",
+                    row.resultLine &&
+                      !nextAction &&
+                      "line-clamp-2 whitespace-normal wrap-anywhere text-muted-foreground",
+                    nextAction && "font-medium",
+                    nextAction && (action ? "text-status-waiting" : "text-status-review"),
                   )}
                 >
                   {secondaryMeta}

@@ -172,6 +172,12 @@ export function buildGroupThreadRows(input: {
       thread.projectId !== input.groupProjectId
         ? (input.projectNameById.get(thread.projectId) ?? null)
         : null;
+    const result =
+      work &&
+      (work.state === "completed" || work.state === "failed") &&
+      (!thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt)
+        ? firstLineOf(work.resultSummary)
+        : null;
     rows.push({
       thread,
       task,
@@ -182,11 +188,10 @@ export function buildGroupThreadRows(input: {
           ? null
           : projectName,
       resultLine:
-        work &&
-        (work.state === "completed" || work.state === "failed") &&
-        (!thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt)
-          ? firstLineOf(work.resultSummary)
-          : null,
+        result ??
+        (state === "review" && thread.latestTurn?.state === "completed"
+          ? firstLineOf(thread.latestReplyPreview)
+          : null),
       taskLine: task === null ? null : firstLineOf(task.description),
     });
   }

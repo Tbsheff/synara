@@ -2120,22 +2120,23 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           });
           const showCrossTaskOrigin =
             crossTaskOrigin !== null && row.message.id === firstUserMessageId;
-          const matesHubBrief =
-            showCrossTaskOrigin && matesSourceMate
+          const hubBrief =
+            showCrossTaskOrigin && (matesSourceMate || crossTaskOrigin.coordinatorGroupName)
               ? hubWorkBriefFromPrompt(row.message.text)
               : null;
-          if (matesSourceMate && matesHubBrief !== null) {
+          if (matesSourceMate && hubBrief !== null) {
             return (
               <Suspense fallback={null}>
                 <LazyMatesHubBriefRow
                   mate={matesSourceMate}
-                  brief={matesHubBrief}
+                  brief={hubBrief}
                   sentAt={row.message.createdAt}
                   threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
                 />
               </Suspense>
             );
           }
+          const bubbleText = hubBrief && !userMessageExpanded ? hubBrief : userMessageText;
           if (subagentThread && row.message.dispatchOrigin === "agent") {
             return (
               <SubagentBriefCard
@@ -2272,7 +2273,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         ),
                         findDocumentId: row.message.id,
                       }}
-                      text={userMessageText}
+                      hasDetails={hubBrief !== null}
+                      text={bubbleText}
                       expanded={userMessageExpanded}
                       lineHeightPx={getChatTranscriptUserMessageLineHeightPx(
                         normalizedChatFontSizePx,
@@ -2286,7 +2288,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       }}
                     >
                       <UserMessageBody
-                        text={userMessageText}
+                        text={bubbleText}
                         mentionReferences={row.message.mentions ?? []}
                         terminalContexts={terminalContexts}
                         chatTypographyStyle={userMessageTypographyStyle}
