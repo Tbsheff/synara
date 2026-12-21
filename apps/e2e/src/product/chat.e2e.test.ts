@@ -1,3 +1,4 @@
+import { workspaceRpc } from "../harness/rpc";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -80,6 +81,110 @@ async function withPage(name: string, run: (page: Page) => Promise<void>) {
 }
 
 describe("product chat critical paths", () => {
+  it("streams a Hub reply", async () => {
+    const projectId = crypto.randomUUID();
+    await using rpc = await workspaceRpc(stack.workspace.origin);
+    await rpc.request("orchestration.dispatchCommand", {
+      type: "project.create",
+      commandId: crypto.randomUUID(),
+      projectId,
+      kind: "group",
+      title: "Integration Hub",
+      workspaceRoot: path.join(stack.workspace.baseDir, "groups", projectId),
+      createWorkspaceRootIfMissing: true,
+      createdAt: new Date().toISOString(),
+    });
+    const overview = await rpc.request<{ config: { coordinatorThreadId: string } }>(
+      "projectAgent.configure",
+      {
+        requestId: crypto.randomUUID(),
+        projectId,
+        coordinatorName: "Integration lead",
+        coordinatorModelSelection: { provider: "codex", model: "gpt-6-astra" },
+      },
+    );
+    await rpc.request("projectAgent.linkProject", {
+      requestId: crypto.randomUUID(),
+      projectId,
+      linkedProjectId: stack.projectId,
+    });
+
+    await withPage("hub", async (page) => {
+      await page.getByText("Integration Hub", { exact: true }).first().click({ timeout: 6000 });
+
+      await sendMessage(page, "HOLD integration probe");
+      await page
+        .getByText("Hub stream started", { exact: false })
+        .first()
+        .waitFor({ timeout: 20000 });
+      await expectPersisted("Hub stream started", (thread) => !!thread.session?.activeTurnId);
+      await fs.writeFile(path.join(stack.workspace.baseDir, "linked-project"), stack.projectId);
+      await composer(page).fill("Retain this draft");
+      await page.getByText("Review evidence", { exact: false }).first().waitFor({ timeout: 15000 });
+      await expect
+        .poll(
+          async () =>
+            (await stack.readProviderLog()).filter((entry) => entry.kind === "delegation").length,
+        )
+        .toBe(2);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "desktop.png") });
+      await fs.writeFile(stack.workspace.finishTurnPath, "finish");
+      await expectPersisted(
+        "Observation 80",
+        (thread) => thread.id === overview.config.coordinatorThreadId,
+      );
+      await page.getByText("Observation 80", { exact: true }).waitFor({ timeout: 8000 });
+      const scroller = page.locator('[data-chat-scroll-container="true"]').first();
+      const offset = () => scroller.evaluate((el) => el.scrollTop);
+      await expect.poll(offset).toBeGreaterThan(200);
+      await scroller.hover();
+      await page.mouse.wheel(0, -450);
+      await page.getByRole("button", { name: "Scroll to bottom" }).waitFor({ timeout: 5000 });
+      const before = await offset();
+      await page.getByRole("tab", { name: "Context" }).click();
+      await page.getByRole("tab", { name: /Overview/ }).click();
+      await expectPersisted(
+        "Reviewed evidence successfully",
+        (thread) => thread.id !== overview.config.coordinatorThreadId,
+      );
+      const worker = await threadWithMessage("Reviewed evidence successfully");
+      expect(worker?.modelSelection.provider).toBe("codex");
+      if (!worker) throw new Error("Missing Hub worker");
+      const relativePath = "Artifacts/" + worker.id;
+      await expect
+        .poll(
+          async () => {
+            const files = await rpc.request<{ entries: { name: string }[] }>(
+              "projectAgent.library.list",
+              { projectId, query: "report.md" },
+            );
+            return files.entries;
+          },
+          { timeout: 20000 },
+        )
+        .toContainEqual(expect.objectContaining({ relativePath: relativePath + "/report.md" }));
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "review.png") });
+      expect(Math.abs((await offset()) - before)).toBeLessThan(4);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page
+        .getByRole("tabpanel", { name: "Overview" })
+        .getByText("Review evidence", { exact: true })
+        .first()
+        .waitFor({ timeout: 8000 });
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "mobile.png") });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      expect(await composer(page).innerText()).toContain("Retain this draft");
+      const current = await rpc.request<{ hubWorkItems: unknown[] }>("projectAgent.getOverview", {
+        projectId,
+      });
+      expect(current.hubWorkItems).toHaveLength(1);
+      await page.getByRole("button", { name: "Library", exact: true }).click({ timeout: 8000 });
+      await page.getByRole("button", { name: worker.id }).click({ timeout: 8000 });
+      await page.getByRole("button", { name: "report.md" }).click({ timeout: 8000 });
+      await page.getByRole("heading", { name: "Fixture findings" }).waitFor({ timeout: 8000 });
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "preview.png") });
+    });
+  });
   it("creates a thread and streams a provider reply", async () => {
     await withPage("create-thread", async (page) => {
       await newThread(page);

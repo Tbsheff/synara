@@ -310,7 +310,8 @@ const deliveryReceipt = (threadId: ThreadId, relative: string) =>
     .update(JSON.stringify([threadId, relative]))
     .digest("hex");
 
-const localCollectionEnabled = (config: ProjectAgentConfig | null) =>
+const localCollectionEnabled = (config: ProjectAgentConfig | null, threadId: ThreadId) =>
+  !isCloudWorker(threadId) &&
   config?.enabled &&
   !config.pausedAt &&
   !config.archivedAt &&
@@ -3262,7 +3263,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const { root, agentConfig, libraryIsManaged } = yield* resolveGroupLibraryRoot(
             input.projectId,
           );
-          if (automatic && !localCollectionEnabled(agentConfig))
+          if (automatic && !localCollectionEnabled(agentConfig, principal.threadId))
             return yield* fail("Local Library collection unavailable.", "forbidden");
           const { result, threadTitle, relative } = yield* withLibraryQueue(
             root,
@@ -3277,9 +3278,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
               const workerDefault =
                 principal.kind === "worker" && input.destinationPath === undefined;
               const output = /^\.synara-output-[a-f0-9]{64}(?:\/|$)/.test(caller.relative);
-              const artifact = output
-                ? caller.relative.split("/").slice(1).join("/")
-                : caller.relative;
+              const staged =
+                isCloudWorker(principal.threadId) &&
+                caller.relative.startsWith(".synara-delivery-");
+              const artifact =
+                output || staged ? caller.relative.split("/").slice(1).join("/") : caller.relative;
               const requested = yield* normalizeLibraryRelativePath(
                 input.destinationPath ??
                   (workerDefault
@@ -5619,7 +5622,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           role === "worker" &&
           messageId &&
           Option.isSome(config) &&
-          localCollectionEnabled(config.value) &&
+          localCollectionEnabled(config.value, threadId) &&
           Option.isSome(
             yield* repository
               .findManagedWorkerByThread(threadId)
@@ -6774,7 +6777,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           (eventType === "thread.turn-diff-completed" ? input.turnId : undefined);
         if (
           completedId &&
-          localCollectionEnabled(config.value) &&
+          localCollectionEnabled(config.value, input.threadId) &&
           Option.isSome(worker) &&
           Option.isSome(shell) &&
           shell.value.latestTurn?.turnId === completedId &&

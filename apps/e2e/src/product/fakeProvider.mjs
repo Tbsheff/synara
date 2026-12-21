@@ -32,6 +32,42 @@ const MODELS = [
   },
 ];
 
+async function delegate() {
+  if (!gateway || new URL(gateway.url).hostname !== "127.0.0.1")
+    throw new Error("Missing loopback gateway");
+  const args = {
+    requestId: "fixture-request",
+    taskKey: "fixture-report",
+    environment: "local",
+    projectId: fs.readFileSync(path.join(controlRoot, "linked-project"), "utf8"),
+    title: "Review evidence",
+    prompt: "Write the fixture report.",
+    resumeCreatorOnComplete: false,
+    target: { provider: "codex", model: "gpt-6-astra" },
+  };
+  for (const id of [1, 2]) {
+    const response = await fetch(gateway.url, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        ...gateway.http_headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "synara_create_thread", arguments: args },
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.error || result.result?.isError)
+      throw new Error("Hub refused delegation");
+    record({ kind: "delegation", id });
+  }
+}
+let gateway;
 let threadId = "fixture-thread";
 let currentTurnId;
 let ticker;
@@ -73,6 +109,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (request.method === "model/list") return reply({ data: MODELS, nextCursor: null });
 
   if (request.method === "thread/start" || request.method === "thread/resume") {
+    gateway = request.params?.config?.mcp_servers?.synara;
     threadId = request.params?.threadId ?? threadId;
     return reply({ thread: { id: threadId, cwd: request.params?.cwd, turns: [] } });
   }
@@ -98,6 +135,35 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       notify("turn/completed", {
         turn: { id: currentTurnId, status: "failed", items: [], error: { message } },
       });
+      return;
+    }
+    if (text.includes("Coordinator brief:") && text.includes("Write the fixture report.")) {
+      const folder = text.match(/\.synara-output-[a-f0-9]{64}/)?.[0];
+      if (folder && fs.existsSync(path.join(controlRoot, "linked-project"))) {
+        const directory = path.join(controlRoot, "project", folder);
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(
+          path.join(directory, "report.md"),
+          "# Fixture findings\n\nCollected by Synara.",
+        );
+      }
+      return finishTurn("Reviewed evidence successfully");
+    }
+    if (text.endsWith("HOLD integration probe")) {
+      let dispatched = false;
+      const first = "Hub stream started";
+      notify("item/agentMessage/delta", { itemId, delta: first });
+      ticker = setInterval(() => {
+        if (!dispatched && fs.existsSync(path.join(controlRoot, "linked-project"))) {
+          dispatched = true;
+          delegate().catch((error) => record({ kind: "delegation-error", message: error.message }));
+        }
+        if (!fs.existsSync(finishFile)) return;
+        fs.rmSync(finishFile, { force: true });
+        const rest = Array.from({ length: 80 }, (_, i) => "\n\nObservation " + (i + 1)).join("");
+        notify("item/agentMessage/delta", { itemId, delta: rest });
+        finishTurn(first + rest);
+      }, 50);
       return;
     }
     const base = `Fixture reply to: ${text}`;

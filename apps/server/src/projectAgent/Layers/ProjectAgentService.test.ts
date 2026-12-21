@@ -7808,7 +7808,11 @@ it.effect("collects only designated completed worker outputs and restores their 
           checkpointFiles: [],
           startedWithoutGitWorkspace: nonGit,
         });
-        const packet = yield* service.formatContextPacketForTurn(threadId, "worker request", messageId);
+        const packet = yield* service.formatContextPacketForTurn(
+          threadId,
+          "worker request",
+          messageId,
+        );
         const folder = packet.match(/\.synara-output-[a-f0-9]{64}/)?.[0];
         assert.ok(folder);
         const directory = path.join(workingDirectory, folder);
@@ -7867,3 +7871,49 @@ it.effect("collects only designated completed worker outputs and restores their 
     }
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "keeps cloud deliveries explicit and versions the same file across staging directories",
+  () => {
+    const harness = makeTestLayer({ realGit: true });
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const git = yield* GitCore;
+      const { stateDir } = yield* ServerConfig;
+      const overview = yield* configureTestGroup(service, "cloud-outputs");
+      const threadId = ThreadId.makeUnsafe("agent-cloud-review");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "register-cloud",
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Review"],
+      });
+      const workingDirectory = path.join(stateDir, threadId);
+      harness.threadShells[threadId] = {
+        projectId: groupId,
+        title: "Review",
+        workingDirectory,
+        session: null,
+      };
+      const packet = yield* service.formatContextPacketForTurn(threadId, "Review", "turn-id");
+      assert.match(packet, /Cloudflare sandbox/);
+      assert.notMatch(packet, /\.synara-output-|Synara collects/);
+      const file = "Artifacts/" + threadId + "/report.md";
+      for (const version of ["first", "second"]) {
+        const stage = path.join(workingDirectory, ".synara-delivery-" + version);
+        const sourcePath = path.join(stage, "report.md");
+        yield* Effect.promise(async () => {
+          await fs.mkdir(stage, { recursive: true });
+          await fs.writeFile(sourcePath, version);
+        });
+        const result = yield* service.libraryAdd(
+          { projectId: groupId, requestId: version, sourcePath },
+          { kind: "worker", threadId, projectId: groupId, taskId: null },
+        );
+        assert.equal(result.path, file);
+      }
+      const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+      assert.equal((yield* libraryHistory(git, root, file)).length, 2);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
