@@ -104,8 +104,14 @@ describe("Hub work in the coordinator transcript", () => {
         request!.compareDocumentPosition(card!) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
 
+      const title = page.getByText("Fix login", { exact: true });
+      const queuedLeft = title.element().getBoundingClientRect().left;
       await page.getByRole("button", { name: "Complete work" }).click();
       await expect.element(page.getByText("Login repaired", { exact: true })).toBeInTheDocument();
+      expect(title.element().getBoundingClientRect().left).toBeCloseTo(queuedLeft);
+      const resultText = document.createRange();
+      resultText.selectNodeContents(page.getByText("Login repaired").element());
+      expect(resultText.getBoundingClientRect().left).toBeCloseTo(queuedLeft);
       await page.getByRole("button", { name: "Show progress for Fix login" }).click();
       await expect
         .element(page.getByRole("listitem", { name: "Verify login: completed" }))
