@@ -228,6 +228,7 @@ export function makePullRequestOperations(dependencies: {
           repository,
           number: input.number,
           action: input.action,
+          ...(input.expectedHeadSha ? { expectedHeadSha: input.expectedHeadSha } : {}),
           ...(input.mergeMethod ? { mergeMethod: input.mergeMethod } : {}),
         })
         .pipe(

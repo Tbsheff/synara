@@ -1619,6 +1619,30 @@ layer("GitHubCliLive", (it) => {
     }),
   );
 
+  it.effect("pins a verified PR merge to its head without an unguarded fallback", () =>
+    Effect.gen(function* () {
+      const gh = yield* GitHubCli;
+      const input = {
+        cwd: "/repo",
+        repository: "acme/app",
+        number: 9,
+        action: "merge" as const,
+        expectedHeadSha: "abcdef1",
+        mergeMethod: "squash" as const,
+      };
+      mockedRunProcess
+        .mockResolvedValueOnce(processResult("true\n"))
+        .mockResolvedValueOnce(processResult("false"));
+      expect(yield* gh.runPullRequestAction(input)).toEqual({ mergeOutcome: "merged" });
+      expect(mockedRunProcess.mock.calls[0]?.[1]).toContain("repos/acme/app/pulls/9/merge");
+      expect(mockedRunProcess.mock.calls[0]?.[2]?.stdin).toEqual(
+        JSON.stringify({ sha: "abcdef1", merge_method: "squash" }),
+      );
+      yield* Effect.flip(gh.runPullRequestAction(input));
+      expect(mockedRunProcess).toHaveBeenCalledTimes(2);
+    }),
+  );
+
   it.effect("falls back to the legacy merge path when async merge is unavailable", () =>
     Effect.gen(function* () {
       mockedRunProcess
