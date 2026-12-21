@@ -138,16 +138,10 @@ export function resolveActiveSingleChatRightSurface(input: {
   if (input.chatAuxiliarySurface === "environment" || input.chatAuxiliarySurface === "library") {
     return input.chatAuxiliarySurface;
   }
-  if (!input.hasHubCoordinator) {
+  if (!input.hasHubCoordinator || input.hubPanelClosed) {
     return null;
   }
-  if (input.activeHubWorkerThreadId !== null) {
-    return "hub-worker";
-  }
-  if (!input.hubPanelClosed) {
-    return "hub-panel";
-  }
-  return null;
+  return input.activeHubWorkerThreadId !== null ? "hub-worker" : "hub-panel";
 }
 
 export function resolveEffectiveChatAuxiliarySurface(input: {

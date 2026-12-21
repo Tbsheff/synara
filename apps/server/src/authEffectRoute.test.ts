@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +11,7 @@ import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
   ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
+  LIBRARY_SCREENSHOT_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
 } from "@synara/shared/binaryTransfer";
@@ -893,6 +895,91 @@ describe("binaryUploadEffectRouteLayer", () => {
       );
     } finally {
       fs.rmSync(config.stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("serves only PNG screenshots from the authenticated thread's Hub Library", async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-screenshot-"));
+    const projectId = ProjectId.makeUnsafe("group-1");
+    const root = path.join(stateDir, "project-context", projectId, "library");
+    const config = {
+      host: "0.0.0.0",
+      publicUrl: new URL("https://synara.example.test/"),
+      stateDir,
+      groupsWorkspaceRoot: stateDir,
+      studioWorkspaceRoot: stateDir,
+    } as ServerConfigShape;
+    try {
+      fs.mkdirSync(path.join(root, "shots"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".synara-library"), "synara-library\ngroup-1\n");
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const image = path.join(root, "shots", "one shot.png");
+      const other = path.join(stateDir, "project-context", "group-2", "library", "other.png");
+      fs.mkdirSync(path.dirname(other), { recursive: true });
+      fs.writeFileSync(other, png);
+      fs.writeFileSync(image, png);
+      fs.writeFileSync(path.join(root, "fake.png"), "not an image");
+      fs.symlinkSync(path.dirname(other), path.join(root, "escape"), "junction");
+      const src = pathToFileURL(image).href;
+      await withAuthEffectServer(
+        config,
+        makeServerAuth({ count: 0 }),
+        async (origin) => {
+          const load = (source: string, threadId = "coordinator", authorized = true) =>
+            fetch(
+              origin +
+                LIBRARY_SCREENSHOT_ROUTE_PATH +
+                "?" +
+                new URLSearchParams({ threadId, src: source, projectId: "group-2" }),
+              {
+                method: "POST",
+                headers: authorized ? { Authorization: "Bearer bearer-token" } : {},
+              },
+            );
+          for (const thread of ["coordinator", "worker"]) {
+            const result = await load(src, thread);
+            expect(result.status).toBe(200);
+            expect(result.headers.get("content-type")).toContain("image/png");
+            expect(Buffer.from(await result.arrayBuffer())).toEqual(png);
+          }
+          expect((await load(src, "coordinator", false)).status).toBe(401);
+          expect((await load(src, "unrelated")).status).toBe(404);
+          for (const denied of [
+            pathToFileURL(other).href,
+            pathToFileURL(path.join(root, "escape", "other.png")).href,
+            pathToFileURL(path.join(root, "fake.png")).href,
+            src.replace("shots/", "shots/%2e%2e/shots/"),
+            src.replace("shots/", "shots/../shots/"),
+            "file:///tmp/private.png",
+            src.replace("file:///", "file://host/"),
+            src + "?x",
+            src + ".svg",
+          ]) {
+            expect((await load(denied)).status, denied).toBe(404);
+          }
+        },
+        binaryUploadEffectRouteLayer,
+        {
+          projectAgentRepository: {
+            getConfigByCoordinatorThread: (id: string) =>
+              Effect.succeed(id === "coordinator" ? Option.some({ projectId }) : Option.none()),
+            findManagedWorkerByThread: (id: string) =>
+              Effect.succeed(id === "worker" ? Option.some({ projectId }) : Option.none()),
+            getConfig: () => Effect.succeed(Option.some({ projectId })),
+          } as unknown as ProjectAgentRepositoryShape,
+          snapshotQuery: {
+            getProjectShellById: () =>
+              Effect.succeed(
+                Option.some({ kind: "group", workspaceRoot: path.join(stateDir, "alpha") }),
+              ),
+          } as unknown as ProjectionSnapshotQueryShape,
+        },
+      );
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
     }
   });
 

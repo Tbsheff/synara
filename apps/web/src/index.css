@@ -1245,7 +1245,6 @@
   color-scheme: light;
   --radius: 0.625rem;
   --scroll-edge-fade-size: 1.5rem;
-  --radius-user-message: calc(var(--app-font-size-chat, 13px) * 1.625 / 2 + 0.625rem + 1px);
   --radius-user-message-multiline: calc(var(--app-font-size-chat, 13px) * 1.45);
   --font-ui-family: var(
     --theme-font-ui-family,
@@ -1604,7 +1603,7 @@ label:has(> select#reasoning-effort) select {
 
 .chat-markdown strong,
 .chat-markdown b {
-  font-weight: 500;
+  font-weight: 600;
   font-synthesis: none;
 }
 
@@ -2088,8 +2087,10 @@ label:has(> select#reasoning-effort) select {
 .chat-markdown .chat-markdown-codeblock {
   margin: 0.65rem 0;
   overflow: hidden;
-  border-radius: 0.65rem;
-  background: var(--app-chat-code-surface);
+  padding: 0.25rem;
+  border: 1px solid var(--color-border-light);
+  border-radius: 1rem;
+  background: var(--color-background-elevated-primary);
 }
 
 .chat-markdown .chat-markdown-codeblock__header {
@@ -2097,14 +2098,16 @@ label:has(> select#reasoning-effort) select {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.1rem 0.4rem 0.1rem 0.6rem;
+  min-height: 2rem;
+  padding-inline: 0.75rem 0.25rem;
+  margin-bottom: 0.25rem;
 }
 
 .chat-markdown .chat-markdown-codeblock__lang {
   min-width: 0;
   overflow: hidden;
-  font-family: var(--font-chat-code-family);
-  font-size: 0.72rem;
+  font-size: var(--app-font-size-chat-meta);
+  font-weight: 500;
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: var(--muted-foreground);
@@ -2163,6 +2166,9 @@ label:has(> select#reasoning-effort) select {
 }
 
 .chat-markdown .chat-markdown-codeblock__action {
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 0.75rem;
   color: var(--muted-foreground);
 }
 
@@ -2171,8 +2177,16 @@ label:has(> select#reasoning-effort) select {
   color: var(--foreground);
 }
 
+.chat-markdown .chat-markdown-codeblock__body {
+  overflow: hidden;
+  border-radius: 0.75rem;
+  background: var(--app-chat-code-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border-light);
+}
+
 .chat-markdown .chat-markdown-codeblock__body pre {
   margin: 0;
+  padding: 0.5rem 0.75rem;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -3784,6 +3798,25 @@ diffs-container {
   --composer-radius: 1.2rem;
 }
 
+.chat-thread-composer {
+  --composer-radius: 1rem;
+  --composer-action-size: 1.875rem;
+  --app-density-composer-editor-padding-top: var(
+    --app-density-composer-editor-padding-bottom,
+    0.5rem
+  );
+  --app-density-composer-editor-padding-x-end: var(
+    --app-density-composer-editor-padding-x,
+    0.75rem
+  );
+  --app-density-composer-footer-padding: var(--app-density-composer-footer-padding-end, 0.5rem);
+}
+
+.chat-thread-composer,
+.chat-thread-composer > [data-chat-composer-surface] {
+  corner-shape: round;
+}
+
 .chat-composer-shell,
 .chat-composer-surface,
 .chat-composer-stacked-top,
@@ -3807,8 +3840,6 @@ diffs-container {
     --color-border-light,
     color-mix(in srgb, var(--foreground) 8%, transparent)
   );
-  /* Resolved from the block composer's radius so the tray keeps rounded corners when a one-line composer becomes a pill inside it. */
-  --composer-tray-radius: calc(var(--composer-radius) + 0.25rem + 1px);
 }
 
 .dark {
@@ -3837,7 +3868,7 @@ diffs-container {
 }
 
 .chat-composer-shell[data-composer-tray] {
-  border-radius: var(--composer-tray-radius);
+  border-radius: calc(var(--composer-radius) + 0.25rem + 1px);
   padding: 0.25rem;
   border: 1px solid var(--composer-tray-border);
   background: var(--composer-tray-tone);

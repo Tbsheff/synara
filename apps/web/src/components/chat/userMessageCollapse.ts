@@ -16,16 +16,3 @@ export function userMessageLikelyOverflows(text: string): boolean {
   }
   return false;
 }
-
-const SINGLE_LINE_USER_MESSAGE_MAX_CHARS = 60;
-
-export function userMessageLikelySingleLine(text: string): boolean {
-  return text.length <= SINGLE_LINE_USER_MESSAGE_MAX_CHARS && !text.includes("\n");
-}
-
-export function isMultiLineUserMessageHeight(
-  contentHeightPx: number,
-  lineHeightPx: number,
-): boolean {
-  return contentHeightPx > lineHeightPx * 1.5;
-}

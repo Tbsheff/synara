@@ -32,6 +32,7 @@ export const StreamingInlineVisual = memo(function StreamingInlineVisual({
   }, [effectiveCode, isStreaming, settledParsed]);
   const actions = useMemo(
     () => ({
+      threadId: contextActions?.threadId,
       cwd: contextActions?.cwd ?? cwd,
       onSendChoice: contextActions?.onSendChoice,
       onOpenThread: contextActions?.onOpenThread,

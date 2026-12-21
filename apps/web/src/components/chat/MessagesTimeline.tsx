@@ -201,7 +201,6 @@ import {
   getChatTranscriptUserMessageLineHeightPx,
   getChatTranscriptUserMessageTextStyle,
   USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
-  USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
   USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME,
@@ -882,6 +881,7 @@ function resolveTimelineRowPaddingClass(
   isLiveTailAssistant: boolean,
 ): string | null {
   if (row.kind === "working") return "pb-1";
+  if (row.kind === "message" && row.message.role === "user") return "pb-1";
   if (yieldedToLiveToolCall) return null;
   if (isLiveTailAssistant) return "pb-3";
   if (row.kind === "work" || row.kind === "message-segment") return "pb-3.5";
@@ -1276,7 +1276,7 @@ function TimelineUserMessageFooter(props: {
       <p className={cn("tabular-nums", MESSAGE_HOVER_REVEAL_CLASS_NAME)}>
         {formatDayAwareTimestamp(createdAt, timestampFormat, undefined, formatLocale)}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-0.5">
         {copyText && (
           <MessageCopyButton text={copyText} className={MESSAGE_HOVER_REVEAL_CLASS_NAME} />
         )}
@@ -1342,7 +1342,7 @@ function TimelineAssistantMessageFooter(props: {
   if (!visible) return null;
   return (
     <div
-      className="mt-2 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
+      className="mt-1.5 flex flex-wrap items-center gap-0.5 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-1.5 [&>p]:ml-1"
       style={chatMessageFooterStyle}
     >
       {showCopy ? (
@@ -2699,8 +2699,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [onEmbeddedScrollIntent, suppressTailExpansionScroll],
   );
   const inlineVisualActions = useMemo(
-    () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice, onOpenThread }),
-    [markdownCwd, onSendVisualChoice, onOpenThread],
+    () => ({
+      threadId: threadId ? ThreadId.makeUnsafe(threadId) : undefined,
+      cwd: markdownCwd,
+      onSendChoice: onSendVisualChoice,
+      onOpenThread,
+    }),
+    [threadId, markdownCwd, onSendVisualChoice, onOpenThread],
   );
   const renderInlineVisual = useCallback(
     (visualId: string) => {
@@ -2900,7 +2905,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           </div>
         )}
         {row.turnHeader && (hasCollapsedWork || showsHeaderWithoutWork) && !conversationOnly && (
-          <div className="mb-3">
+          <div className="mb-1.5">
             {hasCollapsedWork ? (
               <Collapsible
                 className="group/collapsed-work"
@@ -2918,7 +2923,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     renderTrigger: (content) => (
                       <CollapsibleTrigger
                         // ChatView's click anchor keeps this trigger's screen position while the height animates, so opening must not tail-scroll.
-                        className="inline-flex min-w-0 items-center text-left transition-colors duration-200 hover:text-foreground"
+                        className="-ml-2 inline-flex min-w-0 max-w-full items-center rounded-[0.75rem] px-2 py-1 text-left leading-5 transition-colors duration-150 hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {content}
                       </CollapsibleTrigger>
@@ -2929,7 +2934,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   <div
                     className={disclosureContentClassName(
                       isCollapsedWorkExpanded,
-                      cn(WORK_ROW_STACK_CLASS_NAME, "mb-2.5"),
+                      cn(WORK_ROW_STACK_CLASS_NAME, "mt-2 border-l border-border pl-4"),
                     )}
                   >
                     {collapsedTurnLines(collapsedTurnItems, t).map((line) =>
@@ -2937,9 +2942,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     )}
                   </div>
                 </CollapsiblePanel>
-                {row.turnHeader.resumedBy?.length ? null : (
-                  <div className="h-px w-full bg-border" />
-                )}
               </Collapsible>
             ) : showsHeaderWithoutWork ? (
               <TurnHeaderLine
@@ -3192,8 +3194,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           <div className="flex w-full justify-end">
             <div
               className={cn(
-                "group flex flex-col items-end gap-px",
-                model.isEditingThisMessage ? "w-full max-w-full" : "max-w-[80%]",
+                "group flex flex-col items-end gap-1",
+                model.isEditingThisMessage ? "w-full max-w-full" : "max-w-[75%]",
               )}
             >
               {model.showCrossTaskOrigin ? null : (
@@ -4267,7 +4269,7 @@ const TimelineWorkingRow = memo(function TimelineWorkingRow(props: {
     <div
       ref={syncAnimationsToTimelineOrigin}
       className={cn(
-        "flex w-fit max-w-full items-center gap-1.5 py-0.5 leading-5 font-system-ui",
+        "flex w-fit max-w-full items-center gap-2 py-1 leading-5 font-system-ui",
         shimmers ? "shimmer-group" : null,
         MUTED_LABEL_TEXT_CLASS_NAME,
       )}
@@ -4852,7 +4854,7 @@ const UserMessageEditForm = memo(function UserMessageEditForm(props: {
       className={cn(
         "w-full",
         USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
-        USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
+        USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
         props.borderClassName,
         USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
       )}

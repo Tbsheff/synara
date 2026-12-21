@@ -343,13 +343,13 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
       client.clear();
     };
 
-    await expect.element(screen.getByRole("radio", { name: labels[0] })).toBeVisible();
+    await expect.element(screen.getByRole("tab", { name: labels[0] })).toBeVisible();
     await waitAnimationFrames();
 
     const card = document.querySelector<HTMLElement>("[data-inline-visual-blocks]")!;
     const below = document.querySelector<HTMLElement>('[data-testid="after-visual"]')!;
     const buttons = labels.map(
-      (label) => screen.getByRole("radio", { name: label }).element() as HTMLButtonElement,
+      (label) => screen.getByRole("tab", { name: label }).element() as HTMLButtonElement,
     );
     const initialHeight = card.getBoundingClientRect().height;
     const initialBelowTop = below.getBoundingClientRect().top;
@@ -368,7 +368,7 @@ it("keeps zero layout shift across 4-tab buttons and 3-tab capsule switches", as
 
     try {
       for (const label of [...labels.slice(1), labels[0]]) {
-        (screen.getByRole("radio", { name: label }).element() as HTMLButtonElement).click();
+        (screen.getByRole("tab", { name: label }).element() as HTMLButtonElement).click();
         await waitAnimationFrames();
 
         expect(card.getBoundingClientRect().height).toBeCloseTo(initialHeight, 2);
@@ -1690,3 +1690,65 @@ it("renders diff code under React.StrictMode on desktop widths without requiring
     )
     .toContain("afterValue");
 });
+
+it("loads both Library PNGs for the rendering thread and keeps the divider stable", async () => {
+  const png = await fetch(
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  ).then((response) => response.blob());
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
+    requests.push(new URL(input));
+    return new Response(png);
+  });
+  const before = "file:///state/project-context/hub/library/a%20b.png";
+  const after = "file:///state/project-context/hub/library/c.png";
+  const { screen } = await mountBlocks(
+    { blocks: [{ type: "image-compare", before: { src: before }, after: { src: after } }] },
+    vi.fn(),
+    undefined,
+    300,
+  );
+  const slider = screen.getByRole("slider", { name: "Compare before and after" });
+  await expect.element(slider).toBeVisible();
+  const images = screen.getByRole("img").elements() as HTMLImageElement[];
+  expect(images).toHaveLength(2);
+  await Promise.all(images.map((image) => image.decode()));
+  expect(requests.map((url) => url.searchParams.get("src")).toSorted()).toEqual([before, after]);
+  for (const url of requests) {
+    expect(url.pathname).toBe("/api/library/screenshot");
+    expect(url.searchParams.get("threadId")).toBe(THREAD_ID);
+  }
+  const handle = slider.element() as HTMLElement;
+  const frame = handle.parentElement!;
+  const rect = frame.getBoundingClientRect();
+  await userEvent.dragAndDrop(frame, frame, {
+    sourcePosition: { x: 145, y: 80 },
+    targetPosition: { x: 75, y: 80 },
+  });
+  expect(handle.getAttribute("aria-valuenow")).toBe("25");
+  handle.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(handle.getAttribute("aria-valuenow")).toBe("26");
+  await userEvent.keyboard("{End}");
+  expect(handle.getAttribute("aria-valuenow")).toBe("100");
+  expect(handle.getBoundingClientRect().right).toBeLessThanOrEqual(rect.right);
+  await userEvent.keyboard("{Home}");
+  expect(handle.getBoundingClientRect().left).toBeGreaterThanOrEqual(rect.left);
+  expect(frame.getBoundingClientRect().height).toBe(rect.height);
+});
+
+it.each(["file:///private/denied.png", "data:image/png;base64,invalid"])(
+  "replaces failed comparisons with a compact notice for %s",
+  async (src) => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+    const { screen } = await mountBlocks({
+      blocks: [{ type: "image-compare", before: { src }, after: { src } }],
+    });
+    const message = screen.getByText(/Check the links or Library access/);
+    await expect.element(message).toBeVisible();
+    expect(message.element().getBoundingClientRect().height).toBeLessThan(44);
+    expect(screen.getByRole("slider").elements()).toHaveLength(0);
+  },
+);
