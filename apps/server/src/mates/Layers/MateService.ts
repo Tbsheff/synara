@@ -144,6 +144,9 @@ import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
 import { summarizeChecks } from "../mergeProof.ts";
 import {
   directTaskPrBlocker,
+  hasBlockingPorcelainChanges,
+  hasExplicitPrPublishIntent,
+  mentionedPrNumbers,
   taskPrIntent,
   matchesTaskPrTarget,
   decideDirectMerge,
@@ -154,8 +157,8 @@ import {
   mergeCardId,
   pullRequestTextFor,
   SHIP_CARD_OPTION_ID,
-  SHIP_WINDOW_MS,
   SHIP_CARD_WAITING_NOTE,
+  SHIP_WINDOW_MS,
   shipCandidate,
   shipCardFor,
   shipCardId,
@@ -1382,6 +1385,23 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => [] as readonly OrchestrationMessage[]),
     );
 
+  const recentHumanSourceOf = (threadId: ThreadId, maxAgeMs: number) =>
+    Effect.gen(function* () {
+      const latest = (yield* threadMessages(threadId)).findLast(isHumanMessage);
+      if (!latest) return null;
+      const ageMs = Date.now() - Date.parse(latest.createdAt);
+      if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) return null;
+      return {
+        threadId,
+        messageId: latest.id,
+        turnId: latest.turnId,
+        text: latest.text,
+        attachments: [...(latest.attachments ?? [])],
+        createdAt: latest.createdAt,
+        updatedAt: latest.updatedAt,
+      } satisfies HubWorkSourceMessage;
+    });
+
   const isTaskWake = (mate: Mate, message: OrchestrationMessage) =>
     configOption(mate.id).pipe(
       Effect.map((config) => isHubWake(message, Option.getOrNull(config)?.automationId)),
@@ -1448,6 +1468,7 @@ const make = Effect.gen(function* () {
         const parent = reported[0];
         return {
           ...base,
+          taskContinuation: reported.length > 0 && reported.every((record) => record.humanRooted),
           chain: parent ? parent.chain.slice(0, -1) : base.chain,
           depth: parent ? Math.max(0, parent.depth - 1) : 0,
           sourceMessages: mergeSourceMessages(reported),
@@ -1536,10 +1557,26 @@ const make = Effect.gen(function* () {
       if (Option.isNone(turn)) return yield* callerFromMessage(mate, input.turnId, null);
       const messages = yield* threadMessages(input.threadId);
       const pending = messages.find((message) => message.id === turn.value.pendingMessageId);
-      const steered =
-        pending && !isHumanMessage(pending)
-          ? humanMessageSteeredIntoTurn(messages, turn.value)
-          : null;
+      const steered = pending ? humanMessageSteeredIntoTurn(messages, turn.value) : null;
+      if (pending && isHumanMessage(pending) && steered) {
+        const base = yield* callerFromMessage(mate, input.turnId, pending.id);
+        return {
+          ...base,
+          humanRooted: true,
+          sourceMessages: [
+            ...base.sourceMessages,
+            {
+              threadId: mate.threadId,
+              messageId: steered.id,
+              turnId: steered.turnId,
+              text: steered.text,
+              attachments: [...(steered.attachments ?? [])],
+              createdAt: steered.createdAt,
+              updatedAt: steered.updatedAt,
+            },
+          ],
+        };
+      }
       return yield* callerFromMessage(
         mate,
         input.turnId,
@@ -1913,7 +1950,12 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (caller.sourceMessages.length === 0) {
+      let sourceMessages = caller.sourceMessages;
+      if (sourceMessages.length === 0 && caller.taskContinuation) {
+        const recent = yield* recentHumanSourceOf(caller.mate.threadId, OWN_TASK_RECAP_MAX_AGE_MS);
+        if (recent) sourceMessages = [recent];
+      }
+      if (sourceMessages.length === 0) {
         return yield* Effect.fail(
           fail(
             "No user request stands behind this turn; ask the user before delegating.",
@@ -1977,7 +2019,7 @@ const make = Effect.gen(function* () {
       const selfStartRefused = yield* selfStartRefusal({
         callerThreadId: caller.mate.threadId,
         callerTurnId: caller.turnId,
-        sourceMessageIds: caller.sourceMessages.map((source) => source.messageId),
+        sourceMessageIds: sourceMessages.map((source) => source.messageId),
       });
       if (selfStartRefused) return yield* Effect.fail(fail(selfStartRefused, "limit"));
       const now = isoNow();
@@ -2011,7 +2053,7 @@ const make = Effect.gen(function* () {
           },
           MATE_BRIEF_MAX_LENGTH,
         ),
-        sourceMessages: caller.sourceMessages,
+        sourceMessages,
         humanRooted: caller.humanRooted,
         state: target.autonomy === "ask" ? "awaiting-start" : "sent",
         resultSummary: null,
@@ -2705,6 +2747,7 @@ const make = Effect.gen(function* () {
           ? A
           : never;
         readonly pushRemoteName: string | null;
+        readonly allowDirtyWorkingTree: boolean;
       }
     | { readonly ready: false; readonly reason: string }
   > =>
@@ -2715,6 +2758,37 @@ const make = Effect.gen(function* () {
       }
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
+      let hasWorkingTreeChanges = details.hasWorkingTreeChanges;
+      let allowDirtyWorkingTree = false;
+      if (hasWorkingTreeChanges) {
+        const dirtyCheck = yield* git
+          .execute({
+            operation: "mates.ship.dirtyCheck",
+            cwd,
+            args: [
+              "--no-optional-locks",
+              "-c",
+              "core.fsmonitor=false",
+              "status",
+              "--porcelain=v1",
+              "-z",
+            ],
+            allowNonZeroExit: true,
+            timeoutMs: 5_000,
+            maxOutputBytes: 65_536,
+            outputMode: "truncate",
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          dirtyCheck &&
+          dirtyCheck.code === 0 &&
+          dirtyCheck.stdoutTruncated !== true &&
+          hasBlockingPorcelainChanges(dirtyCheck.stdout) === false
+        ) {
+          hasWorkingTreeChanges = false;
+          allowDirtyWorkingTree = true;
+        }
+      }
       const upstreamRemote =
         details.upstreamRef && details.upstreamRef.includes("/")
           ? details.upstreamRef.slice(0, details.upstreamRef.indexOf("/"))
@@ -2755,7 +2829,7 @@ const make = Effect.gen(function* () {
         isDefaultBranch: details.isDefaultBranch,
         upstreamRef: details.upstreamRef,
         hasRemote,
-        hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+        hasWorkingTreeChanges,
         aheadCount: details.aheadCount,
         behindCount: details.behindCount ?? 0,
         ...(options?.allowZeroAhead ? { allowZeroAhead: true } : {}),
@@ -2770,7 +2844,7 @@ const make = Effect.gen(function* () {
         });
         return { ready: false, reason: readiness.reason } as const;
       }
-      return { ready: true, details, pushRemoteName } as const;
+      return { ready: true, details, pushRemoteName, allowDirtyWorkingTree } as const;
     }).pipe(
       Effect.catch((error: unknown) => {
         const message =
@@ -2796,7 +2870,8 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
-      if (!(yield* shipGitReady(mate, shell))) return null;
+      const readiness = yield* shipGitReadiness(mate, shell);
+      if (!readiness.ready) return null;
       const cwd = shell.worktreePath;
       if (expectedHeadSha) {
         const currentHeadSha = yield* readLocalHeadSha(cwd);
@@ -2820,6 +2895,7 @@ const make = Effect.gen(function* () {
         threadId: shell.id,
         prTitle: text.title,
         prBody: text.body,
+        ...(readiness.allowDirtyWorkingTree ? { allowDirtyWorkingTree: true } : {}),
       });
       const pr = pullRequestFromGitActionResult(result);
       if (!pr) {
@@ -2862,6 +2938,7 @@ const make = Effect.gen(function* () {
     input: {
       readonly prNumber: number;
       readonly expectedLocalHeadSha: string;
+      readonly allowDirtyWorkingTree?: boolean;
     },
   ) =>
     Effect.gen(function* () {
@@ -2884,6 +2961,7 @@ const make = Effect.gen(function* () {
           cwd,
           action: "push",
           threadId: shell.id,
+          ...(input.allowDirtyWorkingTree ? { allowDirtyWorkingTree: true } : {}),
         })
         .pipe(
           Effect.mapError((error) => {
@@ -3000,32 +3078,141 @@ const make = Effect.gen(function* () {
           ? { expectedLocalHeadSha: expected.expectedLocalHeadSha }
           : {}),
       });
-      return { decision, detail } as const;
+      return { decision, detail, allowDirtyWorkingTree: readiness.allowDirtyWorkingTree } as const;
     });
 
-  const currentTaskSource = (owner: Mate, item: HubWorkRecord, items: readonly HubWorkRecord[]) =>
+  const newestSourcesByThread = (sources: readonly HubWorkSourceMessage[]) => {
+    const newest = new Map<ThreadId, HubWorkSourceMessage>();
+    for (const source of sources) {
+      const previous = newest.get(source.threadId);
+      if (!previous || Date.parse(source.createdAt) >= Date.parse(previous.createdAt)) {
+        newest.set(source.threadId, source);
+      }
+    }
+    return newest;
+  };
+
+  const sourcesMatchLatestHuman = (newestByThread: ReadonlyMap<ThreadId, HubWorkSourceMessage>) =>
     Effect.gen(function* () {
-      if (
-        item.sourceMessages.length !== 1 ||
-        item.sourceThreadId !== owner.threadId ||
-        !withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs: Date.now() })
-      )
+      for (const [sourceThreadId, newestSource] of newestByThread) {
+        const latest = (yield* threadMessages(sourceThreadId)).findLast(isHumanMessage);
+        if (
+          !latest ||
+          latest.id !== newestSource.messageId ||
+          latest.text !== newestSource.text ||
+          latest.turnId !== newestSource.turnId
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+  const delegatedContinuationSource = (
+    caller: MateCaller,
+    operation: "publish" | "merge",
+    linkedPrNumber: number | null,
+    nowMs: number,
+  ) =>
+    Effect.gen(function* () {
+      const delegatedLatest = caller.sourceMessages.at(-1)!;
+      const ageMs = nowMs - Date.parse(delegatedLatest.createdAt);
+      if (!Number.isFinite(ageMs) || ageMs > SHIP_WINDOW_MS) return null;
+      if (!(yield* sourcesMatchLatestHuman(newestSourcesByThread(caller.sourceMessages)))) {
         return null;
-      const source = ownSourceOf(owner, item);
+      }
+      const ok =
+        operation === "merge"
+          ? taskPrIntent(delegatedLatest.text, "merge", linkedPrNumber) &&
+            linkedPrNumber !== null &&
+            mentionedPrNumbers(delegatedLatest.text).includes(linkedPrNumber)
+          : hasExplicitPrPublishIntent(caller.sourceMessages, linkedPrNumber);
+      return ok ? caller.sourceMessages : null;
+    });
+
+  const canContinueMergeFor = (input: {
+    readonly caller: MateCaller;
+    readonly item: HubWorkRecord;
+    readonly items: readonly HubWorkRecord[];
+    readonly latest: OrchestrationMessage;
+    readonly linkedPrNumber: number | null;
+  }) => {
+    const { caller, item, items, latest, linkedPrNumber } = input;
+    const matchesItemSource =
+      item.sourceThreadId === caller.mate.threadId &&
+      item.sourceMessages.some(
+        (message) =>
+          message.threadId === caller.mate.threadId &&
+          message.messageId === latest.id &&
+          message.text === latest.text &&
+          message.turnId === latest.turnId,
+      );
+    const hasExplicitPrNumber =
+      linkedPrNumber !== null && mentionedPrNumbers(latest.text).includes(linkedPrNumber);
+    if (hasExplicitPrNumber) {
+      return (
+        matchesItemSource || caller.sourceMessages.some((source) => source.messageId === latest.id)
+      );
+    }
+    const sameMessageItems = items.filter((other) =>
+      other.sourceMessages.some((message) => message.messageId === latest.id),
+    );
+    return (
+      matchesItemSource &&
+      item.projectId === caller.mate.id &&
+      item.sourceMessages.length === 1 &&
+      sameMessageItems.length === 1
+    );
+  };
+
+  const continuationTaskSource = (
+    caller: MateCaller,
+    item: HubWorkRecord,
+    items: readonly HubWorkRecord[],
+    operation: "publish" | "merge",
+    linkedPrNumber: number | null,
+  ): Effect.Effect<readonly HubWorkSourceMessage[] | null> =>
+    Effect.gen(function* () {
+      const nowMs = Date.now();
+      if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) return null;
       if (
-        !source ||
-        items.filter((other) =>
-          other.sourceMessages.some((message) => message.messageId === source.messageId),
-        ).length !== 1
-      )
+        caller.sourceMessages.length > 0 &&
+        caller.sourceMessages.every((source) => source.threadId !== caller.mate.threadId)
+      ) {
+        return yield* delegatedContinuationSource(caller, operation, linkedPrNumber, nowMs);
+      }
+      const latest = (yield* threadMessages(caller.mate.threadId)).findLast(isHumanMessage);
+      if (!latest) return null;
+      const matchesOwnTaskSource =
+        item.sourceThreadId === caller.mate.threadId &&
+        item.sourceMessages.some(
+          (message) =>
+            message.threadId === caller.mate.threadId &&
+            message.messageId === latest.id &&
+            message.text === latest.text &&
+            message.turnId === latest.turnId,
+        );
+      const latestAgeMs = nowMs - Date.parse(latest.createdAt);
+      if (!matchesOwnTaskSource && (!Number.isFinite(latestAgeMs) || latestAgeMs > SHIP_WINDOW_MS))
         return null;
-      const latest = (yield* threadMessages(owner.threadId)).findLast(isHumanMessage);
-      return latest &&
-        latest.id === source.messageId &&
-        latest.text === source.text &&
-        latest.turnId === source.turnId
-        ? source
-        : null;
+      if (
+        operation === "merge" &&
+        !canContinueMergeFor({ caller, item, items, latest, linkedPrNumber })
+      ) {
+        return null;
+      }
+      if (!taskPrIntent(latest.text, operation, linkedPrNumber)) return null;
+      return [
+        {
+          threadId: caller.mate.threadId,
+          messageId: latest.id,
+          turnId: latest.turnId,
+          text: latest.text,
+          attachments: [...(latest.attachments ?? [])],
+          createdAt: latest.createdAt,
+          updatedAt: latest.updatedAt,
+        } satisfies HubWorkSourceMessage,
+      ];
     });
 
   const confirmsPublication = (
@@ -3128,20 +3315,24 @@ const make = Effect.gen(function* () {
     publication?: Publication,
   ) =>
     Effect.gen(function* () {
-      const [source] = caller.sourceMessages;
-      if (!source || caller.sourceMessages.length !== 1)
+      if (
+        caller.sourceMessages.length === 0 ||
+        (operation === "merge" && caller.sourceMessages.length !== 1)
+      )
         return "One current human request is required.";
       if (caller.mate.autonomy === "ask") return "The calling mate requires approval.";
-      const messages = yield* threadMessages(source.threadId);
-      const latest = messages.findLast(isHumanMessage);
-      if (
-        !latest ||
-        latest.id !== source.messageId ||
-        latest.text !== source.text ||
-        latest.turnId !== source.turnId
-      )
-        return "The original request changed or is no longer current.";
+      const newestByThread = newestSourcesByThread(caller.sourceMessages);
       if (publication) {
+        const source = caller.sourceMessages[0]!;
+        const messages = yield* threadMessages(source.threadId);
+        const latest = messages.findLast(isHumanMessage);
+        if (
+          !latest ||
+          latest.id !== source.messageId ||
+          latest.text !== source.text ||
+          latest.turnId !== source.turnId
+        )
+          return "The original request changed or is no longer current.";
         const reason = yield* publicationBlocker(
           publication,
           caller,
@@ -3151,18 +3342,25 @@ const make = Effect.gen(function* () {
           source,
         );
         if (reason) return reason;
+      } else if (!(yield* sourcesMatchLatestHuman(newestByThread))) {
+        return "The original request changed or is no longer current.";
       }
       const callerShell = Option.getOrNull(yield* threadShellOption(caller.mate.threadId));
-      const sourceShell =
-        source.threadId === caller.mate.threadId
-          ? callerShell
-          : Option.getOrNull(yield* threadShellOption(source.threadId));
+      const sourceRuntimeModes = yield* Effect.forEach(
+        [...newestByThread.keys()],
+        (sourceThreadId) =>
+          sourceThreadId === caller.mate.threadId
+            ? Effect.succeed(callerShell?.runtimeMode ?? null)
+            : threadShellOption(sourceThreadId).pipe(
+                Effect.map((shell) => (Option.isSome(shell) ? shell.value.runtimeMode : null)),
+              ),
+      );
       return directTaskPrBlocker({
         operation,
         number,
         humanRooted: caller.humanRooted,
         callerRuntimeMode: callerShell?.runtimeMode ?? null,
-        sourceRuntimeModes: [sourceShell?.runtimeMode ?? null],
+        sourceRuntimeModes,
         ownerAutonomy: owner.autonomy,
         sourceMessages: publication ? [publication.source] : caller.sourceMessages,
       });
@@ -3319,7 +3517,12 @@ const make = Effect.gen(function* () {
       if (linkedPr.state !== "open") {
         return { status: "linked", url: linkedPr.url, state: linkedPr.state } as const;
       }
-      const { decision, detail } = yield* evaluateTaskPrUpdate(owner, item, shell, linkedPr);
+      const { decision, detail, allowDirtyWorkingTree } = yield* evaluateTaskPrUpdate(
+        owner,
+        item,
+        shell,
+        linkedPr,
+      );
       if (decision.action === "noop") {
         const head = detail.commits.at(-1)?.oid;
         if (
@@ -3375,6 +3578,7 @@ const make = Effect.gen(function* () {
       yield* pushTaskPrUpdate(owner, shell, {
         prNumber: detail.number,
         expectedLocalHeadSha: decision.localHeadSha,
+        allowDirtyWorkingTree,
       });
       if (!(yield* directPrBlockerFor(caller, owner, detail.number, "merge"))) {
         recordPublication(caller, item, shell, detail, decision.prHeadSha, decision.localHeadSha);
@@ -3617,7 +3821,7 @@ const make = Effect.gen(function* () {
     });
 
   const requestTaskPr: MateServiceShape["requestTaskPr"] = ({
-    caller: requestCaller,
+    caller,
     threadId,
     assertActive,
     operation = "publish",
@@ -3625,9 +3829,8 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* requireEnabled;
       if (
-        !requestCaller.turnId ||
-        (!requestCaller.taskContinuation &&
-          (!requestCaller.humanRooted || requestCaller.sourceMessages.length === 0))
+        !caller.turnId ||
+        (!caller.taskContinuation && (!caller.humanRooted || caller.sourceMessages.length === 0))
       ) {
         return yield* Effect.fail(fail("A user request is required for a task PR.", "forbidden"));
       }
@@ -3635,26 +3838,6 @@ const make = Effect.gen(function* () {
         .findByWorker(threadId)
         .pipe(Effect.mapError(toServiceError("Could not load the task.")));
       if (!item) return yield* Effect.fail(fail("Mate task not found.", "not-found"));
-      let caller = requestCaller;
-      if (caller.taskContinuation) {
-        const source = yield* currentTaskSource(
-          caller.mate,
-          item,
-          yield* listItems(caller.mate.id),
-        );
-        if (
-          !source ||
-          item.projectId !== caller.mate.id ||
-          (caller.sourceMessages.length &&
-            caller.sourceMessages[0]?.messageId !== source.messageId) ||
-          !taskPrIntent(source.text, operation)
-        ) {
-          return yield* Effect.fail(
-            fail("No current user request for this task operation.", "forbidden"),
-          );
-        }
-        caller = { ...caller, humanRooted: true, sourceMessages: [source] };
-      }
       const scope = caller.mate.scope.projects;
       if (scope !== "all" && !scope.includes(item.targetProjectId)) {
         return yield* Effect.fail(fail("The task is outside your project scope.", "forbidden"));
@@ -3665,11 +3848,6 @@ const make = Effect.gen(function* () {
       const owner = yield* requireMate(item.projectId);
       if (owner.status === "paused")
         return yield* Effect.fail(fail("The mate is paused.", "conflict"));
-      const requestCreatedAt = caller.sourceMessages.reduce(
-        (latest, message) =>
-          Date.parse(message.createdAt) > Date.parse(latest) ? message.createdAt : latest,
-        caller.sourceMessages[0]!.createdAt,
-      );
       return yield* Effect.gen(function* () {
         const shell = yield* requireTaskShell(threadId);
         if (shell.projectId !== item.targetProjectId || item.sourceThreadId !== owner.threadId) {
@@ -3678,18 +3856,39 @@ const make = Effect.gen(function* () {
           );
         }
         const linkedPr = shell.lastKnownPr ?? null;
+        let effectiveCaller = caller;
+        if (effectiveCaller.taskContinuation) {
+          const sources = yield* continuationTaskSource(
+            effectiveCaller,
+            item,
+            yield* listItems(item.projectId),
+            operation,
+            linkedPr?.number ?? null,
+          );
+          if (!sources || sources.length === 0) {
+            return yield* Effect.fail(
+              fail("No current user request for this task operation.", "forbidden"),
+            );
+          }
+          effectiveCaller = { ...effectiveCaller, humanRooted: true, sourceMessages: sources };
+        }
+        const requestCreatedAt = effectiveCaller.sourceMessages.reduce(
+          (latest, message) =>
+            Date.parse(message.createdAt) > Date.parse(latest) ? message.createdAt : latest,
+          effectiveCaller.sourceMessages[0]!.createdAt,
+        );
         if (
-          caller.sourceMessages.some(
-            (source) => !matchesTaskPrTarget(source.text, linkedPr?.number ?? null),
+          !effectiveCaller.sourceMessages.some((source) =>
+            matchesTaskPrTarget(source.text, linkedPr?.number ?? null),
           )
         ) {
           return yield* Effect.fail(fail("The requested PR does not match this task.", "conflict"));
         }
         if (operation === "merge")
-          return yield* requestTaskMergeLocked(caller, owner, item, shell, assertActive);
+          return yield* requestTaskMergeLocked(effectiveCaller, owner, item, shell, assertActive);
         return linkedPr
           ? yield* requestLinkedPrUpdateLocked({
-              caller,
+              caller: effectiveCaller,
               owner,
               item,
               shell,
@@ -3698,7 +3897,7 @@ const make = Effect.gen(function* () {
               assertActive,
             })
           : yield* requestNewTaskPrLocked({
-              caller,
+              caller: effectiveCaller,
               owner,
               item,
               shell,
@@ -3781,10 +3980,23 @@ const make = Effect.gen(function* () {
         mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr });
       const shipDue = candidate.ship && !shipTried.has(shell.id);
       if (!mergeDue && !shipDue) return;
-      const source = yield* currentTaskSource(mate, item, items);
+      const source = yield* continuationTaskSource(
+        {
+          mate,
+          turnId: null,
+          delegationId: null,
+          chain: [mate.id],
+          depth: 0,
+          humanRooted: false,
+          sourceMessages: [],
+        },
+        item,
+        items,
+        pr ? "merge" : "publish",
+        pr?.number ?? null,
+      );
       if (
         source &&
-        taskPrIntent(source.text, pr ? "merge" : "publish", pr?.number ?? null) &&
         mate.autonomy !== "ask" &&
         Option.getOrNull(yield* threadShellOption(mate.threadId))?.runtimeMode === "full-access"
       )
@@ -4626,10 +4838,16 @@ const make = Effect.gen(function* () {
         );
       }
       shipNotes.delete(shell.id);
-      const { decision, detail } = yield* evaluateTaskPrUpdate(mate, item, shell, linkedPr, {
-        expectedPrHeadSha: pr.headSha,
-        expectedLocalHeadSha: pr.localHeadSha,
-      });
+      const { decision, detail, allowDirtyWorkingTree } = yield* evaluateTaskPrUpdate(
+        mate,
+        item,
+        shell,
+        linkedPr,
+        {
+          expectedPrHeadSha: pr.headSha,
+          expectedLocalHeadSha: pr.localHeadSha,
+        },
+      );
       if (decision.action === "noop") return;
       if (decision.action === "refuse") {
         return yield* Effect.fail(fail(`Synara did not push it: ${decision.reason}`, "conflict"));
@@ -4637,6 +4855,7 @@ const make = Effect.gen(function* () {
       yield* pushTaskPrUpdate(mate, shell, {
         prNumber: detail.number,
         expectedLocalHeadSha: decision.localHeadSha,
+        allowDirtyWorkingTree,
       });
     });
 
@@ -5011,7 +5230,12 @@ const make = Effect.gen(function* () {
       const caller = yield* resolveCaller({ threadId: input.callerThreadId, turnId }).pipe(
         Effect.orElseSucceed(() => null),
       );
-      if (!caller || !caller.humanRooted) return null;
+      if (!caller) return null;
+      const mayContinueInFullAccess =
+        caller.taskContinuation === true &&
+        shell.value.runtimeMode === "full-access" &&
+        caller.sourceMessages.length > 0;
+      if (!caller.humanRooted && !mayContinueInFullAccess) return null;
       return { mateId: caller.mate.id, mateName: caller.mate.name };
     });
 
@@ -5036,6 +5260,56 @@ const make = Effect.gen(function* () {
         payload: { mateId: profile.projectId, mateName, action: input.action, createdAt: isoNow() },
       });
     }).pipe(Effect.catch(() => Effect.void));
+
+  const openDelegationForWake = (mateId: ProjectId, message: OrchestrationMessage) =>
+    Effect.gen(function* () {
+      const candidates = (yield* activeDelegationsOrEmpty()).filter(
+        (record) => record.toMateId === mateId && record.settledAt === null,
+      );
+      if (candidates.length === 0) return null;
+      if (candidates.length === 1) return candidates[0]!;
+      const items = yield* listItems(mateId).pipe(Effect.orElseSucceed(() => []));
+      return (
+        candidates.find((record) =>
+          items.some(
+            (item) =>
+              record.taskIds.includes(item.id) &&
+              (message.text.includes(item.id) || message.text.includes(item.title)),
+          ),
+        ) ??
+        candidates.toSorted(
+          (left, right) =>
+            Date.parse(right.startedAt ?? right.createdAt) -
+            Date.parse(left.startedAt ?? left.createdAt),
+        )[0] ??
+        null
+      );
+    });
+
+  const hubWakeDelegatedSources = (messageId: string) =>
+    Effect.gen(function* () {
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.mapError(toServiceError("Could not list mates.")));
+      for (const profile of profiles) {
+        const config = yield* configOption(profile.projectId).pipe(
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isNone(config) || !config.value.automationId) continue;
+        const message = (yield* threadMessages(config.value.coordinatorThreadId)).find(
+          (entry) => entry.id === messageId,
+        );
+        if (!message || !isHubWake(message, config.value.automationId)) continue;
+        const open = yield* openDelegationForWake(profile.projectId, message);
+        if (open && open.sourceMessages.length > 0) return open.sourceMessages;
+        const recent = yield* recentHumanSourceOf(
+          config.value.coordinatorThreadId,
+          OWN_TASK_RECAP_MAX_AGE_MS,
+        );
+        return recent ? [recent] : null;
+      }
+      return null;
+    });
 
   const delegatedSources: MateServiceShape["delegatedSources"] = (messageId) =>
     Effect.gen(function* () {
@@ -5063,10 +5337,9 @@ const make = Effect.gen(function* () {
         const records = yield* repository
           .listDelegationsByReportMessage(messageId)
           .pipe(Effect.mapError(toServiceError("Could not load the report.")));
-        if (records.length === 0) return null;
-        return mergeSourceMessages(records);
+        return records.length === 0 ? null : mergeSourceMessages(records);
       }
-      return null;
+      return yield* hubWakeDelegatedSources(messageId);
     });
 
   const isMateProject: MateServiceShape["isMateProject"] = (projectId) =>

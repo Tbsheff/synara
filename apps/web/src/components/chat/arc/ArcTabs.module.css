@@ -169,6 +169,13 @@
   display: none;
 }
 
+@layer base {
+  .reserveSpace > .panel[hidden] {
+    display: flex !important;
+    visibility: hidden;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .trigger,
   .scrollButton {

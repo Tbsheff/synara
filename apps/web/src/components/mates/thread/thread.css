@@ -16,7 +16,7 @@
   --thread-top: var(--hb-bar);
   --thread-bottom: 0px;
   --thread-inline: var(--hb-gutter);
-  --thread-column: min(100cqw, calc(var(--app-chat-max-width, 46rem) + 2 * var(--hb-gutter)));
+  --thread-column: min(100cqw, calc(var(--app-chat-max-width, 42rem) + 2 * var(--hb-gutter)));
   --hb-bubble-max: calc((var(--thread-column) - 2 * var(--hb-gutter)) * 0.74);
   --hb-choice: var(--hb-bubble-max);
   --hb-bubble-line: calc(var(--app-font-size-chat) * 1.38);

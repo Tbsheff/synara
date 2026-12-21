@@ -7136,6 +7136,7 @@ const ChatView = memo(function ChatView({
           <div
             className={cn(
               COMPOSER_INPUT_SHELL_CLASS_NAME,
+              "chat-thread-composer",
               composerProviderState.composerFrameClassName,
               composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
               isSidechatExpired && "pointer-events-none opacity-60",
@@ -7150,6 +7151,7 @@ const ChatView = memo(function ChatView({
               data-chat-composer-surface=""
               className={cn(
                 COMPOSER_INPUT_SURFACE_CLASS_NAME,
+                "shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 dark:shadow-none",
                 composerProviderState.composerSurfaceClassName,
                 composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
               )}

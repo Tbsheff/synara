@@ -651,8 +651,7 @@ export const MessageTrail = memo(function MessageTrail({
         {
           "--message-trail-content-inset": `${contentInsetRightPx}px`,
           width: RAIL_WIDTH_PX,
-          // CSS resolves rem, percentages and live preference changes; observe this constrained box rather than assume a fixed 46rem column.
-          maxWidth: `max(0px, calc((100% - var(--app-chat-max-width, 46rem) - var(--message-trail-content-inset)) / 2 - ${RAIL_CONTENT_CLEARANCE_PX}px))`,
+          maxWidth: `max(0px, calc((100% - var(--app-chat-max-width, 42rem) - var(--message-trail-content-inset)) / 2 - ${RAIL_CONTENT_CLEARANCE_PX}px))`,
         } as CSSProperties
       }
     >
