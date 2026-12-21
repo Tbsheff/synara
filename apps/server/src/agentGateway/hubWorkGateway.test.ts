@@ -234,6 +234,39 @@ function harness(
 }
 
 tests("Hub work gateway integration", (it) => {
+  it.effect("passes Full Access to Mate worktrees and preserves an explicit narrower mode", () =>
+    Effect.gen(function* () {
+      const mate = yield* harness("mate-worktree-mode", { mate: true });
+      mate.setRuntimeMode("full-access");
+      const result = yield* mate.gateway.submit(
+        {
+          ...mate.input,
+          threads: [
+            { ...mate.input.threads[0]!, environment: "worktree" },
+            {
+              ...mate.input.threads[1]!,
+              environment: "worktree",
+              runtimeMode: "approval-required",
+            },
+          ],
+        },
+        mate.context,
+      );
+      assert.notEqual(result?.isError, true);
+      const records = yield* mate.repository.list(mate.projectId);
+      assert.deepEqual(
+        records.map((record) => record.creationSpec.runtimeMode),
+        ["full-access", "approval-required"],
+      );
+      yield* mate.gateway.tick;
+      assert.equal(mate.calls[0]!.threads[0]!.runtimeMode, "full-access");
+      assert.equal(mate.calls[0]!.threads[0]!.environment, "worktree");
+      yield* mate.gateway.service.setState({ workItemId: records[0]!.id, state: "completed" });
+      yield* mate.gateway.tick;
+      assert.equal(mate.calls[1]!.threads[0]!.runtimeMode, "approval-required");
+    }),
+  );
+
   it.effect("pauses Mate work during an Alto lapse and lets ordinary Hubs continue", () =>
     Effect.gen(function* () {
       let pro = false;

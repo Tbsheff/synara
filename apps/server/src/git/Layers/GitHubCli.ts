@@ -2375,6 +2375,38 @@ const makeGitHubCli = Effect.gen(function* () {
             const reference = String(input.number);
             const repoArgs = ["--repo", repositorySelector(repository)];
             if (input.action === "merge") {
+              if (input.expectedHeadSha) {
+                return execute({
+                  cwd: input.cwd,
+                  args: [
+                    "api",
+                    "--hostname",
+                    GITHUB_HOST,
+                    "--method",
+                    "PUT",
+                    `repos/${repository}/pulls/${input.number}/merge`,
+                    "--input",
+                    "-",
+                    "--jq",
+                    ".merged",
+                  ],
+                  stdin: JSON.stringify({
+                    sha: input.expectedHeadSha,
+                    merge_method: input.mergeMethod ?? "merge",
+                  }),
+                }).pipe(
+                  Effect.flatMap((result) =>
+                    result.stdout.trim() === "true"
+                      ? Effect.succeed({ mergeOutcome: "merged" as const })
+                      : Effect.fail(
+                          new GitHubCliError({
+                            operation: "runPullRequestAction",
+                            detail: "GitHub did not confirm the merge.",
+                          }),
+                        ),
+                  ),
+                );
+              }
               return runAsyncPullRequestMerge({
                 cwd: input.cwd,
                 repository,

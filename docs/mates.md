@@ -167,20 +167,31 @@ A window closed on the Mates page reopens there, on the same mate.
    recaps still owed for tasks that had already ended. Stopping a recap turn ends that recap: no
    second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
-   has commits, the mate's chat asks **Open a pull request for \<branch\> in \<project\>?** with
+   has commits, the mate's chat normally asks **Open a pull request for \<branch\> in \<project\>?** with
    **Yes now** and **Not now**. The automatic question appears once per task and never pushes on its own. You can also ask a mate
    to open or update a PR for an existing task, even after the first hour. If a linked open PR is already at the worktree's exact
    head commit, Synara returns the linked PR without pushing; if the matching clean worktree has new fast-forward commits ahead of
    the live PR head (verified against repository, branch, and ancestry, with no force-push), Synara either asks on a card in the
    owning mate's chat or, when the user's chat is in Full Access mode (`full-access`) with an explicit human request and the owning
-   mate is not set to ask-before-starting, opens or pushes the update directly without a redundant card. Automations, reports, and
-   non-human turns can never authorize publishing. After **Not now**, only a later user request can
+   mate is not set to ask-before-starting, opens or pushes the update directly without a redundant card.
+   A task recap or configured Hub wake can continue the task's original request in that hour if it
+   still matches your latest message and that message identifies one task. The scan itself never writes to GitHub. Reports and automation
+   text cannot grant permission. Publication alone never authorizes a merge. After **Not now**, only a later user request can
    ask or publish again. No new task is needed. **Yes now** checks the task and exact commits again, pushes the branch
    and opens or updates its pull request, linked to the task's chat; if it cannot, it
    says why and the card stays open. Synara never pushes the default branch, a branch that tracks
    another branch, a behind or diverged branch, or a worktree with uncommitted changes, and does not ask for projects without a
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
-   open and ready for review, the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
+   open and ready for review, the mate can use a separate explicit merge request under the same
+   Full Access rules. Synara verifies the linked repository, branch, base and exact worktree head.
+   “Cut a PR and merge it then rebuild” requests both operations. The mate must verify the PR
+   before it calls merge. “I approve” alone cannot authorize a merge. It can continue an explicit
+   merge request only as the next human turn in the same chat, within an hour of the request,
+   after Synara published or verified one task PR and the completed reply identified it by URL. Synara checks
+   the original message, task, repository, branch, base, PR and commit again. A server restart
+   clears this record. Ask explicitly to merge the linked PR if the record is missing.
+   A direct merge uses GitHub's head check and stops if GitHub requires a merge queue.
+   Otherwise the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
    question was about and only a pull request GitHub can merge (no conflicts, not behind, not
    blocked); with the merge proof on, its rule applies instead (see below). The answered card says
    whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
@@ -253,8 +264,8 @@ Off by default (Settings → Mates → **Merge proof**). When on, a task with a 
 **Merge PR #N into base?** in its side panel. Merge is enabled only when the required checks are green on the
 current head, the branch is up to date with its base and the whole diff could be read; **Update branch** brings it up to date
 first. Red flags from the diff (tests removed or skipped, assertions removed, failures ignored,
-CI test steps removed) are always shown. A mate never merges: only your press does, here or on
-**Yes, merge** in the mate's chat, which follows the same rule while the merge proof is on.
+CI test steps removed) are always shown. The same proof applies to an explicitly requested direct merge
+and to **Yes, merge** in the mate's chat.
 
 ## On the iPhone
 

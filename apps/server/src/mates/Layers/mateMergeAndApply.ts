@@ -121,6 +121,7 @@ export function makeMateMergeAndApply(deps: MateMergeAndApplyDeps) {
       readonly repository: string;
       readonly number: number;
       readonly baseBranch: string;
+      readonly assertActive?: () => Effect.Effect<void, unknown>;
     },
   ) =>
     Effect.gen(function* () {
@@ -161,8 +162,17 @@ export function makeMateMergeAndApply(deps: MateMergeAndApplyDeps) {
       const capabilities = detail.mergeCapabilities;
       const method =
         input.method ?? (capabilities.squash ? "squash" : capabilities.merge ? "merge" : "rebase");
+      if (expected?.assertActive)
+        yield* expected
+          .assertActive()
+          .pipe(Effect.mapError(toServiceError("The turn ended.", "forbidden")));
       const result = yield* service
-        .action({ ...prInput, action: "merge", mergeMethod: method })
+        .action({
+          ...prInput,
+          action: "merge",
+          mergeMethod: method,
+          ...(expected?.assertActive ? { expectedHeadSha: input.headSha } : {}),
+        })
         .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
       const after: MateMergeProof = {
         ...proof,
