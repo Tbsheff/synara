@@ -82,6 +82,7 @@ import { SidebarProvider } from "../ui/sidebar";
 import { ProjectPanel } from "./project/ProjectPanel";
 import { clearProjectAgentCacheForTests } from "./project/useProjectAgent";
 import { useProjectAgentSummariesStore } from "./project/useProjectAgentSummaries";
+import { HubHeaderActions } from "./HubHeaderActions";
 import { RightDock } from "./RightDock";
 import {
   resolveActiveSingleChatRightSurface,
@@ -380,7 +381,6 @@ function UnifiedHubRightSidebarHarness({
     if (!open) {
       setHubRightPaneZoomed(HUB_PROJECT_ID, false);
       if (dockState.open) setDockOpen(COORDINATOR_ID, false);
-      if (activeHubWorkerThreadId !== null) setHubOpenWorker(HUB_PROJECT_ID, null);
     }
   };
 
@@ -435,9 +435,13 @@ function UnifiedHubRightSidebarHarness({
           >
             Open Artifact
           </button>
-          <button type="button" onClick={() => handleToggleSidebar(!unified.open)}>
-            Toggle Unified Sidebar
-          </button>
+          <HubHeaderActions
+            environment={{ open: false, onOpenChange: vi.fn() }}
+            library={{ open: false, onOpenChange: vi.fn() }}
+            project={{ open: unified.showHubLayer, onOpenChange: handleToggleSidebar }}
+            rightDockOpen={unified.open}
+            onToggleRightDock={() => handleToggleSidebar(!unified.open)}
+          />
         </div>
       ) : null}
       <div
@@ -474,7 +478,7 @@ function UnifiedHubRightSidebarHarness({
             onCreateThread,
             renderContent: ({ isVisible }) => (
               <div data-testid="hub-content-root" data-visible={String(isVisible)}>
-                {unified.showHubWorker ? (
+                {activeHubWorkerThreadId && hubViewState.activeTab !== "context" ? (
                   <div data-testid="inline-worker-view">
                     <p>Inline worker {activeHubWorkerThreadId}</p>
                     <input
@@ -619,6 +623,93 @@ describe("RightDock unified Hub sidebar", () => {
     }
   });
 
+  it("groups the three panel actions under Activity and keeps the sidebar direct", async () => {
+    await page.viewport(640, 400);
+    const environment = vi.fn();
+    const project = vi.fn();
+    const library = vi.fn();
+    const toggle = vi.fn();
+    const screen = await renderWithProviders(
+      <div className="flex gap-1 p-6" data-testid="hub-actions">
+        <HubHeaderActions
+          environment={{ open: true, onOpenChange: environment }}
+          project={{ open: false, onOpenChange: project, attention: true, attentionCount: 1 }}
+          library={{ open: false, onOpenChange: library }}
+          rightDockOpen={false}
+          onToggleRightDock={toggle}
+        />
+      </div>,
+    );
+    try {
+      expect(page.getByTestId("hub-actions").element().querySelectorAll("button")).toHaveLength(2);
+      const activity = page.getByRole("button", {
+        name: /Activity, Open Hub activity, 1 thread needs you/,
+      });
+      await expect.element(activity).toHaveTextContent("1");
+      await activity.click();
+      await expect.element(page.getByRole("menuitemcheckbox", { name: /Inbox/ })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(activity).toHaveFocus();
+      await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+      for (const [name, action, next] of [
+        [/Inbox, Toggle environment panel/, environment, false],
+        [/Controls, Toggle hub panel/, project, true],
+        [/Collection, Toggle library panel/, library, true],
+      ] as const) {
+        await activity.click();
+        await page.getByRole("menuitemcheckbox", { name }).click();
+        expect(action.mock.calls.map(([open]) => open)).toEqual([next]);
+        await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+      }
+      await page.getByRole("button", { name: "Toggle right sidebar" }).click();
+      expect(toggle).toHaveBeenCalledOnce();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it.each([false, true])(
+    "hides a focused worker on the first click and restores it (maximized %s)",
+    async (maximized) => {
+      await page.viewport(1440, 800);
+      const screen = await renderWithProviders(<UnifiedHubRightSidebarHarness shellWidth={1000} />);
+      try {
+        await page.getByRole("button", { name: "Open Worker A" }).click();
+        if (maximized) {
+          await page.getByRole("button", { name: "Maximize panel" }).click();
+          await expect.element(page.getByRole("button", { name: "Restore panel" })).toBeVisible();
+        }
+        const draft = page.getByRole("textbox", { name: "Worker draft" });
+        await draft.fill("Keep this draft");
+        await expect.element(draft).toHaveFocus();
+        const coordinatorWidth = () =>
+          Math.round(page.getByTestId("coordinator-chat").element().getBoundingClientRect().width);
+        const dockWidth = () =>
+          Math.round(
+            screen.container
+              .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
+              .getBoundingClientRect().width,
+          );
+        await expect.poll(dockWidth).toBe(maximized ? 1000 : 500);
+        await page.getByRole("button", { name: "Collapse panel" }).click();
+        await expect
+          .poll(() =>
+            screen.container.querySelector("[data-slot='sidebar']")?.getAttribute("data-state"),
+          )
+          .toBe("collapsed");
+        await expect.poll(coordinatorWidth).toBe(1000);
+        await page.getByRole("button", { name: "Toggle right sidebar" }).click();
+        await expect.element(page.getByTestId("inline-worker-view")).toHaveTextContent(WORKER_A);
+        await expect.element(draft).toHaveValue("Keep this draft");
+        await expect.poll(coordinatorWidth).toBe(500);
+        await expect.poll(dockWidth).toBe(500);
+        await expect.element(draft).toBeVisible();
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
+
   it("resizes one width, stays maximized when closing the last tool tab, and collapses cleanly", async () => {
     await page.viewport(1280, 800);
     const screen = await renderWithProviders(<UnifiedHubRightSidebarHarness shellWidth={1000} />);
@@ -654,7 +745,7 @@ describe("RightDock unified Hub sidebar", () => {
         .poll(() => document.querySelector("[data-slot='sidebar']")?.getAttribute("data-state"))
         .toBe("collapsed");
 
-      await page.getByRole("button", { name: "Toggle Unified Sidebar", exact: true }).click();
+      await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
       await expect.poll(measure).toBe(580);
     } finally {
       await screen.unmount();
