@@ -127,6 +127,7 @@ import {
   onServerProviderStatusesUpdated,
   onServerSettingsUpdated,
   onServerWelcome,
+  onExecutionGenerationChanged,
   onThreadStreamFailure,
   onShellStreamFailure,
   readLatestServerConfigSnapshot,
@@ -1895,19 +1896,27 @@ function EventRouter() {
     const applyAuthoritativeShellSnapshot = (snapshot: OrchestrationShellSnapshot) => {
       if (disposed) return false;
       backgroundShellUpdates.flush();
-      // A query can resolve after the live shell stream has already moved
-      // forward. Never roll the store back behind the EventRouter fence.
-      if (shellSnapshotSequence >= 0 && snapshot.snapshotSequence < shellSnapshotSequence) {
+      const state = useStore.getState();
+      const behindStore = snapshot.snapshotSequence < (state.shellSnapshotSequence ?? 0);
+      if (
+        snapshot.snapshotSequence < shellSnapshotSequence ||
+        (behindStore && !state.awaitingNewServerSnapshot)
+      ) {
         return false;
       }
-      const promotedDraftThreadIds = collectSubscribedDraftsInShell(snapshot.threads);
+      const reconcileIds = behindStore
+        ? threadStates.subscribedThreadIds()
+        : collectSubscribedDraftsInShell(snapshot.threads);
       awaitingShellFence = false;
       shellSnapshotSequence = snapshot.snapshotSequence;
       syncServerShellSnapshot(snapshot);
+      if (behindStore) {
+        for (const threadId of reconcileIds) beginThreadSubscription(threadId);
+      }
       reconcilePromotedDraftsFromShellThreads(snapshot.threads);
       flushShellBuffer(snapshot.snapshotSequence);
       removeOrphanedTerminalsForCurrentState();
-      reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+      reconcileMissingSubscribedThreadProjections(reconcileIds);
       return true;
     };
 
@@ -2396,8 +2405,11 @@ function EventRouter() {
               (candidate) => targetSequence === undefined || candidate.sequence <= targetSequence,
             )
             .toSorted((left, right) => left.sequence - right.sequence)) {
-            const latestThreadSequence =
-              threadStates.get(threadId, "snapshotSequence") ?? fromSequence;
+            const latestThreadSequence = threadStates.get(threadId, "snapshotSequence");
+            // A fault or eviction can invalidate the replay base without releasing the lease.
+            if (latestThreadSequence === undefined || latestThreadSequence < fromSequence) {
+              return null;
+            }
             if (event.sequence <= latestThreadSequence) {
               continue;
             }
@@ -2408,9 +2420,7 @@ function EventRouter() {
           }
           if (appliedEventCount === 0) {
             // An empty replay raced by live events must not feed the no-op backoff.
-            const cursorAdvancedDuringReplay =
-              (threadStates.get(threadId, "snapshotSequence") ?? fromSequence) > fromSequence;
-            return cursorAdvancedDuringReplay ? null : 0;
+            return threadStates.get(threadId, "snapshotSequence") === fromSequence ? 0 : null;
           }
           return appliedEventCount;
         })
@@ -2630,19 +2640,31 @@ function EventRouter() {
       },
     );
 
+    const unsubExecutionGeneration = onExecutionGenerationChanged(() => {
+      backgroundShellUpdates.flush();
+      shellSnapshotSequence = -1;
+      awaitingShellFence = true;
+      pendingShellEvents = [];
+      flushQueuedDomainEventsBeforeSnapshot();
+      for (const threadId of threadStates.subscribedThreadIds()) beginThreadSubscription(threadId);
+      useStore.setState({ awaitingNewServerSnapshot: true });
+    });
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
-      if (item.kind === "snapshot" || item.kind === "replay") backgroundShellUpdates.flush();
+      if (item.kind === "replay") backgroundShellUpdates.flush();
       if (item.kind === "snapshot") {
+        if (disposed) return;
         toastManager.close("stream-overflow:shell");
-        awaitingShellFence = false;
         shellSnapshotReceivedGeneration = shellSubscriptionGeneration;
-        const promotedDraftThreadIds = collectSubscribedDraftsInShell(item.snapshot.threads);
-        shellSnapshotSequence = item.snapshot.snapshotSequence;
-        syncServerShellSnapshot(item.snapshot);
-        reconcilePromotedDraftsFromShellThreads(item.snapshot.threads);
-        flushShellBuffer(item.snapshot.snapshotSequence);
-        removeOrphanedTerminalsForCurrentState();
-        reconcileMissingSubscribedThreadProjections(promotedDraftThreadIds);
+        if (!applyAuthoritativeShellSnapshot(item.snapshot)) {
+          // A lagging stream snapshot still ends bootstrap. Resume live events at the newer fence.
+          awaitingShellFence = false;
+          shellSnapshotSequence = Math.max(
+            shellSnapshotSequence,
+            useStore.getState().shellSnapshotSequence ?? 0,
+          );
+          flushShellBuffer(shellSnapshotSequence);
+          return;
+        }
         if (pathnameRef.current === "/") {
           const rawSearch = window.location.hash.includes("?")
             ? window.location.hash.slice(window.location.hash.indexOf("?"))
@@ -3581,6 +3603,7 @@ function EventRouter() {
       unsubThreadEvent();
       unsubRouterBeforeLoad();
       unsubThreadStreamFailure();
+      unsubExecutionGeneration();
       unsubShellStreamFailure();
       unsubThreadDetailEviction();
       unsubRetainedThreadDetailIds();
