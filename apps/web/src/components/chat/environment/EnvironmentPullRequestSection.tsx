@@ -383,7 +383,17 @@ export function EnvironmentPullRequestSection({
   const openPane = useRightDockStore((store) => store.openPane);
   const queryClient = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<PullRequestConfirmAction | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    readonly action: PullRequestConfirmAction;
+    readonly target: {
+      readonly projectId: ProjectId;
+      readonly repository: string;
+      readonly number: number;
+      readonly url: string;
+      readonly baseBranch: string | null;
+      readonly isLinked: boolean;
+    };
+  } | null>(null);
   const { data: gitStatus } = useQuery(gitStatusQueryOptions(gitCwd, enabled));
   const threadPullRequestLinks = useStore((state) =>
     activeThreadId
@@ -614,8 +624,28 @@ export function EnvironmentPullRequestSection({
     }
   };
 
-  const runAction = (action: PullRequestAction, method?: PullRequestMergeMethod) => {
-    if (!actionInput || actionMutation.isPending) {
+  const currentActionTarget =
+    actionInput && displayPr
+      ? {
+          ...actionInput,
+          url: displayPr.url,
+          baseBranch: displayPr.baseBranch,
+          isLinked: displayPrIsLinked,
+        }
+      : null;
+
+  const runAction = (
+    action: PullRequestAction,
+    method?: PullRequestMergeMethod,
+    targetOverride?: {
+      readonly projectId: ProjectId;
+      readonly repository: string;
+      readonly number: number;
+      readonly isLinked: boolean;
+    },
+  ) => {
+    const target = targetOverride ?? currentActionTarget;
+    if (!target || actionMutation.isPending) {
       return;
     }
     const toastId = toastManager.add({
@@ -628,10 +658,12 @@ export function EnvironmentPullRequestSection({
     });
     void actionMutation
       .mutateAsync({
-        ...actionInput,
+        projectId: target.projectId,
+        repository: target.repository,
+        number: target.number,
         action,
         ...(method ? { mergeMethod: method } : {}),
-        ...(action === "reopen" && activeThreadId && displayPrIsLinked
+        ...(action === "reopen" && activeThreadId && target.isLinked
           ? { threadId: activeThreadId }
           : {}),
       })
@@ -684,6 +716,28 @@ export function EnvironmentPullRequestSection({
           : null;
   const canRunActions = actionInput !== null && settledState === null;
   const canReopen = actionInput !== null && settledState === "closed";
+  const confirmTargetMatchesCurrent =
+    confirmState !== null &&
+    currentActionTarget !== null &&
+    confirmState.target.projectId === currentActionTarget.projectId &&
+    confirmState.target.repository.toLowerCase() === currentActionTarget.repository.toLowerCase() &&
+    confirmState.target.number === currentActionTarget.number;
+  const confirmAllowed =
+    confirmState === null
+      ? false
+      : confirmState.action.kind === "close"
+        ? confirmTargetMatchesCurrent
+          ? canRunActions
+          : linkedPullRequests.some(
+              (link) =>
+                pullRequestLinkKey(link.pullRequest.url) ===
+                  pullRequestLinkKey(confirmState.target.url) && link.pullRequest.state === "open",
+            )
+        : confirmTargetMatchesCurrent &&
+          canRunActions &&
+          !mergeDisabled &&
+          detail !== null &&
+          allowedMergeMethods.includes(confirmState.action.method);
   const repairDisabled = loading || failed || !activeThreadId || repairs.total === 0;
   const stateLabel = settledState
     ? settledState === "merged"
@@ -975,7 +1029,14 @@ export function EnvironmentPullRequestSection({
                     {allowedMergeMethods.map((method) => (
                       <MenuItem
                         key={method}
-                        onClick={() => setConfirmAction({ kind: "merge", method })}
+                        onClick={() => {
+                          if (currentActionTarget && !mergeDisabled) {
+                            setConfirmState({
+                              action: { kind: "merge", method },
+                              target: currentActionTarget,
+                            });
+                          }
+                        }}
                       >
                         <MenuRowLabel
                           icon={<GitMergeIcon className={MENU_ICON_CLASS_NAME} aria-hidden />}
@@ -1014,7 +1075,12 @@ export function EnvironmentPullRequestSection({
                     onValueChange={(value) => {
                       if (value === "draft" && !displayPr.isDraft) runAction("draft");
                       if (value === "ready" && displayPr.isDraft) runAction("ready");
-                      if (value === "closed") setConfirmAction({ kind: "close" });
+                      if (value === "closed" && currentActionTarget && canRunActions) {
+                        setConfirmState({
+                          action: { kind: "close" },
+                          target: currentActionTarget,
+                        });
+                      }
                     }}
                   >
                     <MenuRadioItem value="draft" disabled={actionPending}>
@@ -1156,18 +1222,22 @@ export function EnvironmentPullRequestSection({
       {linkDialog}
 
       <PullRequestConfirmActionDialog
-        action={confirmAction}
-        number={displayPr.number}
-        baseBranch={displayPr.baseBranch}
-        stack={detail?.stack ?? null}
-        stackMergeTargetCount={stackAssessment?.mergeTargetCount ?? 0}
+        action={confirmState?.action ?? null}
+        number={confirmState?.target.number ?? displayPr.number}
+        baseBranch={confirmState?.target.baseBranch ?? displayPr.baseBranch}
+        stack={confirmTargetMatchesCurrent ? (detail?.stack ?? null) : null}
+        stackMergeTargetCount={
+          confirmTargetMatchesCurrent ? (stackAssessment?.mergeTargetCount ?? 0) : 0
+        }
         pending={actionPending}
-        onDismiss={() => setConfirmAction(null)}
+        confirmDisabled={!confirmAllowed}
+        onDismiss={() => setConfirmState(null)}
         onConfirm={(action) => {
+          if (!confirmState || !confirmAllowed) return;
           if (action.kind === "close") {
-            runAction("close");
+            runAction("close", undefined, confirmState.target);
           } else if (detail && allowedMergeMethods.includes(action.method)) {
-            runAction("merge", action.method);
+            runAction("merge", action.method, confirmState.target);
           }
         }}
       />

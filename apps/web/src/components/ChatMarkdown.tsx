@@ -113,7 +113,10 @@ import {
   InsideInlineVisualContext,
 } from "./chat/inlineVisualEmbedContext";
 import { StreamingInlineVisual } from "./chat/StreamingInlineVisual";
-import { parseStreamingInlineVisual } from "./chat/streamingInlineVisual.logic";
+import {
+  buildStreamingInlineVisualKey,
+  parseStreamingInlineVisual,
+} from "./chat/streamingInlineVisual.logic";
 import { InlineLinkChip } from "./InlineLinkChip";
 import { InlineMentionChip } from "./chat/InlineMentionChip";
 import { InlineSkillChip } from "./chat/InlineSkillChip";
@@ -196,6 +199,7 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   threadId?: string | null | undefined;
+  messageId?: string | null | undefined;
   previewVideoLinks?: boolean;
   imageAttachments?: ReadonlyArray<ChatAttachment> | undefined;
   wikiLinkRoot?: string | undefined;
@@ -290,6 +294,7 @@ function markdownRootChildren(root: ReactNode): readonly ReactNode[] {
 }
 
 interface MarkdownParseOptions {
+  readonly splitBlocks: boolean;
   readonly remarkPlugins: MarkdownRemarkPlugins;
   readonly rehypePlugins: MarkdownRehypePlugins;
   readonly components: Components;
@@ -323,13 +328,31 @@ function parseMarkdownBlockUncached(
   block: StreamingMarkdownBlock,
   options: MarkdownParseOptions,
 ): readonly ReactNode[] {
+  let source = block.text;
+  let plugins = options.remarkPlugins;
+  if (
+    options.splitBlocks &&
+    source.startsWith("```") &&
+    !source.includes("\r") &&
+    !source.includes("\0")
+  ) {
+    const newline = source.indexOf("\n");
+    if (newline >= 0 && !source.includes("`", 3) && newline + 1 < source.length) {
+      const body = source.slice(newline + 1, source.endsWith("\n") ? -1 : undefined);
+      source = source.slice(0, newline + 1);
+      plugins = [
+        () => (tree: MarkdownParentNode) => {
+          const code = tree.children?.[0];
+          if (code?.type === "code" && "value" in code) code.value = body;
+        },
+        ...plugins,
+      ];
+    }
+  }
   return markdownRootChildren(
     renderMarkdownToElements({
-      children: block.text,
-      remarkPlugins:
-        block.offset === 0
-          ? options.remarkPlugins
-          : withSourcePositionOffset(options.remarkPlugins, block),
+      children: source,
+      remarkPlugins: block.offset === 0 ? plugins : withSourcePositionOffset(plugins, block),
       rehypePlugins: options.rehypePlugins,
       components: options.components,
       urlTransform: markdownUrlTransform,
@@ -352,6 +375,7 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       remarkPlugins,
       rehypePlugins,
       components,
+      splitBlocks,
       parseCacheScope: splitBlocks ? null : parseCacheScope,
     },
     parseMarkdownBlock,
@@ -934,6 +958,43 @@ function findInlineMathClosingDollar(value: string, index: number): number {
   return -1;
 }
 
+function consumeDoubleDollarSegment(
+  value: string,
+  cursor: number,
+): { readonly text: string; readonly nextCursor: number } {
+  const closingIndex = value.indexOf("$$", cursor + 2);
+  if (closingIndex === -1) {
+    return {
+      text: `${LITERAL_DOLLAR_PLACEHOLDER}${LITERAL_DOLLAR_PLACEHOLDER}`,
+      nextCursor: cursor + 2,
+    };
+  }
+  return {
+    text: value.slice(cursor, closingIndex + 2),
+    nextCursor: closingIndex + 2,
+  };
+}
+
+function consumeSingleDollarSegment(
+  value: string,
+  cursor: number,
+): { readonly text: string; readonly nextCursor: number } {
+  if (!canOpenInlineMath(value, cursor)) {
+    return { text: LITERAL_DOLLAR_PLACEHOLDER, nextCursor: cursor + 1 };
+  }
+  const closingIndex = findInlineMathClosingDollar(value, cursor + 1);
+  if (closingIndex === -1) {
+    return { text: LITERAL_DOLLAR_PLACEHOLDER, nextCursor: cursor + 1 };
+  }
+  const content = value.slice(cursor + 1, closingIndex);
+  return {
+    text: looksLikeInlineMath(content)
+      ? `$${content}$`
+      : `${LITERAL_DOLLAR_PLACEHOLDER}${content}${LITERAL_DOLLAR_PLACEHOLDER}`,
+    nextCursor: closingIndex + 1,
+  };
+}
+
 function protectLiteralDollarsInMarkdownLinks(value: string): string {
   let result = "";
   let cursor = 0;
@@ -945,7 +1006,6 @@ function protectLiteralDollarsInMarkdownLinks(value: string): string {
       continue;
     }
 
-    // Scan links and math together: splitting at every `[` breaks TeX such as \left[...\right] before its closing dollars are found.
     const linkEnd = findInlineMarkdownLinkEnd(value, cursor);
     if (linkEnd !== -1) {
       result += value.slice(cursor, linkEnd).replaceAll("$", LITERAL_DOLLAR_PLACEHOLDER);
@@ -954,36 +1014,16 @@ function protectLiteralDollarsInMarkdownLinks(value: string): string {
     }
 
     if (value.startsWith("$$", cursor)) {
-      const closingIndex = value.indexOf("$$", cursor + 2);
-      if (closingIndex === -1) {
-        result += `${LITERAL_DOLLAR_PLACEHOLDER}${LITERAL_DOLLAR_PLACEHOLDER}`;
-        cursor += 2;
-        continue;
-      }
-      result += value.slice(cursor, closingIndex + 2);
-      cursor = closingIndex + 2;
+      const segment = consumeDoubleDollarSegment(value, cursor);
+      result += segment.text;
+      cursor = segment.nextCursor;
       continue;
     }
 
     if (value[cursor] === "$") {
-      if (!canOpenInlineMath(value, cursor)) {
-        result += LITERAL_DOLLAR_PLACEHOLDER;
-        cursor += 1;
-        continue;
-      }
-
-      const closingIndex = findInlineMathClosingDollar(value, cursor + 1);
-      if (closingIndex === -1) {
-        result += LITERAL_DOLLAR_PLACEHOLDER;
-        cursor += 1;
-        continue;
-      }
-
-      const content = value.slice(cursor + 1, closingIndex);
-      result += looksLikeInlineMath(content)
-        ? `$${content}$`
-        : `${LITERAL_DOLLAR_PLACEHOLDER}${content}${LITERAL_DOLLAR_PLACEHOLDER}`;
-      cursor = closingIndex + 1;
+      const segment = consumeSingleDollarSegment(value, cursor);
+      result += segment.text;
+      cursor = segment.nextCursor;
       continue;
     }
 
@@ -1645,6 +1685,7 @@ interface MarkdownRenderContextValue {
   previewVideoLinks: boolean;
   cwd: ChatMarkdownProps["cwd"];
   threadId: ChatMarkdownProps["threadId"];
+  messageId: ChatMarkdownProps["messageId"];
   imageAttachmentIdsBySource: ReadonlyMap<string, string>;
   knownAbsoluteFilePaths: string[] | undefined;
   diffThemeName: DiffThemeName;
@@ -1683,6 +1724,266 @@ function TechnicalBidiIsolate(props: { active: boolean; children: ReactNode }) {
       {props.children}
     </bdi>
   );
+}
+
+function isBareExternalLinkText(plainText: string, href: string): boolean {
+  return plainText === href || href === `http://${plainText}` || href === `https://${plainText}`;
+}
+
+function resolveGitHubPullRequestTarget(
+  restoredHref: string | undefined,
+  isImageOnlyLink: boolean,
+) {
+  if (!isExternalHttpHref(restoredHref) || isImageOnlyLink) {
+    return { isGitHubPullRequest: false, pullRequestTarget: null };
+  }
+  const parsedGitHubItem = parseGitHubItemUrl(restoredHref);
+  const pullRequestTarget =
+    parsedGitHubItem?.kind === "pullRequest" && parsedGitHubItem.number > 0
+      ? parsedGitHubItem
+      : null;
+  return {
+    isGitHubPullRequest:
+      pullRequestTarget !== null || GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref),
+    pullRequestTarget,
+  };
+}
+
+function MarkdownAnchorElement(props: {
+  readonly anchorProps: Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "children" | "href">;
+  readonly restoredHref: string | undefined;
+  readonly isExternalHttp: boolean;
+  readonly isImageOnlyLink: boolean;
+  readonly isStreaming: boolean;
+  readonly linkActions: ChatLinkActions | null;
+  readonly children: ReactNode;
+  readonly linkedChildren: ReactNode;
+}) {
+  const {
+    anchorProps,
+    restoredHref,
+    isExternalHttp,
+    isImageOnlyLink,
+    isStreaming,
+    linkActions,
+    children,
+    linkedChildren,
+  } = props;
+  const { isGitHubPullRequest, pullRequestTarget } = resolveGitHubPullRequestTarget(
+    restoredHref,
+    isImageOnlyLink,
+  );
+  if (isGitHubPullRequest && restoredHref) {
+    const prTitle = nodeToPlainText(children).trim();
+    return (
+      <GitHubPullRequestPillLink
+        {...anchorProps}
+        href={restoredHref}
+        pullRequestTarget={pullRequestTarget}
+        isStreaming={isStreaming}
+        linkActions={linkActions}
+        {...(prTitle && !anchorProps.title ? { title: prTitle } : {})}
+      >
+        {linkedChildren}
+      </GitHubPullRequestPillLink>
+    );
+  }
+  const className = isImageOnlyLink
+    ? "chat-markdown-image-link"
+    : isExternalHttp
+      ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
+      : anchorProps.className;
+  const externalHandlers =
+    isExternalHttp && restoredHref
+      ? {
+          onClick: (event: React.MouseEvent) => {
+            if (event.metaKey || event.ctrlKey) return;
+            const openGitHubItem = resolveGitHubItemClickOpener(restoredHref, linkActions);
+            if (!openGitHubItem) return;
+            event.preventDefault();
+            openGitHubItem(restoredHref);
+          },
+          onContextMenu: (event: React.MouseEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void showLinkContextMenu({
+              url: restoredHref,
+              position: { x: event.clientX, y: event.clientY },
+              actions: linkActions,
+            });
+          },
+        }
+      : {};
+  return (
+    <a
+      {...anchorProps}
+      href={restoredHref}
+      {...(restoredHref ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      className={className}
+      {...externalHandlers}
+    >
+      {isExternalHttp && !isImageOnlyLink && restoredHref ? (
+        <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
+      ) : null}
+      {linkedChildren}
+    </a>
+  );
+}
+
+function MarkdownCodeBlockContent(props: {
+  readonly code: string;
+  readonly fence: CodeFenceInfo;
+  readonly diffThemeName: DiffThemeName;
+  readonly resolvedTheme: ReturnType<typeof useTheme>["resolvedTheme"];
+  readonly isStreaming: boolean;
+  readonly chatFindActive: boolean;
+  readonly sourceOffset: number;
+  readonly highlightedFallback: ReactNode;
+}) {
+  const {
+    code,
+    fence,
+    diffThemeName,
+    resolvedTheme,
+    isStreaming,
+    chatFindActive,
+    sourceOffset,
+    highlightedFallback,
+  } = props;
+  const rendersDiagram =
+    fence.language.toLowerCase() === "mermaid" &&
+    !fence.isFileReference &&
+    code.trim().length > 0 &&
+    !isStreaming &&
+    !chatFindActive &&
+    code.length <= MAX_MERMAID_DIAGRAM_LENGTH;
+
+  if (rendersDiagram) {
+    return (
+      <CodeHighlightErrorBoundary fallback={highlightedFallback}>
+        <Suspense fallback={<MermaidDiagramSkeleton />}>
+          <LazyMermaidDiagram
+            code={code}
+            theme={resolvedTheme === "dark" ? "dark" : "light"}
+            fallback={highlightedFallback}
+            pending={<MermaidDiagramSkeleton />}
+          />
+        </Suspense>
+      </CodeHighlightErrorBoundary>
+    );
+  }
+  if (code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS) {
+    return highlightedFallback;
+  }
+  return (
+    <CodeHighlightErrorBoundary fallback={highlightedFallback}>
+      <AsyncShikiCodeBlock
+        language={fence.language}
+        code={code}
+        themeName={diffThemeName}
+        isStreaming={isStreaming}
+        sourceOffset={sourceOffset}
+        fallback={highlightedFallback}
+      />
+    </CodeHighlightErrorBoundary>
+  );
+}
+
+function shouldRenderMermaidDiagram(
+  fence: CodeFenceInfo,
+  code: string,
+  isStreaming: boolean,
+  chatFindActive: boolean,
+): boolean {
+  return (
+    fence.language.toLowerCase() === "mermaid" &&
+    !fence.isFileReference &&
+    code.trim().length > 0 &&
+    !isStreaming &&
+    !chatFindActive &&
+    code.length <= MAX_MERMAID_DIAGRAM_LENGTH
+  );
+}
+
+function renderEmbeddedVisualPre(
+  code: string,
+  isStreaming: boolean,
+  renderInlineVisual: (visualId: string) => ReactNode,
+): { readonly handled: true; readonly element: ReactNode } | { readonly handled: false } {
+  const visualId = readInlineVisualEmbedId(code);
+  const visual = visualId === null ? null : renderInlineVisual(visualId);
+  if (visual !== null) {
+    return { handled: true, element: <div className="my-4 first:mt-0 last:mb-0">{visual}</div> };
+  }
+  if (isStreaming && visualId === null) {
+    return { handled: true, element: null };
+  }
+  return { handled: false };
+}
+
+function renderStreamingVisualPre(props: {
+  readonly code: string;
+  readonly cwd: string | undefined;
+  readonly threadId: string | null | undefined;
+  readonly messageId: string | null | undefined;
+  readonly fenceOffset: number | undefined;
+  readonly isStreaming: boolean;
+}): { readonly handled: true; readonly element: ReactNode } | { readonly handled: false } {
+  const settledParsed = props.isStreaming
+    ? undefined
+    : parseStreamingInlineVisual(props.code, false);
+  if (!props.isStreaming && settledParsed === null) {
+    return { handled: false };
+  }
+  const visualKey = buildStreamingInlineVisualKey({
+    threadId: props.threadId,
+    messageId: props.messageId,
+    fenceOffset: props.fenceOffset,
+  });
+  return {
+    handled: true,
+    element: (
+      <div className="my-4 first:mt-0 last:mb-0">
+        <StreamingInlineVisual
+          code={props.code}
+          isStreaming={props.isStreaming}
+          cwd={props.cwd}
+          {...(visualKey !== undefined ? { visualKey } : {})}
+          {...(settledParsed !== undefined ? { settledParsed } : {})}
+        />
+      </div>
+    ),
+  };
+}
+
+function renderSpecialVisualPre(props: {
+  readonly rawFenceInfo: string;
+  readonly code: string;
+  readonly cwd: string | undefined;
+  readonly threadId: string | null | undefined;
+  readonly messageId: string | null | undefined;
+  readonly fenceOffset: number | undefined;
+  readonly isStreaming: boolean;
+  readonly isUserVariant: boolean;
+  readonly insideInlineVisual: boolean;
+  readonly renderInlineVisual: ((visualId: string) => ReactNode) | null;
+}): { readonly handled: true; readonly element: ReactNode } | { readonly handled: false } {
+  if (props.isUserVariant) return { handled: false };
+  if (props.rawFenceInfo === INLINE_VISUAL_EMBED_FENCE && props.renderInlineVisual) {
+    const embedded = renderEmbeddedVisualPre(
+      props.code,
+      props.isStreaming,
+      props.renderInlineVisual,
+    );
+    if (embedded.handled) return embedded;
+  }
+  if (
+    props.rawFenceInfo.toLowerCase() === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
+    !props.insideInlineVisual
+  ) {
+    return renderStreamingVisualPre(props);
+  }
+  return { handled: false };
 }
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -1745,88 +2046,33 @@ const MARKDOWN_COMPONENTS: Components = {
       );
     }
     const isExternalHttp = isExternalHttpHref(restoredHref);
-    if (isUserVariant && isExternalHttp) {
-      const plainText = nodeToPlainText(children);
-      if (
-        plainText === restoredHref ||
-        restoredHref === `http://${plainText}` ||
-        restoredHref === `https://${plainText}`
-      ) {
-        return (
-          <TechnicalBidiIsolate active={usesAutomaticBlockDirection}>
-            <InlineLinkChip url={restoredHref} interactive />
-          </TechnicalBidiIsolate>
-        );
-      }
+    if (
+      isUserVariant &&
+      isExternalHttp &&
+      isBareExternalLinkText(nodeToPlainText(children), restoredHref)
+    ) {
+      return (
+        <TechnicalBidiIsolate active={usesAutomaticBlockDirection}>
+          <InlineLinkChip url={restoredHref} interactive />
+        </TechnicalBidiIsolate>
+      );
     }
     const targetPath = isExternalHttp
       ? null
       : resolveChatFileChipTarget(restoredHref, cwd, knownAbsoluteFilePaths);
     if (!targetPath) {
-      const isImageOnlyLink = isImageOnlyLinkNode(node);
-      const parsedGitHubItem =
-        isExternalHttp && !isImageOnlyLink ? parseGitHubItemUrl(restoredHref) : null;
-      const pullRequestTarget =
-        parsedGitHubItem?.kind === "pullRequest" && parsedGitHubItem.number > 0
-          ? parsedGitHubItem
-          : null;
-      const isGitHubPullRequest =
-        isExternalHttp &&
-        !isImageOnlyLink &&
-        (pullRequestTarget !== null || GITHUB_PULL_REQUEST_HREF_PATTERN.test(restoredHref));
-      if (isGitHubPullRequest) {
-        const prTitle = nodeToPlainText(children).trim();
-        return (
-          <GitHubPullRequestPillLink
-            {...props}
-            href={restoredHref}
-            pullRequestTarget={pullRequestTarget}
-            isStreaming={isStreaming}
-            linkActions={linkActions}
-            {...(prTitle && !props.title ? { title: prTitle } : {})}
-          >
-            {linkedChildren}
-          </GitHubPullRequestPillLink>
-        );
-      }
       return (
-        <a
-          {...props}
-          href={restoredHref}
-          {...(restoredHref ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-          className={
-            isImageOnlyLink
-              ? "chat-markdown-image-link"
-              : isExternalHttp
-                ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
-                : props.className
-          }
-          {...(isExternalHttp
-            ? {
-                onClick: (event: React.MouseEvent) => {
-                  if (event.metaKey || event.ctrlKey) return;
-                  const openGitHubItem = resolveGitHubItemClickOpener(restoredHref, linkActions);
-                  if (!openGitHubItem) return;
-                  event.preventDefault();
-                  openGitHubItem(restoredHref);
-                },
-                onContextMenu: (event: React.MouseEvent) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  void showLinkContextMenu({
-                    url: restoredHref,
-                    position: { x: event.clientX, y: event.clientY },
-                    actions: linkActions,
-                  });
-                },
-              }
-            : {})}
+        <MarkdownAnchorElement
+          anchorProps={props}
+          restoredHref={restoredHref}
+          isExternalHttp={isExternalHttp}
+          isImageOnlyLink={isImageOnlyLinkNode(node)}
+          isStreaming={isStreaming}
+          linkActions={linkActions}
+          linkedChildren={linkedChildren}
         >
-          {isExternalHttp && !isImageOnlyLink ? (
-            <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
-          ) : null}
-          {linkedChildren}
-        </a>
+          {children}
+        </MarkdownAnchorElement>
       );
     }
 
@@ -1864,6 +2110,8 @@ const MARKDOWN_COMPONENTS: Components = {
   pre: function MarkdownPre({ node, children, ...props }) {
     const {
       cwd,
+      threadId,
+      messageId,
       diffThemeName,
       isStreaming,
       defaultWrapCode,
@@ -1885,34 +2133,20 @@ const MARKDOWN_COMPONENTS: Components = {
     }
 
     const rawFenceInfo = extractRawFenceInfo(codeBlock.className);
-    if (rawFenceInfo === INLINE_VISUAL_EMBED_FENCE && renderInlineVisual && !isUserVariant) {
-      const visualId = readInlineVisualEmbedId(codeBlock.code);
-      const visual = visualId === null ? null : renderInlineVisual(visualId);
-      if (visual !== null) return <div className="my-4 first:mt-0 last:mb-0">{visual}</div>;
-      // The fence streams in before its id is complete.
-      if (isStreaming && visualId === null) return null;
-    }
-
-    if (
-      rawFenceInfo.toLowerCase() === STREAMING_INLINE_VISUAL_EMBED_FENCE &&
-      !isUserVariant &&
-      !insideInlineVisual
-    ) {
-      const settledParsed = isStreaming
-        ? undefined
-        : parseStreamingInlineVisual(codeBlock.code, false);
-      if (isStreaming || settledParsed !== null) {
-        return (
-          <div className="my-4 first:mt-0 last:mb-0">
-            <StreamingInlineVisual
-              code={codeBlock.code}
-              isStreaming={isStreaming}
-              cwd={cwd}
-              {...(settledParsed !== undefined ? { settledParsed } : {})}
-            />
-          </div>
-        );
-      }
+    const specialVisual = renderSpecialVisualPre({
+      rawFenceInfo,
+      code: codeBlock.code,
+      cwd,
+      threadId,
+      messageId,
+      fenceOffset: node?.position?.start?.offset,
+      isStreaming,
+      isUserVariant,
+      insideInlineVisual,
+      renderInlineVisual,
+    });
+    if (specialVisual.handled) {
+      return specialVisual.element;
     }
 
     const fence = parseCodeFenceInfo(rawFenceInfo);
@@ -1927,16 +2161,7 @@ const MARKDOWN_COMPONENTS: Components = {
         </FindAwareCodeFallback>
       </pre>
     );
-
-    // A fenced file reference keeps its code view; only an authored mermaid fence
-    // becomes a diagram, and the info string is matched without regard to casing.
-    const rendersDiagram =
-      fence.language.toLowerCase() === "mermaid" &&
-      !fence.isFileReference &&
-      code.trim().length > 0 &&
-      !isStreaming &&
-      !chatFindActive &&
-      code.length <= MAX_MERMAID_DIAGRAM_LENGTH;
+    const rendersDiagram = shouldRenderMermaidDiagram(fence, code, isStreaming, chatFindActive);
 
     return (
       <MarkdownCodeBlock
@@ -1946,31 +2171,16 @@ const MARKDOWN_COMPONENTS: Components = {
         defaultWrap={defaultWrapCode}
         allowWrap={!rendersDiagram}
       >
-        {rendersDiagram ? (
-          <CodeHighlightErrorBoundary fallback={highlightedFallback}>
-            <Suspense fallback={<MermaidDiagramSkeleton />}>
-              <LazyMermaidDiagram
-                code={code}
-                theme={resolvedTheme === "dark" ? "dark" : "light"}
-                fallback={highlightedFallback}
-                pending={<MermaidDiagramSkeleton />}
-              />
-            </Suspense>
-          </CodeHighlightErrorBoundary>
-        ) : code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
-          highlightedFallback
-        ) : (
-          <CodeHighlightErrorBoundary fallback={highlightedFallback}>
-            <AsyncShikiCodeBlock
-              language={fence.language}
-              code={code}
-              themeName={diffThemeName}
-              isStreaming={isStreaming}
-              sourceOffset={sourceOffset}
-              fallback={highlightedFallback}
-            />
-          </CodeHighlightErrorBoundary>
-        )}
+        <MarkdownCodeBlockContent
+          code={code}
+          fence={fence}
+          diffThemeName={diffThemeName}
+          resolvedTheme={resolvedTheme}
+          isStreaming={isStreaming}
+          chatFindActive={chatFindActive}
+          sourceOffset={sourceOffset}
+          highlightedFallback={highlightedFallback}
+        />
       </MarkdownCodeBlock>
     );
   },
@@ -2161,104 +2371,152 @@ function stringArraysEqual(previous: readonly string[], next: readonly string[])
   return previous.length === next.length && previous.every((value, index) => value === next[index]);
 }
 
-function ChatMarkdown({
-  text,
-  cwd,
-  threadId,
-  previewVideoLinks,
-  imageAttachments,
-  directionMode: directionModeProp,
-  wikiLinkRoot,
-  isStreaming: isStreamingProp,
-  defaultWrapCode: defaultWrapCodeProp,
-  className: classNameProp,
-  style,
-  onImageExpand,
-  findQuery: findQueryProp,
-  findActiveRange: findActiveRangeProp,
-  onTaskToggle,
-  knownAbsoluteFilePaths: knownAbsoluteFilePathsProp,
-  variant: variantProp,
-  mentionReferences,
-  terminalContexts,
-  onOpenThread,
-  renderThreadLink,
-  parseHtml: parseHtmlProp,
-  shareParse: shareParseProp,
-}: ChatMarkdownProps) {
-  // Defaults go in the body: destructuring defaults make React Compiler 1.0.0 bail on the component (BuildHIR AssignmentPattern).
-  const isStreaming = isStreamingProp ?? false;
-  const defaultWrapCode = defaultWrapCodeProp ?? false;
-  const className = classNameProp ?? "text-chat leading-relaxed";
-  const variant = variantProp ?? "assistant";
-  const directionMode = directionModeProp ?? "off";
-  const usesAutomaticBlockDirection = directionMode === "auto-blocks";
-  const textDirection = useMemo(
-    () => (usesAutomaticBlockDirection ? resolveMarkdownTextDirection(text) : undefined),
-    [text, usesAutomaticBlockDirection],
-  );
-  const parseHtml = parseHtmlProp ?? false;
-  const findQuery = findQueryProp ?? "";
-  const findActiveRange = findActiveRangeProp ?? null;
-  const { resolvedTheme } = useTheme();
-  const diffThemeName = resolveDiffThemeName(resolvedTheme);
-  const isUserVariant = variant === "user";
-  const imageAttachmentIdsBySource = useMemo(() => {
-    const aliases = new Map<string, string>();
-    if (!isUserVariant) {
-      for (const attachment of imageAttachments ?? []) {
-        if (attachment.type === "image" && attachment.sourcePath) {
-          aliases.set(attachment.sourcePath, attachment.id);
-        }
+function buildImageAttachmentIdsBySource(
+  imageAttachments: ReadonlyArray<ChatAttachment> | undefined,
+  isUserVariant: boolean,
+): Map<string, string> {
+  const aliases = new Map<string, string>();
+  if (!isUserVariant) {
+    for (const attachment of imageAttachments ?? []) {
+      if (attachment.type === "image" && attachment.sourcePath) {
+        aliases.set(attachment.sourcePath, attachment.id);
       }
     }
-    return aliases;
-  }, [imageAttachments, isUserVariant]);
-  // A fresh array per streamed token would rebuild the render context and re-render every link and code node.
-  const extractedAbsoluteFilePaths = useStableValue(
-    useMemo(() => extractAbsoluteFilesystemPaths(text), [text]),
-    stringArraysEqual,
-  );
-  const knownAbsoluteFilePaths = useMemo(() => {
-    if (
-      (knownAbsoluteFilePathsProp === undefined || knownAbsoluteFilePathsProp.length === 0) &&
-      extractedAbsoluteFilePaths.length === 0
-    ) {
-      return undefined;
+  }
+  return aliases;
+}
+
+function mergeKnownAbsoluteFilePaths(
+  knownAbsoluteFilePathsProp: ReadonlyArray<string> | undefined,
+  extractedAbsoluteFilePaths: ReadonlyArray<string>,
+): string[] | undefined {
+  if (
+    (knownAbsoluteFilePathsProp === undefined || knownAbsoluteFilePathsProp.length === 0) &&
+    extractedAbsoluteFilePaths.length === 0
+  ) {
+    return undefined;
+  }
+  return [...new Set([...(knownAbsoluteFilePathsProp ?? []), ...extractedAbsoluteFilePaths])];
+}
+
+function normalizeChatMarkdownText(
+  isUserVariant: boolean,
+  smoothedText: string,
+  text: string,
+  sourceText: string,
+): { readonly text: string; readonly hasMath: boolean } {
+  if (isUserVariant) return { text: smoothedText, hasMath: false };
+  const repairedText =
+    smoothedText === text
+      ? sourceText
+      : smoothedText.includes("|")
+        ? repairMarkdownTableDelimiters(smoothedText)
+        : smoothedText;
+  if (repairedText.includes("$") || repairedText.includes("\\(") || repairedText.includes("\\[")) {
+    return protectLiteralMarkdownDollars(repairedText);
+  }
+  return { text: repairedText, hasMath: false };
+}
+
+function buildMarkdownRemarkPlugins(
+  isUserVariant: boolean,
+  isUntrustedHtml: boolean,
+  composerChipsRemarkPlugin: MarkdownRemarkPlugins[number] | null,
+  activeMathPlugin: MathPluginsBundle | null,
+  wikiLinkRoot: string | undefined,
+  cwd: string | undefined,
+): MarkdownRemarkPlugins {
+  if (isUserVariant) {
+    if (composerChipsRemarkPlugin) {
+      return [...USER_MARKDOWN_REMARK_PLUGINS, composerChipsRemarkPlugin, remarkFindableText];
     }
-    return [...new Set([...(knownAbsoluteFilePathsProp ?? []), ...extractedAbsoluteFilePaths])];
-  }, [extractedAbsoluteFilePaths, knownAbsoluteFilePathsProp]);
-  const smoothedText = useSmoothStreamedText(text, isStreaming);
-  const normalizedFindQuery = normalizeFindQuery(findQuery);
-  const needsSourceRepairNow =
-    !isUserVariant &&
-    text.includes("|") &&
-    (!isStreaming || smoothedText === text || normalizedFindQuery.length > 0);
-  // The user variant has no math, so its text stays byte-for-byte as typed; table repair runs first so find offsets match.
-  const sourceText = useMemo(
-    () => (needsSourceRepairNow ? repairMarkdownTableDelimiters(text) : text),
-    [needsSourceRepairNow, text],
-  );
-  const normalizedMarkdown = useMemo(() => {
-    if (isUserVariant) return { text: smoothedText, hasMath: false };
-    const repairedText =
-      smoothedText === text
-        ? sourceText
-        : smoothedText.includes("|")
-          ? repairMarkdownTableDelimiters(smoothedText)
-          : smoothedText;
-    return repairedText.includes("$") ||
-      repairedText.includes("\\(") ||
-      repairedText.includes("\\[")
-      ? protectLiteralMarkdownDollars(repairedText)
-      : { text: repairedText, hasMath: false };
-  }, [isUserVariant, smoothedText, text, sourceText]);
-  const deferredMarkdown = useDeferredValue(normalizedMarkdown);
-  const { text: renderedText, hasMath: needsMathPlugins } = isStreaming
-    ? deferredMarkdown
-    : normalizedMarkdown;
-  // Authored HTML previews go through rehype-raw, which re-parses positions, and are never streamed.
-  const splitBlocks = isStreaming && !isUserVariant && !parseHtml;
+    return DEFAULT_USER_MARKDOWN_REMARK_PLUGINS;
+  }
+  const basePlugins: MarkdownRemarkPlugins = activeMathPlugin
+    ? [
+        remarkGfm,
+        activeMathPlugin.remarkMath,
+        remarkGithubAlerts,
+        remarkHtmlBreaks,
+        remarkImageRows,
+      ]
+    : BASE_MARKDOWN_REMARK_PLUGINS;
+  const wikiPlugins: MarkdownRemarkPlugins = isUntrustedHtml
+    ? []
+    : [[remarkWikiLinks, { root: wikiLinkRoot ?? cwd }]];
+  return [...basePlugins, ...wikiPlugins, remarkFindableText];
+}
+
+function resolveActiveAuthoredHtmlPlugins(
+  isUserVariant: boolean,
+  parseHtml: boolean | "untrusted",
+  isUntrustedHtml: boolean,
+  authoredHtmlPlugins: AuthoredHtmlPluginsBundle | null,
+): MarkdownRehypePlugins | null {
+  if (isUserVariant || !parseHtml) return null;
+  if (isUntrustedHtml) {
+    return authoredHtmlPlugins?.untrusted ?? UNTRUSTED_URL_ENFORCEMENT_REHYPE_PLUGINS;
+  }
+  return authoredHtmlPlugins?.authored ?? null;
+}
+
+function buildMarkdownRehypePlugins(
+  isUserVariant: boolean,
+  activeAuthoredHtmlPlugins: MarkdownRehypePlugins | null,
+  activeMathPlugin: MathPluginsBundle | null,
+  usesAutomaticBlockDirection: boolean,
+): MarkdownRehypePlugins {
+  const mathAndLiteralRehype: MarkdownRehypePlugins = activeMathPlugin
+    ? [
+        [rehypeTableLayout, restoreLiteralDollarPlaceholders],
+        activeMathPlugin.rehypeKatex,
+        rehypeRestoreLiteralDollars,
+      ]
+    : BASE_MARKDOWN_REHYPE_PLUGINS;
+  const basePlugins: MarkdownRehypePlugins = isUserVariant
+    ? USER_MARKDOWN_REHYPE_PLUGINS
+    : activeAuthoredHtmlPlugins
+      ? [...activeAuthoredHtmlPlugins, ...mathAndLiteralRehype]
+      : mathAndLiteralRehype;
+  return usesAutomaticBlockDirection ? [...basePlugins, rehypeBidiBlockDirection] : basePlugins;
+}
+
+function resolveHtmlCacheScopeKey(
+  isUserVariant: boolean,
+  parseHtml: boolean | "untrusted",
+  isUntrustedHtml: boolean,
+  authoredHtmlPlugins: AuthoredHtmlPluginsBundle | null,
+): number {
+  if (isUserVariant || !parseHtml) return 0;
+  if (isUntrustedHtml) return authoredHtmlPlugins ? 2 : 3;
+  return authoredHtmlPlugins ? 1 : 0;
+}
+
+function resolveParseCacheScope(input: {
+  readonly shareParseProp: boolean | undefined;
+  readonly isStreaming: boolean;
+  readonly hasCustomComposerChips: boolean;
+  readonly isUserVariant: boolean;
+  readonly usesAutomaticBlockDirection: boolean;
+  readonly htmlCacheScopeKey: number;
+  readonly hasActiveMathPlugin: boolean;
+  readonly wikiLinkRoot: string | undefined;
+  readonly cwd: string | undefined;
+}): string | null {
+  if (!input.shareParseProp || input.isStreaming || input.hasCustomComposerChips) {
+    return null;
+  }
+  if (input.isUserVariant) {
+    return `u:${input.usesAutomaticBlockDirection ? 1 : 0}`;
+  }
+  return `${input.htmlCacheScopeKey}${input.hasActiveMathPlugin ? 1 : 0}${input.usesAutomaticBlockDirection ? 1 : 0}:${input.wikiLinkRoot ?? input.cwd ?? ""}`;
+}
+
+function useLazyMarkdownPlugins(
+  needsMathPlugins: boolean,
+  parseHtml: boolean | "untrusted",
+  isUserVariant: boolean,
+) {
   const [mathPlugins, setMathPlugins] = useState<MathPluginsBundle | null>(() => cachedMathPlugins);
   const [authoredHtmlPlugins, setAuthoredHtmlPlugins] = useState<AuthoredHtmlPluginsBundle | null>(
     () => cachedAuthoredHtmlPlugins,
@@ -2283,16 +2541,133 @@ function ChatMarkdown({
       cancelled = true;
     };
   }, [parseHtml, isUserVariant, authoredHtmlPlugins]);
+  return { mathPlugins, authoredHtmlPlugins };
+}
+
+function shouldRepairSourceTextNow(
+  isUserVariant: boolean,
+  text: string,
+  isStreaming: boolean,
+  smoothedText: string,
+  normalizedFindQuery: string,
+): boolean {
+  return (
+    !isUserVariant &&
+    text.includes("|") &&
+    (!isStreaming || smoothedText === text || normalizedFindQuery.length > 0)
+  );
+}
+
+function hasCustomUserComposerChips(
+  isUserVariant: boolean,
+  mentionReferences: ReadonlyArray<ProviderMentionReference> | undefined,
+  terminalContexts: ReadonlyArray<ParsedTerminalContextEntry> | undefined,
+): boolean {
+  return (
+    isUserVariant && ((mentionReferences?.length ?? 0) > 0 || (terminalContexts?.length ?? 0) > 0)
+  );
+}
+
+function resolveCurrentSourceText(
+  isUserVariant: boolean,
+  text: string,
+  needsSourceRepairNow: boolean,
+  sourceText: string,
+): string {
+  if (isUserVariant || !text.includes("|")) return text;
+  return needsSourceRepairNow ? sourceText : repairMarkdownTableDelimiters(text);
+}
+
+function ChatMarkdown({
+  text,
+  cwd,
+  threadId,
+  messageId,
+  previewVideoLinks,
+  imageAttachments,
+  directionMode: directionModeProp,
+  wikiLinkRoot,
+  isStreaming: isStreamingProp,
+  defaultWrapCode: defaultWrapCodeProp,
+  className: classNameProp,
+  style,
+  onImageExpand,
+  findQuery: findQueryProp,
+  findActiveRange: findActiveRangeProp,
+  onTaskToggle,
+  knownAbsoluteFilePaths: knownAbsoluteFilePathsProp,
+  variant: variantProp,
+  mentionReferences,
+  terminalContexts,
+  onOpenThread,
+  renderThreadLink,
+  parseHtml: parseHtmlProp,
+  shareParse: shareParseProp,
+}: ChatMarkdownProps) {
+  // Defaults go in the body: destructuring defaults make React Compiler 1.0.0 bail on the component (BuildHIR AssignmentPattern).
+  const isStreaming = Boolean(isStreamingProp);
+  const defaultWrapCode = Boolean(defaultWrapCodeProp);
+  const className = classNameProp ?? "text-chat leading-relaxed";
+  const usesAutomaticBlockDirection = directionModeProp === "auto-blocks";
+  const parseHtml = parseHtmlProp ?? false;
+  const isUntrustedHtml = parseHtml === "untrusted";
+  const findQuery = findQueryProp ?? "";
+  const findActiveRange = findActiveRangeProp ?? null;
+  const isUserVariant = variantProp === "user";
+  const splitBlocks = isStreaming && !isUserVariant && !parseHtml;
+  const textDirection = useMemo(
+    () => (usesAutomaticBlockDirection ? resolveMarkdownTextDirection(text) : undefined),
+    [text, usesAutomaticBlockDirection],
+  );
+  const { resolvedTheme } = useTheme();
+  const diffThemeName = resolveDiffThemeName(resolvedTheme);
+  const imageAttachmentIdsBySource = useMemo(
+    () => buildImageAttachmentIdsBySource(imageAttachments, isUserVariant),
+    [imageAttachments, isUserVariant],
+  );
+  const extractedAbsoluteFilePaths = useStableValue(
+    useMemo(() => extractAbsoluteFilesystemPaths(text), [text]),
+    stringArraysEqual,
+  );
+  const knownAbsoluteFilePaths = useMemo(
+    () => mergeKnownAbsoluteFilePaths(knownAbsoluteFilePathsProp, extractedAbsoluteFilePaths),
+    [extractedAbsoluteFilePaths, knownAbsoluteFilePathsProp],
+  );
+  const smoothedText = useSmoothStreamedText(text, isStreaming);
+  const normalizedFindQuery = normalizeFindQuery(findQuery);
+  const needsSourceRepairNow = shouldRepairSourceTextNow(
+    isUserVariant,
+    text,
+    isStreaming,
+    smoothedText,
+    normalizedFindQuery,
+  );
+  const sourceText = useMemo(
+    () => (needsSourceRepairNow ? repairMarkdownTableDelimiters(text) : text),
+    [needsSourceRepairNow, text],
+  );
+  const normalizedMarkdown = useMemo(
+    () => normalizeChatMarkdownText(isUserVariant, smoothedText, text, sourceText),
+    [isUserVariant, smoothedText, text, sourceText],
+  );
+  const deferredMarkdown = useDeferredValue(normalizedMarkdown);
+  const { text: renderedText, hasMath: needsMathPlugins } = isStreaming
+    ? deferredMarkdown
+    : normalizedMarkdown;
+  const { mathPlugins, authoredHtmlPlugins } = useLazyMarkdownPlugins(
+    needsMathPlugins,
+    parseHtml,
+    isUserVariant,
+  );
   const findSourceText = normalizedFindQuery.length > 0 ? sourceText : "";
   const readSourceText = useStableCallback(() =>
-    isUserVariant || !text.includes("|")
-      ? text
-      : needsSourceRepairNow
-        ? sourceText
-        : repairMarkdownTableDelimiters(text),
+    resolveCurrentSourceText(isUserVariant, text, needsSourceRepairNow, sourceText),
   );
-  const hasCustomComposerChips =
-    isUserVariant && ((mentionReferences?.length ?? 0) > 0 || (terminalContexts?.length ?? 0) > 0);
+  const hasCustomComposerChips = hasCustomUserComposerChips(
+    isUserVariant,
+    mentionReferences,
+    terminalContexts,
+  );
   const composerChipsRemarkPlugin = useMemo(
     () =>
       hasCustomComposerChips
@@ -2307,75 +2682,58 @@ function ChatMarkdown({
     [hasCustomComposerChips, mentionReferences, terminalContexts],
   );
   const activeMathPlugin = needsMathPlugins ? mathPlugins : null;
-  const isUntrustedHtml = parseHtml === "untrusted";
-  const remarkPlugins = useMemo<MarkdownRemarkPlugins>(() => {
-    if (isUserVariant) {
-      if (composerChipsRemarkPlugin) {
-        return [...USER_MARKDOWN_REMARK_PLUGINS, composerChipsRemarkPlugin, remarkFindableText];
-      }
-      return DEFAULT_USER_MARKDOWN_REMARK_PLUGINS;
-    }
-    return [
-      ...(activeMathPlugin
-        ? [
-            remarkGfm,
-            activeMathPlugin.remarkMath,
-            remarkGithubAlerts,
-            remarkHtmlBreaks,
-            remarkImageRows,
-          ]
-        : BASE_MARKDOWN_REMARK_PLUGINS),
-      ...(isUntrustedHtml
-        ? []
-        : ([[remarkWikiLinks, { root: wikiLinkRoot ?? cwd }]] as MarkdownRemarkPlugins)),
-      remarkFindableText,
-    ];
-  }, [
+  const remarkPlugins = useMemo<MarkdownRemarkPlugins>(
+    () =>
+      buildMarkdownRemarkPlugins(
+        isUserVariant,
+        isUntrustedHtml,
+        composerChipsRemarkPlugin,
+        activeMathPlugin,
+        wikiLinkRoot,
+        cwd,
+      ),
+    [
+      isUserVariant,
+      isUntrustedHtml,
+      composerChipsRemarkPlugin,
+      activeMathPlugin,
+      wikiLinkRoot,
+      cwd,
+    ],
+  );
+  const activeAuthoredHtmlPlugins = resolveActiveAuthoredHtmlPlugins(
     isUserVariant,
+    parseHtml,
     isUntrustedHtml,
-    composerChipsRemarkPlugin,
-    activeMathPlugin,
+    authoredHtmlPlugins,
+  );
+  const rehypePlugins = useMemo<MarkdownRehypePlugins>(
+    () =>
+      buildMarkdownRehypePlugins(
+        isUserVariant,
+        activeAuthoredHtmlPlugins,
+        activeMathPlugin,
+        usesAutomaticBlockDirection,
+      ),
+    [isUserVariant, activeAuthoredHtmlPlugins, activeMathPlugin, usesAutomaticBlockDirection],
+  );
+  const htmlCacheScopeKey = resolveHtmlCacheScopeKey(
+    isUserVariant,
+    parseHtml,
+    isUntrustedHtml,
+    authoredHtmlPlugins,
+  );
+  const parseCacheScope = resolveParseCacheScope({
+    shareParseProp,
+    isStreaming,
+    hasCustomComposerChips,
+    isUserVariant,
+    usesAutomaticBlockDirection,
+    htmlCacheScopeKey,
+    hasActiveMathPlugin: activeMathPlugin !== null,
     wikiLinkRoot,
     cwd,
-  ]);
-  const activeAuthoredHtmlPlugins =
-    !isUserVariant && parseHtml
-      ? isUntrustedHtml
-        ? (authoredHtmlPlugins?.untrusted ?? UNTRUSTED_URL_ENFORCEMENT_REHYPE_PLUGINS)
-        : (authoredHtmlPlugins?.authored ?? null)
-      : null;
-  const rehypePlugins = useMemo<MarkdownRehypePlugins>(() => {
-    // Sanitize immediately after parsing so scripts, event handlers and unsafe URL schemes never reach React.
-    const mathAndLiteralRehype: MarkdownRehypePlugins = activeMathPlugin
-      ? [
-          [rehypeTableLayout, restoreLiteralDollarPlaceholders],
-          activeMathPlugin.rehypeKatex,
-          rehypeRestoreLiteralDollars,
-        ]
-      : BASE_MARKDOWN_REHYPE_PLUGINS;
-    const basePlugins: MarkdownRehypePlugins = isUserVariant
-      ? USER_MARKDOWN_REHYPE_PLUGINS
-      : activeAuthoredHtmlPlugins
-        ? [...activeAuthoredHtmlPlugins, ...mathAndLiteralRehype]
-        : mathAndLiteralRehype;
-    return usesAutomaticBlockDirection ? [...basePlugins, rehypeBidiBlockDirection] : basePlugins;
-  }, [isUserVariant, activeAuthoredHtmlPlugins, activeMathPlugin, usesAutomaticBlockDirection]);
-  const htmlCacheScopeKey =
-    !isUserVariant && parseHtml
-      ? isUntrustedHtml
-        ? authoredHtmlPlugins
-          ? 2
-          : 3
-        : authoredHtmlPlugins
-          ? 1
-          : 0
-      : 0;
-  const parseCacheScope =
-    !shareParseProp || isStreaming || hasCustomComposerChips
-      ? null
-      : isUserVariant
-        ? `u:${usesAutomaticBlockDirection ? 1 : 0}`
-        : `${htmlCacheScopeKey}${activeMathPlugin ? 1 : 0}${usesAutomaticBlockDirection ? 1 : 0}:${wikiLinkRoot ?? cwd ?? ""}`;
+  });
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hadFindHighlightRef = useRef(false);
   useLayoutEffect(() => {
@@ -2390,6 +2748,7 @@ function ChatMarkdown({
       previewVideoLinks: !isUserVariant && !!previewVideoLinks,
       cwd,
       threadId,
+      messageId,
       imageAttachmentIdsBySource,
       knownAbsoluteFilePaths,
       diffThemeName,
@@ -2408,6 +2767,7 @@ function ChatMarkdown({
     [
       cwd,
       threadId,
+      messageId,
       previewVideoLinks,
       imageAttachmentIdsBySource,
       knownAbsoluteFilePaths,

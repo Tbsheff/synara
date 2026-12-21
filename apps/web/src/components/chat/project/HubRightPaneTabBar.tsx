@@ -89,7 +89,7 @@ export function HubRightPaneTabBar({
                 : "font-normal text-muted-foreground hover:text-foreground",
             )}
           >
-            <span>{t("chat:views_threads")}</span>
+            <span>{t("workspace:hubOverview")}</span>
             {threadCount > 0 ? (
               <span className="text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]">
                 {threadCount}

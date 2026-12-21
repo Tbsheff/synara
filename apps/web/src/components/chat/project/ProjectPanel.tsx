@@ -1,5 +1,6 @@
 import {
   type AutomationDefinition,
+  type HubWorkItem,
   type ModelSelection,
   type ProjectId,
   type ProjectTask,
@@ -37,6 +38,7 @@ import {
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 import { cn } from "~/lib/utils";
+import { settleAttempt } from "~/lib/settle";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
 import { useAutomations } from "~/routes/-automations.shared";
 import { useStore } from "~/store";
@@ -405,6 +407,16 @@ export function ProjectPanel({
     [agent.overview?.hubWorkItems],
   );
 
+  const latestWorkByThread = useMemo(() => {
+    const latest = new Map<ThreadId, HubWorkItem>();
+    for (const item of agent.overview?.hubWorkItems ?? []) {
+      if (!item.workerThreadId) continue;
+      const previous = latest.get(item.workerThreadId);
+      if (!previous || item.createdAt > previous.createdAt) latest.set(item.workerThreadId, item);
+    }
+    return latest;
+  }, [agent.overview?.hubWorkItems]);
+
   const threadRows = useMemo(
     () =>
       projectId === null
@@ -419,6 +431,7 @@ export function ProjectPanel({
             groupProjectName: projectName,
             needsYouThreadIds,
             queuedThreadIds,
+            latestWorkByThread,
           }),
     [
       projectId,
@@ -430,6 +443,7 @@ export function ProjectPanel({
       projectName,
       needsYouThreadIds,
       queuedThreadIds,
+      latestWorkByThread,
     ],
   );
   const threadSections = useMemo(() => partitionGroupThreadRows(threadRows), [threadRows]);
@@ -483,6 +497,14 @@ export function ProjectPanel({
         }
       : undefined;
 
+  const libraryRow = onOpenLibrary ? (
+    <EnvironmentRow
+      icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
+      label={t("workspace:hubLibrary")}
+      className={HUB_PANEL_NAV_ROW_CLASS_NAME}
+      onClick={onOpenLibrary}
+    />
+  ) : null;
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
       {hideHeader ? null : (
@@ -676,14 +698,7 @@ export function ProjectPanel({
               className="mx-auto flex w-full max-w-[44rem] flex-col gap-5"
             >
               <div className="flex flex-col gap-1">
-                {onOpenLibrary ? (
-                  <EnvironmentRow
-                    icon={<FolderOpenIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
-                    label={t("workspace:hubLibrary")}
-                    className={HUB_PANEL_NAV_ROW_CLASS_NAME}
-                    onClick={onOpenLibrary}
-                  />
-                ) : null}
+                {libraryRow}
                 <EnvironmentRow
                   icon={<PageTextIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
                   label={t("workspace:hubMemory")}
@@ -737,7 +752,7 @@ export function ProjectPanel({
           id={configured && !hideHeader ? threadsPanelId : undefined}
           role={configured && tab !== "context" ? "tabpanel" : undefined}
           aria-labelledby={configured && !hideHeader ? threadsTabId : undefined}
-          aria-label={configured && hideHeader ? t("chat:views_threads") : undefined}
+          aria-label={configured && hideHeader ? t("workspace:hubOverview") : undefined}
           aria-hidden={(configured && tab === "context") || undefined}
           inert={configured && tab === "context"}
           className={cn(
@@ -844,14 +859,35 @@ export function ProjectPanel({
 
                 {configured && projectId !== null ? (
                   <>
-                    {agent.overview?.blockers.map((blocker) => (
-                      <p
-                        key={blocker.taskId}
-                        className="px-2.5 text-ui-sm text-pretty text-destructive"
-                      >
-                        {t("workspace:blocked")} {blocker.title} — {blocker.reason}
-                      </p>
-                    ))}
+                    {agent.overview?.blockers.map((blocker) => {
+                      const worker = agent.tasks.find(
+                        (task) => task.id === blocker.taskId,
+                      )?.assignedThreadId;
+                      return (
+                        <div
+                          key={blocker.taskId}
+                          className="flex flex-col items-start gap-1 rounded-lg bg-status-waiting/5 px-2.5 py-2 [overflow-wrap:anywhere]"
+                        >
+                          <p className="text-ui font-medium">
+                            <span className="text-status-waiting">{t("workspace:blocked")}</span>{" "}
+                            {blocker.title}
+                          </p>
+                          <p className="text-ui-sm text-pretty text-muted-foreground">
+                            {blocker.reason}
+                          </p>
+                          {worker ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => onOpenThread(worker)}
+                            >
+                              {t("workspace:hubReviewThread")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
 
                     {queuedWorkItems.length > 0 ? (
                       <section
@@ -868,18 +904,22 @@ export function ProjectPanel({
                       </section>
                     ) : null}
 
-                    <GroupThreadsSection
-                      projectId={projectId}
-                      rows={threadRows}
-                      sections={threadSections}
-                      agent={agent}
-                      activeThreadId={activeThreadId}
-                      onOpenThread={onOpenThread}
-                      onOpenFullThread={onOpenFullThread}
-                      onOpenThreadSplit={onOpenThreadSplit}
-                    />
+                    {threadRows.length > 0 ||
+                    (!queuedWorkItems.length && !agent.overview?.blockers.length) ? (
+                      <GroupThreadsSection
+                        projectId={projectId}
+                        rows={threadRows}
+                        sections={threadSections}
+                        agent={agent}
+                        activeThreadId={activeThreadId}
+                        onOpenThread={onOpenThread}
+                        onOpenFullThread={onOpenFullThread}
+                        onOpenThreadSplit={onOpenThreadSplit}
+                      />
+                    ) : null}
 
                     <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--app-surface-divider)] pt-3">
+                      {libraryRow}
                       {GROUP_PANEL_SECTIONS.map((section) => {
                         const isOpen = openSection === section.id;
                         const regionId = `${sectionsRegionId}-${section.id}`;
@@ -1058,33 +1098,45 @@ function ProjectContextFile({
   const focusedRef = useRef(false);
   // Saves run one at a time per document: overlapping writes with the same expectedRevision would cause a false conflict.
   const saveQueueRef = useRef<Promise<void>>(SETTLED_SAVE_QUEUE);
+  const savingRef = useRef(false);
   const lastRequestedRef = useRef<string | null>(initialCached?.document.content ?? null);
   const lastSavedRef = useRef<string | null>(initialCached?.document.content ?? null);
+  const pendingReadRef = useRef<{
+    generation: number;
+    read: NonNullable<Awaited<ReturnType<typeof agent.readDocument>>>;
+  } | null>(null);
   const readDocument = agent.readDocument;
 
   useEffect(() => {
     revisionRef.current = revision;
   }, [revision]);
 
+  const applyRead = (read: NonNullable<Awaited<ReturnType<typeof agent.readDocument>>>) => {
+    setBody(read.document.content);
+    revisionRef.current = read.document.revision;
+    setRevision(read.document.revision);
+    lastRequestedRef.current = read.document.content;
+    lastSavedRef.current = read.document.content;
+    setConflict(
+      read.head.conflictPending
+        ? "This file changed outside Synara. Keep typing to overwrite, or reopen the panel."
+        : null,
+    );
+  };
+
   useEffect(() => {
     if (!enabled || !projectId) return;
     const generation = ++generationRef.current;
+    pendingReadRef.current = null;
     void (async () => {
       try {
         const read = await readDocument(logicalPath);
         if (generationRef.current !== generation || !read) return;
-        if (!focusedRef.current) {
-          setBody(read.document.content);
+        if (focusedRef.current) {
+          pendingReadRef.current = { generation, read };
+          return;
         }
-        revisionRef.current = read.document.revision;
-        setRevision(read.document.revision);
-        lastRequestedRef.current = read.document.content;
-        lastSavedRef.current = read.document.content;
-        setConflict(
-          read.head.conflictPending
-            ? "This file changed outside Synara. Keep typing to overwrite, or reopen the panel."
-            : null,
-        );
+        applyRead(read);
       } catch (cause) {
         if (generationRef.current !== generation) return;
         setConflict(cause instanceof Error ? cause.message : "Failed to load this file.");
@@ -1100,23 +1152,36 @@ function ProjectContextFile({
 
   const save = (content: string) => {
     lastRequestedRef.current = content;
-    if (lastSavedRef.current === content) return;
+    if (savingRef.current || lastSavedRef.current === content) return;
+    savingRef.current = true;
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      const pending = lastRequestedRef.current;
-      if (pending === null || pending === lastSavedRef.current) return;
-      try {
-        const saved = await agent.writeDocument({
-          logicalPath,
-          content: pending,
-          expectedRevision: revisionRef.current,
-        });
-        revisionRef.current = saved.revision;
-        setRevision(saved.revision);
-        lastSavedRef.current = pending;
-        setConflict(null);
-      } catch (cause) {
-        setConflict(cause instanceof Error ? cause.message : "Could not save this file.");
-      }
+      await settleAttempt(
+        async () => {
+          while (
+            lastRequestedRef.current !== null &&
+            lastRequestedRef.current !== lastSavedRef.current
+          ) {
+            const pending = lastRequestedRef.current;
+            ++generationRef.current;
+            pendingReadRef.current = null;
+            const saved = await agent.writeDocument({
+              logicalPath,
+              content: pending,
+              expectedRevision: revisionRef.current,
+            });
+            revisionRef.current = saved.revision;
+            setRevision(saved.revision);
+            lastSavedRef.current = pending;
+            setConflict(null);
+          }
+        },
+        (cause) => {
+          setConflict(cause instanceof Error ? cause.message : "Could not save this file.");
+        },
+        () => {
+          savingRef.current = false;
+        },
+      );
     });
   };
 
@@ -1147,10 +1212,23 @@ function ProjectContextFile({
               window.clearTimeout(debounceRef.current);
               debounceRef.current = null;
             }
+            const pendingRead = pendingReadRef.current;
+            pendingReadRef.current = null;
+            if (
+              pendingRead &&
+              pendingRead.generation === generationRef.current &&
+              !savingRef.current &&
+              body === lastSavedRef.current
+            ) {
+              applyRead(pendingRead.read);
+              return;
+            }
             save(body);
           }}
           onChange={(event) => {
             const next = event.target.value;
+            ++generationRef.current;
+            pendingReadRef.current = null;
             setBody(next);
             if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
             debounceRef.current = window.setTimeout(() => {

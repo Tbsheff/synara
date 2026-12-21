@@ -13,6 +13,7 @@ import {
   workspaceFileEditorKey,
   workspaceFileEditorReducer,
   type WorkspaceFileEditorAction,
+  type WorkspaceFileEditorFormat,
 } from "./workspaceFileEditor";
 
 export const WORKSPACE_EDITOR_AUTOSAVE_MS = 400;
@@ -26,6 +27,11 @@ export class WorkspaceEditorSession {
   private writing: Promise<boolean> | undefined;
   private paused = false;
   private editGeneration = 0;
+  private deferredLoad: {
+    key: string;
+    contents: string;
+    format: WorkspaceFileEditorFormat;
+  } | null = null;
 
   constructor(
     private readonly client: QueryClient,
@@ -68,9 +74,22 @@ export class WorkspaceEditorSession {
   load(file: ProjectReadFileResult) {
     const format = resolveWorkspaceFileEditorFormat(file);
     if (!format || this.writing) return;
+    const key = workspaceFileEditorKey(this.cwd, this.relativePath)!;
+    if (this.state.key === key && this.dirty) {
+      if (
+        this.state.baseline === file.contents &&
+        this.state.format?.expectedVersion === format.expectedVersion
+      ) {
+        this.deferredLoad = null;
+      } else {
+        this.deferredLoad = { key, contents: file.contents, format };
+      }
+      return;
+    }
+    this.deferredLoad = null;
     this.dispatch({
       type: "loaded",
-      key: workspaceFileEditorKey(this.cwd, this.relativePath)!,
+      key,
       contents: file.contents,
       format,
     });
@@ -79,7 +98,21 @@ export class WorkspaceEditorSession {
   change = (value: string) => {
     if (value === this.state.value) return;
     this.editGeneration += 1;
-    this.dispatch({ type: "changed", value });
+    let next = workspaceFileEditorReducer(this.state, { type: "changed", value });
+    if (this.deferredLoad !== null && !this.writing && !isWorkspaceFileEditorDirty(next)) {
+      const deferred = this.deferredLoad;
+      this.deferredLoad = null;
+      next = workspaceFileEditorReducer(next, {
+        type: "loaded",
+        key: deferred.key,
+        contents: deferred.contents,
+        format: deferred.format,
+      });
+    }
+    if (next !== this.state) {
+      this.state = next;
+      for (const listener of this.listeners) listener();
+    }
     this.schedule();
   };
 
@@ -148,6 +181,7 @@ export class WorkspaceEditorSession {
                 previous ? { ...previous, contents: value, version: result.version } : previous,
               );
             }
+            this.deferredLoad = null;
             this.dispatch({
               type: "saveSucceeded",
               contents: value,
@@ -186,6 +220,7 @@ export class WorkspaceEditorSession {
       });
       const format = resolveWorkspaceFileEditorFormat(file);
       if (generation === this.editGeneration && format) {
+        this.deferredLoad = null;
         this.dispatch({
           type: "reloaded",
           key: workspaceFileEditorKey(this.cwd, this.relativePath)!,

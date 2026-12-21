@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type { ServerManagedWorktree } from "@synara/contracts";
 import { Effect } from "effect";
 
+import { devSlotRepo } from "./git/devWorktree.ts";
 import type { GitCoreShape } from "./git/Services/GitCore.ts";
 import type { ProjectionSnapshotQueryShape } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 
@@ -427,6 +428,48 @@ export function pruneProjectedArchivedManagedWorktrees(input: {
   return Effect.gen(function* () {
     // Not the shell snapshot: it hides soft-deleted threads, and a retention-deleted thread still owns a worktree to reclaim.
     const threads = yield* input.snapshotQuery.listManagedWorktreeThreads();
+    for (const thread of threads) {
+      const slot = threadManagedWorktreePath(thread);
+      if (!slot || !isDeletedManagedWorktreeThread(thread)) continue;
+      const cwd = devSlotRepo(slot);
+      if (!cwd) continue;
+      yield* input.git
+        .withMutation(
+          cwd,
+          Effect.gen(function* () {
+            if (
+              !(yield* Effect.promise(() =>
+                fs.realpath(slot).then(
+                  (actual) => actual === slot,
+                  () => false,
+                ),
+              ))
+            )
+              return;
+            const current = yield* input.snapshotQuery.listManagedWorktreeThreads();
+            const owners = current.filter((owner) => owner.id === thread.id);
+            const owner = owners[0];
+            if (
+              owners.length !== 1 ||
+              !owner ||
+              !isDeletedManagedWorktreeThread(owner) ||
+              threadManagedWorktreePath(owner) !== slot ||
+              (owner.worktreePath && owner.worktreePath !== slot) ||
+              !(yield* archivedWorktreeHasNoOtherOwners({
+                worktreePath: slot,
+                threadId: thread.id,
+                threads: current,
+              }))
+            )
+              return;
+            yield* input.git.removeWorktree(
+              { cwd, path: slot, force: false },
+              { releaseLease: true, deletedThreadId: thread.id },
+            );
+          }),
+        )
+        .pipe(Effect.catch(() => Effect.logDebug("Kept protected or missing dev-worktree slot")));
+    }
     return yield* pruneArchivedManagedWorktrees({
       worktreesDir: input.worktreesDir,
       snapshotsDir: managedWorktreeSnapshotsDir(input.homeDir),
@@ -451,6 +494,24 @@ async function listSnapshotDirectories(snapshotsDir: string): Promise<string[]> 
     if (isMissingPathError(cause)) return [];
     throw cause;
   }
+}
+
+export async function listManagedWorktreeSnapshotPaths(input: {
+  readonly worktreesDir: string;
+  readonly snapshotsDir: string;
+}): Promise<string[]> {
+  const worktreesDir = await canonicalizeRemovedPath(input.worktreesDir);
+  const owned: string[] = [];
+  for (const snapshotPath of await listSnapshotDirectories(input.snapshotsDir)) {
+    const sourceWorktree = (await readSnapshotManifest(snapshotPath))?.sourceWorktree;
+    if (
+      typeof sourceWorktree === "string" &&
+      isManagedWorktreePath({ worktreesDir, worktreePath: sourceWorktree })
+    ) {
+      owned.push(snapshotPath);
+    }
+  }
+  return owned;
 }
 
 async function readSnapshotManifest(

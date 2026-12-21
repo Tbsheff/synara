@@ -37,6 +37,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
     header?: ReactNode;
   };
   collapsible?: boolean;
+  hasDetails?: boolean;
   toggleClassName?: string;
   toggleStyle?: CSSProperties;
 }) {
@@ -87,7 +88,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           {props.children}
         </div>
       </div>
-      {props.collapsible !== false && (clamped || props.expanded) && (
+      {props.collapsible !== false && (clamped || props.expanded || props.hasDetails) && (
         <button
           type="button"
           data-scroll-anchor-ignore
@@ -100,7 +101,13 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           aria-controls={contentId}
           onClick={props.onToggle}
         >
-          {props.expanded ? t("workspace:timeline_showLess") : t("workspace:timeline_showMore")}
+          {props.hasDetails
+            ? props.expanded
+              ? t("chat:hideDetails")
+              : t("chat:showDetails")
+            : props.expanded
+              ? t("workspace:timeline_showLess")
+              : t("workspace:timeline_showMore")}
         </button>
       )}
     </>
@@ -111,7 +118,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
     <div
       className={cn(
         props.bubble.className,
-        multiLine || clamped || (props.collapsible !== false && props.expanded)
+        multiLine || clamped || props.hasDetails || (props.collapsible !== false && props.expanded)
           ? USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME
           : USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
       )}

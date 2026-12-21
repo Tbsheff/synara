@@ -538,6 +538,7 @@ function probeSidebarWidth(wrapper: HTMLElement, probe: () => boolean): boolean 
 
 function SidebarRail({
   placement: placementProp,
+  syncWidth: shouldSyncWidth = true,
   className,
   onClick,
   onPointerCancel,
@@ -547,6 +548,7 @@ function SidebarRail({
   ...props
 }: React.ComponentProps<"button"> & {
   placement?: "sidebar-shell" | "content-seam";
+  syncWidth?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -564,9 +566,7 @@ function SidebarRail({
     minWidth: number;
     moved: boolean;
     pointerId: number;
-    pendingWidth: number;
     rail: HTMLButtonElement;
-    rafId: number | null;
     sidebarContainer: HTMLElement;
     sidebarGap: HTMLElement | null;
     sidebarInset: HTMLElement | null;
@@ -581,36 +581,30 @@ function SidebarRail({
   const railLabel = canResize ? t("workspace:resizeSidebar") : t("workspace:toggleSidebar");
   const railTitle = canResize ? t("workspace:dragToResizeSidebar") : t("workspace:toggleSidebar");
 
-  const stopResize = React.useCallback(
-    (commitPending: boolean) => {
-      const resizeState = resizeStateRef.current;
-      if (!resizeState) {
-        return;
+  const stopResize = React.useCallback(() => {
+    const resizeState = resizeStateRef.current;
+    if (!resizeState) {
+      return;
+    }
+    resizeStateRef.current = null;
+    resizeState.detachListeners();
+    const finalWidth = resizeState.width;
+    resizeState.wrapper.style.setProperty("--sidebar-width", `${finalWidth}px`);
+    resizeState.sidebarGap?.style.removeProperty("width");
+    resizeState.sidebarContainer.style.removeProperty("width");
+    resizeState.sidebarInset?.style.removeProperty("--sidebar-width");
+    delete resizeState.wrapper.dataset.resizing;
+    if (resolvedResizable?.storageKey && typeof window !== "undefined") {
+      setLocalStorageItem(resolvedResizable.storageKey, finalWidth, Schema.Finite);
+    }
+    resolvedResizable?.onResize?.(finalWidth);
+    try {
+      if (resizeState.rail.hasPointerCapture(resizeState.pointerId)) {
+        resizeState.rail.releasePointerCapture(resizeState.pointerId);
       }
-      resizeStateRef.current = null;
-      if (resizeState.rafId !== null) {
-        window.cancelAnimationFrame(resizeState.rafId);
-      }
-      resizeState.detachListeners();
-      const finalWidth = commitPending ? resizeState.pendingWidth : resizeState.width;
-      resizeState.wrapper.style.setProperty("--sidebar-width", `${finalWidth}px`);
-      resizeState.sidebarGap?.style.removeProperty("width");
-      resizeState.sidebarContainer.style.removeProperty("width");
-      resizeState.sidebarInset?.style.removeProperty("--sidebar-width");
-      delete resizeState.wrapper.dataset.resizing;
-      if (resolvedResizable?.storageKey && typeof window !== "undefined") {
-        setLocalStorageItem(resolvedResizable.storageKey, finalWidth, Schema.Finite);
-      }
-      resolvedResizable?.onResize?.(finalWidth);
-      try {
-        if (resizeState.rail.hasPointerCapture(resizeState.pointerId)) {
-          resizeState.rail.releasePointerCapture(resizeState.pointerId);
-        }
-      } catch {}
-      resizeState.endGlobalResize();
-    },
-    [resolvedResizable],
-  );
+    } catch {}
+    resizeState.endGlobalResize();
+  }, [resolvedResizable]);
 
   const handlePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -640,7 +634,7 @@ function SidebarRail({
           ? nextSibling
           : null;
 
-      stopResize(false);
+      stopResize();
 
       const rail = event.currentTarget;
       const activeSide = sidebarInstance?.side ?? "left";
@@ -676,11 +670,15 @@ function SidebarRail({
         rail.setPointerCapture(pointerId);
       } catch {}
 
-      const flushFrame = () => {
-        const active = resizeStateRef.current;
-        if (!active) return;
-        active.rafId = null;
-        const nextWidth = active.pendingWidth;
+      const preview = (active: NonNullable<typeof resizeStateRef.current>, clientX: number) => {
+        const delta = active.side === "right" ? active.startX - clientX : clientX - active.startX;
+        if (Math.abs(delta) > 2) {
+          active.moved = true;
+        }
+        const nextWidth = Math.max(
+          active.minWidth,
+          Math.min(active.maxWidth, Math.round(active.startWidth + delta)),
+        );
         if (nextWidth === active.width) return;
         const widthPx = `${nextWidth}px`;
         if (active.sidebarGap) active.sidebarGap.style.width = widthPx;
@@ -696,32 +694,20 @@ function SidebarRail({
         if (!active || active.pointerId !== moveEvent.pointerId) return;
         if (moveEvent.buttons === 0) {
           suppressClickRef.current = active.moved;
-          stopResize(false);
+          stopResize();
           return;
         }
         moveEvent.preventDefault();
-        const delta =
-          active.side === "right"
-            ? active.startX - moveEvent.clientX
-            : moveEvent.clientX - active.startX;
-        if (Math.abs(delta) > 2) {
-          active.moved = true;
-        }
-        active.pendingWidth = Math.max(
-          active.minWidth,
-          Math.min(active.maxWidth, Math.round(active.startWidth + delta)),
-        );
-        if (active.rafId === null) {
-          active.rafId = window.requestAnimationFrame(flushFrame);
-        }
+        preview(active, moveEvent.clientX);
       };
 
       const onWindowPointerUp = (upEvent: PointerEvent) => {
         const active = resizeStateRef.current;
         if (!active || active.pointerId !== upEvent.pointerId) return;
         upEvent.preventDefault();
+        preview(active, upEvent.clientX);
         suppressClickRef.current = active.moved;
-        stopResize(true);
+        stopResize();
       };
 
       const onWindowPointerCancel = (cancelEvent: PointerEvent) => {
@@ -729,14 +715,14 @@ function SidebarRail({
         if (!active || active.pointerId !== cancelEvent.pointerId) return;
         cancelEvent.preventDefault();
         suppressClickRef.current = active.moved;
-        stopResize(false);
+        stopResize();
       };
 
       const onWindowBlur = () => {
         const active = resizeStateRef.current;
         if (!active) return;
         suppressClickRef.current = active.moved;
-        stopResize(false);
+        stopResize();
       };
 
       const listenerController = new AbortController();
@@ -764,9 +750,7 @@ function SidebarRail({
         minWidth: resolvedResizable.minWidth,
         moved: false,
         pointerId,
-        pendingWidth: clampedInitialWidth,
         rail,
-        rafId: null,
         sidebarContainer,
         sidebarGap,
         sidebarInset,
@@ -811,7 +795,7 @@ function SidebarRail({
   };
 
   React.useLayoutEffect(() => {
-    if (!resolvedResizable || typeof window === "undefined") return;
+    if (!shouldSyncWidth || !resolvedResizable || typeof window === "undefined") return;
     const rail = railRef.current;
     if (!rail) return;
     const wrapper = rail.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
@@ -876,16 +860,13 @@ function SidebarRail({
       observer.disconnect();
       deferred.dispose();
     };
-  }, [resolvedResizable, side]);
+  }, [resolvedResizable, shouldSyncWidth, side]);
 
   React.useEffect(() => {
     return () => {
       const resizeState = resizeStateRef.current;
       if (!resizeState) return;
       resizeStateRef.current = null;
-      if (resizeState.rafId !== null) {
-        window.cancelAnimationFrame(resizeState.rafId);
-      }
       resizeState.detachListeners();
       resizeState.sidebarGap?.style.removeProperty("width");
       resizeState.sidebarContainer.style.removeProperty("width");
@@ -899,6 +880,7 @@ function SidebarRail({
     <button
       aria-label={railLabel}
       className={cn(
+        canResize && "touch-none",
         isContentSeam
           ? [
               /* This rail lives outside <Sidebar>, so in-data-[side] cursor variants never match; set the cursor directly. */

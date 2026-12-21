@@ -12,6 +12,10 @@
   min-width: 0;
 }
 
+.lead > .label {
+  align-self: flex-start;
+}
+
 .lead + .strip {
   padding-top: 14px;
   border-top: 1px solid var(--rule);
@@ -83,7 +87,7 @@
 .label {
   margin: 0;
   color: var(--muted-foreground);
-  font-size: var(--app-font-size-ui-xs);
+  font-size: var(--app-font-size-ui-xs, 12px);
   font-weight: 500;
   line-height: 1.35;
   text-wrap: pretty;
@@ -92,9 +96,9 @@
 
 .value {
   font-size: clamp(
-    calc(var(--app-font-size-chat) * 1.2),
-    calc(100cqi / var(--stat-per-row) * 0.1),
-    calc(var(--app-font-size-chat) * 1.44)
+    calc(var(--app-font-size-chat, 14px) * 1.28),
+    calc(100cqi / var(--stat-per-row) * 0.11),
+    calc(var(--app-font-size-chat, 14px) * 1.56)
   );
   font-weight: 600;
   line-height: 1.15;
@@ -108,9 +112,9 @@
 
 .leadValue {
   font-size: clamp(
-    calc(var(--app-font-size-chat) * 2.1),
-    8cqi,
-    calc(var(--app-font-size-chat) * 2.6)
+    calc(var(--app-font-size-chat, 14px) * 1.95),
+    7.5cqi,
+    calc(var(--app-font-size-chat, 14px) * 2.45)
   );
   font-weight: 600;
   line-height: 1.05;
@@ -126,7 +130,7 @@
   align-items: flex-start;
   gap: 4px;
   min-width: 0;
-  font-size: var(--app-font-size-ui-xs);
+  font-size: var(--app-font-size-ui-xs, 12px);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   text-wrap: pretty;

@@ -586,7 +586,7 @@ export function resolveBrowserAddressSync(
   }
 
   if (input.activeTabId !== input.previousActiveTabId) {
-    if (input.savedDraft !== undefined) {
+    if (input.savedDraft !== undefined && input.savedDraft !== input.lastSyncedValue) {
       return {
         type: "replace",
         value: input.savedDraft,

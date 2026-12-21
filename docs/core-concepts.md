@@ -180,6 +180,29 @@ The project picker shows registered projects and local folders. Creating a task 
 add another project entry. If the current draft already uses an unregistered folder, the picker keeps
 that folder visible with its path.
 
+For local workers, including Mate and Hub tasks, Synara checks for the user-owned
+`~/.local/bin/dev-worktree` link to `~/devroot/bin/dev-worktree`. It can claim a slot for
+`~/devroot/projects/<project>` when the CLI supports the project and the selected commit
+matches the main checkout's HEAD. Synara uses Git directly for other commits, explicit user
+paths, unsupported projects, missing tools and full pools. Existing Git and `bp-worktree`
+checkouts keep their original manager.
+
+Synara saves the lease under `dev-worktree-leases` in its own data directory. It records the
+actual slot path with the worker's ownership proof. If a claim fails with an unknown outcome,
+inspect `dev-worktree pool <project>` before retrying. A crash before proof recording can
+leave a slot for manual review.
+
+For a new `synara/` branch, the pool must report `"branchLeaseV1": true`. Synara requests
+`dev-worktree claim <project> --branch <name> --base <commit>` and checks the returned branch.
+The CLI creates the branch and records its initial history under the pool lock. Older CLIs
+can still supply detached slots. Synara uses native Git for branch workers on those CLIs.
+
+After deletion, Synara checks the recorded worker ID when available and checks both checkout
+paths for other owners. The CLI verifies the token, checkout identity, original branch or
+detached HEAD, and unchanged history. It keeps dirty, pinned, active or changed slots.
+A successful release frees capacity and keeps the branch and its commits. A checkout switched
+to a branch after an older detached claim still needs manual review. Synara never resets it.
+
 Git repositories unlock the complete delivery workflow:
 
 - Branches
@@ -581,7 +604,7 @@ Before creating a chat's worktree, Synara fetches that base branch from its remo
 has no commits of its own, the worktree starts from the newest remote commit; your local branch does not
 move. If it has unpushed commits, or you copy uncommitted changes into the worktree, it starts from your
 local commit. When the remote does not answer within 5 seconds, Synara uses the last version it fetched.
-Turn off **Fetch before creating worktrees** in **Settings → Worktrees** to always start from the local
+Turn off **Fetch before creating worktrees** in **Settings → Storage** to always start from the local
 branch as it is.
 
 If the project has a setup action, it runs in the new worktree before the first message is sent. From
@@ -599,15 +622,43 @@ several tasks in the same repository.
 ### Cleaning up worktrees
 
 Deleting a task offers to delete its worktree when no other task uses it. Turn on **Delete worktree
-on archive** in **Settings → General** to remove a finished task's clean checkout after its Undo
+on archive** in **Settings → Storage** to remove a finished task's clean checkout after its Undo
 period ends. If another task still refers to the checkout, the session has not stopped, or Git finds
 uncommitted changes, the checkout stays. Automatic archive cleanup preserves its branch so commits
 remain recoverable. Restoring an archived task later restores its conversation, but a removed
-checkout must be recreated from that branch before work resumes. **Settings → Managed worktrees**
-lists managed worktrees for explicit removal. Those removals also delete the temporary `synara/*`
-branch, its empty managed folder, and recovery
-snapshots cached for that path. Automatic retention keeps the 15 most recently archived worktrees
-and snapshots older ones before removing them; those snapshots expire after 30 days.
+checkout must be recreated from that branch before work resumes. Automatic retention keeps the 15
+most recently archived worktrees and snapshots older ones before removing them; those snapshots
+expire after 30 days.
+
+**Settings → Storage** shows how much disk space Synara uses, split by worktrees, database, backups,
+agent accounts and other files. **Graph** draws every project with its worktrees around it, marks the
+ones a running task is using, and shows space being freed during a cleanup. Every part of it opens:
+
+- A project or a group of small worktrees zooms in to show only its worktrees. Go back with the arrow,
+  the path at the top, the total in the middle or Escape.
+- A worktree shows its status, its tasks and the folders that take up most of its space. Dependencies
+  shared with another checkout are not counted.
+- The total, or **Other files** in the legend, shows the database, backups, agent accounts, attachments
+  and logs.
+- Any other legend entry highlights the worktrees with that status.
+
+**List** shows each managed worktree with its size and whether it is safe to delete. Narrow windows
+always use the list. A worktree is safe when all of these are true:
+
+- No active task or project uses it. Archived and deleted tasks do not count.
+- Git finds no uncommitted changes, and its commits are on a branch or tag.
+- It is more than 24 hours old, or an archived task used it.
+
+**Free up** in the graph and **Delete safe** in the list remove only those worktrees. After zooming in,
+**Free up** covers only what is in view. Synara checks each one again just before deleting it and keeps
+its branch and its archived tasks. Files Git ignores, such as `.env` files, are deleted with the
+checkout. To delete any other worktree, select it in the graph or open its **…** menu in the list: this
+also deletes its archived tasks, the recovery snapshots cached for that path, and anything not committed
+to a branch. Its branch stays.
+
+Worktree sizes are estimates. On macOS, Synara clones dependencies without copying them, so it leaves
+`node_modules` out of the size except for build caches. Dependencies installed separately in a worktree
+are not counted either, so deleting it can free more than the page shows.
 
 ![Delete worktree on archive setting](assets/worktree-cleanup/1-setting-delete-worktree-on-archive.png)
 

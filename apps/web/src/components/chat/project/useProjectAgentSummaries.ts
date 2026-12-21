@@ -25,6 +25,14 @@ type ProjectAgentSummariesState = {
   applyEvent: (event: ProjectAgentStreamEvent) => void;
 };
 
+function summaryFieldEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  }
+  return false;
+}
+
 function summaryFromOverview(
   overview: ProjectAgentOverview,
   previous?: ProjectAgentSummary,
@@ -67,13 +75,23 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
           changedDuringRequest &&
           (baseline === undefined ||
             (Object.keys({ ...baseline, ...summary }) as (keyof ProjectAgentSummary)[]).some(
-              (key) => key !== "memberThreadIds" && baseline[key] !== summary[key],
+              (key) => key !== "memberThreadIds" && !summaryFieldEqual(baseline[key], summary[key]),
             ));
         if (
           newerRevision ||
           (metadataChangedDuringRequest && (!incoming || incoming.revision <= summary.revision))
         ) {
-          next.set(projectId, summary);
+          const preservedInstructionsConfigured =
+            incoming?.instructionsConfigured !== undefined &&
+            summary.instructionsConfigured === baseline?.instructionsConfigured
+              ? incoming.instructionsConfigured
+              : summary.instructionsConfigured;
+          next.set(
+            projectId,
+            preservedInstructionsConfigured === summary.instructionsConfigured
+              ? summary
+              : { ...summary, instructionsConfigured: preservedInstructionsConfigured },
+          );
           if (!incoming) membersLoaded = false;
         }
         if (incoming) {
@@ -97,25 +115,26 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
     }),
   applyOverview: (overview) =>
     set((current) => {
+      const previous = current.summariesByProjectId.get(overview.projectId);
+      const incomingRevision = overview.config?.revision ?? 0;
+      if (previous && previous.revision > incomingRevision) {
+        return current.loaded ? current : { loaded: true };
+      }
       const next = new Map(current.summariesByProjectId);
-      next.set(
-        overview.projectId,
-        summaryFromOverview(overview, current.summariesByProjectId.get(overview.projectId)),
-      );
+      next.set(overview.projectId, summaryFromOverview(overview, previous));
       return { summariesByProjectId: next, loaded: true };
     }),
   // Keep effects out of `set` updaters: scheduling inside one fires on every re-evaluation and can loop the refresh.
   applyEvent: (event) => {
     if (event.type === "snapshot") {
       set((current) => {
+        const previous = current.summariesByProjectId.get(event.overview.projectId);
+        const incomingRevision = event.overview.config?.revision ?? 0;
+        if (previous && previous.revision > incomingRevision) {
+          return current;
+        }
         const next = new Map(current.summariesByProjectId);
-        next.set(
-          event.overview.projectId,
-          summaryFromOverview(
-            event.overview,
-            current.summariesByProjectId.get(event.overview.projectId),
-          ),
-        );
+        next.set(event.overview.projectId, summaryFromOverview(event.overview, previous));
         return { summariesByProjectId: next };
       });
       return;
@@ -123,6 +142,9 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
     if (event.type === "config-upserted") {
       set((current) => {
         const previous = current.summariesByProjectId.get(event.config.projectId);
+        if (previous && previous.revision > event.config.revision) {
+          return current.loaded ? current : { loaded: true };
+        }
         const next = new Map(current.summariesByProjectId);
         next.set(event.config.projectId, {
           projectId: event.config.projectId,
@@ -208,6 +230,7 @@ export const useProjectAgentSummariesStore = create<ProjectAgentSummariesState>(
 }));
 
 let summariesLoadPromise: Promise<void> | null = null;
+let summariesReloadQueued = false;
 let summariesRefreshConsumers = 0;
 let stopSummariesRefresh: (() => void) | null = null;
 const SUMMARIES_POLL_INTERVAL_MS = 30_000;
@@ -302,21 +325,30 @@ function scheduleProjectAgentSummariesRefresh() {
 }
 
 export async function loadProjectAgentSummaries(): Promise<void> {
-  if (summariesLoadPromise) return summariesLoadPromise;
+  if (summariesLoadPromise) {
+    summariesReloadQueued = true;
+    return summariesLoadPromise;
+  }
   summariesLoadPromise = (async () => {
     const api = readNativeApi();
     if (!api?.projectAgent?.listSummaries) {
       useProjectAgentSummariesStore.getState().setSummaries([]);
       return;
     }
-    try {
-      const requestBaseline = useProjectAgentSummariesStore.getState().summariesByProjectId;
-      const result = await api.projectAgent.listSummaries({});
-      if (api.projectAgent.listSummaries === readNativeApi()?.projectAgent?.listSummaries)
-        useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
-    } catch {}
+    do {
+      summariesReloadQueued = false;
+      const currentListSummaries = readNativeApi()?.projectAgent?.listSummaries;
+      if (currentListSummaries !== api.projectAgent.listSummaries) break;
+      try {
+        const requestBaseline = useProjectAgentSummariesStore.getState().summariesByProjectId;
+        const result = await api.projectAgent.listSummaries({});
+        if (api.projectAgent.listSummaries === readNativeApi()?.projectAgent?.listSummaries)
+          useProjectAgentSummariesStore.getState().setSummaries(result.summaries, requestBaseline);
+      } catch {}
+    } while (summariesReloadQueued);
   })().finally(() => {
     summariesLoadPromise = null;
+    summariesReloadQueued = false;
   });
   return summariesLoadPromise;
 }

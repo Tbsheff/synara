@@ -28,6 +28,7 @@ import {
   createLiveReloadBackendReloadController,
   fetchDesktopServerActivity,
   postClearPromptOverrideCache,
+  runGuardedBackendReload,
 } from "./liveReloadBackendReload";
 import { showDiagnosticStartupDialog } from "./startupDiagnosticDialog";
 import { t } from "./i18n";
@@ -5734,64 +5735,60 @@ async function reloadBackendInPlace(options?: {
   readonly skipConfirm?: boolean;
   readonly force?: boolean;
 }): Promise<boolean> {
-  if (isDesktopShuttingDown() || backendReloadInFlight || runningChatsQuitGuard.hasPendingAsk()) {
-    return false;
-  }
+  return runGuardedBackendReload({
+    isAllowedNow: () => !isDesktopShuttingDown() && !runningChatsQuitGuard.hasPendingAsk(),
+    isInFlight: () => backendReloadInFlight,
+    setInFlight: (inFlight) => {
+      backendReloadInFlight = inFlight;
+    },
+    confirmManualReload: (confirmOptions) =>
+      liveReloadBackendReload.confirmManualReload(confirmOptions),
+    skipConfirm: options?.skipConfirm,
+    force: options?.force,
+    performReload: async () => {
+      try {
+        liveReloadBackendReload.clearPendingSnapshot();
+        liveReloadConfig = loadLiveReloadConfig("reload-backend");
+        clearLiveReloadServerFallback();
+        if (backendProcess) {
+          intentionalBackendStops.add(backendProcess);
+        }
 
-  backendReloadInFlight = true;
-  try {
-    if (
-      !options?.skipConfirm &&
-      (!(await liveReloadBackendReload.confirmManualReload({ force: options?.force === true })) ||
-        isDesktopShuttingDown())
-    ) {
-      return false;
-    }
+        writeDesktopLogHeader("live-reload stopping backend for in-place reload");
+        await stopBackendAndWaitForExit();
+        liveReloadSupervisor.pinActiveServerEntry(null);
+        if (isDesktopShuttingDown()) {
+          return false;
+        }
 
-    liveReloadBackendReload.clearPendingSnapshot();
-    liveReloadConfig = loadLiveReloadConfig("reload-backend");
-    clearLiveReloadServerFallback();
-    if (backendProcess) {
-      intentionalBackendStops.add(backendProcess);
-    }
+        if (backendPort === 0) {
+          await reserveBackendEndpoint("live-reload backend restart");
+        }
 
-    writeDesktopLogHeader("live-reload stopping backend for in-place reload");
-    await stopBackendAndWaitForExit();
-    liveReloadSupervisor.pinActiveServerEntry(null);
-    if (isDesktopShuttingDown()) {
-      return false;
-    }
-
-    // Reuse existing backendPort and backendAuthToken so the open window's
-    // WebSocket transport reconnects and re-hydrates seamlessly.
-    if (backendPort === 0) {
-      await reserveBackendEndpoint("live-reload backend restart");
-    }
-
-    startBackend("lifecycle");
-    writeDesktopLogHeader(
-      `live-reload restarted backend in place port=${backendPort} entry=${resolveBackendEntry()}`,
-    );
-    if (desktopShellSetupStarted) {
-      configureApplicationMenu();
-    }
-    return true;
-  } catch (error) {
-    const message = formatErrorMessage(error);
-    writeDesktopLogHeader(`dev-reload backend reload failed message=${message}`);
-    await showDesktopDialog({
-      type: "error",
-      title: "Backend Reload Failed",
-      message: "Could not reload the backend server in place.",
-      detail: message,
-      buttons: ["OK"],
-      defaultId: 0,
-      noLink: true,
-    });
-    return false;
-  } finally {
-    backendReloadInFlight = false;
-  }
+        startBackend("lifecycle");
+        writeDesktopLogHeader(
+          `live-reload restarted backend in place port=${backendPort} entry=${resolveBackendEntry()}`,
+        );
+        if (desktopShellSetupStarted) {
+          configureApplicationMenu();
+        }
+        return true;
+      } catch (error) {
+        const message = formatErrorMessage(error);
+        writeDesktopLogHeader(`dev-reload backend reload failed message=${message}`);
+        await showDesktopDialog({
+          type: "error",
+          title: "Backend Reload Failed",
+          message: "Could not reload the backend server in place.",
+          detail: message,
+          buttons: ["OK"],
+          defaultId: 0,
+          noLink: true,
+        });
+        return false;
+      }
+    },
+  });
 }
 
 async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<void> {

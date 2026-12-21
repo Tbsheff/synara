@@ -147,7 +147,7 @@ vi.mock("../../nativeApi", () => ({
   }),
 }));
 
-vi.mock("../../wsTransport", () => ({
+vi.mock("../../wsTransportEvents", () => ({
   addWsTransportStateListener: (listener: (state: string) => void) => {
     hoisted.wsStateListeners.add(listener);
     return () => {
@@ -633,5 +633,175 @@ describe("terminalRuntime hibernate and resume", () => {
     disposeRuntimeEntry(entry);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onSessionExited).not.toHaveBeenCalled();
+  });
+
+  it("retries visible reconnect snapshot recovery when live output arrives before open resolves", async () => {
+    const threadId = "visible-reconnect-gap";
+    const entry = createRuntimeEntry({
+      runtimeKey: `${threadId}::default`,
+      threadId,
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited: vi.fn(),
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    try {
+      const container = makeFakeElement();
+      body.append(container);
+      attachRuntimeToContainer(
+        entry,
+        { autoFocus: false, isVisible: true },
+        container as unknown as HTMLDivElement,
+      );
+      await Promise.resolve();
+      const initial: TerminalSessionSnapshot = await hoisted.openApi.mock.results[0]!.value;
+      const terminal = hoisted.terminals[0]!;
+      terminal.write.mockClear();
+      hoisted.openApi.mockClear();
+
+      let resolveFirst!: (snapshot: TerminalSessionSnapshot) => void;
+      hoisted.openApi.mockReturnValueOnce(
+        new Promise<TerminalSessionSnapshot>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      );
+      hoisted.openApi.mockResolvedValueOnce({
+        ...initial,
+        threadId,
+        history: "old+missedlive",
+      });
+
+      for (const listener of hoisted.wsStateListeners) listener("closed");
+      for (const listener of hoisted.wsStateListeners) listener("open");
+      expect(hoisted.openApi).toHaveBeenCalledTimes(1);
+
+      emitOutput(threadId, "default", "live");
+      resolveFirst({ ...initial, threadId, history: "old+missed" });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(hoisted.openApi).toHaveBeenCalledTimes(2);
+      expect(terminal.write).not.toHaveBeenCalledWith("old+missed", expect.any(Function));
+      expect(terminal.write).toHaveBeenCalledWith("old+missedlive", expect.any(Function));
+      expect(entry.needsSnapshotReconcileOnShow).toBe(false);
+    } finally {
+      disposeRuntimeEntry(entry);
+    }
+  });
+
+  it("resets xterm on visible reconnect when the server returns an empty cleared snapshot", async () => {
+    const threadId = "visible-reconnect-empty";
+    const entry = createRuntimeEntry({
+      runtimeKey: `${threadId}::default`,
+      threadId,
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited: vi.fn(),
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    try {
+      const container = makeFakeElement();
+      body.append(container);
+      attachRuntimeToContainer(
+        entry,
+        { autoFocus: false, isVisible: true },
+        container as unknown as HTMLDivElement,
+      );
+      await Promise.resolve();
+      const initial: TerminalSessionSnapshot = await hoisted.openApi.mock.results[0]!.value;
+      const terminal = hoisted.terminals[0]!;
+      terminal.write.mockClear();
+      hoisted.openApi.mockClear();
+
+      hoisted.openApi.mockResolvedValueOnce({
+        ...initial,
+        threadId,
+        history: "",
+      });
+
+      for (const listener of hoisted.wsStateListeners) listener("closed");
+      for (const listener of hoisted.wsStateListeners) listener("open");
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(terminal.write).toHaveBeenCalledWith("\u001bc");
+      expect(entry.needsSnapshotReconcileOnShow).toBe(false);
+    } finally {
+      disposeRuntimeEntry(entry);
+    }
+  });
+
+  it("ignores a stale nonempty reconnect snapshot after a live cleared event arrives", async () => {
+    const threadId = "visible-reconnect-clear-race";
+    const entry = createRuntimeEntry({
+      runtimeKey: `${threadId}::default`,
+      threadId,
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited: vi.fn(),
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    try {
+      const container = makeFakeElement();
+      body.append(container);
+      attachRuntimeToContainer(
+        entry,
+        { autoFocus: false, isVisible: true },
+        container as unknown as HTMLDivElement,
+      );
+      await Promise.resolve();
+      const initial: TerminalSessionSnapshot = await hoisted.openApi.mock.results[0]!.value;
+      const terminal = hoisted.terminals[0]!;
+      terminal.write.mockClear();
+      terminal.clear.mockClear();
+      hoisted.openApi.mockClear();
+
+      let resolveStale!: (snapshot: TerminalSessionSnapshot) => void;
+      hoisted.openApi.mockReturnValueOnce(
+        new Promise<TerminalSessionSnapshot>((resolve) => {
+          resolveStale = resolve;
+        }),
+      );
+
+      for (const listener of hoisted.wsStateListeners) listener("closed");
+      for (const listener of hoisted.wsStateListeners) listener("open");
+      expect(hoisted.openApi).toHaveBeenCalledTimes(1);
+
+      for (const listener of hoisted.terminalEventSubscribers.get(entry.runtimeKey) ?? []) {
+        listener({
+          type: "cleared",
+          threadId,
+          terminalId: "default",
+          createdAt: initial.updatedAt,
+        });
+      }
+      expect(terminal.clear).toHaveBeenCalledTimes(1);
+      expect(terminal.write).toHaveBeenCalledWith("\u001bc");
+
+      terminal.write.mockClear();
+      resolveStale({ ...initial, threadId, history: "old+missed" });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(terminal.write).not.toHaveBeenCalled();
+      expect(hoisted.openApi).toHaveBeenCalledTimes(1);
+      expect(entry.needsSnapshotReconcileOnShow).toBe(false);
+    } finally {
+      disposeRuntimeEntry(entry);
+    }
   });
 });

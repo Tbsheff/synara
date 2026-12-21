@@ -198,6 +198,19 @@ describe("ComposerPromptEditor focus ownership", () => {
     expect(window.getSelection()?.anchorOffset).toBe("Restored draft".length);
   });
 
+  it("tracks both cursor offsets across a link and line break", async () => {
+    const value = "see https://example.com/path here\nnext";
+    const mounted = await mountEditor({ value, cursor: 0 });
+    mounted.ref.current?.focusAtEnd();
+    await settleSelection();
+    expect(mounted.ref.current?.readSnapshot()).toMatchObject({
+      cursor: "see X here\nnext".length,
+      expandedCursor: value.length,
+      selectionCollapsed: true,
+      value,
+    });
+  });
+
   it("claims focus at the end without reporting a change", async () => {
     const onChange = vi.fn();
     const mounted = await mountEditor({ onChange });

@@ -320,6 +320,18 @@ export function LibraryPanel({
 
   const selectSidebarThreads = useMemo(() => createSidebarThreadSummariesSelector(), []);
   const sidebarThreads = useStore(selectSidebarThreads);
+  const deliveryTitles = useMemo(() => {
+    const titles = new Map<string, string>();
+    const members = new Set(memberThreadIds);
+    for (const thread of sidebarThreads) {
+      if ((thread.projectId === projectId || members.has(thread.id)) && thread.title.trim()) {
+        titles.set(`Artifacts/${thread.id}`, thread.title.trim());
+      }
+    }
+    return titles;
+  }, [sidebarThreads, projectId, memberThreadIds]);
+  const previewFolder = previewPath?.slice(0, previewPath.lastIndexOf("/"));
+  const deliveryTitle = previewFolder && deliveryTitles.get(previewFolder);
   const turnCompleteSignature = useMemo(
     () =>
       sidebarThreads
@@ -486,7 +498,9 @@ export function LibraryPanel({
             >
               <ArrowLeftIcon className="size-3.5 shrink-0" />
               <span className="min-w-0 truncate" title={previewPath}>
-                {previewPath}
+                {deliveryTitle
+                  ? `${deliveryTitle} / ${previewPath.split("/").at(-1)}`
+                  : previewPath}
               </span>
             </button>
           </div>
@@ -647,6 +661,11 @@ export function LibraryPanel({
                   <LibraryGridTile
                     key={row.entry.relativePath}
                     row={row}
+                    deliveryTitle={
+                      row.entry.kind === "directory"
+                        ? deliveryTitles.get(row.entry.relativePath)
+                        : undefined
+                    }
                     renaming={renameTarget === row.entry.relativePath}
                     renameDraft={renameDraft}
                     onRenameDraftChange={setRenameDraft}
@@ -663,6 +682,11 @@ export function LibraryPanel({
                   <LibraryListRow
                     key={row.entry.relativePath}
                     row={row}
+                    deliveryTitle={
+                      row.entry.kind === "directory"
+                        ? deliveryTitles.get(row.entry.relativePath)
+                        : undefined
+                    }
                     expanded={expandedDirectories.has(row.entry.relativePath)}
                     renaming={renameTarget === row.entry.relativePath}
                     renameDraft={renameDraft}
@@ -730,6 +754,7 @@ export function LibraryPanel({
 
 function LibraryListRow(props: {
   row: LibraryRow;
+  deliveryTitle: string | undefined;
   expanded: boolean;
   renaming: boolean;
   renameDraft: string;
@@ -780,7 +805,7 @@ function LibraryListRow(props: {
             expanded={props.expanded}
             className="size-3.5 shrink-0 opacity-75"
           />
-          <span className="min-w-0 truncate font-medium">{entry.name}</span>
+          <span className="min-w-0 truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
         </button>
       )}
       <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
@@ -797,6 +822,7 @@ function LibraryListRow(props: {
 
 function LibraryGridTile(props: {
   row: LibraryRow;
+  deliveryTitle: string | undefined;
   renaming: boolean;
   renameDraft: string;
   onRenameDraftChange: (value: string) => void;
@@ -841,7 +867,7 @@ function LibraryGridTile(props: {
         className="size-4 shrink-0 opacity-80"
       />
       <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
-        <span className="w-full truncate font-medium">{entry.name}</span>
+        <span className="w-full truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
         {depth > 0 ? (
           <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {entry.relativePath}

@@ -81,4 +81,19 @@ describe("pullRequestMergeBlocker", () => {
       pullRequestMergeBlocker({ stackMetadataIncomplete: true, mergeability: "mergeable" }, null),
     ).toBe("Stack details are temporarily unavailable. Refresh before merging.");
   });
+
+  it("blocks a mergeable non-stack PR when GitHub reports mergeStateStatus BLOCKED", () => {
+    expect(
+      pullRequestMergeBlocker(
+        { stackMetadataIncomplete: false, mergeability: "mergeable", mergeStateStatus: "BLOCKED" },
+        null,
+      ),
+    ).toBe("Merging is blocked by repository rules or required checks");
+    expect(
+      pullRequestMergeBlocker(
+        { stackMetadataIncomplete: false, mergeability: "mergeable", mergeStateStatus: "CLEAN" },
+        null,
+      ),
+    ).toBeNull();
+  });
 });

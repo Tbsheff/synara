@@ -1,3 +1,6 @@
+import { basename, join } from "node:path";
+import { isDevSlot } from "../git/devWorktree.ts";
+
 export interface RecoverableCreationPlanEntry {
   readonly workspaceRoot: string;
   readonly environment: "local" | "worktree";
@@ -118,10 +121,15 @@ export function recordCreatedWorktreeInPlan(input: {
   if (!entry) {
     throw new Error(`Gateway creation plan has no entry ${input.index}.`);
   }
+  const claimedSlot =
+    entry.worktreeOwnership == null &&
+    typeof entry.plannedWorktreePath === "string" &&
+    isDevSlot(input.workspaceRoot, input.path) &&
+    input.gitDir === join(input.workspaceRoot, ".git/worktrees", basename(input.path));
   if (
     entry.environment !== "worktree" ||
     entry.workspaceRoot !== input.workspaceRoot ||
-    entry.plannedWorktreePath !== input.path ||
+    (entry.plannedWorktreePath !== input.path && !claimedSlot) ||
     entry.newBranch !== input.branch ||
     entry.ownershipPreflightPassed !== true
   ) {
@@ -129,6 +137,7 @@ export function recordCreatedWorktreeInPlan(input: {
       `Gateway creation plan entry ${input.index} does not match the created worktree.`,
     );
   }
+  entry.plannedWorktreePath = input.path;
   entry.worktreeOwnership = {
     operationId: input.operationId,
     path: input.path,

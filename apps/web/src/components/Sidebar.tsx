@@ -82,7 +82,7 @@ import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import { useWorktreeComposerSendThreadIds } from "~/hooks/useWorktreeComposerSendThreadIds";
-import { autoAnimate } from "@formkit/auto-animate";
+import { SidebarProjectList, type SortableProjectHandleProps } from "./SidebarProjectList";
 import {
   useCallback,
   useEffect,
@@ -116,14 +116,8 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import {
-  arrayMove,
-  SortableContext,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+import { arrayMove } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { CSS } from "@dnd-kit/utilities";
 import {
   type AutomationDefinition,
   MAX_PINNED_PROJECTS,
@@ -670,10 +664,6 @@ const SIDEBAR_THREAD_SORT_LABELS: Record<SidebarThreadSortOrder, string> = {
   updated_at: "Last user message",
   created_at: "Created at",
 };
-const SIDEBAR_LIST_ANIMATION_OPTIONS = {
-  duration: 180,
-  easing: "ease-out",
-} as const;
 const EMPTY_THREAD_JUMP_LABELS = new Map<string, string>();
 const ADD_PROJECT_SNAPSHOT_CATCH_UP_MAX_ATTEMPTS = 6;
 const ADD_PROJECT_SNAPSHOT_CATCH_UP_DELAY_MS = 50;
@@ -960,11 +950,6 @@ function terminalStatusFromThreadState(input: {
   return null;
 }
 
-type SortableProjectHandleProps = Pick<
-  ReturnType<typeof useSortable>,
-  "attributes" | "listeners" | "setActivatorNodeRef"
->;
-
 function ProjectSortMenu({
   projectSortOrder,
   onProjectSortOrderChange,
@@ -1242,44 +1227,6 @@ type SidebarNavItemDescriptor = {
   readonly onMouseEnter?: () => void;
   readonly onFocus?: () => void;
 };
-
-function SortableProjectItem({
-  projectId,
-  disabled: disabledProp,
-  children,
-}: {
-  projectId: string;
-  disabled?: boolean;
-  children: (handleProps: SortableProjectHandleProps) => React.ReactNode;
-}) {
-  const disabled = disabledProp ?? false;
-  const {
-    attributes,
-    listeners,
-    setActivatorNodeRef,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-    isOver,
-  } = useSortable({ id: projectId, disabled });
-  return (
-    <li
-      ref={setNodeRef}
-      style={{
-        transform: CSS.Translate.toString(transform),
-        transition,
-      }}
-      className={`group/menu-item relative rounded-md ${
-        isDragging ? "z-20 opacity-80" : ""
-      } ${isOver && !isDragging ? "ring-1 ring-primary/40" : ""}`}
-      data-sidebar="menu-item"
-      data-slot="sidebar-menu-item"
-    >
-      {children({ attributes, listeners, setActivatorNodeRef })}
-    </li>
-  );
-}
 
 export function SidebarActivityBellButton({
   active,
@@ -2355,6 +2302,9 @@ const SidebarInner = memo(function SidebarInner({
   const [activityGroupMode, setActivityGroupMode] = useState<ActivityGroupMode>(
     () => readSidebarUiState().activityGroupMode,
   );
+  const [activityOffscreenIds, setActivityOffscreenIds] = useState<ReadonlySet<ThreadId>>(
+    new Set(),
+  );
   const [activityVisibleThreadIds, setActivityVisibleThreadIds] = useState<readonly ThreadId[]>([]);
   const [classicSnoozedVisibleThreadIds, setClassicSnoozedVisibleThreadIds] = useState<
     readonly ThreadId[]
@@ -2813,6 +2763,7 @@ const SidebarInner = memo(function SidebarInner({
     homeDir,
     chatWorkspaceRoot,
     deferDiscovery: !projectRunDiscoveryReady,
+    menuProjectId: projectContextMenuState?.projectId ?? null,
   });
   // Fresh draft threads have no summary yet; without the fallback a new group chat drops out of Groups and snaps the picker to Projects.
   const activeRouteProjectId = routeThreadId
@@ -5293,11 +5244,13 @@ const SidebarInner = memo(function SidebarInner({
     return closestCorners(args);
   }, []);
 
+  const [draggingProjectKey, setDraggingProjectKey] = useState<string | null>(null);
   const handleProjectDragStart = useCallback(
-    (_event: DragStartEvent) => {
+    (event: DragStartEvent) => {
       if (appSettings.sidebarProjectSortOrder !== "manual") {
         return;
       }
+      setDraggingProjectKey(String(event.active.id));
       dragInProgressRef.current = true;
       suppressProjectClickAfterDragRef.current = true;
     },
@@ -5305,16 +5258,8 @@ const SidebarInner = memo(function SidebarInner({
   );
 
   const handleProjectDragCancel = useCallback((_event: DragCancelEvent) => {
+    setDraggingProjectKey(null);
     dragInProgressRef.current = false;
-  }, []);
-
-  const animatedProjectListsRef = useRef(new WeakSet<HTMLElement>());
-  const attachProjectListAutoAnimateRef = useCallback((node: HTMLElement | null) => {
-    if (!node || animatedProjectListsRef.current.has(node)) {
-      return;
-    }
-    autoAnimate(node, SIDEBAR_LIST_ANIMATION_OPTIONS);
-    animatedProjectListsRef.current.add(node);
   }, []);
 
   const [isCustomizingNav, setIsCustomizingNav] = useState(false);
@@ -5982,6 +5927,7 @@ const SidebarInner = memo(function SidebarInner({
   );
   const handleProjectDragEnd = useCallback(
     (event: DragEndEvent) => {
+      setDraggingProjectKey(null);
       dragInProgressRef.current = false;
       if (
         appSettings.sidebarProjectSortOrder !== "manual" ||
@@ -6382,9 +6328,13 @@ const SidebarInner = memo(function SidebarInner({
   const visibleWorkspaceThreads = useMemo(() => {
     const rows = new Map<
       string,
-      { threadId: ThreadId; session: WorkspaceThreadEntry["session"] }
+      { threadId: ThreadId; session: WorkspaceThreadEntry["session"]; projectRow: boolean }
     >();
-    const add = (threadId: ThreadId, session: WorkspaceThreadEntry["session"]) => {
+    const add = (
+      threadId: ThreadId,
+      session: WorkspaceThreadEntry["session"],
+      projectRow = false,
+    ) => {
       if (session && (session.error || session.summary?.state !== "open" || !session.navigation))
         return;
       rows.set(
@@ -6392,7 +6342,7 @@ const SidebarInner = memo(function SidebarInner({
           session?.host.executionScope.environmentId ?? localEnvironmentId,
           threadId,
         ),
-        { threadId, session },
+        { threadId, session, projectRow },
       );
     };
     if (isOnSettings || showRailAutomationsPanel || showRailMatesPanel) return rows;
@@ -6451,9 +6401,9 @@ const SidebarInner = memo(function SidebarInner({
         const data = standardProjectSidebarDataById.get(entry.project.id);
         if (!data) continue;
         if (!projectById.get(entry.project.id)?.expanded) {
-          if (data.activeEntryId) add(data.activeEntryId, null);
+          if (data.activeEntryId) add(data.activeEntryId, null, true);
         } else {
-          for (const child of data.visibleEntries) add(child.rowId, null);
+          for (const child of data.visibleEntries) add(child.rowId, null, true);
         }
       }
     }
@@ -6518,8 +6468,21 @@ const SidebarInner = memo(function SidebarInner({
     [visibleWorkspaceThreads],
   );
   const visibleSidebarThreads = useMemo(
-    () => visibleSidebarThreadIds.flatMap((id) => sidebarThreadSummaryById[id] ?? []),
-    [sidebarThreadSummaryById, visibleSidebarThreadIds],
+    () =>
+      [...visibleWorkspaceThreads.values()].flatMap((entry) =>
+        entry.session ||
+        entry.projectRow ||
+        (activityViewEnabled && !isOnGroups && activityOffscreenIds.has(entry.threadId))
+          ? []
+          : (sidebarThreadSummaryById[entry.threadId] ?? []),
+      ),
+    [
+      sidebarThreadSummaryById,
+      visibleWorkspaceThreads,
+      activityViewEnabled,
+      isOnGroups,
+      activityOffscreenIds,
+    ],
   );
   const prByThreadId = useThreadPullRequests({
     threads: visibleSidebarThreads,
@@ -6762,6 +6725,7 @@ const SidebarInner = memo(function SidebarInner({
     thread: SidebarThreadSummary,
     hoverAnchorId: string,
     isActive: boolean,
+    pullRequests = prByThreadId,
   ) {
     // Activity lists chats from connected computers too; they carry the host's project, status and name.
     const remote = externalActivityRows.get(thread.id);
@@ -6796,7 +6760,7 @@ const SidebarInner = memo(function SidebarInner({
           sourceProjectName={hoverMetadata.sourceProjectName}
           branch={hoverMetadata.branch}
           worktreeName={hoverMetadata.worktreeName}
-          pullRequest={prByThreadId.get(thread.id) ?? null}
+          pullRequest={pullRequests.get(thread.id) ?? null}
           onOpenPullRequest={openPrLink}
           model={thread.modelSelection}
           modelCatalogQueryOptions={modelQueryOptionsForProviderInstance({
@@ -7115,7 +7079,9 @@ const SidebarInner = memo(function SidebarInner({
       SidebarProjectEntry,
       "depth" | "childCount" | "childrenCollapsed" | "isLastChild" | "guideContinues"
     >,
+    pullRequests = prByThreadId,
   ) {
+    const pr = pullRequests.get(thread.id) ?? null;
     const nestDepth = nesting?.depth ?? 0;
     const threadTerminalState = selectThreadTerminalState(terminalStateByThreadId, thread.id);
     const threadEntryPoint = threadTerminalState.entryPoint;
@@ -7124,7 +7090,6 @@ const SidebarInner = memo(function SidebarInner({
     const isPinned = pinnedThreadIdSet.has(thread.id);
     const isSelected = selectedThreadIds.has(thread.id);
     const threadStatus = resolveThreadStatusForSidebar(thread);
-    const pr = prByThreadId.get(thread.id) ?? null;
     const terminalStatus = terminalStatusFromThreadState({
       runningTerminalIds: threadTerminalState.runningTerminalIds,
       terminalAttentionStatesById: threadTerminalState.terminalAttentionStatesById,
@@ -7240,6 +7205,7 @@ const SidebarInner = memo(function SidebarInner({
   function renderProjectThreadList(
     project: (typeof sortedProjects)[number],
     projectSidebarData: SidebarDerivedProjectData,
+    pullRequests = prByThreadId,
   ) {
     const {
       orderedProjectThreadIds,
@@ -7251,7 +7217,14 @@ const SidebarInner = memo(function SidebarInner({
     return (
       <>
         {visibleEntries.map((entry) =>
-          renderThreadRow(entry.thread, orderedProjectThreadIds, false, undefined, entry),
+          renderThreadRow(
+            entry.thread,
+            orderedProjectThreadIds,
+            false,
+            undefined,
+            entry,
+            pullRequests,
+          ),
         )}
 
         {(canShowMoreThreads || canShowLessThreads) && (
@@ -7305,6 +7278,7 @@ const SidebarInner = memo(function SidebarInner({
   function renderProjectItem(
     project: (typeof sortedProjects)[number],
     dragHandleProps: SortableProjectHandleProps | null,
+    pullRequests = prByThreadId,
   ) {
     const isProjectPinned = pinnedProjectIdSet.has(project.id);
     const projectSidebarData = surfaceProjectSidebarDataById.get(project.id);
@@ -7468,7 +7442,7 @@ const SidebarInner = memo(function SidebarInner({
                 disclosureContentClassName(project.expanded),
               )}
             >
-              {renderProjectThreadList(project, projectSidebarData)}
+              {renderProjectThreadList(project, projectSidebarData, pullRequests)}
             </SidebarMenuSub>
           </div>
         </div>
@@ -7479,10 +7453,11 @@ const SidebarInner = memo(function SidebarInner({
   function renderWorkspaceProject(
     entry: WorkspaceProjectEntry,
     dragHandleProps: SortableProjectHandleProps | null,
+    pullRequests = prByThreadId,
   ) {
     if (!entry.session) {
       const project = projectById.get(entry.project.id);
-      return project ? renderProjectItem(project, dragHandleProps) : null;
+      return project ? renderProjectItem(project, dragHandleProps, pullRequests) : null;
     }
     const threadRows = workspaceProjectThreadData.get(entry.key);
     if (!threadRows) return null;
@@ -9122,6 +9097,7 @@ const SidebarInner = memo(function SidebarInner({
               prByThreadId={prByThreadId}
               threadJumpLabelByThreadId={activityThreadJumpLabelByThreadId}
               onVisibleThreadIdsChange={handleWorkspaceActivityVisibleThreadIdsChange}
+              onOffscreenThreadIdsChange={setActivityOffscreenIds}
               renderThreadHoverCard={(thread, anchorId) =>
                 renderThreadHoverCardPopup(thread, anchorId, activityActiveThreadId === thread.id)
               }
@@ -9172,6 +9148,18 @@ const SidebarInner = memo(function SidebarInner({
       onResetVoid={resetVoidSpace}
       onDropProject={handleSpaceDropProject}
       jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
+    />
+  );
+
+  const projectList = (
+    <SidebarProjectList
+      projects={workspaceProjects}
+      projectById={projectById}
+      projectData={standardProjectSidebarDataById}
+      projectCwdById={projectCwdById}
+      manual={isManualProjectSorting}
+      draggingKey={draggingProjectKey}
+      renderProject={renderWorkspaceProject}
     />
   );
 
@@ -9237,31 +9225,10 @@ const SidebarInner = memo(function SidebarInner({
             onDragEnd={handleProjectDragEnd}
             onDragCancel={handleProjectDragCancel}
           >
-            <SidebarMenu data-testid="workspace-project-list" className="gap-3">
-              <SortableContext
-                items={workspaceProjects.map((entry) => entry.key)}
-                strategy={verticalListSortingStrategy}
-              >
-                {workspaceProjects.map((entry) => (
-                  <SortableProjectItem key={entry.key} projectId={entry.key}>
-                    {(dragHandleProps) => renderWorkspaceProject(entry, dragHandleProps)}
-                  </SortableProjectItem>
-                ))}
-              </SortableContext>
-            </SidebarMenu>
+            {projectList}
           </DndContext>
         ) : (
-          <SidebarMenu
-            data-testid="workspace-project-list"
-            ref={attachProjectListAutoAnimateRef}
-            className="gap-3"
-          >
-            {workspaceProjects.map((entry) => (
-              <SidebarMenuItem key={entry.key} className="rounded-md">
-                {renderWorkspaceProject(entry, null)}
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
+          projectList
         )}
 
         {projectEmptyState === "loading" && (
@@ -9345,7 +9312,6 @@ const SidebarInner = memo(function SidebarInner({
         </SidebarMenu>
       </SidebarFooter>
     ) : null;
-
   return (
     <>
       {railCustomizeAnchor ? (
