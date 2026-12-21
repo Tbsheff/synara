@@ -199,6 +199,7 @@ function makeWorld() {
     remotes: ["origin"] as string[],
     remoteUrl: "https://github.com/o/r.git" as string | null,
     headSha: null as string | null,
+    dirtyPorcelain: null as string | null,
     ancestors: new Set<string>(),
     pushStatus: "pushed" as "pushed" | "skipped_up_to_date",
     statusFails: false,
@@ -428,6 +429,13 @@ function makeLayer(
           Effect.sync(() => {
             if (input.operation.startsWith("MateService.workspace"))
               world.workspaceGitCalls.push(input);
+            if (input.operation === "mates.ship.dirtyCheck") {
+              return {
+                code: 0,
+                stdout: world.github.dirtyPorcelain ?? "",
+                stderr: "",
+              };
+            }
             if (input.operation === "mates.ship.headSha") {
               return {
                 code: world.github.headSha ? 0 : 1,
@@ -3832,6 +3840,306 @@ it.effect(
       assert.strictEqual(world.github.stackedActions[0]!.action, "create_pr");
       assert.lengthOf(cardAnswers(world, SHIP_CARD_ID), 1);
       assert.lengthOf(mergeCards(world), 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "honors 'cut prs for everything' in Full Access immediately, across multi-task batches, after background cleanup, and on delegation reports",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world, 5, "Fix the picker bug");
+      const secondThread = ThreadId.makeUnsafe("worker-work-b");
+      const secondTask = {
+        ...ownTask("work-b", 1, "turn-fe", "idle", 4),
+        requestId: "frontend-work-b",
+        scopeKey: "frontend-source-b",
+        fingerprint: "frontend-plan-b",
+        workerThreadId: secondThread,
+        title: "Task work-b",
+      };
+      yield* (yield* HubWorkRepository).submit({
+        projectId: FRONTEND.projectId,
+        requestId: "frontend-work-b",
+        scopeKey: "frontend-source-b",
+        fingerprint: "frontend-plan-b",
+        records: [secondTask],
+      });
+      world.shells.set(secondThread, {
+        ...world.shells.get(TASK_THREAD)!,
+        id: secondThread,
+      });
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.shells.set(FRONTEND.threadId, {
+        ...world.shells.get(FRONTEND.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.github.headSha = "abc1234";
+      world.github.detail = prDetail("abc1234");
+      const mates = yield* MateService;
+
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "cut prs for everything";
+      const immediate = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: yield* mainCaller(mates),
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(immediate.status, "opened");
+      assert.lengthOf(shipCards(world), 0);
+
+      const configs = yield* ProjectAgentRepository;
+      const config = Option.getOrThrow(yield* configs.getConfig(FRONTEND.projectId));
+      yield* configs.saveConfig(
+        { ...config, automationId: frontendWakeId, revision: config.revision + 1 },
+        config.revision,
+      );
+      const frontendMessages = world.messages.get(FRONTEND.threadId)!;
+      const requestTime = new Date(Date.now() - 2_000).toISOString();
+      frontendMessages.push({
+        id: MessageId.makeUnsafe("msg-cut-all"),
+        role: "user",
+        text: "cut prs for everything",
+        attachments: [],
+        turnId: TurnId.makeUnsafe("turn-cut-all"),
+        streaming: false,
+        createdAt: requestTime,
+        updatedAt: requestTime,
+      });
+      yield* mates.shipFinishedTasks();
+      assert.lengthOf(postedCards(world, `mates:card:ship:${secondThread}`), 0);
+      frontendWake(world, "turn-cleanup-wake", 1, "");
+      const wakeCaller = (yield* mates.resolveCaller({
+        threadId: FRONTEND.threadId,
+        turnId: "turn-cleanup-wake",
+      }))!;
+      assert.isFalse(wakeCaller.humanRooted);
+      assert.isTrue(wakeCaller.taskContinuation);
+      const afterCleanup = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: wakeCaller,
+        threadId: secondThread,
+      });
+      assert.strictEqual(afterCleanup.status, "opened");
+      assert.lengthOf(postedCards(world, `mates:card:ship:${secondThread}`), 0);
+
+      world.shells.set(secondThread, {
+        ...world.shells.get(secondThread)!,
+        lastKnownPr: TASK_PR,
+      });
+      const mergeRefused = yield* Effect.flip(
+        mates.requestTaskPr({
+          assertActive: () => Effect.void,
+          caller: wakeCaller,
+          threadId: secondThread,
+          operation: "merge",
+        }),
+      );
+      assert.strictEqual(mergeRefused.code, "forbidden");
+      assert.lengthOf(world.github.prActions, 0);
+
+      const wakeMessageId = world.turns
+        .get(FRONTEND.threadId)!
+        .find((turn) => turn.turnId === "turn-cleanup-wake")!.pendingMessageId as string;
+      const wakeSources = yield* mates.delegatedSources(wakeMessageId);
+      assert.deepStrictEqual(
+        wakeSources?.map((source) => source.messageId),
+        ["msg-cut-all"],
+      );
+      assert.isNull(yield* mates.delegatedSources("automation:unrelated:message"));
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "ignores untracked .artifacts scratch files when opening or updating a task PR while still blocking real dirty changes",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      userTurn(world);
+      world.messages.get(MAIN.threadId)![0]!.text = "cut prs for everything";
+      world.github.headSha = "abc1234";
+      world.github.detail = prDetail("abc1234");
+      world.github.status = { ...world.github.status, hasWorkingTreeChanges: true };
+      const mates = yield* MateService;
+      const caller = yield* mainCaller(mates);
+
+      world.github.dirtyPorcelain = "?? .artifacts/proof.png\0 M src/app.ts\0";
+      const mixedDirty = yield* Effect.flip(
+        mates.requestTaskPr({
+          assertActive: () => Effect.void,
+          caller,
+          threadId: TASK_THREAD,
+        }),
+      );
+      assert.strictEqual(mixedDirty.code, "conflict");
+      assert.match(mixedDirty.message, /uncommitted changes/u);
+
+      world.github.dirtyPorcelain = "A  .artifacts/proof.png\0";
+      const stagedArtifact = yield* Effect.flip(
+        mates.requestTaskPr({
+          assertActive: () => Effect.void,
+          caller,
+          threadId: TASK_THREAD,
+        }),
+      );
+      assert.strictEqual(stagedArtifact.code, "conflict");
+      assert.match(stagedArtifact.message, /uncommitted changes/u);
+
+      world.github.dirtyPorcelain = "?? .artifacts/\0";
+      const opened = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller,
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(opened.status, "opened");
+      assert.strictEqual(world.github.stackedActions[0]!.action, "create_pr");
+      assert.strictEqual(world.github.stackedActions[0]!.allowDirtyWorkingTree, true);
+
+      world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
+      world.github.headSha = "def5678";
+      world.github.ancestors.add("abc1234");
+      world.github.status = {
+        ...world.github.status,
+        hasWorkingTreeChanges: true,
+        upstreamRef: "origin/fix-picker",
+        aheadCount: 1,
+      };
+      world.github.dirtyPorcelain = "?? .artifacts/screenshot.png\0";
+      const updated = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller,
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(updated.status, "updated");
+      assert.strictEqual(world.github.stackedActions[1]!.action, "push");
+      assert.strictEqual(world.github.stackedActions[1]!.allowDirtyWorkingTree, true);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect(
+  "preserves authorization on steered human turns and human-rooted delegation reports in Full Access",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* finishedTask(world);
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        runtimeMode: "full-access",
+      });
+      world.github.headSha = "abc1234";
+      world.github.detail = prDetail("abc1234");
+      const mates = yield* MateService;
+
+      const startAt = new Date(Date.now() - 5_000).toISOString();
+      const steerAt = new Date(Date.now() - 1_000).toISOString();
+      world.messages.get(MAIN.threadId)!.push(
+        {
+          id: MessageId.makeUnsafe("msg-initial"),
+          role: "user",
+          text: "check the branch status",
+          attachments: [],
+          dispatchOrigin: "user",
+          turnId: TurnId.makeUnsafe("turn-steered"),
+          streaming: false,
+          createdAt: startAt,
+          updatedAt: startAt,
+        },
+        {
+          id: MessageId.makeUnsafe("msg-steered-pr"),
+          role: "user",
+          text: "actually cut prs for everything",
+          attachments: [],
+          dispatchOrigin: "user",
+          startsNewTurn: false,
+          turnId: null,
+          streaming: false,
+          createdAt: steerAt,
+          updatedAt: steerAt,
+        },
+      );
+      world.turns.get(MAIN.threadId)!.push({
+        threadId: MAIN.threadId,
+        turnId: TurnId.makeUnsafe("turn-steered"),
+        pendingMessageId: MessageId.makeUnsafe("msg-initial"),
+        state: "running",
+        requestedAt: startAt,
+        completedAt: null,
+        assistantMessageId: null,
+      });
+      const steeredCaller = (yield* mates.resolveCaller({
+        threadId: MAIN.threadId,
+        turnId: "turn-steered",
+      }))!;
+      assert.isTrue(steeredCaller.humanRooted);
+      assert.deepStrictEqual(
+        steeredCaller.sourceMessages.map((source) => source.messageId),
+        ["msg-initial", "msg-steered-pr"],
+      );
+      const opened = yield* mates.requestTaskPr({
+        assertActive: () => Effect.void,
+        caller: steeredCaller,
+        threadId: TASK_THREAD,
+      });
+      assert.strictEqual(opened.status, "opened");
+
+      const delegation = yield* mates.delegate({
+        caller: steeredCaller,
+        targetMateId: FRONTEND.projectId,
+        brief: "Clean up and check",
+        requestId: "cleanup-req",
+      });
+      const reportMessageId = `${MATE_REPORT_MESSAGE_PREFIX}report-1`;
+      yield* (yield* MateRepository).stageDelegationReport({
+        delegationIds: [delegation.id],
+        messageId: reportMessageId,
+      });
+      const reportAt = new Date().toISOString();
+      world.messages.get(MAIN.threadId)!.push({
+        id: MessageId.makeUnsafe(reportMessageId),
+        role: "user",
+        text: "Mates report for work you delegated:",
+        attachments: [],
+        dispatchOrigin: "agent",
+        turnId: TurnId.makeUnsafe("turn-report"),
+        streaming: false,
+        createdAt: reportAt,
+        updatedAt: reportAt,
+      });
+      world.turns.get(MAIN.threadId)!.push({
+        threadId: MAIN.threadId,
+        turnId: TurnId.makeUnsafe("turn-report"),
+        pendingMessageId: MessageId.makeUnsafe(reportMessageId),
+        state: "running",
+        requestedAt: reportAt,
+        completedAt: null,
+        assistantMessageId: null,
+      });
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId)!,
+        session: { activeTurnId: TurnId.makeUnsafe("turn-report") },
+      });
+      const reportCaller = (yield* mates.resolveCaller({
+        threadId: MAIN.threadId,
+        turnId: "turn-report",
+      }))!;
+      assert.isFalse(reportCaller.humanRooted);
+      assert.isTrue(reportCaller.taskContinuation);
+      const control = yield* mates.fullControlFor({
+        callerThreadId: MAIN.threadId,
+        targetThreadId: TASK_THREAD,
+      });
+      assert.strictEqual(control?.mateName, "SynMate");
     }).pipe(Effect.provide(makeLayer(world)));
   },
 );

@@ -6,7 +6,10 @@ import {
   canDirectPublishTaskPr,
   decideDirectMerge,
   evaluateLinkedPrUpdate,
+  hasBlockingPorcelainChanges,
   hasExplicitPrPublishIntent,
+  isIgnoredShipScratchPath,
+  matchesTaskPrTarget,
   taskPrIntent,
   mergeCardDue,
   mergeCardFor,
@@ -96,7 +99,35 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
       "push the new commits to PR #53",
       "Creami tu la PR della task work-a",
       "Don't merge #53, just publish #53",
+      "Don't merge — just cut PRs for everything",
       "ship it",
+      "cut prs for everything",
+      "cut a PR",
+      "open prs",
+      "open all PRs",
+      "open PRs for everything",
+      "create pull requests for all finished tasks",
+      "make PRs for the remaining branches",
+      "put up PRs for everything",
+      "go ahead and cut PRs for everything",
+      "yeah, cut prs for everything",
+      "ok open prs",
+      "let's cut PRs for everything",
+      "can you cut PRs for everything?",
+      "could you open PRs for these?",
+      "clean up `.artifacts` and cut PRs for everything",
+      "open a PR for `fix-picker`",
+      "clean up & cut PRs for everything",
+      "ship everything",
+      "ship all of them",
+      "publish everything",
+      "publish all",
+      "push all branches",
+      "pr everything",
+      "pr this",
+      "turn these into PRs",
+      "get PRs up for everything",
+      "update all open PRs",
     ]) {
       expect(hasExplicitPrPublishIntent([{ text }]), text).toBe(true);
     }
@@ -111,14 +142,66 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
       "Make a plan for PR #53",
       "Update the README for PR #53",
       "Don't open a PR yet",
+      "Don't cut a PR yet",
+      "Hold off on cutting PRs",
       "Do not push #53",
       "Fix the bug without opening a PR",
       "Fix it, no PR",
+      "Fix it, no PRs",
       "Non aprire la PR",
+      "Should we open a PR?",
+      "open a PR?",
+      "open a PR if tests pass",
+      "can you open a PR if CI passes?",
+      "Check `open a PR`",
+      'The worker said "open a PR"',
+      "> open a PR",
       "",
     ]) {
       expect(hasExplicitPrPublishIntent([{ text }]), text).toBe(false);
     }
+  });
+
+  it("supports plural and batch numbered PR targets without cross-authorizing unrelated PRs", () => {
+    expect(matchesTaskPrTarget("publish #53 and #54", 53)).toBe(true);
+    expect(matchesTaskPrTarget("publish #53 and #54", 54)).toBe(true);
+    expect(matchesTaskPrTarget("publish #53 and #54", 55)).toBe(false);
+    expect(matchesTaskPrTarget("publish #53 and #54", null)).toBe(false);
+    expect(taskPrIntent("publish #53 and #54", "publish", 53)).toBe(true);
+    expect(taskPrIntent("publish #53 and #54", "publish", 54)).toBe(true);
+    expect(taskPrIntent("publish #53 and #54", "publish", 55)).toBe(false);
+    expect(taskPrIntent("publish #53 and open PRs for the rest", "publish", 53)).toBe(true);
+    expect(taskPrIntent("publish #53 and open PRs for the rest", "publish", null)).toBe(true);
+    expect(taskPrIntent("publish #53 and open PRs for the rest", "publish", 55)).toBe(false);
+    expect(taskPrIntent("merge #53 and #54", "merge", 53)).toBe(true);
+    expect(taskPrIntent("merge #53 and #54", "merge", 54)).toBe(true);
+    expect(taskPrIntent("merge #53 and #54", "merge", 55)).toBe(false);
+    expect(taskPrIntent("merge #53 and #54", "merge", null)).toBe(false);
+    expect(taskPrIntent("can you merge #59?", "merge", 59)).toBe(false);
+  });
+
+  it("evaluates multi-message publish intent and honors later cancellations", () => {
+    expect(
+      hasExplicitPrPublishIntent([
+        { text: "check the finished branches" },
+        { text: "cut prs for everything" },
+      ]),
+    ).toBe(true);
+    expect(
+      hasExplicitPrPublishIntent([
+        { text: "cut prs for everything" },
+        { text: "also clean up `.artifacts`" },
+      ]),
+    ).toBe(true);
+    expect(
+      hasExplicitPrPublishIntent([
+        { text: "cut prs for everything" },
+        { text: "wait, don't open PRs yet" },
+      ]),
+    ).toBe(false);
+    expect(hasExplicitPrPublishIntent([{ text: "cut prs for everything" }, { text: "stop" }])).toBe(
+      false,
+    );
   });
 
   it("separates publication and merge commands and checks all numbered targets", () => {
@@ -351,6 +434,25 @@ describe("shipReadiness", () => {
       ready: false,
       notable: true,
     });
+  });
+
+  it("ignores untracked .artifacts and .synara scratch paths while blocking real dirty entries", () => {
+    expect(isIgnoredShipScratchPath(".artifacts/")).toBe(true);
+    expect(isIgnoredShipScratchPath(".artifacts/proof.png")).toBe(true);
+    expect(isIgnoredShipScratchPath("apps/web/.artifacts/shot.png")).toBe(true);
+    expect(isIgnoredShipScratchPath(".synara/tmp.json")).toBe(true);
+    expect(isIgnoredShipScratchPath("src/app.ts")).toBe(false);
+
+    expect(hasBlockingPorcelainChanges("?? .artifacts/\0")).toBe(false);
+    expect(
+      hasBlockingPorcelainChanges("?? .artifacts/proof.png\0?? apps/web/.artifacts/shot.png\0"),
+    ).toBe(false);
+    expect(hasBlockingPorcelainChanges("?? .synara/scratch.tmp\0")).toBe(false);
+    expect(hasBlockingPorcelainChanges("?? .artifacts/proof.png\0 M src/app.ts\0")).toBe(true);
+    expect(hasBlockingPorcelainChanges("A  .artifacts/proof.png\0")).toBe(true);
+    expect(hasBlockingPorcelainChanges(" M .artifacts/proof.png\0")).toBe(true);
+    expect(hasBlockingPorcelainChanges("?? notes.txt\0")).toBe(true);
+    expect(hasBlockingPorcelainChanges("")).toBeNull();
   });
 });
 

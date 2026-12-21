@@ -25,24 +25,210 @@ const SHIPPABLE_STATES: ReadonlySet<HubWorkState> = new Set(["idle", "completed"
 const PR_BODY_RESULT_MAX = 4_000;
 
 const NEGATED_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
-  /\b(?:don['’]?t|do\s+not|never|not|without|skip|hold\s+off(?:\s+on)?|stop|cancel|avoid|refrain\s+from)\b[^.!?\n,;]{0,40}\b(?:open|create|make|raise|submit|file|send|put\s+up|publish|push|update|ship|crea(?:mi|re)?|apri(?:re)?|pubblica(?:re)?|aggiorna(?:re)?)\b[^.!?\n,;]{0,40}(?:\b(?:pr|prs|pull\s+requests?|branch(?:es)?|commits?)\b|#\d+)/iu,
-  /\b(?:no|without|skip)\s+(?:a\s+|the\s+|new\s+)?(?:pr|pull\s+request)\b/iu,
-  /\b(?:don['’]?t|do\s+not|never|without|not)\s+(?:push|publish|ship)\b/iu,
-  /\bnon\s+(?:aprire|creare|pubblicare|aggiornare|pushare)\b[^.!?\n,;]{0,40}(?:\b(?:pr|pull\s+request|branch)\b|#\d+)/iu,
+  /\b(?:don['’]?t|do\s+not|never|not|without|skip|hold\s+off(?:\s+on)?|stop|cancel|avoid|refrain\s+from)\b[^.!?\n,;—–]{0,40}\b(?:open(?:ing)?|creat(?:e|ing)|cut(?:ting)?|mak(?:e|ing)|rais(?:e|ing)|submit(?:ting)?|fil(?:e|ing)|send(?:ing)?|put(?:ting)?\s+up|post(?:ing)?|prep(?:ping|ar(?:e|ing))?|draft(?:ing)?|publish(?:ing)?|push(?:ing)?|updat(?:e|ing)|ship(?:ping)?|crea(?:mi|re)?|apri(?:re)?|pubblica(?:re)?|aggiorna(?:re)?)\b[^.!?\n,;—–]{0,40}(?:\b(?:pr|prs|pull\s+requests?|branch(?:es)?|commits?|them|everything|all)\b|#\d+)/iu,
+  /\b(?:no|without|skip)\s+(?:a\s+|the\s+|new\s+|any\s+)?(?:prs?|pull\s+requests?)\b/iu,
+  /\b(?:don['’]?t|do\s+not|never|without|not)\s+(?:push|publish|ship|cut)\b/iu,
+  /\bnon\s+(?:aprire|creare|pubblicare|aggiornare|pushare)\b[^.!?\n,;—–]{0,40}(?:\b(?:pr|pull\s+request|branch)\b|#\d+)/iu,
 ];
 
-const PR_COMMAND =
-  /^(?:please\s+)?(?:just\s+)?(?:(?:open|create|raise|submit|put up|make|file|send|update|crea(?:mi|re)?|apri(?:re)?|aggiorna(?:re)?)(?:\s+(?:me|tu|us|a|an|the|this|that|new|draft|linked|existing|open|una|un|il|la|le|quest[ao]))*\s+(?:prs?\b|pull requests?\b|#\d+)|(?:ship|push|publish|pubblica(?:re)?)\s+(?:(?:the|this|these|my|new|a)\s+)*(?:it\b|fix\b|patch\b|changes?\b|commits?\b|branch\b|pr\b|pull request\b|#\d+))/iu;
+const INLINE_NEGATED_PR_PUBLISH =
+  /\b(?:don['’]?t|do not|never|without|skip|avoid|no|hold off(?:\s+on)?)\b[^.!?\n,;—–]*\b(?:open(?:ing)?|creat(?:e|ing)|cut(?:ting)?|publish(?:ing)?|push(?:ing)?|updat(?:e|ing)|ship(?:ping)?|post(?:ing)?|prep(?:ping|ar(?:e|ing))?|draft(?:ing)?)\b/iu;
+
+const PR_LEAD_IN =
+  /^(?:(?:please|just|now|actually|also|ok(?:ay)?|yes|yeah|yep|sure|alright|great|nice|lgtm|looks\s+good|go\s+ahead|let['’]?s|(?:can|could|will|would)\s+you)\s+)+/iu;
+
+const PR_DETERMINER =
+  "(?:me|tu|us|up|out|a|an|the|this|that|these|those|my|our|their|all|every|each|both|new|draft|linked|existing|open|remaining|finished|completed|ready|pending|clean|una|un|il|la|le|i|gli|quest[aoie])";
+
+const PR_COMMAND = new RegExp(
+  `^(?:` +
+    `(?:open(?:\\s+up)?|create|cut|raise|submit|put\\s+up|make|file|send(?:\\s+up)?|update|post|prep(?:are)?|spin\\s+up|push\\s+up|draft|refresh|sync|crea(?:mi|re)?|apri(?:re)?|aggiorna(?:re)?)(?:\\s+${PR_DETERMINER})*\\s+(?:prs?\\b|pull\\s+requests?\\b|#\\d+)` +
+    `|(?:ship|push(?:\\s+(?:up|out))?|publish|pubblica(?:re)?)\\s+(?:${PR_DETERMINER}\\s+)*(?:of\\s+(?:them|these|those)\\b|it\\b|them\\b|everything\\b|all(?:\\s+of\\s+(?:them|these|those))?\\b|both\\b|these\\b|those\\b|fix(?:es)?\\b|patch(?:es)?\\b|changes?\\b|commits?\\b|updates?\\b|branch(?:es)?\\b|work\\b|tasks?\\b|prs?\\b|pull\\s+requests?\\b|#\\d+)` +
+    `|(?:turn|convert)\\s+(?:${PR_DETERMINER}\\s+)*(?:it|them|everything|all|both|these|those|branch(?:es)?|changes?|commits?|work|tasks?)\\s+into\\s+(?:${PR_DETERMINER}\\s+)*(?:prs?\\b|pull\\s+requests?\\b)` +
+    `|get\\s+(?:${PR_DETERMINER}\\s+)*(?:prs?\\b|pull\\s+requests?\\b)\\s+(?:up|open|opened|out|created)\\b` +
+    `|pr\\s+(?:it|this|that|them|these|those|everything|all(?:\\s+of\\s+(?:them|these|those))?)\\b` +
+    `)`,
+  "iu",
+);
+
+const UNNUMBERED_NEW_PR_COMMAND = new RegExp(
+  `^(?:` +
+    `(?:open(?:\\s+up)?|create|cut|raise|submit|put\\s+up|make|file|send(?:\\s+up)?|post|prep(?:are)?|spin\\s+up|push\\s+up|draft|crea(?:mi|re)?|apri(?:re)?)(?:\\s+${PR_DETERMINER})*\\s+(?:prs?\\b|pull\\s+requests?\\b)` +
+    `|(?:turn|convert)\\s+(?:${PR_DETERMINER}\\s+)*(?:it|them|everything|all|both|these|those|branch(?:es)?|changes?|commits?|work|tasks?)\\s+into\\s+(?:${PR_DETERMINER}\\s+)*(?:prs?\\b|pull\\s+requests?\\b)` +
+    `|get\\s+(?:${PR_DETERMINER}\\s+)*(?:prs?\\b|pull\\s+requests?\\b)\\s+(?:up|open|opened|out|created)\\b` +
+    `|pr\\s+(?:everything|all(?:\\s+of\\s+(?:them|these|those))?|them|these|those)\\b` +
+    `)`,
+  "iu",
+);
+
 const MERGE_COMMAND =
-  /^(?:please\s+)?(?:just\s+)?merge(?:\s+(?:(?:a|the|this|that)\s+)?(?:pr|pull request)(?:\s*#\d+)?|\s+#\d+|\s+it)?$/iu;
+  /^(?:please\s+)?(?:just\s+)?merge(?:\s+(?:(?:a|the|this|that|these|those|all|both)\s+)?(?:prs?|pull requests?)(?:\s*#?\d+)?|\s+#\d+(?:\s*,\s*#\d+)*|\s+(?:it|them|both))?$/iu;
+
+const BARE_PR_NUMBER_CLAUSE = /^(?:(?:#|(?:pr|pull\s+request)\s+#?))(\d+)$/iu;
+const PR_NUMBER_PATTERN = /(?:#|\bpr\s+|\bpull request\s+)(\d+)\b/giu;
+const EXTERNAL_PR_REF_PATTERN = /(?:[\w.-]+\/[\w.-]+#|\/pull\/\d)/iu;
+const INLINE_CODE_SPAN = /`([^`\n]{1,120})`/gu;
+const CODE_SPAN_COMMAND_VERB =
+  /\b(?:open|create|cut|publish|push|ship|update|merge|post|prep(?:are)?|draft)\b/iu;
+const POLITE_PUBLISH_QUESTION =
+  /^(?:(?:ok(?:ay)?|hey|hi|yes|yeah|yep|looks\s+good|lgtm|great|nice)[,!\s]+)?(?:can|could|will|would)\s+you\b/iu;
+const IGNORED_SHIP_SCRATCH_PATH = /(?:^|\/)\.artifacts(?:\/|$)|^\.synara(?:-[^/]+)?(?:\/|$)/u;
+
+export function isIgnoredShipScratchPath(filePath: string): boolean {
+  const normalized = filePath.replaceAll("\\", "/").replace(/^\.\//u, "");
+  return IGNORED_SHIP_SCRATCH_PATH.test(normalized);
+}
+
+export function hasBlockingPorcelainChanges(porcelainV1Z: string): boolean | null {
+  const records = porcelainV1Z.split("\0");
+  let count = 0;
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index] ?? "";
+    if (record.length === 0) continue;
+    count += 1;
+    if (record.length < 4) return true;
+    const status = record.slice(0, 2);
+    const filePath = record.slice(3);
+    if (status[0] === "R" || status[0] === "C" || status[1] === "R" || status[1] === "C") {
+      index += 1;
+    }
+    if (status !== "??" || !isIgnoredShipScratchPath(filePath)) {
+      return true;
+    }
+  }
+  return count === 0 ? null : false;
+}
+
+export function mentionedPrNumbers(text: string): readonly number[] {
+  return [...text.matchAll(PR_NUMBER_PATTERN)].map((match) => Number(match[1]));
+}
+
+function stripLeadIn(command: string): string {
+  return command.replace(PR_LEAD_IN, "").trim();
+}
+
+function splitCommandClauses(text: string): string[] {
+  return text
+    .trim()
+    .replace(/[.!?]+$/u, "")
+    .split(/[,;.!\n&—–]+|\b(?:and|then)\b/iu)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function sanitizePublishCodeSpans(text: string): string | null {
+  if (!text.includes("`")) return text;
+  let rejected = false;
+  const sanitized = text.replace(INLINE_CODE_SPAN, (_full, inner: string) => {
+    if (CODE_SPAN_COMMAND_VERB.test(inner)) {
+      rejected = true;
+      return "";
+    }
+    return inner;
+  });
+  return rejected || sanitized.includes("`") ? null : sanitized;
+}
 
 export function matchesTaskPrTarget(text: string, number: number | null): boolean {
+  if (EXTERNAL_PR_REF_PATTERN.test(text)) return false;
+  const numbers = mentionedPrNumbers(text);
+  if (numbers.length === 0) return true;
+  if (number !== null) return numbers.includes(number);
+  const sanitized = sanitizePublishCodeSpans(text);
+  if (sanitized === null) return false;
+  return splitCommandClauses(sanitized).some((clause) => {
+    const stripped = stripLeadIn(clause);
+    return UNNUMBERED_NEW_PR_COMMAND.test(stripped) && mentionedPrNumbers(stripped).length === 0;
+  });
+}
+
+function collectMergePrNumbers(text: string, commands: readonly string[]): Set<number> | null {
+  const mergeNumbers = new Set<number>();
+  let inMergeList = false;
+  let hasMergeCommand = false;
+  for (const command of commands) {
+    if (MERGE_COMMAND.test(command)) {
+      const isValidBareMerge =
+        !/^merge$/iu.test(command) ||
+        commands.some((part) => PR_COMMAND.test(stripLeadIn(part))) ||
+        /#\d+|\bprs?\b/iu.test(text);
+      if (isValidBareMerge) {
+        hasMergeCommand = true;
+        inMergeList = true;
+        for (const target of mentionedPrNumbers(command)) mergeNumbers.add(target);
+      } else {
+        inMergeList = false;
+      }
+      continue;
+    }
+    const bare = inMergeList ? BARE_PR_NUMBER_CLAUSE.exec(command) : null;
+    if (bare) mergeNumbers.add(Number(bare[1]));
+    else inMergeList = false;
+  }
+  return hasMergeCommand ? mergeNumbers : null;
+}
+
+function mergePrIntent(text: string, number?: number | null): boolean {
+  if (
+    /[?"“”`>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except)\b/iu.test(
+      text,
+    ) ||
+    EXTERNAL_PR_REF_PATTERN.test(text) ||
+    /\b(?:never|not|no|don['’]?t|without|skip|avoid|hold|only|before|after)\b/iu.test(text)
+  ) {
+    return false;
+  }
+  const mergeNumbers = collectMergePrNumbers(text, splitCommandClauses(text));
+  if (!mergeNumbers) return false;
+  const allNumbers = mentionedPrNumbers(text);
+  if (allNumbers.length === 0) return true;
+  if (allNumbers.some((target) => !mergeNumbers.has(target))) return false;
+  return number === undefined || (number !== null && mergeNumbers.has(number));
+}
+
+function isDisallowedPublishQuestion(text: string): boolean {
+  if (!text.includes("?")) return false;
+  const trimmed = text.trim();
   return (
-    !/(?:[\w.-]+\/[\w.-]+#|\/pull\/\d)/iu.test(text) &&
-    [...text.matchAll(/(?:#|\bpr\s+|\bpull request\s+)(\d+)\b/giu)].every(
-      (match) => Number(match[1]) === number,
-    )
+    trimmed.indexOf("?") !== trimmed.length - 1 ||
+    !POLITE_PUBLISH_QUESTION.test(trimmed) ||
+    /\b(?:should|why|what|how|think)\b/iu.test(trimmed)
   );
+}
+
+function matchesPublishCommand(commands: readonly string[]): boolean {
+  const lastStripped = stripLeadIn(commands.at(-1) ?? "");
+  const endsWithPrMerge = /^merge (?:(?:a|the|all|these|those) )?(?:prs?|pull requests?)$/iu.test(
+    lastStripped,
+  );
+  return commands.some((command) => {
+    const stripped = stripLeadIn(command);
+    return (
+      PR_COMMAND.test(stripped) ||
+      (endsWithPrMerge && /^(?:open|create|cut|publish)$/iu.test(stripped))
+    );
+  });
+}
+
+function publishPrIntent(text: string, number?: number | null): boolean {
+  const sanitized = sanitizePublishCodeSpans(text);
+  if (sanitized === null) return false;
+  if (
+    /["“”>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except)\b/iu.test(
+      sanitized,
+    ) ||
+    isDisallowedPublishQuestion(sanitized)
+  ) {
+    return false;
+  }
+  if (number !== undefined && !matchesTaskPrTarget(sanitized, number)) return false;
+  if (
+    INLINE_NEGATED_PR_PUBLISH.test(sanitized) ||
+    NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(sanitized))
+  ) {
+    return false;
+  }
+  return matchesPublishCommand(splitCommandClauses(sanitized));
 }
 
 export function taskPrIntent(
@@ -50,40 +236,14 @@ export function taskPrIntent(
   operation: "publish" | "merge",
   number?: number | null,
 ): boolean {
-  if (
-    /[?"“”`>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except)\b/iu.test(
-      text,
-    )
-  )
-    return false;
-  if (number !== undefined && !matchesTaskPrTarget(text, number)) return false;
-  const commands = text
-    .trim()
-    .replace(/[.!]+$/u, "")
-    .split(/[,;.!\n]+|\b(?:and|then)\b/iu)
-    .map((part) => part.trim());
-  if (operation === "merge") {
-    if (/\b(?:never|not|no|don['’]?t|without|skip|avoid|hold|only|before|after)\b/iu.test(text))
-      return false;
-    return commands.some(
-      (command) =>
-        MERGE_COMMAND.test(command) &&
-        (!/^merge$/iu.test(command) ||
-          commands.some((part) => PR_COMMAND.test(part)) ||
-          /#\d+|\bpr\b/iu.test(text)),
-    );
-  }
+  return operation === "merge" ? mergePrIntent(text, number) : publishPrIntent(text, number);
+}
+
+function isNegatedOrCancelledPublish(text: string): boolean {
   return (
-    !/\b(?:don['’]?t|do not|never|without|skip|avoid|no)\b[^.!?\n,;]*\b(?:open|create|publish|push|update|ship)\b/iu.test(
-      text,
-    ) &&
-    !NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text)) &&
-    commands.some(
-      (command) =>
-        PR_COMMAND.test(command) ||
-        (/^(?:open|create|publish)$/iu.test(command) &&
-          /^merge (?:a |the )?(?:pr|pull request)$/iu.test(commands.at(-1) ?? "")),
-    )
+    INLINE_NEGATED_PR_PUBLISH.test(text) ||
+    NEGATED_PR_PUBLISH_PATTERNS.some((pattern) => pattern.test(text)) ||
+    /^\s*(?:stop|cancel|wait|hold off|never ?mind)\b/iu.test(text)
   );
 }
 
@@ -91,7 +251,13 @@ export function hasExplicitPrPublishIntent(
   messages: ReadonlyArray<{ readonly text: string }>,
   number?: number | null,
 ): boolean {
-  return messages.length === 1 && taskPrIntent(messages[0]!.text, "publish", number);
+  if (messages.length === 0) return false;
+  let matched = false;
+  for (const message of messages) {
+    if (isNegatedOrCancelledPublish(message.text)) return false;
+    if (taskPrIntent(message.text, "publish", number)) matched = true;
+  }
+  return matched;
 }
 
 export function canDirectPublishTaskPr(input: {
@@ -112,10 +278,11 @@ export function canDirectPublishTaskPr(input: {
     return false;
   }
   if (input.ownerAutonomy === "ask") return false;
-  return input.operation === "merge"
-    ? input.sourceMessages.length === 1 &&
-        taskPrIntent(input.sourceMessages[0]!.text, "merge", input.number)
-    : hasExplicitPrPublishIntent(input.sourceMessages, input.number);
+  if (input.operation === "merge") {
+    const latest = input.sourceMessages.at(-1);
+    return latest !== undefined && taskPrIntent(latest.text, "merge", input.number);
+  }
+  return hasExplicitPrPublishIntent(input.sourceMessages, input.number);
 }
 
 export function withinShipWindow(input: {

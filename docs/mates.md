@@ -174,13 +174,14 @@ A window closed on the Mates page reopens there, on the same mate.
    the live PR head (verified against repository, branch, and ancestry, with no force-push), Synara either asks on a card in the
    owning mate's chat or, when the user's chat is in Full Access mode (`full-access`) with an explicit human request and the owning
    mate is not set to ask-before-starting, opens or pushes the update directly without a redundant card.
-   A task recap or configured Hub wake can continue the task's original request in that hour if it
-   still matches your latest message and that message identifies one task. The scan itself never writes to GitHub. Reports and automation
+   A task recap, delegation report or configured Hub wake can continue your latest recent PR request in that hour
+   (including multi-task batches and post-cleanup follow-ups in Full Access). The scan itself never writes to GitHub. Reports and automation
    text cannot grant permission. Publication alone never authorizes a merge. After **Not now**, only a later user request can
    ask or publish again. No new task is needed. **Yes now** checks the task and exact commits again, pushes the branch
    and opens or updates its pull request, linked to the task's chat; if it cannot, it
    says why and the card stays open. Synara never pushes the default branch, a branch that tracks
-   another branch, a behind or diverged branch, or a worktree with uncommitted changes, and does not ask for projects without a
+   another branch, a behind or diverged branch, or a worktree with real uncommitted changes (untracked `.artifacts/`
+   and `.synara/` scratch files are ignored), and does not ask for projects without a
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
    open and ready for review, the mate can use a separate explicit merge request under the same
    Full Access rules. Synara verifies the linked repository, branch, base and exact worktree head.
