@@ -651,6 +651,8 @@ function TimelineUserMessageContent(props: {
     );
   }
   if (!model.showUserText) return null;
+  const bubbleText =
+    model.hubBrief && !model.userMessageExpanded ? model.hubBrief : model.userMessageText;
   return (
     <UserMessageCollapsibleText
       bubble={{
@@ -662,14 +664,15 @@ function TimelineUserMessageContent(props: {
         ),
         findDocumentId: row.message.id,
       }}
-      text={model.userMessageText}
+      text={bubbleText}
+      hasDetails={model.hubBrief !== null}
       expanded={model.userMessageExpanded}
       lineHeightPx={getChatTranscriptUserMessageLineHeightPx(normalizedChatFontSizePx)}
       toggleStyle={{ fontSize: `${normalizedChatFontSizePx}px` }}
       onToggle={() => onToggleExpanded(row.message.id)}
     >
       <UserMessageBody
-        text={model.userMessageText}
+        text={bubbleText}
         mentionReferences={row.message.mentions ?? []}
         terminalContexts={model.terminalContexts}
         chatTypographyStyle={userMessageTypographyStyle}
@@ -764,8 +767,10 @@ function deriveUserMessageRowModel(input: {
       pullRequestContextCount: displayedUserMessage.pullRequestContexts.length,
     }),
     showCrossTaskOrigin,
-    matesHubBrief:
-      showCrossTaskOrigin && matesSourceMate ? hubWorkBriefFromPrompt(row.message.text) : null,
+    hubBrief:
+      showCrossTaskOrigin && (matesSourceMate || crossTaskOrigin.coordinatorGroupName)
+        ? hubWorkBriefFromPrompt(row.message.text)
+        : null,
   };
 }
 
@@ -3144,12 +3149,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       editingUserMessageId,
       hasEditUserMessage: Boolean(onEditUserMessage),
     });
-    if (matesSourceMate && model.matesHubBrief !== null) {
+    if (matesSourceMate && model.hubBrief !== null) {
       return (
         <Suspense fallback={null}>
           <LazyMatesHubBriefRow
             mate={matesSourceMate}
-            brief={model.matesHubBrief}
+            brief={model.hubBrief}
             sentAt={row.message.createdAt}
             threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
           />

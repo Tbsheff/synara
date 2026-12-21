@@ -1,7 +1,7 @@
 import "~/index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProjectAgentConfig, ProjectId, ThreadId, TurnId } from "@synara/contracts";
+import { ProjectAgentConfig, ProjectId, ProjectTaskId, ThreadId, TurnId } from "@synara/contracts";
 import type {
   ProjectAgentOverview,
   ProjectAgentStreamEvent,
@@ -23,7 +23,9 @@ const harness = vi.hoisted(() => {
     projectAgent: {
       getOverview: vi.fn(),
       listSummaries: vi.fn(async () => ({ summaries: [] as ProjectAgentSummary[] })),
-      listTasks: vi.fn(async () => ({ tasks: [] })),
+      listTasks: vi.fn(async () => ({
+        tasks: [] as { id: ProjectTaskId; assignedThreadId: ThreadId }[],
+      })),
       listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
       listDocuments: vi.fn(async () => ({ documents: [] })),
       listThreadIndex: vi.fn(async () => ({ threads: [] })),
@@ -201,7 +203,7 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listTasks).toHaveBeenCalled();
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalled();
     });
-    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toBeInTheDocument();
     await expect.element(page.getByRole("tab", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
@@ -326,13 +328,37 @@ describe("ProjectPanel polished sections", () => {
     });
   });
 
+  it("opens only the assigned worker from a blocker", async () => {
+    const id = ProjectTaskId.makeUnsafe("blocked-task");
+    const assignedThreadId = ThreadId.makeUnsafe("blocked-worker");
+    harness.api.projectAgent.listTasks.mockResolvedValueOnce({ tasks: [{ id, assignedThreadId }] });
+    harness.api.projectAgent.getOverview.mockResolvedValue(
+      overview({
+        blockers: [
+          { taskId: id, title: "Check release", reason: "Missing target" },
+          {
+            taskId: ProjectTaskId.makeUnsafe("unassigned"),
+            title: "Prepare build",
+            reason: "Needs a worker",
+          },
+        ],
+      }),
+    );
+    const onOpenThread = vi.fn();
+    await renderPanel({ onOpenThread });
+    await expect.element(page.getByText("Needs a worker")).toBeVisible();
+    await page.getByRole("button", { name: "Review thread", exact: true }).click();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(assignedThreadId);
+    expect(document.body.textContent).not.toContain("No threads yet");
+  });
+
   it("keeps memory and linked repositories together, separate from threads", async () => {
     await renderPanel();
     await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Library" })).toBeInTheDocument();
-    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: /^Overview/ }).click();
     await page.getByRole("button", { name: /^Automations/ }).click();
     await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
   });
@@ -473,7 +499,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([waiting, review, resolved]);
     await renderPanel();
 
-    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
+    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toHaveTextContent("2");
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
@@ -504,7 +530,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([working, resolved]);
     await renderPanel();
 
-    const threadsTab = page.getByRole("tab", { name: /^Threads/ });
+    const threadsTab = page.getByRole("tab", { name: /^Overview/ });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
 
@@ -576,7 +602,7 @@ describe("ProjectPanel polished sections", () => {
     const textarea = page.getByRole("textbox", { name: "Instructions" });
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: /^Overview/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
     await vi.waitFor(() => expect(reads).toBe(2));
 
@@ -657,7 +683,7 @@ describe("ProjectPanel polished sections", () => {
     const textarea = page.getByRole("textbox", { name: "Instructions" });
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Threads/ }).click();
+    await page.getByRole("tab", { name: /^Overview/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
     await vi.waitFor(() => expect(reads).toBe(2));
 

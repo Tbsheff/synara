@@ -1,4 +1,10 @@
-import type { AutomationDefinition, ProjectId, ProjectTask, ThreadId } from "@synara/contracts";
+import type {
+  AutomationDefinition,
+  HubWorkItem,
+  ProjectId,
+  ProjectTask,
+  ThreadId,
+} from "@synara/contracts";
 
 import type { AppState } from "../../../storeState";
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
@@ -123,6 +129,7 @@ export interface GroupThreadRow {
   readonly state: GroupThreadSectionId;
   readonly pullRequest: ThreadPullRequest;
   readonly projectName: string | null;
+  readonly resultLine: string | null;
   readonly taskLine: string | null;
 }
 
@@ -140,10 +147,12 @@ export function buildGroupThreadRows(input: {
   readonly groupProjectId: ProjectId;
   readonly groupProjectName: string;
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
+  readonly latestWorkByThread?: ReadonlyMap<ThreadId, HubWorkItem>;
   readonly queuedThreadIds?: ReadonlySet<ThreadId>;
 }): GroupThreadRow[] {
   const rows: GroupThreadRow[] = [];
   for (const thread of input.threads) {
+    const work = input.latestWorkByThread?.get(thread.id);
     const task = input.taskByThreadId.get(thread.id) ?? null;
     const pullRequest = input.pullRequests.get(thread.id) ?? null;
     const state = resolveGroupThreadState({
@@ -160,6 +169,12 @@ export function buildGroupThreadRows(input: {
       thread.projectId !== input.groupProjectId
         ? (input.projectNameById.get(thread.projectId) ?? null)
         : null;
+    const result =
+      work &&
+      (work.state === "completed" || work.state === "failed") &&
+      (!thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt)
+        ? firstLineOf(work.resultSummary)
+        : null;
     rows.push({
       thread,
       task,
@@ -169,6 +184,11 @@ export function buildGroupThreadRows(input: {
         projectName === input.groupProjectName || thread.projectId === input.groupProjectId
           ? null
           : projectName,
+      resultLine:
+        result ??
+        (state === "review" && thread.latestTurn?.state === "completed"
+          ? firstLineOf(thread.latestReplyPreview)
+          : null),
       taskLine: task === null ? null : firstLineOf(task.description),
     });
   }

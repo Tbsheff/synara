@@ -267,6 +267,53 @@ describe("collectGroupThreadSummaries", () => {
 });
 
 describe("buildGroupThreadRows", () => {
+  it.each([
+    ["2026-03-09T10:04:00.000Z", "Latest reply"],
+    ["2026-03-09T10:06:00.000Z", "Delivery ready"],
+  ])("uses only results from the current turn (%s)", (updatedAt, expected) => {
+    const thread = makeThread({
+      hasActionableProposedPlan: true,
+      latestReplyPreview: "Latest reply\nMore",
+      latestTurn: {
+        turnId: "turn-2" as never,
+        state: "completed",
+        assistantMessageId: null,
+        requestedAt: "2026-03-09T10:05:00.000Z",
+        startedAt: "2026-03-09T10:05:00.000Z",
+        completedAt: "2026-03-09T10:06:00.000Z",
+      },
+    });
+    const [row] = buildGroupThreadRows({
+      threads: [thread],
+      latestWorkByThread: new Map([
+        [
+          thread.id,
+          {
+            id: "delivery",
+            sourceThreadId: COORDINATOR_THREAD_ID,
+            sourceMessageId: null,
+            workerThreadId: thread.id,
+            title: "Deliver report",
+            state: "completed",
+            queueReason: null,
+            resultSummary: "Delivery ready\nMore",
+            progress: null,
+            revision: 1,
+            createdAt: thread.createdAt,
+            updatedAt,
+          },
+        ],
+      ]),
+      taskByThreadId: new Map(),
+      indexArchivedThreadIds: new Set(),
+      pullRequests: new Map(),
+      projectNameById: new Map(),
+      groupProjectId: GROUP_ID,
+      groupProjectName: "My hub",
+    });
+    expect(row?.resultLine).toBe(expected);
+  });
+
   it("labels linked-repo rows and takes the first description line", () => {
     const linked = makeThread({ id: ThreadId.makeUnsafe("t-linked"), projectId: LINKED_ID });
     const task = makeTask({

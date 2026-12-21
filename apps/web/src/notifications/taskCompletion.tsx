@@ -208,6 +208,7 @@ function showThreadToast(
   threadId: Thread["id"],
   tone: "success" | "warning",
   navigate: ReturnType<typeof useNavigate>,
+  options?: { taskCompletion: boolean },
 ): void {
   const { body, title } = copy;
   toastManager.add({
@@ -217,6 +218,7 @@ function showThreadToast(
     data: {
       allowCrossThreadVisibility: true,
       compactContextual: true,
+      ...options,
       threadId,
       dismissAfterVisibleMs: 8000,
     },
@@ -512,7 +514,9 @@ export function TaskCompletionNotifications() {
       const toast = settings.enableTaskCompletionToasts && shouldToast(completion.threadId);
       const deliver = (copy: ThreadNotificationCopy) => {
         if (toast) {
-          showThreadToast(copy, completion.threadId, "success", navigate);
+          showThreadToast(copy, completion.threadId, "success", navigate, {
+            taskCompletion: true,
+          });
         }
         if (shouldAttemptSystemNotification) {
           void showSystemThreadNotification(copy, completion.threadId, navigate, mate);

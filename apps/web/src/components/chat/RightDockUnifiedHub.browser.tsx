@@ -5,7 +5,7 @@ import type { ProjectAgentOverview, ProjectAgentSummary } from "@synara/contract
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const HUB_PROJECT_ID = ProjectId.makeUnsafe("project-hub-unified");
@@ -63,6 +63,12 @@ vi.mock("~/nativeApi", () => ({
   ensureNativeApi: () => nativeApiHarness.api,
 }));
 
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useParams: () => null,
+}));
+vi.mock("~/hooks/useDiffRouteSearch", () => ({ useDiffRouteSearch: () => ({}) }));
+
 import { useGroupPanelClosedStore } from "~/groupPanelClosedStore";
 import { selectHubViewState, useHubViewStateStore } from "~/hubViewStateStore";
 import { cn } from "~/lib/utils";
@@ -71,6 +77,7 @@ import { resolveActivePane, type RightDockThreadState } from "~/rightDockStore.l
 import { useStore } from "~/store";
 import { makeProject } from "~/storeTestFixtures";
 import type { SidebarThreadSummary } from "~/types";
+import { ToastProvider, toastManager } from "../ui/toast";
 import { SidebarProvider } from "../ui/sidebar";
 import { ProjectPanel } from "./project/ProjectPanel";
 import { clearProjectAgentCacheForTests } from "./project/useProjectAgent";
@@ -184,7 +191,13 @@ function seedHubProjectPanelState() {
   });
 }
 
-function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: number }) {
+function UnifiedHubProjectPanelHarness({
+  shellWidth,
+  onOpenThread = () => {},
+}: {
+  readonly shellWidth: number;
+  readonly onOpenThread?: (id: ThreadId) => void;
+}) {
   const dockState = useRightDockStore(selectRightDockState(COORDINATOR_ID));
   const openPane = useRightDockStore((store) => store.openPane);
   const closePane = useRightDockStore((store) => store.closePane);
@@ -290,7 +303,8 @@ function UnifiedHubProjectPanelHarness({ shellWidth }: { readonly shellWidth: nu
                   activeThreadId={null}
                   isCoordinatorThreadActive
                   onOpenCoordinator={() => {}}
-                  onOpenThread={() => {}}
+                  onOpenThread={onOpenThread}
+                  onOpenLibrary={() => {}}
                   onOpenThreadSplit={() => {}}
                   onOpenAutomation={() => {}}
                   onClose={() => setGroupPanelClosed(HUB_PROJECT_ID, true)}
@@ -665,6 +679,78 @@ describe("RightDock unified Hub sidebar", () => {
         .poll(() => document.querySelectorAll('[data-mobile="true"][data-slot="sidebar"]').length)
         .toBe(1);
       expect(document.querySelectorAll("[data-hub-worker-pane]")).toHaveLength(0);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it.each([
+    [320, 568],
+    [390, 844],
+    [820, 800],
+    [1280, 800],
+  ])("keeps Overview usable during completion at %ipx", async (width, height) => {
+    await page.viewport(width, height);
+    seedHubProjectPanelState();
+    const onOpen = vi.fn();
+    const onOpenThread = vi.fn();
+    const screen = await renderWithProviders(
+      <ToastProvider>
+        <UnifiedHubProjectPanelHarness shellWidth={width} onOpenThread={onOpenThread} />
+      </ToastProvider>,
+    );
+    try {
+      const search = page.getByTestId("hub-threads-search");
+      await search.fill("Audit");
+      const result = page.getByRole("button", {
+        name: "Audit unified sidebar layout",
+        exact: true,
+      });
+      await expect.element(result).toBeVisible();
+      const footer = page.getByRole("button", { name: "Library" }).element();
+      const footerTop = footer.getBoundingClientRect().top;
+      const top = search.element().getBoundingClientRect().top;
+      toastManager.add({
+        type: "success",
+        title: "Review evidence",
+        description: "Finished working.",
+        timeout: 0,
+        actionProps: { children: "Open", onClick: onOpen },
+        data: {
+          threadId: WORKER_B,
+          allowCrossThreadVisibility: true,
+          compactContextual: true,
+          taskCompletion: true,
+          dismissAfterVisibleMs: 8000,
+        },
+      });
+      await expect.element(page.getByText("Finished working.")).toBeVisible();
+      const toast = document.querySelector<HTMLElement>('[data-slot="toast-root"]')!;
+      await expect.poll(() => toast.hasAttribute("data-starting-style")).toBe(false);
+      await Promise.allSettled(toast.getAnimations().map((animation) => animation.finished));
+      const rect = toast.getBoundingClientRect();
+      expect(search.element()).toHaveFocus();
+      expect(search.element().getBoundingClientRect().top).toBeCloseTo(top);
+      if (width !== 1280) {
+        expect(footer.getBoundingClientRect().top).toBeCloseTo(footerTop);
+        expect(rect.top).toBeGreaterThanOrEqual(
+          footer.closest('[role="tabpanel"]')!.getBoundingClientRect().bottom,
+        );
+        expect(rect.top).toBeGreaterThan(result.element().getBoundingClientRect().bottom);
+        expect(rect.bottom).toBeLessThan(height);
+        expect(rect.left).toBeGreaterThan(0);
+        expect(rect.right).toBeLessThan(width);
+      } else expect(rect.top).toBe(52);
+      await search.click();
+      await result.click();
+      expect(onOpenThread).toHaveBeenCalledWith(WORKER_A);
+      await page.getByRole("button", { name: "Open", exact: true }).click();
+      expect(onOpen).toHaveBeenCalledOnce();
+      await userEvent.keyboard("{Tab}");
+      await expect.element(page.getByRole("button", { name: "Dismiss toast" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByText("Finished working.")).not.toBeInTheDocument();
+      expect(footer.getBoundingClientRect().top).toBeCloseTo(footerTop);
     } finally {
       await screen.unmount();
     }
