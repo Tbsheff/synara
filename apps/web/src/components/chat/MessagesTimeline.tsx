@@ -2699,8 +2699,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [onEmbeddedScrollIntent, suppressTailExpansionScroll],
   );
   const inlineVisualActions = useMemo(
-    () => ({ cwd: markdownCwd, onSendChoice: onSendVisualChoice, onOpenThread }),
-    [markdownCwd, onSendVisualChoice, onOpenThread],
+    () => ({
+      threadId: threadId ? ThreadId.makeUnsafe(threadId) : undefined,
+      cwd: markdownCwd,
+      onSendChoice: onSendVisualChoice,
+      onOpenThread,
+    }),
+    [threadId, markdownCwd, onSendVisualChoice, onOpenThread],
   );
   const renderInlineVisual = useCallback(
     (visualId: string) => {

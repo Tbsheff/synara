@@ -1100,6 +1100,13 @@ export function SingleChatSurface(props: {
     projectCwdById,
   });
 
+  const routedWorkerId = hubWorkerResolution.source === "url" ? activeHubWorkerThreadId : null;
+  useEffect(() => {
+    if (hubProjectId !== null && routedWorkerId !== null) {
+      setGroupPanelClosed(hubProjectId, false);
+    }
+  }, [hubProjectId, routedWorkerId, setGroupPanelClosed]);
+
   useEffect(() => {
     if (hubProjectId === null) {
       return;
@@ -1111,9 +1118,6 @@ export function SingleChatSurface(props: {
     if (hubWorkerResolution.source === "url" && activeHubWorkerThreadId !== null) {
       if (hubViewState.openWorkerThreadId !== activeHubWorkerThreadId) {
         setHubOpenWorkerThreadId(hubProjectId, activeHubWorkerThreadId);
-      }
-      if (hubPanelClosed) {
-        setGroupPanelClosed(hubProjectId, false);
       }
       return;
     }
@@ -1131,7 +1135,6 @@ export function SingleChatSurface(props: {
     }
   }, [
     activeHubWorkerThreadId,
-    hubPanelClosed,
     hubProjectId,
     hubViewState.openWorkerThreadId,
     hubWorkerResolution.shouldClearRemembered,
@@ -1139,7 +1142,6 @@ export function SingleChatSurface(props: {
     navigate,
     props.threadId,
     requestedHubWorkerId,
-    setGroupPanelClosed,
     setHubOpenWorkerThreadId,
   ]);
 
@@ -1401,13 +1403,13 @@ export function SingleChatSurface(props: {
         setDockOpen(props.threadId, false);
       }
       if (activeHubWorkerThreadId !== null) {
-        handleCloseHubWorker();
+        setFocusedHubPane("coordinator");
+        requestComposerFocus(props.threadId);
       }
     },
     [
       activeHubWorkerThreadId,
       dockState.open,
-      handleCloseHubWorker,
       hubProjectId,
       props.threadId,
       setChatScratchpadState,
@@ -2368,7 +2370,7 @@ export function SingleChatSurface(props: {
                 ? {
                     onOpenHubWorker: handleOpenHubWorker,
                     onCloseHubWorker: handleCloseHubWorker,
-                    openHubWorkerThreadId: activeHubWorkerThreadId,
+                    openHubWorkerThreadId: hubPanelClosed ? null : activeHubWorkerThreadId,
                     requestedHubPanelTab: scopedRequestedHubPanelTab,
                     externalProjectPanel: {
                       open: unifiedSidebar.showHubLayer,

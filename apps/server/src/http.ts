@@ -21,6 +21,7 @@ import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
   ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
+  LIBRARY_SCREENSHOT_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
 } from "@synara/shared/binaryTransfer";
@@ -66,6 +67,7 @@ import {
   assertLibraryRootLocation,
   ensureLibraryRepo,
   normalizeLibraryRelativePath,
+  readLibraryScreenshot,
   resolveLibraryRoot,
   resolveLibraryWriteTarget,
 } from "./projectAgent/libraryStore";
@@ -1224,6 +1226,99 @@ export const localImageEffectRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
 
+const requireHubContainer = (projectId: ProjectId, config: ServerConfigShape) =>
+  Effect.gen(function* () {
+    const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
+    const shell = yield* projectionReadModelQuery.getProjectShellById(projectId);
+    const isGroupContainer =
+      Option.isSome(shell) &&
+      isGroupCoordinatorHostProject({
+        kind: shell.value.kind,
+        workspaceRoot: shell.value.workspaceRoot,
+        groupsWorkspaceRoot: config.groupsWorkspaceRoot,
+        studioWorkspaceRoot: config.studioWorkspaceRoot,
+      });
+    if (!isGroupContainer) {
+      return yield* new LibraryError({
+        message: "The hub library is only available on hub containers.",
+        code: "forbidden",
+      });
+    }
+  });
+
+const resolveHttpLibrary = (projectId: ProjectId, config: ServerConfigShape) =>
+  Effect.gen(function* () {
+    const agentConfig = Option.getOrNull(
+      yield* (yield* ProjectAgentRepository).getConfig(projectId),
+    );
+    const root = yield* resolveLibraryRoot({
+      stateDir: config.stateDir,
+      projectId,
+      libraryPath: agentConfig?.libraryPath,
+    });
+    yield* assertLibraryRootLocation({
+      root,
+      stateDir: config.stateDir,
+      groupsWorkspaceRoot: config.groupsWorkspaceRoot,
+      studioWorkspaceRoot: config.studioWorkspaceRoot,
+      isCustomPath: agentConfig?.libraryPath !== undefined,
+      projectId,
+    });
+    return { root, agentConfig };
+  });
+
+const libraryScreenshotResponse = (
+  url: URL,
+  config: ServerConfigShape,
+  corsHeaders: Record<string, string>,
+  authorized: boolean,
+) =>
+  Effect.gen(function* () {
+    const thread = url.searchParams.get("threadId");
+    const source = url.searchParams.get("src");
+    if (!thread || !source || !isServerGroupsEnabled() || !authorized) {
+      return HttpServerResponse.empty({ status: 403, headers: corsHeaders });
+    }
+    return yield* Effect.gen(function* () {
+      const repository = yield* ProjectAgentRepository;
+      const threadId = ThreadId.makeUnsafe(thread);
+      const coordinator = yield* repository.getConfigByCoordinatorThread(threadId);
+      const membership = Option.isSome(coordinator)
+        ? coordinator.value
+        : Option.getOrNull(yield* repository.findManagedWorkerByThread(threadId));
+      if (!membership)
+        return yield* new LibraryError({ message: "Unknown hub thread.", code: "forbidden" });
+      const { projectId } = membership;
+      yield* requireHubContainer(projectId, config);
+      const bytes = yield* withLibraryRootLock(
+        projectId,
+        Effect.gen(function* () {
+          const { root, agentConfig } = yield* resolveHttpLibrary(projectId, config);
+          return yield* withLibraryQueue(
+            root,
+            readLibraryScreenshot(
+              root,
+              source,
+              agentConfig?.libraryPath === undefined ? config.stateDir : undefined,
+            ),
+          );
+        }),
+      );
+      return HttpServerResponse.uint8Array(bytes, {
+        contentType: "image/png",
+        headers: {
+          ...corsHeaders,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }).pipe(
+      Effect.catch(() =>
+        Effect.succeed(HttpServerResponse.empty({ status: 404, headers: corsHeaders })),
+      ),
+    );
+  });
+
 const binaryUploadEffectHandler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = HttpServerRequest.toURL(request);
@@ -1381,6 +1476,15 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
     );
   }
 
+  if (url.pathname === LIBRARY_SCREENSHOT_ROUTE_PATH) {
+    return yield* libraryScreenshotResponse(
+      url,
+      config,
+      corsHeaders,
+      mutationSession === null || mutationSession.role === "owner",
+    );
+  }
+
   if (url.pathname === LIBRARY_UPLOAD_ROUTE_PATH) {
     const projectIdParam = url.searchParams.get("projectId")?.trim() ?? "";
     const relativeDirectory = url.searchParams.get("relativePath")?.trim() ?? "";
@@ -1409,22 +1513,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
         return yield* new LibraryError({ message: GROUPS_BETA_ONLY_MESSAGE, code: "forbidden" });
       }
       const projectId = ProjectId.makeUnsafe(projectIdParam);
-      const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
-      const shell = yield* projectionReadModelQuery.getProjectShellById(projectId);
-      const isGroupContainer =
-        Option.isSome(shell) &&
-        isGroupCoordinatorHostProject({
-          kind: shell.value.kind,
-          workspaceRoot: shell.value.workspaceRoot,
-          groupsWorkspaceRoot: config.groupsWorkspaceRoot,
-          studioWorkspaceRoot: config.studioWorkspaceRoot,
-        });
-      if (!isGroupContainer) {
-        return yield* new LibraryError({
-          message: "The hub library is only available on hub containers.",
-          code: "forbidden",
-        });
-      }
+      yield* requireHubContainer(projectId, config);
       const normalizedName = yield* normalizeLibraryRelativePath(name);
       if (normalizedName !== name || normalizedName.includes("/")) {
         return yield* new LibraryError({
@@ -1438,22 +1527,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       return yield* withLibraryRootLock(
         projectId,
         Effect.gen(function* () {
-          const agentConfig = Option.getOrNull(
-            yield* (yield* ProjectAgentRepository).getConfig(projectId),
-          );
-          const root = yield* resolveLibraryRoot({
-            stateDir: config.stateDir,
-            projectId,
-            libraryPath: agentConfig?.libraryPath,
-          });
-          yield* assertLibraryRootLocation({
-            root,
-            stateDir: config.stateDir,
-            groupsWorkspaceRoot: config.groupsWorkspaceRoot,
-            studioWorkspaceRoot: config.studioWorkspaceRoot,
-            isCustomPath: agentConfig?.libraryPath !== undefined,
-            projectId,
-          });
+          const { root, agentConfig } = yield* resolveHttpLibrary(projectId, config);
           return yield* withLibraryQueue(
             root,
             Effect.gen(function* () {
@@ -1627,6 +1701,7 @@ export const binaryUploadEffectRouteLayer = Layer.mergeAll(
   HttpRouter.add("*", ATTACHMENT_CANCEL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", ATTACHMENT_THUMBNAIL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
+  HttpRouter.add("*", LIBRARY_SCREENSHOT_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", LIBRARY_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
 );
 

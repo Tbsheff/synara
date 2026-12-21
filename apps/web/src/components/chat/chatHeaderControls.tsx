@@ -509,6 +509,26 @@ const SURFACE_PANEL_TOGGLE_CLASS_NAME = cn(
   "!size-7 [&_svg,&_[data-slot=central-icon]]:mx-0",
 );
 
+export function PanelAttentionBadge({
+  state,
+}: {
+  state: Pick<SurfacePanelToggleState, "attention" | "attentionCount">;
+}) {
+  return state.attentionCount ? (
+    <span
+      aria-hidden
+      className="absolute -right-1 -top-1 min-w-4 rounded-full bg-amber-300 px-1 text-ui-xs leading-4 text-black"
+    >
+      {state.attentionCount}
+    </span>
+  ) : state.attention ? (
+    <span
+      className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-amber-500 dark:bg-amber-300/90"
+      aria-hidden
+    />
+  ) : null;
+}
+
 export function SurfacePanelToggle({
   state,
   icon,
@@ -541,19 +561,7 @@ export function SurfacePanelToggle({
             size="xs"
           >
             <SurfaceChipIcon icon={icon} className="size-4" />
-            {state.attentionCount ? (
-              <span
-                aria-hidden
-                className="absolute -right-1 -top-1 min-w-4 rounded-full bg-amber-300 px-1 text-ui-xs leading-4 text-black"
-              >
-                {state.attentionCount}
-              </span>
-            ) : state.attention ? (
-              <span
-                className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-amber-500 dark:bg-amber-300/90"
-                aria-hidden
-              />
-            ) : null}
+            <PanelAttentionBadge state={state} />
           </Toggle>
         }
       />

@@ -91,11 +91,12 @@ export function MateBubble({
   const resolvedOnOpenThread = onOpenThread ?? inheritedActions?.onOpenThread ?? defaultOpenThread;
   const inlineVisualActions = useMemo<InlineVisualContextActions>(
     () => ({
+      threadId: threadId ?? inheritedActions?.threadId,
       cwd: resolvedCwd,
       onSendChoice: resolvedOnSendChoice,
       onOpenThread: resolvedOnOpenThread,
     }),
-    [resolvedCwd, resolvedOnOpenThread, resolvedOnSendChoice],
+    [threadId, inheritedActions?.threadId, resolvedCwd, resolvedOnOpenThread, resolvedOnSendChoice],
   );
   const split = useMemo(
     () => (onExpandImage && threadId ? splitReplyImages(text, attachments) : null),

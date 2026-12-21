@@ -55,7 +55,11 @@ import {
   inlineVisualToMarkdown,
   useInlineVisualState,
 } from "./inlineVisualBlocks.logic";
-import { InlineVisualEmbedContext, InsideInlineVisualContext } from "./inlineVisualEmbedContext";
+import {
+  type InlineVisualContextActions,
+  InlineVisualEmbedContext,
+  InsideInlineVisualContext,
+} from "./inlineVisualEmbedContext";
 import {
   collectStepNodeIdsByBind,
   evaluateInlineVisualWhen,
@@ -78,11 +82,7 @@ interface InlineVisualReactiveBinding {
   readonly resetKeys: (keys: ReadonlyArray<string>) => void;
 }
 
-export interface InlineVisualBlocksActions {
-  readonly cwd: string | undefined;
-  readonly onSendChoice?: ((message: string) => void) | undefined;
-  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
-}
+export type InlineVisualBlocksActions = InlineVisualContextActions;
 
 const SERIES_STYLE_BY_THEME: Readonly<Record<"light" | "dark", CSSProperties>> = {
   light: Object.fromEntries(
@@ -259,7 +259,7 @@ export function InlineVisualBlocks({
       visualId={visual.visualId}
       title={visual.title}
       spec={spec}
-      actions={actions}
+      actions={{ ...actions, threadId }}
     />
   );
 }
@@ -742,6 +742,8 @@ function ArcExtendedLeafBlock({
       return (
         <InlineVisualSurface title={block.title}>
           <ArcImageCompare
+            key={JSON.stringify([actions.threadId, block.before.src, block.after.src])}
+            threadId={actions.threadId}
             before={block.before}
             after={block.after}
             initialPosition={block.initialPosition ?? 50}
