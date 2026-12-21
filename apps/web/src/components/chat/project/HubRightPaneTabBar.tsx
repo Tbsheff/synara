@@ -9,10 +9,13 @@ import type { HubRightPaneTab } from "./hubWorkerPane.logic";
 const HUB_RIGHT_PANE_TABS: readonly HubRightPaneTab[] = ["activity", "context"];
 
 export const HUB_HEADER_ICON_BUTTON_CLASS =
-  "relative !size-7 @[380px]/hubheader:!size-8 shrink-0 rounded-lg squircle text-muted-foreground transition-[color,background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground motion-safe:active:not-disabled:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 @[380px]/hubheader:after:-inset-1 after:content-[''] pointer-coarse:after:-inset-1.5 [&_svg,&_[data-slot=central-icon]]:mx-0";
+  "relative !size-7 @[380px]/hubheader:!size-8 shrink-0 rounded-lg squircle text-muted-foreground transition-[color,background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground motion-safe:active:not-disabled:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 @[380px]/hubheader:after:-inset-1 after:content-[''] pointer-coarse:after:-inset-1.5 [&_svg,&_[data-slot=central-icon]]:mx-0";
 
 const HUB_TAB_BUTTON_BASE_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm";
+  "relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm";
+
+const HUB_TAB_ACTIVE_INDICATOR_CLASS =
+  "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
 
 export interface HubRightPaneTabBarProps {
   readonly ariaLabel: string;
@@ -107,10 +110,7 @@ export function HubRightPaneTabBar({
               </span>
             ) : null}
             {activeTab === "activity" ? (
-              <span
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground"
-              />
+              <span aria-hidden className={HUB_TAB_ACTIVE_INDICATOR_CLASS} />
             ) : null}
           </button>
           {hasWaitingBadge && onJumpToNextWaiting ? (
@@ -120,7 +120,7 @@ export function HubRightPaneTabBar({
               title={`${waitingLabel} — Jump to next waiting`}
               aria-label={`${waitingLabel}, jump to next waiting`}
               onClick={onJumpToNextWaiting}
-              className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+              className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
             >
               <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
               <span>{waitingCount}</span>
@@ -145,10 +145,7 @@ export function HubRightPaneTabBar({
         >
           <span>{t("workspace:hubContext")}</span>
           {activeTab === "context" ? (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground"
-            />
+            <span aria-hidden className={HUB_TAB_ACTIVE_INDICATOR_CLASS} />
           ) : null}
         </button>
       </div>

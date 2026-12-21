@@ -105,7 +105,10 @@ export function SidebarProjectList({
   useLayoutEffect(() => {
     const list = menu.current;
     if (!list || manual) return;
-    const controller = autoAnimate(list, { duration: 180, easing: "ease-out" });
+    const controller = autoAnimate(list, {
+      duration: 180,
+      easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+    });
     return () => controller.destroy?.();
   }, [manual]);
 
