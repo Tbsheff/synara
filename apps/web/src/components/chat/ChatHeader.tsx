@@ -65,6 +65,7 @@ import type { RepoDiffTotals } from "~/hooks/useRepoDiffTotals";
 import { ProviderIcon } from "../ProviderIcon";
 import { ProviderUsageMenuControl } from "../ProviderUsageMenuControl";
 import { EnvironmentToggle, type EnvironmentToggleState } from "./environment/EnvironmentToggle";
+import { HubHeaderActions } from "./HubHeaderActions";
 import { SurfacePanelToggle, type SurfacePanelToggleState } from "./chatHeaderControls";
 import type { ThreadHandoffTarget } from "~/lib/threadHandoff";
 import type { ProjectAppearance } from "~/lib/projectAppearance";
@@ -829,24 +830,36 @@ export const ChatHeader = React.memo(function ChatHeader({
         {environment ? (
           <>
             {hasActionControls ? <ChatHeaderGroupDivider /> : null}
-            <EnvironmentToggle environment={environment} />
-            {projectPanel ? (
-              <SurfacePanelToggle
-                state={projectPanel}
-                icon={WorkflowIcon}
-                ariaLabel={t("chat:toggleHubPanel")}
-                tooltip={t("workspace:hub")}
+            {projectPanel && libraryPanel && onToggleRightDock && showDiffToggle ? (
+              <HubHeaderActions
+                environment={environment}
+                project={projectPanel}
+                library={libraryPanel}
+                rightDockOpen={rightDockOpen}
+                onToggleRightDock={onToggleRightDock}
               />
-            ) : null}
-            {libraryPanel ? (
-              <SurfacePanelToggle
-                state={libraryPanel}
-                icon={FoldersIcon}
-                ariaLabel={t("chat:toggleLibraryPanel")}
-                tooltip={t("chat:library")}
-              />
-            ) : null}
-            {rightPanelToggleControl}
+            ) : (
+              <>
+                <EnvironmentToggle environment={environment} />
+                {projectPanel ? (
+                  <SurfacePanelToggle
+                    state={projectPanel}
+                    icon={WorkflowIcon}
+                    ariaLabel={t("chat:toggleHubPanel")}
+                    tooltip={t("workspace:hub")}
+                  />
+                ) : null}
+                {libraryPanel ? (
+                  <SurfacePanelToggle
+                    state={libraryPanel}
+                    icon={FoldersIcon}
+                    ariaLabel={t("chat:toggleLibraryPanel")}
+                    tooltip={t("chat:library")}
+                  />
+                ) : null}
+                {rightPanelToggleControl}
+              </>
+            )}
           </>
         ) : (
           <>

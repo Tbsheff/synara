@@ -66,10 +66,21 @@ describe("resolveActiveSingleChatRightSurface", () => {
         rightDockOpen: false,
         hasHubCoordinator: true,
         activeHubWorkerThreadId: WORKER_THREAD_ID,
-        hubPanelClosed: true,
+        hubPanelClosed: false,
         chatAuxiliarySurface: null,
       }),
     ).toBe("hub-worker");
+  });
+
+  it("keeps the dock hidden while the worker stays selected in the URL", () => {
+    expect(
+      resolveActiveSingleChatRightSurface({
+        rightDockOpen: false,
+        hasHubCoordinator: true,
+        activeHubWorkerThreadId: WORKER_THREAD_ID,
+        hubPanelClosed: true,
+      }),
+    ).toBeNull();
   });
 
   it("selects hub-panel when open and null when closed or non-Hub", () => {

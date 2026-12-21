@@ -410,6 +410,8 @@
   "showHiddenTabs": "Show hidden tabs",
   "summaryIncluded": "Summary included",
   "taskInterrupted": "Task interrupted",
+  "activityControls": "Controls",
+  "activityCollection": "Collection",
   "toggleHubPanel": "Toggle hub panel",
   "timeline_unpinFromPanel": "Unpin from panel",
   "parentDirectory": "parent directory",
