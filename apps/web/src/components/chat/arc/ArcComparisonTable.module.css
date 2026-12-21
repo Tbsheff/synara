@@ -90,7 +90,6 @@
   .thHighlight {
     border-radius: var(--radius-md) var(--radius-md) 0 0;
     background: color-mix(in srgb, var(--chart-accent) 5%, transparent);
-    box-shadow: inset 0 2px 0 var(--chart-accent);
   }
 
   .optionHead {
