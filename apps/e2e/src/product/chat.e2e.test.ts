@@ -87,9 +87,12 @@ describe("product chat critical paths", () => {
       const text = "Hello fixture";
       await sendMessage(page, text);
 
-      await page.getByText(`Fixture reply to: ${text}`, { exact: false }).waitFor({
-        timeout: 60_000,
-      });
+      await page
+        .getByRole("main")
+        .getByText(`Fixture reply to: ${text}`, { exact: false })
+        .waitFor({
+          timeout: 60_000,
+        });
       await expect
         .poll(async () => stack.readProviderLog(), { timeout: 30_000 })
         .toContainEqual(expect.objectContaining({ kind: "turn-start", text }));
@@ -109,9 +112,12 @@ describe("product chat critical paths", () => {
     await withPage("steer-and-queue", async (page) => {
       await newThread(page);
       await sendMessage(page, "HOLD steer fixture");
-      await page.getByText(/Fixture reply to: HOLD steer fixture/).waitFor({
-        timeout: 60_000,
-      });
+      await page
+        .getByRole("main")
+        .getByText(/Fixture reply to: HOLD steer fixture/)
+        .waitFor({
+          timeout: 60_000,
+        });
 
       await sendMessage(page, "first follow-up");
       const steer = page.getByRole("button", { name: "Steer", exact: true });
@@ -139,7 +145,10 @@ describe("product chat critical paths", () => {
           { timeout: 60_000 },
         )
         .toBe(1);
-      await page.getByText(/Fixture reply to: second follow-up/).waitFor({ timeout: 60_000 });
+      await page
+        .getByRole("main")
+        .getByText(/Fixture reply to: second follow-up/)
+        .waitFor({ timeout: 60_000 });
       await expectPersisted(
         "HOLD steer fixture",
         (thread) =>
@@ -170,7 +179,10 @@ describe("product chat critical paths", () => {
         .toBeGreaterThan(0);
 
       await sendMessage(page, "Nova fixture");
-      await page.getByText(/Fixture reply to: Nova fixture/).waitFor({ timeout: 60_000 });
+      await page
+        .getByRole("main")
+        .getByText(/Fixture reply to: Nova fixture/)
+        .waitFor({ timeout: 60_000 });
       await expect
         .poll(async () => stack.readProviderLog(), { timeout: 30_000 })
         .toContainEqual(
@@ -191,16 +203,20 @@ describe("product chat critical paths", () => {
     await withPage("toggle-sidebar", async (page) => {
       await newThread(page);
       await sendMessage(page, "sidebar fixture");
-      await page.getByText(/Fixture reply to: sidebar fixture/).waitFor({ timeout: 60_000 });
+      await page
+        .getByRole("main")
+        .getByText(/Fixture reply to: sidebar fixture/)
+        .waitFor({ timeout: 60_000 });
 
       const toggle = page.getByLabel("Toggle thread sidebar");
-      const projects = page.getByText("Projects", { exact: true }).first();
-      await projects.waitFor({ timeout: 30_000 });
-
+      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
+      const state = () => sidebar.getAttribute("data-state");
+      await expect.poll(state).toBe("expanded");
       await toggle.click();
-      await expect.poll(async () => projects.isVisible(), { timeout: 10_000 }).toBe(false);
+      await expect.poll(state).toBe("collapsed");
       await toggle.click();
-      await expect.poll(async () => projects.isVisible(), { timeout: 10_000 }).toBe(true);
+      await expect.poll(state).toBe("expanded");
+      await sidebar.getByRole("button", { name: "sidebar fixture", exact: true }).waitFor();
       await expectPersisted("sidebar fixture", (thread) =>
         thread.messages.some(
           (message) => message.role === "assistant" && message.text.includes("Fixture reply"),
@@ -232,7 +248,10 @@ describe("product chat critical paths", () => {
       );
 
       await sendMessage(page, "recovered fixture");
-      await page.getByText(/Fixture reply to: recovered fixture/).waitFor({ timeout: 60_000 });
+      await page
+        .getByRole("main")
+        .getByText(/Fixture reply to: recovered fixture/)
+        .waitFor({ timeout: 60_000 });
       await expectPersisted(
         "recovered fixture",
         (thread) =>
