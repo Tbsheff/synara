@@ -21,6 +21,7 @@ import {
   createPanelResizeOverlay,
   removePanelResizeOverlay,
 } from "../../lib/panelResize";
+import { SPLIT_PANE_ENTER_CLASS } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { collectRightOverlayCoveredIds } from "./splitPullRequest.logic";
 
@@ -285,6 +286,7 @@ export function SplitPaneLayout(props: {
             inert={coveredByRightOverlay || undefined}
             className={cn(
               "absolute flex min-h-0 min-w-0 overflow-hidden",
+              SPLIT_PANE_ENTER_CLASS,
               coveredByRightOverlay && "pointer-events-none invisible",
             )}
             style={{
@@ -300,7 +302,10 @@ export function SplitPaneLayout(props: {
       {rightOverlayRect ? (
         <div
           data-split-right-overlay="true"
-          className="absolute z-[5] flex min-h-0 min-w-0 overflow-hidden"
+          className={cn(
+            "absolute z-[5] flex min-h-0 min-w-0 overflow-hidden",
+            SPLIT_PANE_ENTER_CLASS,
+          )}
           style={{
             ...paneRectStyle(rightOverlayRect),
             paddingLeft: 1,

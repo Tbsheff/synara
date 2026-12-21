@@ -37,6 +37,7 @@ import {
 } from "~/lib/icons";
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
+import { paneSwitchLayerClassName } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { settleAttempt } from "~/lib/settle";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
@@ -669,7 +670,7 @@ export function ProjectPanel({
           <Button
             size="xs"
             variant="ghost"
-            className="h-6 shrink-0 px-2 text-ui-xs text-destructive transition-[background-color,transform] duration-150 ease-out hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
+            className="h-6 shrink-0 px-2 text-ui-xs text-destructive transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
             onClick={() => void agent.load()}
           >
             {t("workspace:hubRetry")}
@@ -688,9 +689,7 @@ export function ProjectPanel({
             inert={tab !== "context"}
             className={cn(
               "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
-              tab === "context"
-                ? "z-0 [content-visibility:visible]"
-                : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]",
+              paneSwitchLayerClassName(tab === "context", "forward"),
             )}
           >
             <section
@@ -757,9 +756,9 @@ export function ProjectPanel({
           inert={configured && tab === "context"}
           className={cn(
             "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
-            configured && tab === "context"
-              ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-              : "z-0 [content-visibility:visible]",
+            paneSwitchLayerClassName(!(configured && tab === "context"), "back", {
+              slideOnMount: hasVisitedContextTab,
+            }),
           )}
         >
           <div className="mx-auto flex min-h-full w-full max-w-[44rem] flex-col gap-5">
@@ -786,7 +785,7 @@ export function ProjectPanel({
                         label={t("workspace:coordinator")}
                         aria-label={t("workspace:open", { value0: coordinatorDisplayName })}
                         title={coordinatorDisplayName}
-                        className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.98]"
+                        className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98]"
                         onClick={openCoordinatorThread}
                         trailing={
                           <>
@@ -851,7 +850,7 @@ export function ProjectPanel({
                     <EnvironmentRow
                       icon={<BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
                       label={t("workspace:setUpCoordinator")}
-                      className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.98]"
+                      className="min-h-9 rounded-lg px-2 py-1.5 font-medium transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98]"
                       onClick={() => setAgentDialogOpen(true)}
                     />
                   </div>
@@ -936,7 +935,7 @@ export function ProjectPanel({
                               label={section.label}
                               aria-expanded={isOpen}
                               aria-controls={regionId}
-                              className="min-h-9 rounded-xl px-2.5 py-2 text-ui-sm font-normal text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:text-foreground motion-safe:active:scale-[0.985]"
+                              className="min-h-9 rounded-xl px-2.5 py-2 text-ui-sm font-normal text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:text-foreground motion-safe:active:scale-[0.985]"
                               onClick={() => setOpenSection(isOpen ? null : section.id)}
                               trailing={
                                 <>
@@ -1036,7 +1035,7 @@ const GROUP_PANEL_TILE_CLASS_NAME = cn(
 const HUB_PANEL_ROW_ICON_CLASS_NAME = "size-4 shrink-0 text-muted-foreground";
 
 const HUB_PANEL_NAV_ROW_CLASS_NAME =
-  "min-h-10 rounded-xl px-2.5 py-2 font-medium transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98]";
+  "min-h-10 rounded-xl px-2.5 py-2 font-medium transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98]";
 
 const CONTEXT_TEXTAREA_CLASS_NAME =
   "relative inline-flex w-full rounded-xl border border-[var(--app-surface-divider)] bg-[var(--app-inset-surface,var(--input))] text-ui text-foreground transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:border-[var(--color-border-subtle,var(--color-border))] has-focus-visible:border-[var(--ring)] has-focus-visible:bg-[var(--app-content-surface,var(--color-background-surface))] has-focus-visible:ring-2 has-focus-visible:ring-ring/20 [&_[data-slot=textarea]]:h-48 [&_[data-slot=textarea]]:max-h-64 [&_[data-slot=textarea]]:min-h-24 [&_[data-slot=textarea]]:resize-y [&_[data-slot=textarea]]:overflow-y-auto [&_[data-slot=textarea]]:overscroll-contain [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2.5 [&_[data-slot=textarea]]:leading-relaxed [&_[data-slot=textarea]]:[field-sizing:fixed]";

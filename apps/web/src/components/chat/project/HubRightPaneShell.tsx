@@ -13,6 +13,7 @@ import {
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 import { SINGLE_CHAT_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
+import { PANE_REVEAL_FROM_RIGHT_CLASS, PANE_REVEAL_MOTION_CLASS } from "~/lib/disclosureMotion";
 import {
   canComposerHandlePanelWidth,
   resolveComposerMaxPanelWidth,
@@ -161,7 +162,7 @@ export function HubRightPaneShell({
           className={cn(
             "absolute inset-0 z-20 cursor-default bg-black/25 backdrop-blur-[1px] dark:bg-black/45",
             mountedAsOverlay &&
-              "transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
+              "transition-opacity duration-180 ease-[cubic-bezier(0.23,1,0.32,1)] starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:opacity-100",
           )}
           aria-label={t("workspace:hubCloseThreadPane")}
           tabIndex={-1}
@@ -180,12 +181,17 @@ export function HubRightPaneShell({
             ? cn(
                 "relative flex-none border-l border-[var(--app-surface-divider)]",
                 PANE_SURFACE_CLASS_NAME,
+                PANE_REVEAL_MOTION_CLASS,
+                PANE_REVEAL_FROM_RIGHT_CLASS,
               )
             : fit === "overlay"
               ? cn(
                   "absolute inset-y-0 right-0 z-30 border-l border-[var(--app-surface-divider)] bg-[var(--app-pane-surface-opaque,var(--color-background-surface))] shadow-[-12px_0_32px_rgba(17,19,24,0.16)] dark:shadow-[-16px_0_40px_rgba(0,0,0,0.45)]",
                   mountedAsOverlay &&
-                    "transition-[transform,opacity] duration-200 ease-out starting:translate-x-4 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-x-0",
+                    cn(
+                      PANE_REVEAL_MOTION_CLASS,
+                      "translate-none opacity-100 starting:translate-x-3 starting:opacity-0 motion-reduce:starting:translate-x-0 motion-reduce:starting:opacity-100",
+                    ),
                 )
               : "absolute inset-0 z-30 w-full bg-[var(--app-pane-surface-opaque,var(--color-background-surface))]",
         )}

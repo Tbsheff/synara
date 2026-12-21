@@ -596,7 +596,7 @@ function HubWorkerPullRequestFooter({
           openPullRequest(primary.url, event);
         }
       }}
-      className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-2.5 text-left text-ui-xs ring-1 ring-[var(--color-border)] shadow-[var(--app-elevated-shadow)] transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-[var(--color-background-elevated-secondary)] hover:ring-[var(--color-border-heavy)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+      className="pointer-events-auto flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl bg-card px-2.5 text-left text-ui-xs ring-1 ring-[var(--color-border)] shadow-[var(--app-elevated-shadow)] transition-[background-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)] hover:ring-[var(--color-border-heavy)] motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
     >
       <span
         className={cn(
@@ -694,7 +694,7 @@ function HubWorkerPaneHeader({
   const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
   const headerButtonClassName = cn(
     DOCK_HEADER_ICON_BUTTON_CLASS,
-    "transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]",
+    "transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]",
   );
 
   const statusDot =
@@ -866,7 +866,7 @@ function HubWorkerPaneHeader({
               <MenuTrigger
                 aria-label={`${workerTitle}, ${t("workspace:hubSwitchThread")}`}
                 title={workerTitle}
-                className="inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg squircle ps-2 pe-1.5 py-0.5 text-left transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)] motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                className="inline-flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg squircle ps-2 pe-1.5 py-0.5 text-left transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)] motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <span className="min-w-0 truncate text-ui font-medium text-foreground">
                   {workerTitle}
@@ -1006,7 +1006,7 @@ function HubWorkerPaneHeader({
               }
               onClick={() => onSelectThread(item.threadId)}
               className={cn(
-                "inline-flex h-6 max-w-40 shrink-0 cursor-pointer items-center gap-1.5 rounded-md ps-2 pe-2.5 text-ui-xs transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:active:scale-[0.97] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                "inline-flex h-6 max-w-40 shrink-0 cursor-pointer items-center gap-1.5 rounded-md ps-2 pe-2.5 text-ui-xs transition-[background-color,color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.97] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
                 item.active
                   ? cn(
                       CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,

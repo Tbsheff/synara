@@ -523,7 +523,7 @@ function OrchestratorTile({
             onContextMenu={onContextMenu}
             className={cn(
               "group/orchestrator-tile relative flex min-h-20 min-w-0 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 pt-2.5 pb-2 text-center select-none",
-              "transition-[background-color,box-shadow,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
+              "transition-[background-color,box-shadow,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
               SIDEBAR_ROW_FOCUS_CLASS_NAME,
               row.active
                 ? "bg-[color-mix(in_srgb,var(--foreground)_5.5%,var(--sidebar-selected))] text-[var(--sidebar-accent-foreground)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_13%,transparent),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_15%,transparent)]"

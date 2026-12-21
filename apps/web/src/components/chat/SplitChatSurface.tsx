@@ -83,6 +83,12 @@ import {
   CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
 } from "./composerPickerStyles";
 import { routeSplitBrowserPanelOpenRequest } from "./browserPanelOpenRequest";
+import {
+  PANE_REVEAL_FROM_RIGHT_CLASS,
+  PANE_REVEAL_MOTION_CLASS,
+  THREAD_SWITCH_ENTER_CLASS,
+  THREAD_SWITCH_MOTION_CLASS,
+} from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { useTranslation } from "~/i18n";
@@ -223,6 +229,8 @@ function SplitPaneEmbeddedPanel(props: {
       data-native-browser-surface={panel === "browser" ? "true" : undefined}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-none border-l border-[var(--app-surface-divider)] bg-card text-foreground",
+        PANE_REVEAL_MOTION_CLASS,
+        PANE_REVEAL_FROM_RIGHT_CLASS,
         useOverlay ? "absolute inset-y-0 right-0 z-30 shadow-xl" : "relative",
       )}
       style={
@@ -340,6 +348,8 @@ function SplitPaneEmptyState(props: {
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col items-center px-6 pt-16",
+        THREAD_SWITCH_MOTION_CLASS,
+        THREAD_SWITCH_ENTER_CLASS,
         CHAT_BACKGROUND_CLASS_NAME,
       )}
       role="presentation"

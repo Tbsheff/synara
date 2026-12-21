@@ -79,7 +79,7 @@ const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-mediu
 const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2.5 py-2 text-left text-pretty";
 
 const HUB_ROW_ACTION_BUTTON_CLASS =
-  "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
+  "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
 
 export function GroupThreadsSection({
   projectId: projectIdProp,
@@ -249,7 +249,7 @@ export function GroupThreadsSection({
             type="button"
             aria-label={t("workspace:hubClearSearch")}
             onClick={() => setSearchQuery("")}
-            className="relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             <XIcon className="size-3" aria-hidden />
           </button>
@@ -266,7 +266,7 @@ export function GroupThreadsSection({
                 title={t("workspace:hubDisplayOptions")}
                 data-testid="hub-threads-display-menu"
                 className={cn(
-                  "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-1.5 after:content-['']",
+                  "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-1.5 after:content-['']",
                   hasCustomView &&
                     "bg-[var(--color-background-elevated-secondary)] text-foreground",
                 )}
@@ -330,7 +330,7 @@ export function GroupThreadsSection({
               type="button"
               size="xs"
               variant="ghost"
-              className="transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]"
+              className="transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
               onClick={() => setSearchQuery("")}
             >
               {t("workspace:hubClearSearch")}
@@ -466,7 +466,7 @@ export function GroupThreadsSection({
                     ? "mt-1 border-t border-[var(--app-surface-divider)] pt-3"
                     : undefined
                 }
-                triggerClassName="min-h-9 rounded-xl px-2.5 py-2 transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985]"
+                triggerClassName="min-h-9 rounded-xl px-2.5 py-2 transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.985]"
                 {...(projectId !== null
                   ? {
                       open: persistedHubView.expandedBuckets.includes(group.id),
@@ -638,7 +638,7 @@ export function GroupThreadRow({
       <button
         type="button"
         aria-current={active ? "true" : undefined}
-        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
         title={
           row.taskLine
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
@@ -793,7 +793,7 @@ export function GroupPullRequestsSection({
           >
             <button
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring rounded-lg"
+              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring rounded-lg"
               onClick={(event) => {
                 if (onOpenPullRequest) {
                   if (event.metaKey || event.ctrlKey) {
@@ -915,7 +915,7 @@ function GroupAutomationRow({
     <div className="flex min-h-10 items-center gap-2 rounded-xl px-2.5 py-2 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]">
       <button
         type="button"
-        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-lg text-left outline-hidden transition-[transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-lg text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
         onClick={onOpen}
       >
         <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>{definition.name}</span>

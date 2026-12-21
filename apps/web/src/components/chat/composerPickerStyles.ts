@@ -119,10 +119,10 @@ export const ENVIRONMENT_PANEL_OVERLAY_WRAPPER_CLASS_NAME =
   "pointer-events-none absolute inset-y-0 right-0 z-20 flex max-w-full flex-col overflow-x-clip p-3";
 
 export const ENVIRONMENT_PANEL_MOTION_CLASS =
-  "transition-[translate,opacity] duration-220 ease-out motion-reduce:transition-none";
+  "transition-[translate,opacity] duration-180 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none";
 
 export const ENVIRONMENT_CONTENT_INSET_MOTION_CLASS =
-  "transition-[padding-right] duration-220 ease-out motion-reduce:transition-none";
+  "transition-[padding-right] duration-180 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none";
 
 export const COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME =
   "pointer-events-auto absolute inset-x-0 bottom-full z-20 mb-2 overflow-visible px-1 pt-2";
