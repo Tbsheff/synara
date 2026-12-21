@@ -4543,6 +4543,43 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it.each([true, false])(
+    "restores the selected Home view (Activity=%s) across trips",
+    async (activity) => {
+      const mounted = await mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot: createSnapshotForTargetUser({
+          targetMessageId: MessageId.makeUnsafe("home-return"),
+          targetText: "Return to this thread",
+        }),
+      });
+      try {
+        const home = page.getByRole("button", { name: "Back to threads", exact: true });
+        const options = page.getByRole("button", { name: "Activity options" });
+        const toggle = page.getByRole("button", { name: /Switch to (classic|activity) view/i });
+        await expect.element(options).toBeVisible();
+        const thread = mounted.router.state.location.pathname;
+        if (!activity) await toggle.click();
+        for (const to of ["/settings", "/automations", "/mates"] as const) {
+          for (const action of ["sidebar", "history"]) {
+            await mounted.router.navigate({ to });
+            await expect.element(home).toBeVisible();
+            if (action === "sidebar") await home.click();
+            else mounted.router.history.back();
+            await expect.poll(() => mounted.router.state.location.pathname).toBe(thread);
+            await expect.element(page.getByTestId("sidebar-orchestrators-section")).toBeVisible();
+            await expect.element(toggle).toHaveAttribute("aria-pressed", String(activity));
+            if (activity) await expect.element(options).toBeVisible();
+            else await expect.element(options).not.toBeInTheDocument();
+          }
+        }
+      } finally {
+        await mounted.cleanup();
+        useRailShellStore.getState().selectPanelItem("home");
+      }
+    },
+  );
+
   it("keeps the selected Activity grouping after switching back from classic view", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,

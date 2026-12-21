@@ -8792,7 +8792,6 @@ const SidebarInner = memo(function SidebarInner({
   const backToThreadsLabel = t("chat:backTo", { value0: t("workspace:threads") });
 
   const returnHomeFromSubPanel = () => {
-    setActivityViewEnabledSmoothly(false);
     selectRailPanelItem("home");
     const activeSummaryIds = Object.values(sidebarThreadSummaryById)
       .filter((thread) => thread.archivedAt == null && !isSidechatThread(thread))
