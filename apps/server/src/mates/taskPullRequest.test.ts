@@ -3,7 +3,7 @@ import { Option, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
-  canDirectPublishTaskPr,
+  directTaskPrBlocker,
   decideDirectMerge,
   evaluateLinkedPrUpdate,
   hasExplicitPrPublishIntent,
@@ -86,7 +86,7 @@ describe("shipCandidate", () => {
   });
 });
 
-describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
+describe("hasExplicitPrPublishIntent & directTaskPrBlocker", () => {
   it("recognizes explicit PR open, publish, push, and update requests", () => {
     for (const text of [
       "publish #53 and make synara allow prs",
@@ -104,6 +104,10 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
 
   it("rejects non-PR requests, read-only checks, merges, and negated publish instructions", () => {
     for (const text of [
+      "do not cut a pr and merge it then rebuild",
+      "cut a PR and merge it then never mind",
+      "cut a PR for other/repo and merge it",
+      "review this, cut a pr and merge it",
       "Fix the picker bug",
       "Check the status of #53",
       "Review PR #53",
@@ -123,6 +127,10 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
 
   it("separates publication and merge commands and checks all numbered targets", () => {
     for (const text of [
+      "cut a pr and merge it then rebuild",
+      "cut and merge a PR",
+      "cut a PR, verify and merge it",
+      "Please cut a pull request, then merge it.",
       "create and merge a PR",
       "open a PR and merge it",
       "publish the fix, verify and merge #59",
@@ -131,6 +139,17 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
       expect(taskPrIntent(text, "merge", 59), text).toBe(true);
     }
     for (const text of [
+      "i approve",
+      "do not cut a pr and merge it then rebuild",
+      "cut a PR and merge it then never mind",
+      "cut a PR and merge it or wait",
+      "cut a PR and merge it then ask me first",
+      "cut a PR and merge it then merge #59",
+      "cut a PR for other/repo and merge it",
+      "cut a PR and merge it for example",
+      "review this, cut a pr and merge it",
+      "open a PR and merge it then never mind",
+      "open a PR or merge it",
       "never create and merge a PR",
       "do not publish the fix, verify and merge #59",
       "merge #58",
@@ -156,17 +175,17 @@ describe("hasExplicitPrPublishIntent & canDirectPublishTaskPr", () => {
       ownerAutonomy: "auto" as const,
       sourceMessages: [{ text: "publish #53" }],
     };
-    expect(canDirectPublishTaskPr(base)).toBe(true);
-    expect(canDirectPublishTaskPr({ ...base, humanRooted: false })).toBe(false);
-    expect(canDirectPublishTaskPr({ ...base, callerRuntimeMode: "approval-required" })).toBe(false);
-    expect(canDirectPublishTaskPr({ ...base, callerRuntimeMode: "auto" })).toBe(false);
-    expect(canDirectPublishTaskPr({ ...base, sourceRuntimeModes: ["approval-required"] })).toBe(
-      false,
-    );
-    expect(canDirectPublishTaskPr({ ...base, ownerAutonomy: "ask" })).toBe(false);
+    expect(directTaskPrBlocker(base)).toBeNull();
+    expect(directTaskPrBlocker({ ...base, humanRooted: false })).toBeTruthy();
+    expect(directTaskPrBlocker({ ...base, callerRuntimeMode: "approval-required" })).toBeTruthy();
+    expect(directTaskPrBlocker({ ...base, callerRuntimeMode: "auto" })).toBeTruthy();
     expect(
-      canDirectPublishTaskPr({ ...base, sourceMessages: [{ text: "Fix the picker bug" }] }),
-    ).toBe(false);
+      directTaskPrBlocker({ ...base, sourceRuntimeModes: ["approval-required"] }),
+    ).toBeTruthy();
+    expect(directTaskPrBlocker({ ...base, ownerAutonomy: "ask" })).toBeTruthy();
+    expect(
+      directTaskPrBlocker({ ...base, sourceMessages: [{ text: "Fix the picker bug" }] }),
+    ).toBeTruthy();
   });
 });
 

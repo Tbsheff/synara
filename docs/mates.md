@@ -184,6 +184,12 @@ A window closed on the Mates page reopens there, on the same mate.
    remote or a signed-in GitHub CLI; the mate sees why next to the task. Once the pull request is
    open and ready for review, the mate can use a separate explicit merge request under the same
    Full Access rules. Synara verifies the linked repository, branch, base and exact worktree head.
+   “Cut a PR and merge it then rebuild” requests both operations. The mate must verify the PR
+   before it calls merge. “I approve” alone cannot authorize a merge. It can continue an explicit
+   merge request only as the next human turn in the same chat, within an hour of the request,
+   after Synara published or verified one task PR and the completed reply identified it by URL. Synara checks
+   the original message, task, repository, branch, base, PR and commit again. A server restart
+   clears this record. Ask explicitly to merge the linked PR if the record is missing.
    A direct merge uses GitHub's head check and stops if GitHub requires a merge queue.
    Otherwise the mate's chat asks **Merge PR #N into \<base\>?** with **Yes, merge** and **Not now**. Yes merges only the head the
    question was about and only a pull request GitHub can merge (no conflicts, not behind, not

@@ -33,6 +33,8 @@ const NEGATED_PR_PUBLISH_PATTERNS: readonly RegExp[] = [
 
 const PR_COMMAND =
   /^(?:please\s+)?(?:just\s+)?(?:(?:open|create|raise|submit|put up|make|file|send|update|crea(?:mi|re)?|apri(?:re)?|aggiorna(?:re)?)(?:\s+(?:me|tu|us|a|an|the|this|that|new|draft|linked|existing|open|una|un|il|la|le|quest[ao]))*\s+(?:prs?\b|pull requests?\b|#\d+)|(?:ship|push|publish|pubblica(?:re)?)\s+(?:(?:the|this|these|my|new|a)\s+)*(?:it\b|fix\b|patch\b|changes?\b|commits?\b|branch\b|pr\b|pull request\b|#\d+))/iu;
+const CUT_PR =
+  /^(?:please\s+)?(?:just\s+)?cut\s+(?:(?:a|the)\s+)?(?:pr|pull request)(?:\s+for this task)?$/iu;
 const MERGE_COMMAND =
   /^(?:please\s+)?(?:just\s+)?merge(?:\s+(?:(?:a|the|this|that)\s+)?(?:pr|pull request)(?:\s*#\d+)?|\s+#\d+|\s+it)?$/iu;
 
@@ -45,13 +47,27 @@ export function matchesTaskPrTarget(text: string, number: number | null): boolea
   );
 }
 
+function cutPrIntent(commands: readonly string[], operation: "publish" | "merge"): boolean {
+  const parts = commands.filter(Boolean);
+  if (/^verify$/iu.test(parts[1] ?? "") && parts.length >= 3) parts.splice(1, 1);
+  const [first, second, third] = parts;
+  if (!first || parts.length > 3) return false;
+  const sharedTarget =
+    /^(?:please\s+)?cut$/iu.test(first) &&
+    /^merge (?:a |the )?(?:pr|pull request)$/iu.test(second ?? "");
+  if (!sharedTarget && !CUT_PR.test(first)) return false;
+  if (third && !/^rebuild$/iu.test(third)) return false;
+  if (!second) return operation === "publish";
+  if (/^(?:do not|don['’]?t|never) merge(?: it)?$/iu.test(second)) return operation === "publish";
+  return MERGE_COMMAND.test(second);
+}
 export function taskPrIntent(
   text: string,
   operation: "publish" | "merge",
   number?: number | null,
 ): boolean {
   if (
-    /[?"“”`>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except)\b/iu.test(
+    /[?"“”`>]|\b(?:if|unless|whether|example|said|asked|instead|until|wait|cancel|stop|except|or|revoke|withdraw|never mind|ask me first|hypothetically|pretend|quoted|report says)\b/iu.test(
       text,
     )
   )
@@ -62,6 +78,7 @@ export function taskPrIntent(
     .replace(/[.!]+$/u, "")
     .split(/[,;.!\n]+|\b(?:and|then)\b/iu)
     .map((part) => part.trim());
+  if (/\bcut\b/iu.test(text)) return cutPrIntent(commands, operation);
   if (operation === "merge") {
     if (/\b(?:never|not|no|don['’]?t|without|skip|avoid|hold|only|before|after)\b/iu.test(text))
       return false;
@@ -94,7 +111,7 @@ export function hasExplicitPrPublishIntent(
   return messages.length === 1 && taskPrIntent(messages[0]!.text, "publish", number);
 }
 
-export function canDirectPublishTaskPr(input: {
+export function directTaskPrBlocker(input: {
   readonly operation?: "publish" | "merge";
   readonly number?: number | null;
   readonly humanRooted: boolean;
@@ -102,20 +119,21 @@ export function canDirectPublishTaskPr(input: {
   readonly sourceRuntimeModes: ReadonlyArray<RuntimeMode | null>;
   readonly ownerAutonomy: MateAutonomy;
   readonly sourceMessages: ReadonlyArray<{ readonly text: string }>;
-}): boolean {
-  if (!input.humanRooted) return false;
-  if (input.callerRuntimeMode !== "full-access") return false;
-  if (
-    input.sourceRuntimeModes.length > 0 &&
-    input.sourceRuntimeModes.some((mode) => mode !== "full-access")
-  ) {
-    return false;
-  }
-  if (input.ownerAutonomy === "ask") return false;
-  return input.operation === "merge"
-    ? input.sourceMessages.length === 1 &&
-        taskPrIntent(input.sourceMessages[0]!.text, "merge", input.number)
-    : hasExplicitPrPublishIntent(input.sourceMessages, input.number);
+}): string | null {
+  if (!input.humanRooted || input.sourceMessages.length !== 1)
+    return "One current human request is required.";
+  if (input.callerRuntimeMode !== "full-access") return "The calling chat needs Full Access.";
+  if (input.sourceRuntimeModes.length !== 1 || input.sourceRuntimeModes[0] !== "full-access")
+    return "The original user chat needs Full Access.";
+  if (input.ownerAutonomy !== "auto") return "The task owner requires approval.";
+  const operation = input.operation ?? "publish";
+  if (operation === "publish")
+    return hasExplicitPrPublishIntent(input.sourceMessages, input.number)
+      ? null
+      : "No explicit request to publish this PR.";
+  return taskPrIntent(input.sourceMessages[0]!.text, operation, input.number)
+    ? null
+    : "No explicit request to merge this PR.";
 }
 
 export function withinShipWindow(input: {

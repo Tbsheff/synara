@@ -139,6 +139,7 @@ export interface MateServiceShape {
       }
     | {
         readonly status: "awaiting-approval";
+        readonly reason: string;
         readonly mateName: string;
         readonly branch: string;
         readonly url?: string;
