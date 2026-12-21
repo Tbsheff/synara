@@ -18,13 +18,13 @@ const STATE_PRESENTATION: Record<
 > = {
   queued: {
     label: "Queued",
-    dotClass: "bg-status-working/70",
-    textClass: "text-status-working",
+    dotClass: "bg-muted-foreground/60",
+    textClass: "text-muted-foreground",
   },
   starting: {
     label: "Starting",
     dotClass: "bg-status-working",
-    textClass: "text-status-working",
+    textClass: "text-muted-foreground",
     pulse: true,
   },
   working: {
@@ -45,8 +45,8 @@ const STATE_PRESENTATION: Record<
   },
   completed: {
     label: "Completed",
-    dotClass: "bg-status-review",
-    textClass: "text-status-review",
+    dotClass: "bg-muted-foreground/60",
+    textClass: "text-muted-foreground",
   },
   failed: {
     label: "Failed",
@@ -56,7 +56,7 @@ const STATE_PRESENTATION: Record<
   cancelled: {
     label: "Cancelled",
     dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    textClass: "text-[var(--color-text-foreground-tertiary)]",
+    textClass: "text-muted-foreground",
   },
 };
 
@@ -73,9 +73,14 @@ export function HubWorkItemCard({
   const workerThreadId = item.workerThreadId;
   const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
   const statePresentation = STATE_PRESENTATION[item.state];
+  const title = (
+    <span className="line-clamp-3 min-w-0 wrap-anywhere" title={item.title}>
+      {item.title}
+    </span>
+  );
   return (
     <article className="min-w-0 py-0.5" aria-label={t("workspace:work", { value0: item.title })}>
-      <div className="flex min-w-0 items-center gap-0.5">
+      <div className="grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-0.5">
         {hasDetails ? (
           <IconButton
             size="icon-sm"
@@ -93,14 +98,14 @@ export function HubWorkItemCard({
         {workerThreadId && onOpenThread ? (
           <button
             type="button"
-            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center rounded-md px-1.5 py-1 text-left text-ui leading-tight text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
+            className="col-start-2 flex min-h-7 min-w-0 cursor-pointer items-center rounded-md px-1.5 py-1 text-left text-ui leading-5 text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
             onClick={() => onOpenThread(workerThreadId)}
           >
-            <span className="min-w-0 truncate">{item.title}</span>
+            {title}
           </button>
         ) : (
-          <p className="flex min-h-7 min-w-0 flex-1 items-center px-1.5 py-1 text-ui leading-tight text-foreground">
-            <span className="min-w-0 truncate">{item.title}</span>
+          <p className="col-start-2 flex min-h-7 min-w-0 items-center px-1.5 py-1 text-ui leading-5 text-foreground">
+            {title}
           </p>
         )}
         <span
@@ -121,23 +126,28 @@ export function HubWorkItemCard({
         </span>
       </div>
       {item.state === "queued" && item.queueReason ? (
-        <p className="px-2 pt-0.5 pb-1.5 text-ui-sm text-muted-foreground">{item.queueReason}</p>
+        <p className="pr-2 pb-1 pl-9 text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
+          {item.queueReason}
+        </p>
       ) : null}
       <DisclosureRegion open={hasDetails && expanded}>
-        <div className="pt-1 pr-2 pb-1 pl-9">
+        <div className="pr-2 pb-1">
           {item.progress?.summary ? (
-            <p className="text-ui-sm text-muted-foreground">{item.progress.summary}</p>
+            <p className="pl-9 text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
+              {item.progress.summary}
+            </p>
           ) : null}
           {item.progress?.steps.length ? (
             <TaskProgressSteps
+              variant="inline"
               steps={item.progress.steps}
-              {...(item.progress?.summary ? { className: "mt-1.5" } : {})}
+              {...(item.progress?.summary ? { className: "mt-1" } : {})}
             />
           ) : null}
         </div>
       </DisclosureRegion>
       {item.resultSummary ? (
-        <p className="px-2 pt-1 pb-1.5 whitespace-pre-wrap text-ui-sm text-foreground">
+        <p className="pr-2 pb-1 pl-9 whitespace-pre-wrap text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
           {item.resultSummary}
         </p>
       ) : null}
@@ -153,7 +163,7 @@ export function HubWorkItemCards({
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
       {items.map((item) => (
         <HubWorkItemCard key={item.id} item={item} onOpenThread={onOpenThread} />
       ))}

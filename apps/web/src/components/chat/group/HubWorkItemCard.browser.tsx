@@ -106,6 +106,11 @@ describe("HubWorkItemCard", () => {
         .poll(() => cardEl.getBoundingClientRect().height)
         .toBeGreaterThan(cardRect.height);
 
+      const completed = page.getByText("Capture frame trace", { exact: true }).element();
+      expect(completed.getBoundingClientRect().left).toBeCloseTo(titleTextRect.left);
+      expect(getComputedStyle(completed).textDecorationLine).toBe("none");
+      expect(completed.closest("li")?.textContent).toBe("Capture frame trace");
+
       await userEvent.keyboard(" ");
       await expect.element(toggleButton).toHaveAttribute("aria-expanded", "false");
       await userEvent.tab();
@@ -117,7 +122,7 @@ describe("HubWorkItemCard", () => {
     }
   });
 
-  it("truncates long titles cleanly in narrow containers without clipping status", async () => {
+  it("wraps long titles in narrow containers and keeps status on the first line", async () => {
     const screen = await render(
       <div className="dark w-[260px] bg-background p-2">
         <HubWorkItemCard
@@ -141,7 +146,12 @@ describe("HubWorkItemCard", () => {
       const titleTextRect = titleTextEl.getBoundingClientRect();
       const statusRect = statusEl.getBoundingClientRect();
 
-      expect(titleTextEl.scrollWidth).toBeGreaterThan(titleTextEl.clientWidth);
+      const lineHeight = Number.parseFloat(getComputedStyle(titleTextEl).lineHeight);
+      expect(titleTextRect.height).toBeCloseTo(3 * lineHeight);
+      expect(titleTextEl.scrollHeight).toBeGreaterThan(titleTextEl.clientHeight);
+      expect(titleTextEl.title).toBe(titleTextEl.textContent);
+      expect(statusRect.top).toBeCloseTo(titleRect.top);
+      expect(cardEl.scrollWidth).toBe(cardEl.clientWidth);
       expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(5.5);
       expect(titleRect.right - titleTextRect.right).toBeGreaterThanOrEqual(5.5);
       expect(statusEl.lastElementChild!.getBoundingClientRect().right).toBeLessThanOrEqual(
