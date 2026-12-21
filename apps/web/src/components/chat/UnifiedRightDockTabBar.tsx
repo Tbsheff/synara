@@ -31,13 +31,13 @@ import {
 import { findHiddenSurfaceTabIndexes } from "./surfaceContentTabs.logic";
 
 const UNIFIED_TAB_BASE_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm";
+  "relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm";
 
 const UNIFIED_ACTIVE_INDICATOR_CLASS =
-  "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground";
+  "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
 
 const TOOL_TAB_CLOSE_BUTTON_CLASS =
-  "relative -me-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
+  "relative -me-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 export interface UnifiedRightDockToolTab {
   readonly key: string;
@@ -152,7 +152,7 @@ function UnifiedToolTabItem({
           tab.onSelect?.();
         }}
         className={cn(
-          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm",
+          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm",
           active
             ? "font-medium text-foreground"
             : "font-normal text-muted-foreground hover:text-foreground",
@@ -279,7 +279,7 @@ function UnifiedPinnedHubTabs({
             title={`${waitingLabel} — Jump to next waiting`}
             aria-label={`${waitingLabel}, jump to next waiting`}
             onClick={onJumpToNextWaiting}
-            className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
             <span>{waitingCount}</span>

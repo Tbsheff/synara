@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { subscribeThreadDetailEvictions } from "~/threadDetailSubscriptionRetention";
+import { THREAD_SWITCH_ENTER_CLASS, THREAD_SWITCH_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { MessagesTimeline, type MessagesTimelineController } from "./MessagesTimeline";
 import type { ActiveTrailSnapshot } from "./messageTrail.logic";
@@ -364,6 +365,7 @@ const FrozenTimelineBody = memo(
 interface WarmTimelineSlotProps {
   readonly slotThreadId: string;
   readonly isActive: boolean;
+  readonly animateOnActivate: boolean;
   readonly timelineProps: WarmMessagesTimelineProps | null;
   readonly parentListRef: RefObject<LegendListRef | null>;
   readonly parentControllerRef: RefObject<MessagesTimelineController | null> | undefined;
@@ -373,6 +375,7 @@ const WarmTimelineSlot = memo(
   function WarmTimelineSlot({
     slotThreadId,
     isActive,
+    animateOnActivate,
     timelineProps,
     parentListRef,
     parentControllerRef,
@@ -432,8 +435,12 @@ const WarmTimelineSlot = memo(
         className={cn(
           "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden",
           isActive
-            ? "visible z-0 [content-visibility:visible]"
-            : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]",
+            ? cn(
+                "visible z-0 [content-visibility:visible] opacity-100",
+                animateOnActivate && THREAD_SWITCH_MOTION_CLASS,
+                animateOnActivate && THREAD_SWITCH_ENTER_CLASS,
+              )
+            : "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden] opacity-0",
         )}
       >
         <FrozenTimelineBody
@@ -474,6 +481,11 @@ export function WarmMessagesTimelinePool({
 }) {
   const isPaneVisible = isPaneVisibleProp ?? true;
   const maxSlots = maxSlotsProp ?? MAX_WARM_TIMELINES;
+  const [initialThreadId] = useState(activeThreadId);
+  const [hasSwitchedThread, setHasSwitchedThread] = useState(false);
+  if (!hasSwitchedThread && activeThreadId !== initialThreadId) {
+    setHasSwitchedThread(true);
+  }
   const [pool, setPool] = useState<WarmTimelinePoolState>(() => ({
     retainedIds: canRetainActive ? [activeThreadId] : [],
     lruOrder: canRetainActive ? [activeThreadId] : [],
@@ -525,6 +537,7 @@ export function WarmMessagesTimelinePool({
             key={slotThreadId}
             slotThreadId={slotThreadId}
             isActive={isActive}
+            animateOnActivate={hasSwitchedThread}
             timelineProps={isActive ? timelineProps : null}
             parentListRef={listRef}
             parentControllerRef={controllerRef}

@@ -634,7 +634,7 @@
     pointer-events: none;
     border-radius: 0;
     /* display cannot transition, so opacity keeps the seam fade in step with the slide. */
-    transition: opacity 300ms cubic-bezier(0.32, 0.72, 0, 1);
+    transition: opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   [data-sidebar-side="left"] .chat-content-card::before {
@@ -757,7 +757,7 @@
 }
 
 .chat-pane-enter {
-  animation: chat-pane-enter 140ms ease-out;
+  animation: chat-pane-enter 150ms cubic-bezier(0.23, 1, 0.32, 1);
   /* No standing will-change: opacity, which made the pane a backdrop root so the composer blur sampled an empty layer (dark slab on glass). */
   isolation: isolate;
 }
@@ -795,7 +795,7 @@
 @keyframes sidebar-surface-enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
 
   to {
@@ -806,7 +806,7 @@
 
 .sidebar-surface-enter {
   /* Fill backwards, no will-change: a retained transform keeps the list on its own layer, which Chromium does not re-rasterize on scale change. */
-  animation: sidebar-surface-enter 160ms ease-out backwards;
+  animation: sidebar-surface-enter 160ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

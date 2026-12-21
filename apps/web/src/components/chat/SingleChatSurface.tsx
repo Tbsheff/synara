@@ -153,6 +153,7 @@ import {
 } from "../../routes/-chatThreadRoute.logic";
 import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import { paneSwitchLayerClassName } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import { useGroupPanelClosedStore } from "~/groupPanelClosedStore";
@@ -2214,13 +2215,14 @@ export function SingleChatSurface(props: {
             onFocusCapture={() => setFocusedHubPane("worker")}
           >
             <div
+              data-hub-right-pane-layer="panel"
               aria-hidden={!showPanel || undefined}
               inert={!showPanel}
               className={cn(
                 "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
-                !showPanel
-                  ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-                  : "z-0 [content-visibility:visible]",
+                paneSwitchLayerClassName(showPanel, "back", {
+                  slideOnMount: warmHubWorkerThreadId !== null,
+                }),
               )}
             >
               <FrozenHubLayer isActive={showPanel}>
@@ -2257,13 +2259,12 @@ export function SingleChatSurface(props: {
             </div>
             {warmHubWorkerThreadId ? (
               <div
+                data-hub-right-pane-layer="worker"
                 aria-hidden={!showWorker || undefined}
                 inert={!showWorker}
                 className={cn(
                   "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
-                  !showWorker
-                    ? "pointer-events-none invisible -z-10 [contain:strict] [content-visibility:hidden]"
-                    : "z-0 [content-visibility:visible]",
+                  paneSwitchLayerClassName(showWorker, "forward"),
                 )}
               >
                 <FrozenHubLayer isActive={showWorker}>

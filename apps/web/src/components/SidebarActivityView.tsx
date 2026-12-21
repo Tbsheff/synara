@@ -528,7 +528,7 @@ const CHILD_THREADS_SUMMARY_TONE_CLASS_NAME: Record<ChildThreadsTone, string> = 
 
 const CHILD_THREADS_STRIP_BUTTON_CLASS_NAME = cn(
   "group/tray-toggle flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 px-3 text-start select-none",
-  "transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
+  "transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
   "hover:bg-[var(--sidebar-accent)]",
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
 );
@@ -658,7 +658,7 @@ function ActivityChildThreadsTray({
             data-slot="child-threads-show-more"
             className={cn(
               "flex h-6 w-full min-w-0 cursor-pointer items-center rounded-[6px] ps-6 pe-2 text-start text-ui-xs font-medium tabular-nums text-[var(--color-text-foreground-tertiary)]",
-              "transition-[background-color,color,transform] duration-150 ease-out hover:bg-[var(--sidebar-accent)] hover:text-foreground active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
+              "transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[var(--sidebar-accent)] hover:text-foreground active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100",
               SIDEBAR_ROW_FOCUS_CLASS_NAME,
             )}
             onClick={onShowHidden}
