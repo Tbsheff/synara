@@ -553,4 +553,48 @@ turnLayer("Hub source of a check-in the user wrote into", (it) => {
       assert.instanceOf(refused, ToolInputError);
     }),
   );
+
+  it.effect("keeps both original and steered human messages on a human-started turn", () =>
+    Effect.gen(function* () {
+      const projectionTurns = yield* ProjectionTurnRepository;
+      const initial = message("initial", {
+        text: "check the finished tasks",
+      });
+      const steer = message("steer-human", {
+        turnId: null,
+        startsNewTurn: false,
+        text: "and cut prs for everything",
+        createdAt: later(5),
+      });
+      yield* projectionTurns.upsertByTurnId({
+        threadId,
+        turnId,
+        pendingMessageId: initial.id,
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+        assistantMessageId: null,
+        state: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointTurnCount: null,
+        checkpointRef: null,
+        checkpointStatus: null,
+        checkpointFiles: [],
+      });
+      const selected = yield* resolveHubWorkSource({
+        snapshotQuery: snapshotQuery([initial, steer]),
+        projectionTurns,
+        callerThreadId: threadId,
+        callerTurnId: turnId,
+      });
+      assert.deepEqual(
+        selected.map((source) => [source.messageId, source.text]),
+        [
+          ["initial", "check the finished tasks"],
+          ["steer-human", "and cut prs for everything"],
+        ],
+      );
+    }),
+  );
 });

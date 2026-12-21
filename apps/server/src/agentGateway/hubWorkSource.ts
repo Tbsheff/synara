@@ -89,13 +89,13 @@ export function resolveHubWorkSource(input: {
         : null;
     const pending = messages.find((message) => message.id === pendingMessageId);
     const steered =
-      pending && !isHumanMessage(pending) && Option.isSome(turn)
-        ? humanMessageSteeredIntoTurn(messages, turn.value)
-        : null;
+      pending && Option.isSome(turn) ? humanMessageSteeredIntoTurn(messages, turn.value) : null;
     const selected = ids
       ? ids.map((id) => messages.find((message) => message.id === id))
       : input.projectionTurns
-        ? [steered ?? pending]
+        ? pending && isHumanMessage(pending) && steered
+          ? [pending, steered]
+          : [steered ?? pending]
         : [
             messages.findLast(
               (message) =>
