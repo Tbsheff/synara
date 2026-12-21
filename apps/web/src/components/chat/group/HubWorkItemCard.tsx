@@ -30,7 +30,7 @@ const STATE_PRESENTATION: Record<
   working: {
     label: "Working",
     dotClass: "bg-status-working",
-    textClass: "text-status-working",
+    textClass: "text-muted-foreground",
     pulse: true,
   },
   waiting: {
@@ -74,15 +74,12 @@ export function HubWorkItemCard({
   const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
   const statePresentation = STATE_PRESENTATION[item.state];
   return (
-    <article
-      className="rounded-xl border border-border bg-card p-1 shadow-[var(--app-elevated-shadow)]"
-      aria-label={t("workspace:work", { value0: item.title })}
-    >
+    <article className="min-w-0 py-0.5" aria-label={t("workspace:work", { value0: item.title })}>
       <div className="flex min-w-0 items-center gap-0.5">
         {hasDetails ? (
           <IconButton
             size="icon-sm"
-            className="size-7 shrink-0 rounded-lg text-muted-foreground sm:size-7"
+            className="size-7 shrink-0 rounded-md text-muted-foreground sm:size-7"
             onClick={() => setExpanded(!expanded)}
             label={t("workspace:progressFor", {
               value0: expanded ? t("chat:hide") : t("chat:show"),
@@ -96,25 +93,25 @@ export function HubWorkItemCard({
         {workerThreadId && onOpenThread ? (
           <button
             type="button"
-            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center rounded-lg px-2 py-1 text-left text-ui leading-tight font-medium text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
+            className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center rounded-md px-1.5 py-1 text-left text-ui leading-tight text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
             onClick={() => onOpenThread(workerThreadId)}
           >
             <span className="min-w-0 truncate">{item.title}</span>
           </button>
         ) : (
-          <p className="flex min-h-7 min-w-0 flex-1 items-center px-2 py-1 text-ui leading-tight font-medium text-foreground">
+          <p className="flex min-h-7 min-w-0 flex-1 items-center px-1.5 py-1 text-ui leading-tight text-foreground">
             <span className="min-w-0 truncate">{item.title}</span>
           </p>
         )}
         <span
           className={cn(
-            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-ui-xs font-medium",
+            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-ui-xs",
             statePresentation.textClass,
           )}
         >
           <span
             className={cn(
-              "block size-2 shrink-0 rounded-full",
+              "block size-1.5 shrink-0 rounded-full",
               statePresentation.dotClass,
               statePresentation.pulse && "motion-safe:animate-pulse",
             )}
@@ -127,7 +124,7 @@ export function HubWorkItemCard({
         <p className="px-2 pt-0.5 pb-1.5 text-ui-sm text-muted-foreground">{item.queueReason}</p>
       ) : null}
       <DisclosureRegion open={hasDetails && expanded}>
-        <div className="mt-1 border-t border-[var(--app-surface-divider)] px-2 pt-2 pb-1">
+        <div className="pt-1 pr-2 pb-1 pl-9">
           {item.progress?.summary ? (
             <p className="text-ui-sm text-muted-foreground">{item.progress.summary}</p>
           ) : null}

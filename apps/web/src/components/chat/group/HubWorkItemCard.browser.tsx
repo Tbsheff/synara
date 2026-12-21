@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { MessageId, ThreadId, type HubWorkItem } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { HubWorkItemCard } from "./HubWorkItemCard";
@@ -37,7 +37,7 @@ function makeWorkItem(overrides: Partial<HubWorkItem> = {}): HubWorkItem {
 }
 
 describe("HubWorkItemCard", () => {
-  it("keeps balanced horizontal padding, vertical alignment, and concentric radii", async () => {
+  it("keeps the row flat with aligned, separately focusable controls", async () => {
     const onOpenThread = vi.fn();
     const screen = await render(
       <div className="dark w-[640px] bg-background p-4">
@@ -70,20 +70,9 @@ describe("HubWorkItemCard", () => {
       const statusEl = statusLabel.element().parentElement!;
 
       const cardStyle = getComputedStyle(cardEl);
-      const toggleStyle = getComputedStyle(toggleEl);
-      const titleStyle = getComputedStyle(titleEl);
-
-      const cardRadius = Number.parseFloat(cardStyle.borderTopLeftRadius);
-      const cardPadLeft = Number.parseFloat(cardStyle.paddingLeft);
-      const toggleRadius = Number.parseFloat(toggleStyle.borderTopLeftRadius);
-      const titleRadius = Number.parseFloat(titleStyle.borderTopLeftRadius);
-      expect(Math.abs(cardRadius - cardPadLeft - toggleRadius)).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(cardRadius - cardPadLeft - titleRadius)).toBeLessThanOrEqual(0.5);
-
-      const titlePadLeft = Number.parseFloat(titleStyle.paddingLeft);
-      const titlePadRight = Number.parseFloat(titleStyle.paddingRight);
-      expect(titlePadLeft).toBeGreaterThanOrEqual(8);
-      expect(titlePadRight).toBeGreaterThanOrEqual(8);
+      expect(cardStyle.boxShadow).toBe("none");
+      expect(cardStyle.borderTopWidth).toBe("0px");
+      expect(cardStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
 
       const titleRect = titleEl.getBoundingClientRect();
       const titleTextRect = titleTextEl.getBoundingClientRect();
@@ -91,7 +80,7 @@ describe("HubWorkItemCard", () => {
       const statusRect = statusEl.getBoundingClientRect();
       const cardRect = cardEl.getBoundingClientRect();
 
-      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(7.5);
+      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(5.5);
       expect(titleRect.left - toggleRect.right).toBeGreaterThanOrEqual(2);
       expect(statusRect.left - titleRect.right).toBeGreaterThanOrEqual(2);
 
@@ -102,16 +91,26 @@ describe("HubWorkItemCard", () => {
       expect(Math.abs(statusCenterY - titleCenterY)).toBeLessThanOrEqual(1);
       expect(Math.abs(toggleRect.height - titleRect.height)).toBeLessThanOrEqual(1);
 
-      await toggleButton.click();
+      expect(toggleRect.height).toBeGreaterThanOrEqual(28);
+      await userEvent.tab();
+      await expect.element(toggleButton).toHaveFocus();
+      expect(getComputedStyle(toggleEl).boxShadow).not.toBe("none");
+      await userEvent.keyboard("{Enter}");
       await expect
         .element(page.getByText("Profiling frame pacing in MessagesTimeline."))
         .toBeVisible();
       await expect
         .element(page.getByRole("listitem", { name: "Eliminate layout thrash: inProgress" }))
         .toBeVisible();
-      expect(cardEl.getBoundingClientRect().height).toBeGreaterThan(cardRect.height);
+      await expect
+        .poll(() => cardEl.getBoundingClientRect().height)
+        .toBeGreaterThan(cardRect.height);
 
-      await titleButton.click();
+      await userEvent.keyboard(" ");
+      await expect.element(toggleButton).toHaveAttribute("aria-expanded", "false");
+      await userEvent.tab();
+      await expect.element(titleButton).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
       expect(onOpenThread).toHaveBeenCalledWith(workerThreadId);
     } finally {
       await screen.unmount();
@@ -143,9 +142,11 @@ describe("HubWorkItemCard", () => {
       const statusRect = statusEl.getBoundingClientRect();
 
       expect(titleTextEl.scrollWidth).toBeGreaterThan(titleTextEl.clientWidth);
-      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(7.5);
-      expect(titleRect.right - titleTextRect.right).toBeGreaterThanOrEqual(7.5);
-      expect(statusRect.right).toBeLessThanOrEqual(cardRect.right - 3);
+      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(5.5);
+      expect(titleRect.right - titleTextRect.right).toBeGreaterThanOrEqual(5.5);
+      expect(statusEl.lastElementChild!.getBoundingClientRect().right).toBeLessThanOrEqual(
+        cardRect.right - 3,
+      );
       expect(statusRect.left).toBeGreaterThanOrEqual(titleRect.right);
     } finally {
       await screen.unmount();
