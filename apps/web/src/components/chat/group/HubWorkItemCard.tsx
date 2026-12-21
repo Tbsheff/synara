@@ -3,6 +3,7 @@ import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
 import { useState } from "react";
+import { ArrowUpRightIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { TaskProgressSteps } from "../TaskProgressSteps";
 import { useTranslation } from "~/i18n";
@@ -60,6 +61,44 @@ const STATE_PRESENTATION: Record<
   },
 };
 
+function HubWorkItemTitle({
+  title,
+  workerThreadId,
+  onOpenThread,
+}: {
+  title: string;
+  workerThreadId: ThreadId | null;
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+}) {
+  if (workerThreadId && onOpenThread) {
+    return (
+      <button
+        type="button"
+        className="group/task-link col-start-2 flex min-h-7 w-fit max-w-full min-w-0 cursor-pointer items-start gap-1 rounded-md px-1.5 py-1 text-left text-ui leading-5 font-medium text-foreground transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary,var(--muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus,var(--ring))]"
+        onClick={() => onOpenThread(workerThreadId)}
+      >
+        <span
+          className="line-clamp-3 min-w-0 wrap-anywhere underline decoration-border-strong decoration-1 underline-offset-[3px] transition-[text-decoration-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/task-link:decoration-foreground/60"
+          title={title}
+        >
+          {title}
+        </span>
+        <ArrowUpRightIcon
+          aria-hidden
+          className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/80 transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/task-link:translate-x-[0.5px] group-hover/task-link:-translate-y-[0.5px] group-hover/task-link:text-foreground motion-reduce:transform-none"
+        />
+      </button>
+    );
+  }
+  return (
+    <p className="col-start-2 flex min-h-7 min-w-0 items-start px-1.5 py-1 text-ui leading-5 text-foreground/75">
+      <span className="line-clamp-3 min-w-0 wrap-anywhere" title={title}>
+        {title}
+      </span>
+    </p>
+  );
+}
+
 export function HubWorkItemCard({
   item,
   onOpenThread,
@@ -70,14 +109,8 @@ export function HubWorkItemCard({
   const { t } = useTranslation();
 
   const [expanded, setExpanded] = useState(false);
-  const workerThreadId = item.workerThreadId;
   const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
   const statePresentation = STATE_PRESENTATION[item.state];
-  const title = (
-    <span className="line-clamp-3 min-w-0 wrap-anywhere" title={item.title}>
-      {item.title}
-    </span>
-  );
   return (
     <article className="min-w-0 py-0.5" aria-label={t("workspace:work", { value0: item.title })}>
       <div className="grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-0.5">
@@ -95,22 +128,14 @@ export function HubWorkItemCard({
             <DisclosureChevron open={expanded} className="size-3.5" />
           </IconButton>
         ) : null}
-        {workerThreadId && onOpenThread ? (
-          <button
-            type="button"
-            className="col-start-2 flex min-h-7 min-w-0 cursor-pointer items-center rounded-md px-1.5 py-1 text-left text-ui leading-5 text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
-            onClick={() => onOpenThread(workerThreadId)}
-          >
-            {title}
-          </button>
-        ) : (
-          <p className="col-start-2 flex min-h-7 min-w-0 items-center px-1.5 py-1 text-ui leading-5 text-foreground">
-            {title}
-          </p>
-        )}
+        <HubWorkItemTitle
+          title={item.title}
+          workerThreadId={item.workerThreadId}
+          onOpenThread={onOpenThread}
+        />
         <span
           className={cn(
-            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-ui-xs",
+            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap pr-1 pl-2 text-ui-xs",
             statePresentation.textClass,
           )}
         >
