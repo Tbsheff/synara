@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { setsEqual, useStableValue } from "./useStableValue";
 
 const WINDOW_THRESHOLD = 48;
@@ -20,6 +20,13 @@ export function useWindowedList(
   const observerRef = useRef<IntersectionObserver | null>(null);
   const slots = useRef(new Set<Element>());
   const visible = useRef(new Set<string>());
+  useEffect(
+    () => () => {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+    },
+    [],
+  );
   const observe = useCallback(
     (slot: HTMLElement | null) => {
       if (!slot) return;

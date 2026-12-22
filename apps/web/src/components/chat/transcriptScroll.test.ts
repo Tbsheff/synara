@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   ANCHOR_SLIDE_DURATION_MS,
   anchorSlideOffsetPx,
+  getElementLayoutScale,
   readLegendListScrollableNode,
   scrollTranscriptToSettledEnd,
   stopTranscriptScrollAtCurrentOffset,
+  unscaledElementHeight,
   type TranscriptScrollCancellationTarget,
   type TranscriptScrollTarget,
 } from "./transcriptScroll";
@@ -144,5 +146,32 @@ describe("readLegendListScrollableNode", () => {
 
     await expect(stopTranscriptScrollAtCurrentOffset(target)).resolves.toBeUndefined();
     expect(scrollToOffsetCalled).toBe(false);
+  });
+});
+
+const makeScaledElement = (offsetWidth: number, rectWidth: number, rectHeight = 120) =>
+  ({
+    offsetWidth,
+    getBoundingClientRect: () => ({ width: rectWidth, height: rectHeight }),
+  }) as unknown as HTMLElement;
+
+describe("getElementLayoutScale and unscaledElementHeight", () => {
+  it("derives the CSS transform scale from bounding rect width over offsetWidth", () => {
+    expect(getElementLayoutScale(makeScaledElement(400, 600))).toBeCloseTo(1.5, 6);
+    expect(getElementLayoutScale(makeScaledElement(400, 200))).toBeCloseTo(0.5, 6);
+    expect(getElementLayoutScale(makeScaledElement(400, 400))).toBeCloseTo(1, 6);
+  });
+
+  it("falls back to 1 when offsetWidth or rect width is zero or non-finite", () => {
+    expect(getElementLayoutScale(makeScaledElement(0, 600))).toBe(1);
+    expect(getElementLayoutScale(makeScaledElement(400, 0))).toBe(1);
+    expect(getElementLayoutScale(makeScaledElement(400, Number.NaN))).toBe(1);
+    expect(getElementLayoutScale(makeScaledElement(400, Number.POSITIVE_INFINITY))).toBe(1);
+  });
+
+  it("divides bounding rect height by layout scale when scaled, else returns rect height", () => {
+    expect(unscaledElementHeight(makeScaledElement(400, 600, 180))).toBeCloseTo(120, 6);
+    expect(unscaledElementHeight(makeScaledElement(400, 200, 60))).toBeCloseTo(120, 6);
+    expect(unscaledElementHeight(makeScaledElement(0, 400, 42))).toBe(42);
   });
 });

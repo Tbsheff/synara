@@ -25,6 +25,7 @@ import { DelayedLoaderFade } from "./DelayedLoaderFade";
 import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { scheduleDeferredChatMount } from "./deferredChatMount";
+import type { ChatPaneChrome } from "./ChatHeader";
 import { useTranslation } from "~/i18n";
 
 // Keep DiffWorkerPoolProvider in the lazy DiffPanel chunk so the thread boot bundle skips ~800 KB of diff code.
@@ -175,6 +176,12 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
   mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
   onMounted?: () => void;
+  /** Header controls of a canvas pane (Synara Infinity). */
+  paneChrome?: ChatPaneChrome | null;
+  /** See ChatView's `composerFocus`. */
+  composerFocus?: "auto" | "on-request";
+  /** See ChatView's `rightDockOpen`. */
+  rightDockOpen?: boolean;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
   const [mountPending, setMountPending] = useState(props.deferMount);
@@ -248,6 +255,9 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
         : {})}
       {...(props.composerReply ? { composerReply: props.composerReply } : {})}
       {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
+      {...(props.paneChrome ? { paneChrome: props.paneChrome } : {})}
+      {...(props.composerFocus ? { composerFocus: props.composerFocus } : {})}
+      {...(props.rightDockOpen !== undefined ? { rightDockOpen: props.rightDockOpen } : {})}
     />
   );
 });

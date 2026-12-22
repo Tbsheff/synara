@@ -1,6 +1,6 @@
 // Deltas land in ~100ms clumps (__root.tsx Throttler); commits are quantized since a setState per frame is the dominant streaming CPU cost.
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, startTransition, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "./useMediaQuery";
 import { isDocumentVisible, isWindowFocused } from "../lib/visibleInterval";
 
@@ -145,7 +145,8 @@ export function useSmoothStreamedText(text: string, isStreaming: boolean): strin
       const step = stepSmoothReveal(stateRef.current, now, target.length, emittedRef.current);
       if (step.emitCount !== null) {
         emittedRef.current = step.emitCount;
-        setRevealed(step.emitCount >= target.length ? target : target.slice(0, step.emitCount));
+        const nextText = step.emitCount >= target.length ? target : target.slice(0, step.emitCount);
+        startTransition(() => setRevealed(nextText));
       }
       if (!step.done) {
         const untilNextEmit =

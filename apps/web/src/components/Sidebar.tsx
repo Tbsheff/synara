@@ -55,6 +55,7 @@ import {
   FolderOpenIcon,
   GiftIcon,
   InboxIcon,
+  InfinityIcon,
   KanbanIcon,
   TasksIcon,
   KeyboardIcon,
@@ -354,8 +355,9 @@ import { useMatesSidebarView } from "../mates/matesSidebarView";
 import { MatesSidebar } from "./mates/shell/MatesSidebar";
 import { matesNeedsYouCount } from "../mates/matesState.logic";
 import { useChatRecapsUnreadCount, useReadOpenChatRecap } from "../chatRecaps/useChatRecapsSidebar";
-import { GROUPS_ON, INBOX_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
+import { GROUPS_ON, INBOX_ON, INFINITY_ON, MATES_ON, isBetaFeatureOn } from "../betaFeatures";
 import { inboxChatOpens } from "../chatRecaps/chatRecapsStore";
+import { openThreadInInfinity, useInfinityStore } from "../infinityStore";
 import { sortEntriesByVersionDesc, type WhatsNewEntry } from "../whatsNew/logic";
 
 const LazyReleaseHistoryDialog = lazy(() => import("./ReleaseHistoryDialog"));
@@ -594,9 +596,11 @@ import { useThreadActionShortcuts } from "../hooks/useThreadActionShortcuts";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { usePinnedProjectsStore } from "../pinnedProjectsStore";
 import { reconcileOptimisticPinState } from "../pinning.logic";
-import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
+import {
+  createThreadDetailPrewarmController,
+  useThreadDetailPrewarm,
+} from "../threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
-import { retainThreadDetailSubscription } from "../threadDetailSubscriptionRetention";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   areSidebarSearchThreadListsEqual,
@@ -1990,6 +1994,7 @@ const SidebarInner = memo(function SidebarInner({
   const isOnPullRequests = workspaceSurfacePath.startsWith("/pull-requests");
   const isOnCanvas =
     workspaceSurfacePath === "/canvas" || workspaceSurfacePath.startsWith("/canvas/");
+  const isOnInfinity = workspaceSurfacePath.startsWith("/infinity");
   const isOnInbox = workspaceSurfacePath.startsWith("/inbox");
   const isOnMates = workspaceSurfacePath.startsWith("/mates");
   const matesNeedsYou = useMatesStore((store) => matesNeedsYouCount(store.data));
@@ -4282,6 +4287,24 @@ const SidebarInner = memo(function SidebarInner({
             ],
           )
         : [];
+      // One desktop is a plain row; several share a row whose submenu lists them.
+      // A side chat stays in its source chat's side panel: it never gets a pane of its own.
+      const infinityItems =
+        INFINITY_ON && !(threadSummary && isSidechatThread(threadSummary))
+          ? contextMenuGroup(
+              {
+                id: "infinity",
+                label: t("workspace:infinityOpenIn"),
+                icon: THREAD_CONTEXT_MENU_ICONS.infinity,
+              },
+              useInfinityStore.getState().desktops.map((desktop) => ({
+                id: `infinity:${desktop.id}`,
+                label: desktop.name,
+                standaloneLabel: t("workspace:infinityOpenIn"),
+                icon: THREAD_CONTEXT_MENU_ICONS.infinity,
+              })),
+            )
+          : [];
       const clicked = await api.contextMenu.show(
         [
           {
@@ -4389,6 +4412,7 @@ const SidebarInner = memo(function SidebarInner({
                 },
               ]
             : []),
+          ...infinityItems,
           ...extraItems,
           ...hubItems,
           // Subagent threads archive and restore through their parent (thread.archive cascades); archiving one alone strands it with no restore row.
@@ -4442,6 +4466,11 @@ const SidebarInner = memo(function SidebarInner({
       }
       if (clicked === "rename") {
         openRenameThreadDialog(threadId);
+        return;
+      }
+      if (INFINITY_ON && typeof clicked === "string" && clicked.startsWith("infinity:")) {
+        openThreadInInfinity(threadId, clicked.slice("infinity:".length));
+        await navigate({ to: "/infinity" });
         return;
       }
       if (clicked === "toggle-pin") {
@@ -5294,6 +5323,16 @@ const SidebarInner = memo(function SidebarInner({
           void navigate({ to: "/canvas" });
         },
       },
+      // The rail leaves it out when gated off (see railAvailability below).
+      infinity: {
+        icon: InfinityIcon,
+        label: t("workspace:infinityTitle"),
+        active: isOnInfinity,
+        badge: null,
+        onClick: () => {
+          void navigate({ to: "/infinity" });
+        },
+      },
       inbox: {
         icon: InboxIcon,
         label: t("workspace:inbox"),
@@ -5347,6 +5386,7 @@ const SidebarInner = memo(function SidebarInner({
       isOnAutomations,
       isOnCanvas,
       isOnInbox,
+      isOnInfinity,
       isOnKanban,
       isOnPullRequests,
       isOnTasks,
@@ -6557,16 +6597,12 @@ const SidebarInner = memo(function SidebarInner({
       visibleThreadIds: visibleSidebarThreadIds,
       activeThreadId: activeSidebarThreadId,
     });
-    // Retaining a thread without cached detail opens a full-history snapshot stream; only cursor-resumable threads are cheap to keep warm.
-    const releaseCallbacks = threadIdsToPrewarm
-      .filter((threadId) => hasThreadDetailResumeCursor(threadId))
-      .map((threadId) => retainThreadDetailSubscription(threadId));
-
-    return () => {
-      for (const release of releaseCallbacks) {
-        release();
-      }
-    };
+    // A permanent hold for a sidebar row would exempt its transcript from idle cache eviction.
+    const prewarm = createThreadDetailPrewarmController({
+      maxRetainedThreads: threadIdsToPrewarm.length,
+    });
+    prewarm.prewarmThreadDetails(threadIdsToPrewarm);
+    return prewarm.dispose;
   }, [activeSidebarThreadId, visibleSidebarThreadIds]);
 
   function resolvePinnedThreadProjectLabel(projectId: ProjectId): string {
@@ -8481,6 +8517,7 @@ const SidebarInner = memo(function SidebarInner({
     studioAvailable: openRailStudio !== null,
     inboxAvailable,
     matesAvailable: MATES_ON,
+    infinityAvailable: INFINITY_ON,
   };
   const { available, pinned, more } = buildRailItemOrder({
     order: railItemOrder,

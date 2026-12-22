@@ -103,6 +103,7 @@ function RailFixture({ rail }: { rail: "compact" | "full" }) {
     studioAvailable: rail === "full",
     inboxAvailable: rail === "full",
     matesAvailable: true,
+    infinityAvailable: rail === "full",
   });
   return (
     <QueryClientProvider client={client}>

@@ -50,9 +50,8 @@ export function useTimelineRowHeightHints(
   const measureRowWidth = useCallback(() => {
     const node = readLegendListScrollableNode(listRef.current);
     if (!(node instanceof HTMLElement)) return;
-    const width =
-      node.querySelector<HTMLElement>("[data-timeline-row-kind]")?.getBoundingClientRect().width ??
-      0;
+    const row = node.querySelector<HTMLElement>("[data-timeline-row-kind]");
+    const width = row ? row.offsetWidth || row.getBoundingClientRect().width : 0;
     if (width > 0) {
       rowWidthPxRef.current = width;
       rowWidthMeasuredRef.current = true;

@@ -189,7 +189,7 @@ export function useChatKeyboardShortcuts({
 }: ChatKeyboardShortcutsInput) {
   const ownerWindow = usePortalWindow();
   useEffect(() => {
-    if (surfaceMode === "split" && !isFocusedPane) {
+    if (!ownerWindow || (surfaceMode === "split" && !isFocusedPane)) {
       return;
     }
 

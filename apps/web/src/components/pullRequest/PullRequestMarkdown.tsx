@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { ExpandedImageOverlay } from "~/components/chat/ExpandedImageOverlay";
@@ -154,16 +153,12 @@ export function PullRequestMarkdown({
         defaultWrapCode={dock}
         className={proseClassName}
       />
-      {expandedImage
-        ? createPortal(
-            <ExpandedImageOverlay
-              expandedImage={expandedImage}
-              onClose={closeExpandedImage}
-              onNavigate={navigateExpandedImage}
-            />,
-            document.body,
-          )
-        : null}
+      <ExpandedImageOverlay
+        expandedImage={expandedImage}
+        onClose={closeExpandedImage}
+        onNavigate={navigateExpandedImage}
+        portalToBody
+      />
     </div>
   );
 }

@@ -84,63 +84,9 @@ function resolveCadenceMs(intervalMs: number, options?: VisibleIntervalOptions):
   return intervalMs;
 }
 
-export function startVisibleInterval(
-  onTick: () => void,
-  intervalMs: number,
-  options?: VisibleIntervalOptions,
-): () => void {
-  let intervalId: number | null = null;
-  let refreshId: number | null = null;
-  let activeCadenceMs: number | null = null;
-  let disposed = false;
-
-  const stop = () => {
-    if (refreshId !== null) {
-      window.clearTimeout(refreshId);
-      refreshId = null;
-    }
-    if (intervalId !== null) {
-      window.clearInterval(intervalId);
-      intervalId = null;
-    }
-    activeCadenceMs = null;
-  };
-
-  const sync = () => {
-    if (disposed) return;
-    const nextCadenceMs = resolveCadenceMs(intervalMs, options);
-    if (nextCadenceMs === null) {
-      stop();
-      return;
-    }
-    if (intervalId !== null && activeCadenceMs === nextCadenceMs) {
-      return;
-    }
-    const wasStoppedOrSlower = activeCadenceMs === null || nextCadenceMs < activeCadenceMs;
-    stop();
-    activeCadenceMs = nextCadenceMs;
-    if (wasStoppedOrSlower) {
-      refreshId = window.setTimeout(() => {
-        refreshId = null;
-        if (!disposed) onTick();
-      }, 0);
-    }
-    intervalId = window.setInterval(() => {
-      if (!disposed) onTick();
-    }, nextCadenceMs);
-  };
-
-  const unsubscribeActivity = subscribePageActivity(sync);
-  sync();
-  return () => {
-    disposed = true;
-    unsubscribeActivity();
-    stop();
-  };
-}
-
 interface SharedClockBucket {
   readonly listeners: Set<() => void>;
+  readonly pendingRefresh: Set<() => void>;
   readonly intervalMs: number;
   readonly options: VisibleIntervalOptions;
   intervalId: number | null;
@@ -158,11 +104,21 @@ function bucketKey(intervalMs: number, options?: VisibleIntervalOptions): string
   return `${intervalMs}:${pause}:${unfocused}:${hidden}`;
 }
 
-function stopBucketTimers(bucket: SharedClockBucket) {
+function invokeTickIsolated(listener: () => void): void {
+  try {
+    listener();
+  } catch (error) {
+    // A shared interval must isolate failures just like separate browser timers.
+    globalThis.reportError(error);
+  }
+}
+
+function stopBucketTimers(bucket: SharedClockBucket): void {
   if (bucket.refreshId !== null) {
     window.clearTimeout(bucket.refreshId);
     bucket.refreshId = null;
   }
+  bucket.pendingRefresh.clear();
   if (bucket.intervalId !== null) {
     window.clearInterval(bucket.intervalId);
     bucket.intervalId = null;
@@ -170,13 +126,31 @@ function stopBucketTimers(bucket: SharedClockBucket) {
   bucket.activeCadenceMs = null;
 }
 
-function fireBucket(bucket: SharedClockBucket) {
+function scheduleBucketRefresh(bucket: SharedClockBucket, listener: () => void): void {
+  bucket.pendingRefresh.add(listener);
+  if (bucket.refreshId !== null) return;
+  // Keep the initial refresh asynchronous for React Compiler and resume freshness.
+  bucket.refreshId = window.setTimeout(() => {
+    bucket.refreshId = null;
+    const callbacks = [...bucket.pendingRefresh];
+    bucket.pendingRefresh.clear();
+    for (const callback of callbacks) {
+      if (bucket.listeners.has(callback)) {
+        invokeTickIsolated(callback);
+      }
+    }
+  }, 0);
+}
+
+function fireBucket(bucket: SharedClockBucket): void {
   for (const listener of [...bucket.listeners]) {
-    listener();
+    if (bucket.listeners.has(listener)) {
+      invokeTickIsolated(listener);
+    }
   }
 }
 
-function syncBucket(bucket: SharedClockBucket) {
+function syncBucket(bucket: SharedClockBucket): void {
   if (bucket.listeners.size === 0) {
     stopBucketTimers(bucket);
     return;
@@ -194,14 +168,28 @@ function syncBucket(bucket: SharedClockBucket) {
   stopBucketTimers(bucket);
   bucket.activeCadenceMs = nextCadenceMs;
   if (wasStoppedOrSlower) {
-    bucket.refreshId = window.setTimeout(() => {
-      bucket.refreshId = null;
-      fireBucket(bucket);
-    }, 0);
+    for (const listener of bucket.listeners) {
+      scheduleBucketRefresh(bucket, listener);
+    }
   }
   bucket.intervalId = window.setInterval(() => {
     fireBucket(bucket);
   }, nextCadenceMs);
+}
+
+function releaseBucketListener(key: string, bucket: SharedClockBucket, listener: () => void): void {
+  bucket.pendingRefresh.delete(listener);
+  if (bucket.pendingRefresh.size === 0 && bucket.refreshId !== null) {
+    window.clearTimeout(bucket.refreshId);
+    bucket.refreshId = null;
+  }
+  bucket.listeners.delete(listener);
+  if (bucket.listeners.size === 0) {
+    stopBucketTimers(bucket);
+    bucket.unsubscribeActivity?.();
+    bucket.unsubscribeActivity = null;
+    sharedClockBuckets.delete(key);
+  }
 }
 
 export function subscribeSharedVisibleClock(
@@ -209,12 +197,18 @@ export function subscribeSharedVisibleClock(
   listener: () => void,
   options?: VisibleIntervalOptions,
 ): () => void {
+  let active = true;
+  const wrappedListener = () => {
+    if (!active) return;
+    listener();
+  };
   const key = bucketKey(intervalMs, options);
   let bucket = sharedClockBuckets.get(key);
   const isNewBucket = !bucket;
   if (!bucket) {
     bucket = {
       listeners: new Set(),
+      pendingRefresh: new Set(),
       intervalMs,
       options: options ?? {},
       intervalId: null,
@@ -225,32 +219,27 @@ export function subscribeSharedVisibleClock(
     sharedClockBuckets.set(key, bucket);
     const currentBucket = bucket;
     currentBucket.unsubscribeActivity = subscribePageActivity(() => syncBucket(currentBucket));
+  } else {
+    attachActivityListeners();
   }
-  bucket.listeners.add(listener);
+  bucket.listeners.add(wrappedListener);
   if (isNewBucket) {
     syncBucket(bucket);
-  } else if (bucket.activeCadenceMs !== null && bucket.refreshId === null) {
-    let cancelled = false;
-    const refreshId = window.setTimeout(() => {
-      if (!cancelled) listener();
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(refreshId);
-      releaseBucketListener(key, bucket, listener);
-    };
+  } else if (bucket.activeCadenceMs !== null) {
+    scheduleBucketRefresh(bucket, wrappedListener);
   }
+  const targetBucket = bucket;
   return () => {
-    releaseBucketListener(key, bucket, listener);
+    if (!active) return;
+    active = false;
+    releaseBucketListener(key, targetBucket, wrappedListener);
   };
 }
 
-function releaseBucketListener(key: string, bucket: SharedClockBucket, listener: () => void) {
-  bucket.listeners.delete(listener);
-  if (bucket.listeners.size === 0) {
-    stopBucketTimers(bucket);
-    bucket.unsubscribeActivity?.();
-    bucket.unsubscribeActivity = null;
-    sharedClockBuckets.delete(key);
-  }
+export function startVisibleInterval(
+  onTick: () => void,
+  intervalMs: number,
+  options?: VisibleIntervalOptions,
+): () => void {
+  return subscribeSharedVisibleClock(intervalMs, onTick, options);
 }
