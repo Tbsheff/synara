@@ -19,6 +19,7 @@ import {
   ChatBubbleIcon,
   HubIcon,
   InboxIcon,
+  InfinityIcon,
   TasksIcon,
 } from "~/lib/icons";
 import { projectAppearanceKey, type ProjectAppearance } from "~/lib/projectAppearance";
@@ -77,6 +78,7 @@ const sameGlyphs = (glyph: RailGlyph): AppRailGlyphs => ({ idle: glyph, active: 
 
 type SingleGlyphRailItemId =
   | "home"
+  | "infinity"
   | "canvas"
   | "inbox"
   | "pullRequests"
@@ -87,6 +89,7 @@ type SingleGlyphRailItemId =
   | "mates";
 const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   home: sameGlyphs(ChatBubbleIcon),
+  infinity: sameGlyphs(InfinityIcon),
   canvas: sameGlyphs(CanvasIcon),
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
@@ -157,6 +160,7 @@ export const APP_RAIL_LABEL_KEYS = {
   home: "chat:views_threads",
   spaces: "common:spaces",
   inbox: "workspace:inbox",
+  infinity: "workspace:infinityTitle",
   canvas: "workspace:canvasTitle",
   kanban: "workspace:view_kanban",
   tasks: "chat:tasks",

@@ -23,7 +23,10 @@ export function PortalContainerProvider({
 }
 
 export function usePortalWindow() {
-  return useContext(PortalContainerContext)?.ownerDocument.defaultView ?? window;
+  return (
+    useContext(PortalContainerContext)?.ownerDocument.defaultView ??
+    (typeof window !== "undefined" ? window : undefined)
+  );
 }
 
 /** A Base UI portal that follows the nearest `PortalContainerProvider`. */

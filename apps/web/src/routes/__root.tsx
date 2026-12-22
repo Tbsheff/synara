@@ -47,7 +47,7 @@ import { Throttler } from "@tanstack/react-pacer";
 import { useShallow } from "zustand/react/shallow";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { isBetaFeatureOn, MATES_ON } from "../betaFeatures";
+import { INFINITY_ON, isBetaFeatureOn, MATES_ON } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { LiveReloadCoordinator } from "../components/LiveReloadCoordinator";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
@@ -55,7 +55,7 @@ import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
 import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
-import { NotchIslandAnnouncement } from "../components/NotchIslandAnnouncement";
+import { InfinityAnnouncement } from "../components/infinity/InfinityAnnouncement";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { useFeatureTourStore } from "../featureTour/store";
@@ -241,6 +241,9 @@ import { useProjectAgentSummariesStore } from "../components/chat/project/usePro
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
+import { infinityLeasedThreadIds, infinityVisibleDockStates } from "../infinity.logic";
+import { useInfinityStore } from "../infinityStore";
+import { InfinityChildPlacement } from "../components/infinity/InfinityChildPlacement";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -449,6 +452,8 @@ function RootRouteView() {
           <CanvasEventBridge />
           {!readWorkspaceFrame() && <NotchIslandPublisher />}
           {!readWorkspaceFrame() && isMiniChatAvailable() ? <MiniChatHost /> : null}
+          {/* Synara Infinity: new orchestration children join their parent's desktop. */}
+          {INFINITY_ON ? <InfinityChildPlacement /> : null}
           <QueuedComposerDrainCoordinator />
           <NewThreadDefaultsSyncCoordinator />
           {!readWorkspaceFrame() && (
@@ -457,8 +462,8 @@ function RootRouteView() {
               <SafariAccessOnboarding />
               <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
+              {INFINITY_ON ? <InfinityAnnouncement /> : null}
               <ProductAnalyticsAnnouncement />
-              <NotchIslandAnnouncement />
               <RemoteAnnouncementDialog />
             </>
           )}
@@ -1007,9 +1012,9 @@ const FeatureTourDialog = lazy(() =>
 );
 
 function GlobalFeatureTourDialog() {
-  const replay = useFeatureTourStore((state) => state.replay);
+  const requested = useFeatureTourStore((state) => state.tour !== null);
   const [hasOpened, setHasOpened] = useState(false);
-  if (replay && !hasOpened) setHasOpened(true);
+  if (requested && !hasOpened) setHasOpened(true);
   if (!hasOpened) return null;
   return (
     <Suspense fallback={null}>
@@ -1340,14 +1345,23 @@ function EventRouter() {
   const activeSplitView = useSplitViewStore(
     useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
   );
+  // Synara Infinity mounts a ChatView per live pane on a thread-less route, so each needs
+  // a detail lease like a split-view pane, and so does the thread its open inspector shows
+  // (even with its pane off screen). Both are empty outside `/infinity`.
+  const infinityLiveThreadIds = useInfinityStore((store) => store.liveThreadIds);
+  const infinityInspectedThreadId = useInfinityStore((store) => store.inspectedThreadId);
+  const infinityThreadIds = useMemo(
+    () => infinityLeasedThreadIds(infinityLiveThreadIds, infinityInspectedThreadId),
+    [infinityInspectedThreadId, infinityLiveThreadIds],
+  );
   const hostThreadIds = useMemo(
     () =>
       activeSplitView
         ? resolveSplitViewThreadIds(activeSplitView)
         : routeThreadId
           ? [routeThreadId]
-          : [],
-    [activeSplitView, routeThreadId],
+          : infinityThreadIds,
+    [activeSplitView, infinityThreadIds, routeThreadId],
   );
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
@@ -1375,6 +1389,16 @@ function EventRouter() {
     !hostThreadIds.includes(routeSearch.hubWorker)
       ? routeSearch.hubWorker
       : null;
+  // Whose dock is on screen: the chat's (or the split panes'), or on `/infinity` only the
+  // inspected thread's, shown open as the inspector shows it, not every live pane's saved
+  // side-chat tab.
+  const visibleDocks = useMemo(
+    () =>
+      activeSplitView || routeThreadId
+        ? { hostThreadIds, dockStateByThreadId }
+        : infinityVisibleDockStates(dockStateByThreadId, infinityInspectedThreadId),
+    [activeSplitView, dockStateByThreadId, hostThreadIds, infinityInspectedThreadId, routeThreadId],
+  );
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
@@ -1382,21 +1406,21 @@ function EventRouter() {
       ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
-        dockStateByThreadId,
+        dockStateByThreadId: visibleDocks.dockStateByThreadId,
         hostThreadIds: isGitHubInboxRoute
-          ? [...hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
+          ? [...visibleDocks.hostThreadIds, GITHUB_INBOX_DOCK_HOST_ID]
           : canvasWorkId
-            ? [...hostThreadIds, canvasDockHostId(canvasWorkId)]
-            : hostThreadIds,
+            ? [...visibleDocks.hostThreadIds, canvasDockHostId(canvasWorkId)]
+            : visibleDocks.hostThreadIds,
       }),
     ],
     [
       canvasWorkId,
-      dockStateByThreadId,
       hostThreadIds,
       isGitHubInboxRoute,
       matesPageThreads,
       routeSearch.view,
+      visibleDocks,
       visibleHubWorkerThreadId,
     ],
   );
@@ -3642,22 +3666,52 @@ function EventRouter() {
   return null;
 }
 
+let lastRecoveryHydrated = false;
+let lastRecoveryProjects: AppState["projects"] | undefined;
+let lastRecoveryThreadIds: AppState["threadIds"] | undefined;
+let lastRecoveryThreadShellById: AppState["threadShellById"] | undefined;
+let lastRecoveryResult = false;
+
 function selectNeedsDesktopProjectRecovery(state: AppState): boolean {
-  if (!state.threadsHydrated) return false;
-  if (state.projects.length === 0) return true;
+  if (!state.threadsHydrated) {
+    lastRecoveryHydrated = false;
+    lastRecoveryResult = false;
+    return false;
+  }
+  if (
+    lastRecoveryHydrated &&
+    state.projects === lastRecoveryProjects &&
+    state.threadIds === lastRecoveryThreadIds &&
+    state.threadShellById === lastRecoveryThreadShellById
+  ) {
+    return lastRecoveryResult;
+  }
+  lastRecoveryHydrated = true;
+  lastRecoveryProjects = state.projects;
+  lastRecoveryThreadIds = state.threadIds;
+  lastRecoveryThreadShellById = state.threadShellById;
+  if (state.projects.length === 0) {
+    lastRecoveryResult = true;
+    return true;
+  }
   const projectIds = new Set<string>();
   for (let i = 0; i < state.projects.length; i += 1) {
     projectIds.add(state.projects[i]!.id);
   }
   const threadIds = state.threadIds ?? [];
   const threadShellById = state.threadShellById;
-  if (!threadShellById) return false;
+  if (!threadShellById) {
+    lastRecoveryResult = false;
+    return false;
+  }
   for (let i = 0; i < threadIds.length; i += 1) {
     const shell = threadShellById[threadIds[i]!];
     if (shell && !projectIds.has(shell.projectId)) {
+      lastRecoveryResult = true;
       return true;
     }
   }
+  lastRecoveryResult = false;
   return false;
 }
 

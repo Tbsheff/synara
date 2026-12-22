@@ -15,3 +15,8 @@ export const HUB_WORKER_PANE_SCOPE_ID = "hub-worker";
 export function hubWorkerPaneScopeId(threadId: string): string {
   return `hub-worker:${threadId}`;
 }
+
+/** A chat pane on a Synara Infinity desktop. */
+export function infinityPaneScopeId(desktopId: string, paneId: string): string {
+  return `infinity:${desktopId}:${paneId}`;
+}

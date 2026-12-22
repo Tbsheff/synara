@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 
+import { unscaledElementHeight } from "./transcriptScroll";
+
 // LegendList parks recycled containers at top: -10000000; anything that far up
 // is not part of the visible layout.
 const OUT_OF_VIEW_THRESHOLD_PX = -100_000;
@@ -28,7 +30,8 @@ function readEntryBlockSize(entry: ResizeObserverEntry): number {
 export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (() => void) | void {
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRowsRef = useRef(new Set<HTMLElement>());
-  const positionObserversRef = useRef(new Set<MutationObserver>());
+  const positionObserverRef = useRef<MutationObserver | null>(null);
+  const observedContainersRef = useRef(new WeakSet<HTMLElement>());
   const containerTopsRef = useRef(new WeakMap<HTMLElement, number>());
   const containerHeightsRef = useRef(new WeakMap<HTMLElement, number>());
   const containerByRowRef = useRef(new WeakMap<HTMLElement, HTMLElement>());
@@ -129,7 +132,7 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
       for (const [container, top] of containerTops) {
         let height = containerHeightsRef.current.get(container);
         if (height === undefined || height <= 0) {
-          height = container.getBoundingClientRect().height;
+          height = unscaledElementHeight(container);
           if (height > 0) {
             containerHeightsRef.current.set(container, height);
           }
@@ -146,7 +149,7 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
         const current = placed[index]!;
         let minTop = previous.top + previous.height;
         if (current.top < minTop - OVERLAP_EPSILON_PX) {
-          const liveHeight = previous.container.getBoundingClientRect().height;
+          const liveHeight = unscaledElementHeight(previous.container);
           if (liveHeight > 0) {
             previous.height = liveHeight;
             containerHeightsRef.current.set(previous.container, liveHeight);
@@ -179,15 +182,15 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
   useEffect(() => {
     disposedRef.current = false;
     const observedRows = observedRowsRef.current;
-    const positionObservers = positionObserversRef.current;
     return () => {
       disposedRef.current = true;
       pendingMutationCheckRef.current = false;
       observerRef.current?.disconnect();
       observerRef.current = null;
       observedRows.clear();
-      for (const observer of positionObservers) observer.disconnect();
-      positionObservers.clear();
+      positionObserverRef.current?.disconnect();
+      positionObserverRef.current = null;
+      observedContainersRef.current = new WeakSet();
     };
   }, []);
 
@@ -203,25 +206,33 @@ export function useTimelineRowOverlapGuard(): (element: HTMLElement | null) => (
       observer.observe(element, { box: "border-box" });
       observedRowsRef.current.add(element);
       const container = resolveCachedContainer(element);
-      const positionObserver = container
-        ? new MutationObserver(() => {
-            const nextTop = Number.parseFloat(container.style.top);
-            if (!Number.isFinite(nextTop) || nextTop < OUT_OF_VIEW_THRESHOLD_PX) {
-              containerTopsRef.current.set(container, nextTop);
-              return;
+      if (container && !observedContainersRef.current.has(container)) {
+        if (positionObserverRef.current == null) {
+          positionObserverRef.current = new MutationObserver((records) => {
+            for (const record of records) {
+              const target = record.target;
+              if (!(target instanceof HTMLElement)) {
+                continue;
+              }
+              const nextTop = Number.parseFloat(target.style.top);
+              if (!Number.isFinite(nextTop) || nextTop < OUT_OF_VIEW_THRESHOLD_PX) {
+                containerTopsRef.current.set(target, nextTop);
+                continue;
+              }
+              if (nextTop !== containerTopsRef.current.get(target)) {
+                scheduleMutationOverlapCheck();
+                return;
+              }
             }
-            if (nextTop !== containerTopsRef.current.get(container)) {
-              scheduleMutationOverlapCheck();
-            }
-          })
-        : null;
-      if (container && positionObserver) {
-        positionObserver.observe(container, { attributes: true, attributeFilter: ["style"] });
-        positionObserversRef.current.add(positionObserver);
+          });
+        }
+        positionObserverRef.current.observe(container, {
+          attributes: true,
+          attributeFilter: ["style"],
+        });
+        observedContainersRef.current.add(container);
       }
       return () => {
-        positionObserver?.disconnect();
-        if (positionObserver) positionObserversRef.current.delete(positionObserver);
         observer.unobserve(element);
         observedRowsRef.current.delete(element);
         containerByRowRef.current.delete(element);

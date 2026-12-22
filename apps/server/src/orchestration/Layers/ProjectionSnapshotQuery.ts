@@ -2472,9 +2472,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     SELECT 1
     FROM orchestration_events AS appended
     WHERE appended.sequence = activity.sequence
-      AND appended.event_type = 'thread.activity-appended'
-      AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
-      AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL
+      AND appended.event_type IN ('thread.activity-appended', 'thread.turn-interrupt-requested')
+      AND json_valid(appended.payload_json)
+      AND (
+        (appended.event_type = 'thread.activity-appended'
+          AND json_extract(appended.payload_json, '$.activity.id') = activity.activity_id
+          AND json_extract(appended.payload_json, '$.activity.sequence') IS NULL)
+        OR (appended.event_type = 'thread.turn-interrupt-requested'
+          AND appended.event_id = activity.activity_id
+          AND json_extract(appended.payload_json, '$.requestedBy') = 'user')
+      )
   )`);
   const taskLifecyclePredicate = sql`
     kind IN ('task.started', 'task.updated', 'task.completed', 'runtime.warning')
@@ -2825,13 +2832,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             THEN 'orchestration' END AS "sequenceSource",
           activity.created_at AS "createdAt"
         FROM (
-          SELECT rowid AS rid
+          SELECT rowid
           FROM projection_thread_activities
           WHERE thread_id = ${threadId}
           ORDER BY ${activityWindowOrderDesc}
           LIMIT ${Math.max(1, Math.floor(maxActivities))}
-        ) AS picked
-        JOIN projection_thread_activities AS activity ON activity.rowid = picked.rid
+        ) AS latest
+        JOIN projection_thread_activities AS activity
+          ON activity.rowid = latest.rowid
         ORDER BY
           activity.created_at ASC,
           CASE WHEN activity.sequence IS NULL THEN 0 ELSE 1 END ASC,
