@@ -62,6 +62,8 @@ import {
 } from "./Sidebar.logic";
 import {
   activityPriorityStatesEqual,
+  collectActivityPriorityCandidates,
+  resolveActivityRows,
   buildActivityViewModel,
   collectActivityScopeOptions,
   collectUnreadActivityThreads,
@@ -70,17 +72,12 @@ import {
   resolveActivitySectionRows,
   groupActivityThreadsByProject,
   expandActivityFamilyThreadIds,
-  groupActivityChildFamilies,
-  isActivityThread,
   isThreadSettledForActivity,
   markActivityThreadsRead,
-  mostUrgentActivityPriorityTier,
   resolveActivityPriority,
-  resolveActivityPriorityTier,
   resolveActivityRowEmphasis,
   resolveActivityRowPullRequests,
   resolveActivityScope,
-  resolveChildThreadsTier,
   resolveChildThreadsTone,
   splitActivityFamilyChildren,
   resolveActivityThreadReadAt,
@@ -1236,58 +1233,35 @@ export function SidebarActivityView({
     (projectId: ProjectId) => projectById.get(projectId)?.kind === "project",
     [projectById],
   );
-  // Scope options and the unread sweep ignore the active scope: the menu must offer every project and Mark all as read means all.
-  const preparingThreadIdSet = useMemo(
+  const nestChildThreads = childThreadNesting !== null;
+  const activityRows = useMemo(
     () =>
-      new Set(
-        threads
-          .filter((thread) => resolveRowStatus(thread)?.label === "Preparing worktree")
-          .map((thread) => thread.id),
-      ),
-    [threads, resolveRowStatus],
+      resolveActivityRows({
+        threads,
+        pinnedThreadIdSet,
+        nestChildThreads,
+        resolveStatus: resolveRowStatus,
+        settledOverrideByThreadId: ownSettledOverrideByThreadId,
+      }),
+    [nestChildThreads, ownSettledOverrideByThreadId, pinnedThreadIdSet, resolveRowStatus, threads],
   );
-  const resolveOwnTier = useCallback(
-    (thread: SidebarThreadSummary) => resolveActivityPriorityTier(resolveRowStatus(thread)),
-    [resolveRowStatus],
-  );
-  const childFamilies = useMemo(() => {
-    if (!childThreadNesting) return null;
-    const eligible = threads.filter((thread) =>
-      isActivityThread(thread, preparingThreadIdSet.has(thread.id)),
-    );
-    return groupActivityChildFamilies(eligible, pinnedThreadIdSet);
-  }, [childThreadNesting, pinnedThreadIdSet, preparingThreadIdSet, threads]);
+  const {
+    childrenByRootId,
+    preparingThreadIdSet,
+    resolveChildTier,
+    resolveOwnTier,
+    resolveRowTier,
+    settledOverrideByThreadId,
+  } = activityRows;
   const activeSectionThreadId = useMemo(() => {
     if (visualActiveThreadId !== null) {
-      for (const [rootId, children] of childFamilies?.childrenByRootId ?? []) {
+      for (const [rootId, children] of childrenByRootId) {
         if (children.some((child) => child.id === visualActiveThreadId)) return rootId;
       }
     }
     return visualActiveThreadId;
-  }, [childFamilies, visualActiveThreadId]);
-  const childTierByRootId = useMemo(() => {
-    const tiers = new Map<ThreadId, ActivityPriorityTier | null>();
-    for (const [rootId, children] of childFamilies?.childrenByRootId ?? []) {
-      tiers.set(rootId, resolveChildThreadsTier(children, resolveOwnTier));
-    }
-    return tiers;
-  }, [childFamilies, resolveOwnTier]);
-  const resolveRowTier = useCallback(
-    (thread: SidebarThreadSummary) =>
-      mostUrgentActivityPriorityTier(
-        resolveOwnTier(thread),
-        childTierByRootId.get(thread.id) ?? null,
-      ),
-    [childTierByRootId, resolveOwnTier],
-  );
-  const settledOverrideByThreadId = useMemo(() => {
-    const reopened = [...childTierByRootId].filter(([, tier]) => tier !== null);
-    if (reopened.length === 0) return ownSettledOverrideByThreadId;
-    const overrides = new Map(ownSettledOverrideByThreadId);
-    for (const [rootId] of reopened) overrides.set(rootId, false);
-    return overrides;
-  }, [childTierByRootId, ownSettledOverrideByThreadId]);
-  const feedThreads = childFamilies?.roots ?? threads;
+  }, [childrenByRootId, visualActiveThreadId]);
+  // Scope options and the unread sweep ignore the active scope: the menu must offer every project and Mark all as read means all.
   const scopeOptions = useMemo(
     () => collectActivityScopeOptions(threads, isRealProject, preparingThreadIdSet),
     [isRealProject, threads, preparingThreadIdSet],
@@ -1307,7 +1281,7 @@ export function SidebarActivityView({
   const model = useMemo(
     () =>
       buildActivityViewModel({
-        threads: feedThreads,
+        threads: activityRows.threads,
         pinnedThreadIdSet,
         draftThreadIdSet,
         preparingThreadIdSet,
@@ -1316,7 +1290,7 @@ export function SidebarActivityView({
       }),
     [
       draftThreadIdSet,
-      feedThreads,
+      activityRows.threads,
       preparingThreadIdSet,
       pinnedThreadIdSet,
       projectFilterIds,
@@ -1329,13 +1303,7 @@ export function SidebarActivityView({
     () =>
       groupMode === "time"
         ? resolveActivityPriority({
-            candidates: [
-              ...model.pinned.filter(
-                (thread) => !isThreadSettledForActivity(thread, settledOverrideByThreadId),
-              ),
-              ...model.drafts,
-              ...model.active,
-            ],
+            candidates: collectActivityPriorityCandidates(model, settledOverrideByThreadId),
             resolveTier: resolveRowTier,
             previous: previousPriority,
             // Placeholder: only a fresh sort reads it and the effect stamps the real time, since reading the clock here is impure.
@@ -1466,8 +1434,8 @@ export function SidebarActivityView({
         quietCount: number;
       }
     >();
-    if (!childFamilies || !childThreadNesting) return rows;
-    for (const [rootId, children] of childFamilies.childrenByRootId) {
+    if (!childThreadNesting) return rows;
+    for (const [rootId, children] of childrenByRootId) {
       const collapsed = childThreadNesting.collapsedParentIds.has(rootId);
       rows.set(rootId, {
         collapsed,
@@ -1482,7 +1450,7 @@ export function SidebarActivityView({
     }
     return rows;
   }, [
-    childFamilies,
+    childrenByRootId,
     childThreadNesting,
     quietChildrenShownRootIds,
     resolveOwnTier,
@@ -1607,10 +1575,10 @@ export function SidebarActivityView({
   const resolveRowChildThreads = (
     thread: SidebarThreadSummary,
   ): ActivityRowChildThreads | undefined => {
-    const children = childFamilies?.childrenByRootId.get(thread.id);
+    const children = childrenByRootId.get(thread.id);
     const rows = familyChildRowsByRootId.get(thread.id);
     if (!children || !rows || !childThreadNesting) return undefined;
-    const tier = childTierByRootId.get(thread.id) ?? null;
+    const tier = resolveChildTier(thread);
     const tierCount = (wanted: ActivityPriorityTier) =>
       children.filter((child) => resolveOwnTier(child) === wanted).length;
     const summary = !rows.collapsed

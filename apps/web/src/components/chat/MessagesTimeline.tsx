@@ -76,8 +76,9 @@ import { syncAnimationsToTimelineOrigin } from "~/lib/animationTimelineSync";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useExecutionImageSource } from "~/hooks/useExecutionImageSource";
 import { mapsEqual, setsEqual, useStableValue } from "~/hooks/useStableValue";
-import { MCP_CONNECTORS_ON } from "~/betaFeatures";
+import { MCP_CONNECTORS_ON, SWARMS_ON } from "~/betaFeatures";
 import { McpConnectorProposalCard } from "../settings/McpConnectorProposalCard";
+import { SwarmCard } from "./SwarmCard";
 import { Button } from "../ui/button";
 import { LiveStatusSpinner } from "../ui/spinner";
 import { composerOverlayScrollFadeVars } from "./composerOverlay";
@@ -85,6 +86,7 @@ import { CrossTaskOriginLabel, type CrossTaskOrigin } from "./CrossTaskOriginLab
 import { ForkSourceDivider, type ForkSourceReference } from "./ForkSourceDivider";
 import { ProviderHandoffDivider } from "./ProviderHandoffDivider";
 import { UsageLimitPauseDivider } from "./UsageLimitPauseDivider";
+import { ClaudeLoginExpiredDivider } from "./ClaudeLoginExpiredDivider";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SynaraThreadCreationCard } from "./SynaraThreadCreationCard";
 import { CanvasTurnCard } from "../canvas/CanvasTurnCard";
@@ -1567,6 +1569,12 @@ function TimelineAssistantSupplementalBlocks(props: {
             <McpConnectorProposalCard proposalId={proposalId} />
           </div>
         ))}
+      {SWARMS_ON &&
+        row.swarmIds?.map((swarmId) => (
+          <div key={swarmId} className="mt-2">
+            <SwarmCard swarmId={swarmId} />
+          </div>
+        ))}
       {fileChangesCard}
       {pinnedSubagentEntries.length > 0 && !conversationOnly ? (
         <div className={cn(WORK_ROW_STACK_CLASS_NAME, "mt-3.5")} data-pinned-subagent-runs="true">
@@ -3038,6 +3046,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           <TimelineTurnFailureBanner
             key={entry.id}
             entry={entry}
+            threadId={threadId}
             volatileStore={volatileStore}
             timestampFormat={timestampFormat}
             recoverableTurnId={recoverableTurnId ?? null}
@@ -3931,15 +3940,16 @@ const TimelineRowShell = memo(function TimelineRowShell(props: {
 
 const TimelineTurnFailureBanner = memo(function TimelineTurnFailureBanner(props: {
   entry: WorkLogEntry;
+  threadId: string | null | undefined;
   volatileStore: TimelineVolatileStore;
   timestampFormat: TimestampFormat;
   recoverableTurnId: TurnId | null;
   onContinueFailedTurn: ((turnId: TurnId) => Promise<boolean>) | undefined;
   onChangeRecoveryModel: (() => void) | undefined;
 }) {
-  const { t } = useTranslation();
   const {
     entry,
+    threadId,
     volatileStore,
     timestampFormat,
     recoverableTurnId,
@@ -3972,10 +3982,27 @@ const TimelineTurnFailureBanner = memo(function TimelineTurnFailureBanner(props:
       </div>
     );
   }
+  if (failure.loginExpired) {
+    return (
+      <div data-turn-failure={entry.turnId ?? entry.id}>
+        <ClaudeLoginExpiredDivider
+          threadId={threadId ? ThreadId.makeUnsafe(threadId) : null}
+          onContinue={
+            entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
+              ? () => {
+                  void onContinueFailedTurn(entry.turnId!);
+                }
+              : undefined
+          }
+          continueDisabled={turnRecoveryDisabled}
+        />
+      </div>
+    );
+  }
   return (
     <div data-turn-failure={entry.turnId ?? entry.id}>
       <ThreadErrorBanner
-        title={t("chat:taskInterrupted")}
+        title={entry.label}
         error={failure.message}
         {...(entry.turnId && entry.turnId === recoverableTurnId && onContinueFailedTurn
           ? {
