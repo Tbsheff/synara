@@ -43,7 +43,7 @@ import { IconButton } from "../ui/icon-button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { OpenInPicker } from "./OpenInPicker";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarHeaderNavigationControls } from "../SidebarHeaderNavigationControls";
 import ProjectScriptsControl, { type NewProjectScriptInput } from "../ProjectScriptsControl";
@@ -98,6 +98,12 @@ export interface ChatPaneChrome {
    * sit behind one "…" button, so the title keeps its room.
    */
   readonly collapseActions?: boolean;
+  /** Last behind "…", once the chat has started. */
+  readonly overflowAction?: {
+    readonly label: string;
+    readonly icon: React.ReactNode;
+    readonly onSelect: () => void;
+  };
 }
 
 /** The project a chat works in, named before its title ("synara / Fix reconnect backoff"). */
@@ -827,6 +833,7 @@ export const ChatHeader = React.memo(function ChatHeader({
     ((!hideHandoffControls && (!environment || showHandoffAction)) ||
       (showHeaderActions && (activeProjectScripts?.length ?? 0) > 0) ||
       environment !== null ||
+      paneChrome?.overflowAction !== undefined ||
       Boolean(activeProjectName));
   return (
     <div ref={headerRef} className={cn("flex min-w-0 flex-1 items-center gap-2", className)}>
@@ -958,6 +965,27 @@ export const ChatHeader = React.memo(function ChatHeader({
           hasSecondaryActions ? (
             <ChatHeaderOverflowActions label={t("common:moreOptions")}>
               {secondaryActions}
+              {paneChrome?.overflowAction ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <PopoverClose
+                        render={
+                          <ChatHeaderIconButton
+                            type="button"
+                            tone="surface"
+                            label={paneChrome.overflowAction.label}
+                          />
+                        }
+                        onClick={paneChrome.overflowAction.onSelect}
+                      >
+                        {paneChrome.overflowAction.icon}
+                      </PopoverClose>
+                    }
+                  />
+                  <TooltipPopup side="bottom">{paneChrome.overflowAction.label}</TooltipPopup>
+                </Tooltip>
+              ) : null}
             </ChatHeaderOverflowActions>
           ) : null
         ) : (

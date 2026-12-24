@@ -95,9 +95,11 @@ import { PullRequestThreadDialog } from "../../PullRequestThreadDialog";
 import {
   ENVIRONMENT_ROW_CLASS_NAME,
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
-  EnvironmentLabeledSection,
+  EnvironmentCollapsibleSection,
+  EnvironmentCount,
   EnvironmentRowBody,
   EnvironmentRowChevron,
+  EnvironmentSectionDivider,
 } from "./EnvironmentRow";
 import {
   buildPullRequestContextCard,
@@ -358,6 +360,30 @@ function MenuRowLabel({
   );
 }
 
+function PullRequestSectionShell({
+  count,
+  dialogs,
+  children,
+}: {
+  count: number;
+  dialogs: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <EnvironmentSectionDivider />
+      <EnvironmentCollapsibleSection
+        label={t("git:pullRequests")}
+        trailing={<EnvironmentCount count={count} />}
+      >
+        <div className="flex flex-col gap-0.5">{children}</div>
+      </EnvironmentCollapsibleSection>
+      {dialogs}
+    </>
+  );
+}
+
 export function EnvironmentPullRequestSection({
   gitCwd,
   enabled,
@@ -506,7 +532,7 @@ export function EnvironmentPullRequestSection({
   if (!displayPr) {
     if (threadPullRequestLinks === null) return null;
     return (
-      <EnvironmentLabeledSection label={t("git:general_environmentPullRequest")}>
+      <PullRequestSectionShell count={0} dialogs={linkDialog}>
         <button
           type="button"
           className={ENVIRONMENT_ROW_CLASS_NAME}
@@ -518,8 +544,7 @@ export function EnvironmentPullRequestSection({
             label={<span className="text-muted-foreground">{t("git:linkPullRequest")}</span>}
           />
         </button>
-        {linkDialog}
-      </EnvironmentLabeledSection>
+      </PullRequestSectionShell>
     );
   }
 
@@ -771,11 +796,33 @@ export function EnvironmentPullRequestSection({
         : checksSummary.label;
 
   return (
-    <EnvironmentLabeledSection
-      label={
-        stackRows.length > 0 || otherLinkedPullRequests.length > 0
-          ? t("git:pullRequests")
-          : t("git:general_environmentPullRequest")
+    <PullRequestSectionShell
+      count={1 + stackRows.length + otherLinkedPullRequests.length}
+      dialogs={
+        <>
+          {linkDialog}
+
+          <PullRequestConfirmActionDialog
+            action={confirmState?.action ?? null}
+            number={confirmState?.target.number ?? displayPr.number}
+            baseBranch={confirmState?.target.baseBranch ?? displayPr.baseBranch}
+            stack={confirmTargetMatchesCurrent ? (detail?.stack ?? null) : null}
+            stackMergeTargetCount={
+              confirmTargetMatchesCurrent ? (stackAssessment?.mergeTargetCount ?? 0) : 0
+            }
+            pending={actionPending}
+            confirmDisabled={!confirmAllowed}
+            onDismiss={() => setConfirmState(null)}
+            onConfirm={(action) => {
+              if (!confirmState || !confirmAllowed) return;
+              if (action.kind === "close") {
+                runAction("close", undefined, confirmState.target);
+              } else if (detail && allowedMergeMethods.includes(action.method)) {
+                runAction("merge", action.method, confirmState.target);
+              }
+            }}
+          />
+        </>
       }
     >
       <Menu open={menuOpen} onOpenChange={setMenuOpen} keepOpenOnSubmenuInteraction>
@@ -1218,29 +1265,6 @@ export function EnvironmentPullRequestSection({
           </div>
         );
       })}
-
-      {linkDialog}
-
-      <PullRequestConfirmActionDialog
-        action={confirmState?.action ?? null}
-        number={confirmState?.target.number ?? displayPr.number}
-        baseBranch={confirmState?.target.baseBranch ?? displayPr.baseBranch}
-        stack={confirmTargetMatchesCurrent ? (detail?.stack ?? null) : null}
-        stackMergeTargetCount={
-          confirmTargetMatchesCurrent ? (stackAssessment?.mergeTargetCount ?? 0) : 0
-        }
-        pending={actionPending}
-        confirmDisabled={!confirmAllowed}
-        onDismiss={() => setConfirmState(null)}
-        onConfirm={(action) => {
-          if (!confirmState || !confirmAllowed) return;
-          if (action.kind === "close") {
-            runAction("close", undefined, confirmState.target);
-          } else if (detail && allowedMergeMethods.includes(action.method)) {
-            runAction("merge", action.method, confirmState.target);
-          }
-        }}
-      />
-    </EnvironmentLabeledSection>
+    </PullRequestSectionShell>
   );
 }

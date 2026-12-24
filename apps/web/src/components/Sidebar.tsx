@@ -82,7 +82,6 @@ import {
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
 import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
-import { useWorktreeComposerSendThreadIds } from "~/hooks/useWorktreeComposerSendThreadIds";
 import { SidebarProjectList, type SortableProjectHandleProps } from "./SidebarProjectList";
 import {
   useCallback,
@@ -201,6 +200,7 @@ import {
   isSidebarThreadVisible,
 } from "../storeSelectors";
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
+import { useThreadStatusResolver } from "../hooks/useThreadStatusResolver";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
 import { countNeedsYouActions } from "./inbox/inbox.logic";
@@ -505,7 +505,6 @@ import {
   resolveThreadProjectLabel,
   resolveThreadRowAriaLabel,
   resolveThreadRowClassName,
-  resolveThreadStatusPill,
   type ThreadStatusPill,
   resolveThreadStatusTrailingIndicator,
   type SidebarDerivedProjectData,
@@ -1941,7 +1940,6 @@ const SidebarInner = memo(function SidebarInner({
   const openTerminalThreadPage = useTerminalStateStore((state) => state.openTerminalThreadPage);
   const clearProjectDraftThreads = useComposerDraftStore((store) => store.clearProjectDraftThreads);
   const draftThreadsByThreadId = useComposerDraftStore((store) => store.draftThreadsByThreadId);
-  const activeComposerSendThreadIds = useWorktreeComposerSendThreadIds();
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
   const persistedPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
@@ -2474,7 +2472,7 @@ const SidebarInner = memo(function SidebarInner({
   const unreadChatRecaps = useChatRecapsUnreadCount();
   useReadOpenChatRecap(activeSidebarThreadId);
   const inboxBadge = useMemo(() => {
-    if (!inboxAvailable) return null;
+    if (!INBOX_ON) return null;
     const count = countNeedsYouActions(
       visibleNonGroupSidebarThreads,
       activeSidebarThreadId,
@@ -2499,7 +2497,6 @@ const SidebarInner = memo(function SidebarInner({
   }, [
     activeSidebarThreadId,
     activeDismissedThreadStatusKeyByThreadId,
-    inboxAvailable,
     unreadChatRecaps,
     visibleNonGroupSidebarThreads,
     t,
@@ -2560,21 +2557,8 @@ const SidebarInner = memo(function SidebarInner({
       }),
     [groupProjectIdSet, summariesByProjectId, coordinatorThreadIds, membersLoaded],
   );
-  const resolveThreadStatusForSidebar = useCallback(
-    (thread: SidebarThreadSummary) => {
-      const dismissedStatusKey = activeDismissedThreadStatusKeyByThreadId[thread.id];
-      return resolveThreadStatusPill({
-        thread: dismissedStatusKey === undefined ? thread : { ...thread, dismissedStatusKey },
-        hasPendingApprovals: thread.hasPendingApprovals,
-        hasPendingUserInput: thread.hasPendingUserInput,
-        isPreparingWorktree:
-          activeComposerSendThreadIds.has(thread.id) &&
-          thread.envMode === "worktree" &&
-          thread.latestTurn === null &&
-          thread.session === null,
-      });
-    },
-    [activeComposerSendThreadIds, activeDismissedThreadStatusKeyByThreadId],
+  const resolveThreadStatusForSidebar = useThreadStatusResolver(
+    activeDismissedThreadStatusKeyByThreadId,
   );
   const resolveActivityPriorityTierForSidebar = useCallback(
     (thread: SidebarThreadSummary) =>

@@ -29,7 +29,7 @@ function segmentedOptionClassName({
   field,
   active,
 }: {
-  variant: "capsule" | "buttons" | "inline";
+  variant: "capsule" | "buttons" | "inline" | "underline";
   small: boolean;
   field: boolean;
   active: boolean;
@@ -44,13 +44,20 @@ function segmentedOptionClassName({
     );
   }
   const capsule = variant === "capsule";
+  const underline = variant === "underline";
   return cn(
     "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 relative z-10 flex min-w-0 items-center justify-center gap-1.5 text-ui font-medium transition-colors duration-200",
     capsule
       ? cn("h-8 px-3", field ? "rounded-[calc(var(--radius-sm)-2px)]" : "rounded-full")
       : "h-8 rounded-lg px-3",
     small && cn("h-6 px-2 text-ui-sm", !capsule && "rounded-md"),
-    !capsule && (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
+    underline
+      ? cn(
+          "rounded-sm px-0",
+          active &&
+            "after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-current",
+        )
+      : !capsule && (active ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.03]"),
     tone,
   );
 }
@@ -69,7 +76,7 @@ function SegmentedPickerOptionButton<T extends string>({
   option: SegmentedPickerOption<T>;
   active: boolean;
   disabled: boolean;
-  variant: "capsule" | "buttons" | "inline";
+  variant: "capsule" | "buttons" | "inline" | "underline";
   small: boolean;
   field: boolean;
   iconOnly: boolean;
@@ -112,7 +119,7 @@ function segmentedContainerClassName({
   field,
   className,
 }: {
-  variant: "capsule" | "buttons" | "inline";
+  variant: "capsule" | "buttons" | "inline" | "underline";
   small: boolean;
   field: boolean;
   className?: string | undefined;
@@ -133,7 +140,11 @@ function segmentedContainerClassName({
       className,
     );
   }
-  return cn("flex flex-wrap items-center gap-1", className);
+  return cn(
+    "flex flex-wrap items-center",
+    variant === "underline" ? "gap-x-6 gap-y-1" : "gap-1",
+    className,
+  );
 }
 
 function SegmentedPickerActivePill({
@@ -179,7 +190,7 @@ export function SegmentedPicker<T extends string>({
   onValueChange: (value: T) => void;
   ariaLabel: string;
   disabled?: boolean;
-  variant?: "capsule" | "buttons" | "inline";
+  variant?: "capsule" | "buttons" | "inline" | "underline";
   size?: "default" | "sm";
   iconOnly?: boolean;
   shape?: "pill" | "field";

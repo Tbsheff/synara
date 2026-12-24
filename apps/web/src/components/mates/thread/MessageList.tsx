@@ -1,4 +1,4 @@
-import type { Mate, TurnId } from "@synara/contracts";
+import type { Mate, ThreadId, TurnId } from "@synara/contracts";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import {
@@ -63,6 +63,7 @@ import {
 } from "../../chat/MessageActionButton";
 import { MessageCopyButton } from "../../chat/MessageCopyButton";
 import { ThreadDetailHydrationState } from "../../chat/ThreadDetailHydrationState";
+import { ClaudeLoginExpiredDivider } from "../../chat/ClaudeLoginExpiredDivider";
 import { ThreadErrorBanner } from "../../chat/ThreadErrorBanner";
 import { TranscriptDividerRule } from "../../chat/TranscriptDividerRule";
 import { UsageLimitPauseDivider } from "../../chat/UsageLimitPauseDivider";
@@ -345,12 +346,13 @@ type MessageMateThreadRow = Extract<MateThreadRow, { kind: "message" }>;
 
 function FailureRow({
   row,
+  thread,
   recovery,
 }: {
   readonly row: FailureMateThreadRow;
+  readonly thread: ThreadId;
   readonly recovery: Recovery;
 }) {
-  const { t } = useTranslation();
   const { settings } = useAppSettings();
   const failure = row.entry.turnFailure;
   if (!failure) return null;
@@ -367,9 +369,15 @@ function FailureRow({
           onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
           continueDisabled={recovery.disabled}
         />
+      ) : failure.loginExpired ? (
+        <ClaudeLoginExpiredDivider
+          threadId={thread}
+          onContinue={recoverable ? () => void recovery.onContinue(turnId) : undefined}
+          continueDisabled={recovery.disabled}
+        />
       ) : (
         <ThreadErrorBanner
-          title={t("chat:taskInterrupted")}
+          title={row.entry.label}
           error={failure.message}
           {...(recoverable
             ? {
@@ -672,7 +680,7 @@ const Row = memo(function Row({
       );
     }
     case "failure":
-      return <FailureRow row={row} recovery={recovery} />;
+      return <FailureRow row={row} thread={thread} recovery={recovery} />;
     case "from":
       return (
         <MessageFromRow

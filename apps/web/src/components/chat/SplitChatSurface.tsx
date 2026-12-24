@@ -101,9 +101,12 @@ const BROWSER_PANEL_MIN_WIDTH = 21 * 16;
 const RIGHT_PANEL_SIDEBAR_WIDTH_STORAGE_KEY = "chat_right_panel_width";
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
 const SplitPullRequestPanel = lazy(() => import("./SplitPullRequestPanel"));
+const SwarmDockPane = lazy(() => import("./SwarmDockPane"));
 
 function isSplitDockOverlayPaneKind(kind: RightDockPaneKind): boolean {
-  return kind === "terminal" || kind === "subagents" || kind === "backgroundTasks";
+  return (
+    kind === "terminal" || kind === "subagents" || kind === "backgroundTasks" || kind === "swarm"
+  );
 }
 // Split panes cannot reuse the desktop Sidebar primitive because it positions the panel against the viewport.
 function SplitPaneEmbeddedPanel(props: {
@@ -138,7 +141,11 @@ function SplitPaneEmbeddedPanel(props: {
         (pane) => pane.id === dockState.activePaneId && pane.kind === "backgroundTasks",
       )
     : undefined;
-  const panel = terminalPane || subagentsPane || backgroundTasksPane ? null : props.panel;
+  const swarmPane = dockState.open
+    ? dockState.panes.find((pane) => pane.id === dockState.activePaneId && pane.kind === "swarm")
+    : undefined;
+  const panel =
+    terminalPane || subagentsPane || backgroundTasksPane || swarmPane ? null : props.panel;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const abortResizeRef = useRef<(() => void) | null>(null);
   useEffect(() => () => abortResizeRef.current?.(), []);
@@ -196,7 +203,7 @@ function SplitPaneEmbeddedPanel(props: {
   };
 
   const panelVisible =
-    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane) &&
+    (props.panelOpen || terminalPane || subagentsPane || backgroundTasksPane || swarmPane) &&
     Boolean(props.threadId);
   const [useOverlay, setUseOverlay] = useState(false);
   useLayoutEffect(() => {
@@ -274,6 +281,13 @@ function SplitPaneEmbeddedPanel(props: {
             onClose={props.onClosePanel}
           />
           <BackgroundTasksDockPane hostThreadId={props.threadId} />
+        </div>
+      ) : swarmPane?.swarmId ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <DockPaneHeader title={t("chat:swarm_title")} onClose={props.onClosePanel} />
+          <Suspense fallback={null}>
+            <SwarmDockPane swarmId={swarmPane.swarmId} onOpenThread={props.onOpenThread} />
+          </Suspense>
         </div>
       ) : terminalPane ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

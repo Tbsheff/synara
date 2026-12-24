@@ -287,6 +287,7 @@ import { createDesktopProjectRecoveryAttemptGate } from "./-desktopProjectRecove
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
 import { settleAfter, runThenSettle } from "~/lib/settle";
+import { createCanvasMotionHold } from "~/lib/canvasMotion";
 
 const SHELL_SNAPSHOT_BOOTSTRAP_FALLBACK_DELAY_MS = 1_500;
 const THREAD_DETAIL_CATCHUP_INTERVAL_MS = 1_500;
@@ -2623,7 +2624,9 @@ function EventRouter() {
       }
       flushPendingDomainEvents();
     };
-    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+    // Each flush re-renders every live chat: on the Infinity canvas that would stall a pan.
+    const canvasMotionHold = createCanvasMotionHold(flushAfterInput);
+    const domainEventFlushThrottler = new Throttler(canvasMotionHold.request, {
       wait: 100,
       leading: false,
       trailing: true,
@@ -3602,6 +3605,7 @@ function EventRouter() {
       pendingStudioOutputInvalidationThreadIds = new Set();
       threadStates.resetForDispose();
       domainEventFlushThrottler.cancel();
+      canvasMotionHold.cancel();
       queryInvalidationThrottler.cancel();
       if (inputYieldFlushTimer !== null) {
         window.clearTimeout(inputYieldFlushTimer);

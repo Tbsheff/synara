@@ -5,6 +5,8 @@ import {
   CanvasDuplicateInput,
   CanvasFolder,
   CanvasListInput,
+  CanvasLibraryItemsInput,
+  CanvasLibraryItemsResult,
   CanvasListResult,
   CanvasPageChangeInput,
   CanvasPageLayoutInput,
@@ -150,6 +152,7 @@ import {
   MateSettings,
   MateDelegation,
 } from "./mates";
+import { Swarm, SwarmGetInput, SwarmGetResult, SwarmResolveInput, SwarmStopInput } from "./swarm";
 import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -2305,6 +2308,11 @@ export const WsCanvasListRpc = Rpc.make(WS_METHODS.canvasList, {
   success: CanvasListResult,
   error: WsRpcError,
 });
+export const WsCanvasLibraryItemsRpc = Rpc.make(WS_METHODS.canvasLibraryItems, {
+  payload: CanvasLibraryItemsInput,
+  success: CanvasLibraryItemsResult,
+  error: WsRpcError,
+});
 export const WsCanvasGetRpc = Rpc.make(WS_METHODS.canvasGet, {
   payload: CanvasWorkInput,
   success: CanvasWork,
@@ -2891,6 +2899,7 @@ export type WsFeatureRpc =
   | typeof WsSubscribeAutomationEventsRpc
   | typeof WsSubscribeCanvasEventsRpc
   | typeof WsCanvasListRpc
+  | typeof WsCanvasLibraryItemsRpc
   | typeof WsCanvasGetRpc
   | typeof WsCanvasGetAssetRpc
   | typeof WsCanvasCopyAssetsRpc
@@ -3140,6 +3149,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsSubscribeAutomationEventsRpc,
   WsSubscribeCanvasEventsRpc,
   WsCanvasListRpc,
+  WsCanvasLibraryItemsRpc,
   WsCanvasGetRpc,
   WsCanvasGetAssetRpc,
   WsCanvasCopyAssetsRpc,
@@ -3172,6 +3182,23 @@ export const WsFeatureRpcGroup: RpcGroup.RpcGroup<WsFeatureRpc> =
   wsOrchestrationRpcGroup.merge(wsApplicationRpcGroup);
 
 // Folding these into WsFeatureRpcGroup pushes its inferred type past the declaration emit limit.
+export const WsSwarmGetRpc = Rpc.make(WS_METHODS.swarmGet, {
+  payload: SwarmGetInput,
+  success: SwarmGetResult,
+  error: WsRpcError,
+});
+export const WsSwarmResolveRpc = Rpc.make(WS_METHODS.swarmResolve, {
+  payload: SwarmResolveInput,
+  success: Swarm,
+  error: WsRpcError,
+});
+export const WsSwarmStopRpc = Rpc.make(WS_METHODS.swarmStop, {
+  payload: SwarmStopInput,
+  success: Swarm,
+  error: WsRpcError,
+});
+export const WsSwarmRpcGroup = RpcGroup.make(WsSwarmGetRpc, WsSwarmResolveRpc, WsSwarmStopRpc);
+
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,
   WsProjectAgentListSummariesRpc,
