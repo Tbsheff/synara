@@ -21,7 +21,7 @@ import { createThreadSelector } from "../../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptionRetention";
 import type { Thread } from "../../../types";
 import { Button } from "../../ui/button";
-import { Textarea } from "../../ui/textarea";
+import { Input } from "../../ui/input";
 import { toastManager } from "../../ui/toast";
 import { respondToThreadUserInput } from "../respondToThreadUserInput";
 import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
@@ -174,19 +174,12 @@ function HubDecisionCard({
       onPrevious={() => setQuestionIndex(Math.max(0, progress.questionIndex - 1))}
     >
       {allowsText || activeQuestion.multiSelect ? (
-        <form
-          className="mt-2 flex items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void advance();
-          }}
-        >
+        <div className="mt-2 flex items-center gap-2">
           {allowsText ? (
-            <Textarea
+            <Input
               className="min-w-0 flex-1"
               aria-label={t("chat:answer2", { value0: activeQuestion.question })}
               dir="auto"
-              rows={1}
               value={progress.customAnswer}
               disabled={submitting}
               placeholder={
@@ -201,18 +194,18 @@ function HubDecisionCard({
                 )
               }
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 void advance();
               }}
             />
           ) : null}
           <Button
-            type="submit"
+            type="button"
             size="sm"
             className="ms-auto shrink-0"
             disabled={submitting || !progress.canAdvance}
+            onClick={() => void advance()}
           >
             {submitting
               ? t("chat:submitting")
@@ -220,7 +213,7 @@ function HubDecisionCard({
                 ? t("workspace:hubAnswerDecision")
                 : t("onboarding:common_next")}
           </Button>
-        </form>
+        </div>
       ) : null}
     </UserInputQuestionForm>
   );

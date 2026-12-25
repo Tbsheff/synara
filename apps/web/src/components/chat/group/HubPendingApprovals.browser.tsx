@@ -1,13 +1,18 @@
 import { ApprovalRequestId, ThreadId } from "@synara/contracts";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { useComposerDraftStore } from "../../../composerDraftStore";
 import { useStore } from "../../../store";
 import { makeActivity, makeState, makeThread } from "../../../storeTestFixtures";
 import { resetRetainedThreadDetailSubscriptionsForTests } from "../../../threadDetailSubscriptionRetention";
 
-const harness = vi.hoisted(() => ({ respond: vi.fn(async () => undefined) }));
+const harness = vi.hoisted(() => ({
+  respond: vi.fn(async () => undefined),
+  answer: vi.fn(async (_input: unknown) => undefined),
+}));
 vi.mock("../respondToThreadApproval", () => ({ respondToThreadApproval: harness.respond }));
+vi.mock("../respondToThreadUserInput", () => ({ respondToThreadUserInput: harness.answer }));
 import { HubPendingApprovals } from "./HubPendingApprovals";
 
 const workerId = ThreadId.makeUnsafe("hub-worker");
@@ -127,5 +132,87 @@ describe("HubPendingApprovals", () => {
     } finally {
       await screen.unmount();
     }
+  });
+});
+
+describe("Hub decisions", () => {
+  const asking = makeThread({
+    id: workerId,
+    title: "Test worker",
+    hasPendingUserInput: true,
+    activities: [
+      makeActivity({
+        kind: "user-input.requested",
+        payload: {
+          requestId,
+          lifecycleGeneration: "generation-1",
+          questions: [
+            {
+              id: "scope",
+              header: "Scope",
+              question: "Which pages?",
+              options: [
+                { label: "Sign-in only (Recommended)", description: "Ships today." },
+                { label: "Every page", description: "Takes a week." },
+              ],
+            },
+            {
+              id: "name",
+              header: "Name",
+              question: "What should the branch be called?",
+              options: [],
+            },
+          ],
+        },
+      }),
+    ],
+  });
+
+  beforeEach(() => {
+    harness.answer.mockReset();
+    harness.answer.mockResolvedValue(undefined);
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+    resetRetainedThreadDetailSubscriptionsForTests();
+    useStore.setState(makeState(asking));
+  });
+
+  it("takes a letter key, then typed text, and sends one answer set without typing leaking in", async () => {
+    await render(
+      <div>
+        <HubPendingApprovals threadIds={[workerId]} onOpenThread={vi.fn()} />
+        <textarea aria-label="Message" />
+      </div>,
+    );
+    await page.getByRole("textbox", { name: "Message" }).click();
+    await userEvent.keyboard("b");
+    await expect
+      .element(page.getByRole("button", { name: /Every page/ }))
+      .toHaveAttribute("aria-pressed", "false");
+
+    await page.getByRole("button", { name: "Test worker", exact: true }).click();
+    await userEvent.keyboard("b");
+    const name = page.getByRole("textbox", { name: "Answer: What should the branch be called?" });
+    await name.fill("sign-in");
+    expect(harness.answer).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => harness.answer.mock.calls.length).toBe(1);
+    expect(harness.answer).toHaveBeenCalledWith({
+      threadId: workerId,
+      requestId,
+      answers: { scope: "Every page", name: "sign-in" },
+      lifecycleGeneration: "generation-1",
+    });
+  });
+
+  it("keeps the answer on screen when sending fails", async () => {
+    harness.answer.mockRejectedValue(new Error("Connection interrupted"));
+    await render(<HubPendingApprovals threadIds={[workerId]} onOpenThread={vi.fn()} />);
+    await page.getByRole("button", { name: /Sign-in only/ }).click();
+    const name = page.getByRole("textbox", { name: "Answer: What should the branch be called?" });
+    await name.fill("sign-in");
+    await page.getByRole("button", { name: "Send answer" }).click();
+    await expect.poll(() => harness.answer.mock.calls.length).toBe(1);
+    await expect.element(page.getByRole("button", { name: "Send answer" })).toBeEnabled();
+    await expect.element(name).toHaveValue("sign-in");
   });
 });

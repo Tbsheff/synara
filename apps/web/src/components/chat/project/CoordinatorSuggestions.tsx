@@ -33,17 +33,14 @@ export function CoordinatorSuggestions({
   const recommendSetup = async () => {
     if (!onRecommendSetup || requesting) return;
     setRequesting(true);
-    await settleAttempt(
-      onRecommendSetup,
-      (error) => {
-        toastManager.add({
-          type: "error",
-          title: t("workspace:hubCouldNotUpdateSetup"),
-          description: error instanceof Error ? error.message : undefined,
-        });
-      },
-      () => setRequesting(false),
-    );
+    await settleAttempt(onRecommendSetup, (error) => {
+      setRequesting(false);
+      toastManager.add({
+        type: "error",
+        title: t("workspace:hubCouldNotUpdateSetup"),
+        description: error instanceof Error ? error.message : undefined,
+      });
+    });
   };
 
   return (
