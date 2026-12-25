@@ -12848,6 +12848,21 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(confirm).not.toHaveBeenCalled();
       useStore.setState({ sidebarThreadSummaryById: idle });
 
+      const homeApi = window.nativeApi;
+      confirm.mockImplementationOnce(async () => {
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: { ...homeApi },
+        });
+        return true;
+      });
+      await chooseMove("Move to Studio");
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      await waitForLayout();
+      expect(moveThread).not.toHaveBeenCalled();
+      confirm.mockClear();
+      Object.defineProperty(window, "nativeApi", { configurable: true, value: homeApi });
+
       await chooseMove("Continue in Studio");
       await vi.waitFor(() =>
         expect(mounted.router.state.location.pathname).toBe(`/${OTHER_THREAD_ID}`),
