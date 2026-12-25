@@ -247,6 +247,7 @@ import type {
   SwarmResolveInput,
   SwarmStopInput,
 } from "./swarm";
+import type { HubMoveThreadInput, HubMoveThreadResult } from "./hubMove";
 import type {
   HubMessage,
   HubMessagingListPendingResult,
@@ -2085,6 +2086,9 @@ export interface NativeApi {
     resolve: (input: HubMessagingResolveInput) => Promise<HubMessage>;
     getSettings: (input: HubMessagingProjectInput) => Promise<HubMessagingSettings>;
     updateSettings: (input: HubMessagingSettings) => Promise<HubMessagingSettings>;
+  };
+  hubMove: {
+    moveThread: (input: HubMoveThreadInput) => Promise<HubMoveThreadResult>;
   };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;

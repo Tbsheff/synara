@@ -9,6 +9,7 @@ import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { SwarmRepository } from "./persistence/Services/SwarmRepository";
 import { makeSwarmRpcHandlers } from "./wsSwarmRpc";
 import { makeHubMessagingRpcHandlers } from "./hubMessaging/hubMessagingRpc";
+import { makeHubMoveRpcHandlers } from "./hubMove/hubMoveRpc";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
@@ -84,6 +85,7 @@ import {
   WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
   WsHubMessagingRpcGroup,
+  WsHubMoveRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -409,6 +411,7 @@ const AdmittedWsHubSettingsRpcGroup = WsHubSettingsRpcGroup.middleware(
 const AdmittedWsHubMessagingRpcGroup = WsHubMessagingRpcGroup.middleware(
   WsRequestAdmissionMiddleware,
 );
+const AdmittedWsHubMoveRpcGroup = WsHubMoveRpcGroup.middleware(WsRequestAdmissionMiddleware);
 
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
@@ -4290,12 +4293,16 @@ const makeWsHubSettingsRpcHandlersLayer = () =>
 const makeWsHubMessagingRpcHandlersLayer = () =>
   AdmittedWsHubMessagingRpcGroup.toLayer(makeHubMessagingRpcHandlers(toWsRpcError));
 
+const makeWsHubMoveRpcHandlersLayer = () =>
+  AdmittedWsHubMoveRpcGroup.toLayer(makeHubMoveRpcHandlers(toWsRpcError));
+
 export const makeWsRpcLayer = () =>
   Layer.mergeAll(
     makeWsRpcHandlersLayer(),
     makeWsSwarmRpcHandlersLayer(),
     makeWsHubSettingsRpcHandlersLayer(),
     makeWsHubMessagingRpcHandlersLayer(),
+    makeWsHubMoveRpcHandlersLayer(),
     wsRequestAdmissionMiddlewareLayer,
   );
 
@@ -4315,7 +4322,8 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
   return yield* RpcServer.toHttpEffectWebsocket(
     AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup)
       .merge(AdmittedWsHubSettingsRpcGroup)
-      .merge(AdmittedWsHubMessagingRpcGroup),
+      .merge(AdmittedWsHubMessagingRpcGroup)
+      .merge(AdmittedWsHubMoveRpcGroup),
     {
       spanPrefix: "ws.rpc",
       spanAttributes: {

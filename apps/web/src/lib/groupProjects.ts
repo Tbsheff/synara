@@ -3,7 +3,6 @@ import { isWorkspaceRootWithin, workspaceRootsEqual } from "@synara/shared/threa
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 
 import { GROUPS_ON } from "../betaFeatures";
-import type { DraftThreadState } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -87,29 +86,6 @@ export function findLegacyStudioContainerForAdoption<
         isGroupContainerProject(project, paths),
     ) ?? null
   );
-}
-
-export function findGroupDraftThreadId(input: {
-  readonly groupProjectIds: ReadonlySet<ProjectId>;
-  readonly projectDraftThreadIdByProjectId: Readonly<Record<string, ThreadId>>;
-  readonly draftThreadsByThreadId: Readonly<Record<string, DraftThreadState>>;
-}): ThreadId | null {
-  for (const projectId of input.groupProjectIds) {
-    const draftThreadId = input.projectDraftThreadIdByProjectId[projectId];
-    if (!draftThreadId) {
-      continue;
-    }
-    const draftThread = input.draftThreadsByThreadId[draftThreadId];
-    if (
-      draftThread &&
-      draftThread.projectId === projectId &&
-      draftThread.entryPoint === "chat" &&
-      draftThread.promotedTo === undefined
-    ) {
-      return draftThreadId;
-    }
-  }
-  return null;
 }
 
 function findGroupContainerCandidateById<

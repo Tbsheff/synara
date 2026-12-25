@@ -153,6 +153,7 @@ import {
   MateSettings,
   MateDelegation,
 } from "./mates";
+import { HubMoveThreadInput, HubMoveThreadResult } from "./hubMove";
 import { Swarm, SwarmGetInput, SwarmGetResult, SwarmResolveInput, SwarmStopInput } from "./swarm";
 import {
   HubMessage,
@@ -3286,6 +3287,13 @@ export const WsHubMessagingRpcGroup = RpcGroup.make(
   WsHubMessagingGetSettingsRpc,
   WsHubMessagingUpdateSettingsRpc,
 );
+
+export const WsHubMoveThreadRpc = Rpc.make(WS_METHODS.hubMoveThread, {
+  payload: HubMoveThreadInput,
+  success: HubMoveThreadResult,
+  error: WsRpcError,
+});
+export const WsHubMoveRpcGroup = RpcGroup.make(WsHubMoveThreadRpc);
 
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,

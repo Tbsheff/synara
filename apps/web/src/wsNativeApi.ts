@@ -1136,6 +1136,9 @@ export function createWsNativeApi(): NativeApi {
       getSettings: (input) => executionRequest(WS_METHODS.hubMessagingGetSettings, input),
       updateSettings: (input) => executionRequest(WS_METHODS.hubMessagingUpdateSettings, input),
     },
+    hubMove: {
+      moveThread: (input) => executionRequest(WS_METHODS.hubMoveThread, input),
+    },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),
       ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),

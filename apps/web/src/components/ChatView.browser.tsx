@@ -12745,8 +12745,163 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it.each(["/hubs", "/groups", "/studio"])(
-    "restores the saved hub draft from %s and coalesces repeated new-chat clicks",
+  it("continues or moves a chat into a hub from its Move menu", async () => {
+    const workerId = ThreadId.makeUnsafe("thread-hub-worker");
+    const base = addThreadToSnapshot(
+      addThreadToSnapshot(
+        withStudioProject(
+          createSnapshotForTargetUser({
+            targetMessageId: MessageId.makeUnsafe("chat-to-hub"),
+            targetText: "Chat to hub",
+          }),
+        ),
+        OTHER_THREAD_ID,
+      ),
+      workerId,
+    );
+    const previousSummaries = useProjectAgentSummariesStore.getState();
+    onTestFinished(() => useProjectAgentSummariesStore.setState(previousSummaries));
+    const overview = createCoordinatorOverview(STUDIO_PROJECT_ID, OTHER_THREAD_ID);
+    localStorage.setItem(
+      "synara:sidebar-ui:v1",
+      JSON.stringify({ activityViewEnabled: false, activityViewChosen: true }),
+    );
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...base,
+        threads: base.threads.map((thread) =>
+          thread.id === OTHER_THREAD_ID ? { ...thread, projectId: STUDIO_PROJECT_ID } : thread,
+        ),
+      },
+      configureFixture: (nextFixture) => {
+        nextFixture.welcome = {
+          ...nextFixture.welcome,
+          studioWorkspaceRoot: "/Users/tester/Documents/Synara/Studio",
+          groupsWorkspaceRoot: "/Users/tester/Documents/Synara/Groups",
+        };
+        nextFixture.projectAgentOverviews[STUDIO_PROJECT_ID] = overview;
+        nextFixture.projectAgentSummariesPending = true;
+      },
+    });
+    const previousNativeApi = window.nativeApi;
+    const nativeApi = readNativeApi()!;
+    const confirm = vi.fn(async (_message: string) => true);
+    const linkProject = vi.fn(async () => ({ ...overview, linkedProjectIds: [PROJECT_ID] }));
+    const dispatchCommand = vi.fn(async (_command: unknown) => ({ sequence: 99 }));
+    const moveThread = vi.fn(async () => ({
+      hubProjectId: STUDIO_PROJECT_ID,
+      sourceThreadId: THREAD_ID,
+      workerThreadId: workerId,
+    }));
+    moveThread.mockRejectedValueOnce(new Error("The connection was lost."));
+    Object.defineProperty(window, "nativeApi", {
+      configurable: true,
+      value: {
+        ...nativeApi,
+        dialogs: { ...nativeApi.dialogs, confirm },
+        projectAgent: { ...nativeApi.projectAgent, linkProject },
+        orchestration: { ...nativeApi.orchestration, dispatchCommand },
+        hubMove: { moveThread },
+      },
+    });
+    const chooseMove = async (label: string) => {
+      const row = await waitForElement<HTMLElement>(
+        () =>
+          [
+            ...document.querySelectorAll<HTMLElement>(
+              "[data-thread-item] [data-thread-entry-point]",
+            ),
+          ].find((candidate) => candidate.textContent?.includes(THREAD_TITLE)) ?? null,
+        "Expected the chat row",
+      );
+      row.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 120, clientY: 160 }),
+      );
+      for (const text of ["Move", label]) {
+        (
+          await waitForElement<HTMLButtonElement>(
+            () =>
+              [
+                ...document.querySelectorAll<HTMLButtonElement>(
+                  '[data-slot^="context-menu"] button',
+                ),
+              ].find((button) => button.textContent === text) ?? null,
+            `Expected ${text}`,
+          )
+        ).click();
+      }
+    };
+    try {
+      useProjectAgentSummariesStore.setState({ membersLoaded: true });
+      useProjectAgentSummariesStore.getState().applyOverview(overview);
+
+      const idle = useStore.getState().sidebarThreadSummaryById;
+      useStore.setState({
+        sidebarThreadSummaryById: {
+          ...idle,
+          [THREAD_ID]: { ...idle[THREAD_ID]!, hasLiveTailWork: true },
+        },
+      });
+      await chooseMove("Move to Studio");
+      await expect.element(page.getByText("This chat is still running")).toBeVisible();
+      expect(confirm).not.toHaveBeenCalled();
+      useStore.setState({ sidebarThreadSummaryById: idle });
+
+      const homeApi = window.nativeApi;
+      confirm.mockImplementationOnce(async () => {
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: { ...homeApi },
+        });
+        return true;
+      });
+      await chooseMove("Move to Studio");
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      await waitForLayout();
+      expect(moveThread).not.toHaveBeenCalled();
+      confirm.mockClear();
+      Object.defineProperty(window, "nativeApi", { configurable: true, value: homeApi });
+
+      await chooseMove("Continue in Studio");
+      await vi.waitFor(() =>
+        expect(mounted.router.state.location.pathname).toBe(`/${OTHER_THREAD_ID}`),
+      );
+      expect(confirm.mock.calls[0]![0]).toContain("The original chat stays here.");
+      expect(linkProject).toHaveBeenCalledOnce();
+      expect(dispatchCommand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "thread.turn.start",
+          threadId: OTHER_THREAD_ID,
+          message: expect.objectContaining({ text: expect.stringContaining(THREAD_ID) }),
+        }),
+      );
+      expect(moveThread).not.toHaveBeenCalled();
+
+      await chooseMove("Move to Studio");
+      await expect.element(page.getByText(/The connection was lost\./)).toBeVisible();
+      expect(confirm.mock.calls[1]![0]).toContain("Not copied: tool output");
+      expect(confirm.mock.calls[1]![0]).toContain("archived, not deleted");
+      await page.getByRole("button", { name: "Retry" }).click();
+      await vi.waitFor(() => expect(mounted.router.state.location.pathname).toBe(`/${workerId}`));
+      expect(moveThread.mock.calls).toEqual([
+        [{ hubProjectId: STUDIO_PROJECT_ID, sourceThreadId: THREAD_ID }],
+        [{ hubProjectId: STUDIO_PROJECT_ID, sourceThreadId: THREAD_ID }],
+      ]);
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previousNativeApi)
+        Object.defineProperty(window, "nativeApi", {
+          configurable: true,
+          value: previousNativeApi,
+        });
+      else Reflect.deleteProperty(window, "nativeApi");
+      await mounted.cleanup();
+    }
+  });
+
+  it.each(["/hubs", "/groups", "/studio"] as const)(
+    "opens the Hubs page from %s and coalesces repeated new-chat clicks",
     async (initialEntry) => {
       useComposerDraftStore.setState({
         draftThreadsByThreadId: {
@@ -12776,7 +12931,6 @@ describe("ChatView transcript geometry (full app)", () => {
             }),
           ),
         ),
-        initialEntry,
         configureFixture: (nextFixture) => {
           nextFixture.welcome = {
             ...nextFixture.welcome,
@@ -12789,7 +12943,9 @@ describe("ChatView transcript geometry (full app)", () => {
       });
 
       try {
-        expect(mounted.router.state.location.pathname).toBe(`/${STUDIO_DRAFT_THREAD_ID}`);
+        await mounted.router.navigate({ to: initialEntry });
+        await expect.element(page.getByRole("heading", { name: "Hubs" })).toBeVisible();
+        expect(mounted.router.state.location.pathname).toBe("/hubs");
         expect(
           useComposerDraftStore.getState().getDraftThread(STUDIO_DRAFT_THREAD_ID)?.projectId,
         ).toBe(STUDIO_PROJECT_ID);
