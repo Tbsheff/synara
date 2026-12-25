@@ -59,6 +59,7 @@ import {
   WsCompatibilityError,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
@@ -305,7 +306,8 @@ const makeRpcClient = RpcClient.make(
     .merge(WsProjectAgentRpcGroup)
     .merge(WsMatesRpcGroup)
     .merge(WsInboxRecapsRpcGroup)
-    .merge(WsSwarmRpcGroup),
+    .merge(WsSwarmRpcGroup)
+    .merge(WsHubSettingsRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;

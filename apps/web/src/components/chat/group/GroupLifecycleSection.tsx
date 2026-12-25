@@ -66,7 +66,7 @@ export function GroupLifecycleSection(props: {
   };
 
   return (
-    <div className="space-y-6 pt-6">
+    <div className="space-y-6">
       <SettingsSectionShell title="workspace:lifecycle">
         <SettingsCard>
           <div className="flex items-center justify-between gap-3 px-4 py-3">

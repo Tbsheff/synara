@@ -94,3 +94,4 @@ export * from "./usageLimit";
 export * from "./usageLimitSource";
 
 export * from "./designCanvas";
+export * from "./hubUsage";

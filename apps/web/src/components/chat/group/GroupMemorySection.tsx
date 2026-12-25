@@ -1,3 +1,4 @@
+import type { ProjectDocumentHead, ProjectId } from "@synara/contracts";
 import {
   MEMORY_AUTO_DOCUMENT_PATH,
   MEMORY_DOCUMENT_PREFIX,
@@ -6,8 +7,6 @@ import {
 import { useEffect, useState } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
-import type { useProjectInstructionsAutosave } from "~/components/chat/environment/EnvironmentProjectInstructionsSection";
-import type { useProjectInstructionsSource } from "~/components/chat/project/useProjectInstructionsSource";
 import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
 import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
 import {
@@ -17,6 +16,15 @@ import {
   SettingsRow,
   SettingsSectionShell,
 } from "~/components/settings/SettingsPanelPrimitives";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -30,10 +38,13 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { ArrowUpIcon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
+import { settleAttempt } from "~/lib/settle";
+import { readNativeApi } from "~/nativeApi";
 
 import { CharacterCountTextarea } from "./CharacterCountTextarea";
+import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
 import {
-  GROUP_INSTRUCTIONS_MAX_CHARS,
+  GROUP_GOAL_MAX_CHARS,
   memoryNoteDocumentPath,
   type GroupSettingsDraft,
 } from "./groupSettingsDialog.logic";
@@ -105,31 +116,144 @@ function MemoryDocumentDialog(props: {
   );
 }
 
+function DeleteMemoryNoteDialog(props: {
+  readonly projectId: ProjectId;
+  readonly document: ProjectDocumentHead | null;
+  readonly onClose: () => void;
+  readonly onDeleted: (document: ProjectDocumentHead) => void;
+}) {
+  const { t } = useTranslation();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const document = props.document;
+
+  const close = () => {
+    setError(null);
+    props.onClose();
+  };
+
+  const confirm = () => {
+    if (!document || deleting) return;
+    setDeleting(true);
+    setError(null);
+    void settleAttempt(
+      async () => {
+        const projectAgent = readNativeApi()?.projectAgent;
+        if (!projectAgent) throw new Error(t("workspace:projectCoordinatorIsUnavailable"));
+        await projectAgent.forget({
+          requestId: crypto.randomUUID(),
+          projectId: props.projectId,
+          path: document.logicalPath,
+        });
+        props.onDeleted(document);
+        props.onClose();
+      },
+      (cause) =>
+        setError(cause instanceof Error ? cause.message : t("workspace:hubNoteCouldNotDelete")),
+      () => setDeleting(false),
+    );
+  };
+
+  return (
+    <AlertDialog
+      open={document !== null}
+      onOpenChange={(next) => {
+        if (!next && !deleting) close();
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("workspace:hubNoteDeleteTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("workspace:hubNoteDeleteDescription", {
+              note: document?.logicalPath.slice(MEMORY_DOCUMENT_PREFIX.length) ?? "",
+            })}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error ? (
+          <p className="px-5 text-ui-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" size="sm" disabled={deleting} />}>
+            {t("common:form_cancel")}
+          </AlertDialogClose>
+          <Button size="sm" variant="destructive" disabled={deleting} onClick={confirm}>
+            {t("workspace:hubNoteDelete")}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+
+function MemoryFileRow(props: {
+  readonly document: ProjectDocumentHead;
+  readonly prefix: string;
+  readonly onView: (logicalPath: string) => void;
+  readonly onDelete: (document: ProjectDocumentHead) => void;
+}) {
+  const { t, formatLocale } = useTranslation();
+  const name = props.document.logicalPath.slice(props.prefix.length);
+  return (
+    <SettingsListRow
+      title={name}
+      description={formatRelativeTime(props.document.updatedAt, undefined, formatLocale)}
+      actions={
+        <>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => props.onView(props.document.logicalPath)}
+          >
+            {t("common:diff_view")}
+          </Button>
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            aria-label={t("workspace:hubNoteDeleteNamed", { note: name })}
+            onClick={() => props.onDelete(props.document)}
+          >
+            {t("workspace:hubNoteDelete")}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+const documentVersionKey = (document: ProjectDocumentHead) =>
+  `${document.logicalPath}@${document.updatedAt}`;
+
 export function GroupMemorySection(props: {
+  readonly projectId: ProjectId;
   readonly configured: boolean;
   readonly draft: GroupSettingsDraft;
   readonly agent: ReturnType<typeof useProjectAgent>;
-  readonly instructionsSource: ReturnType<typeof useProjectInstructionsSource>;
-  readonly instructionsAutosave: ReturnType<typeof useProjectInstructionsAutosave>;
+  readonly goal: HubTextFieldControl;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
 }) {
-  const { t, formatLocale } = useTranslation();
+  const { t } = useTranslation();
 
-  const { draft, onChange } = props;
-  const instructionsSource = props.instructionsSource;
-  const autosave = props.instructionsAutosave;
+  const { draft, onChange, goal } = props;
   const [viewingPath, setViewingPath] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [noteError, setNoteError] = useState<string | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
+  const [deletingDocument, setDeletingDocument] = useState<ProjectDocumentHead | null>(null);
+  const [deletedVersions, setDeletedVersions] = useState<ReadonlySet<string>>(new Set());
 
-  const memoryDocuments = props.agent.documents.filter(
+  const documents = props.agent.documents.filter(
+    (document) => !deletedVersions.has(documentVersionKey(document)),
+  );
+  const memoryDocuments = documents.filter(
     (document) =>
       document.logicalPath.startsWith(MEMORY_DOCUMENT_PREFIX) &&
       document.logicalPath !== MEMORY_AUTO_DOCUMENT_PATH &&
       !document.logicalPath.startsWith(MEMORY_THREAD_DOCUMENT_PREFIX),
   );
-  const threadDocuments = props.agent.documents.filter((document) =>
+  const threadDocuments = documents.filter((document) =>
     document.logicalPath.startsWith(MEMORY_THREAD_DOCUMENT_PREFIX),
   );
 
@@ -154,27 +278,17 @@ export function GroupMemorySection(props: {
 
   return (
     <div className="space-y-6">
-      <SettingsSectionShell title="workspace:hubInstructions">
-        <div className="space-y-1">
+      <SettingsSectionShell title="chat:goal">
+        <GroupTextFieldFrame control={goal}>
           <CharacterCountTextarea
-            value={autosave.value}
-            onChange={autosave.onChange}
-            onFocus={autosave.onFocus}
-            onBlur={autosave.onBlur}
-            maxChars={GROUP_INSTRUCTIONS_MAX_CHARS}
-            helper="Like a CLAUDE.md: instructions and rules you write that every new thread reads and follows."
-            placeholder={t("workspace:instructionsEveryThreadInThisHubFollows")}
-            aria-label={t("workspace:hubInstructions")}
+            value={goal.value}
+            maxChars={GROUP_GOAL_MAX_CHARS}
+            helper={t("workspace:hubGoalHelper")}
+            placeholder={t("workspace:whatShouldThisHubAccomplish")}
+            aria-label={t("workspace:hubGoal")}
+            onChange={(event) => goal.onChange(event.target.value)}
           />
-          {instructionsSource.serverBacked ? (
-            <p className="text-ui-sm text-muted-foreground">{t("workspace:appliesImmediately")}</p>
-          ) : null}
-          {instructionsSource.conflict ? (
-            <p className="text-ui-sm text-destructive" role="alert">
-              {instructionsSource.conflict}
-            </p>
-          ) : null}
-        </div>
+        </GroupTextFieldFrame>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:autoMemory">
@@ -213,19 +327,12 @@ export function GroupMemorySection(props: {
         ) : (
           <SettingsCard>
             {memoryDocuments.map((document) => (
-              <SettingsListRow
+              <MemoryFileRow
                 key={document.logicalPath}
-                title={document.logicalPath.slice(MEMORY_DOCUMENT_PREFIX.length)}
-                description={formatRelativeTime(document.updatedAt, undefined, formatLocale)}
-                actions={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setViewingPath(document.logicalPath)}
-                  >
-                    {t("common:diff_view")}
-                  </Button>
-                }
+                document={document}
+                prefix={MEMORY_DOCUMENT_PREFIX}
+                onView={setViewingPath}
+                onDelete={setDeletingDocument}
               />
             ))}
           </SettingsCard>
@@ -238,19 +345,12 @@ export function GroupMemorySection(props: {
             >
               <SettingsCard>
                 {threadDocuments.map((document) => (
-                  <SettingsListRow
+                  <MemoryFileRow
                     key={document.logicalPath}
-                    title={document.logicalPath.slice(MEMORY_THREAD_DOCUMENT_PREFIX.length)}
-                    description={formatRelativeTime(document.updatedAt, undefined, formatLocale)}
-                    actions={
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setViewingPath(document.logicalPath)}
-                      >
-                        {t("common:diff_view")}
-                      </Button>
-                    }
+                    document={document}
+                    prefix={MEMORY_THREAD_DOCUMENT_PREFIX}
+                    onView={setViewingPath}
+                    onDelete={setDeletingDocument}
                   />
                 ))}
               </SettingsCard>
@@ -297,6 +397,15 @@ export function GroupMemorySection(props: {
         logicalPath={viewingPath}
         agent={props.agent}
         onClose={() => setViewingPath(null)}
+      />
+      <DeleteMemoryNoteDialog
+        projectId={props.projectId}
+        document={deletingDocument}
+        onClose={() => setDeletingDocument(null)}
+        onDeleted={(document) => {
+          setDeletedVersions((current) => new Set([...current, documentVersionKey(document)]));
+          void props.agent.load();
+        }}
       />
     </div>
   );

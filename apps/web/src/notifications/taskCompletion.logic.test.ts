@@ -1,20 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
   ApprovalRequestId,
+  DEFAULT_HUB_SETTINGS,
   EventId,
   MessageId,
   ProjectId,
   ThreadId,
   TurnId,
+  type HubNotificationSettings,
   type OrchestrationPendingInteraction,
+  type ProjectAgentSummary,
 } from "@synara/contracts";
 import {
   buildMateCompletionCopy,
   buildTaskCompletionCopy,
+  buildThreadFailedCopy,
   collectCompletedThreadCandidates,
+  collectFailedThreadCandidates,
   collectInputNeededThreadCandidates,
   collectSnoozeReminderCandidates,
   completedThreadNotificationKey,
+  createHubMembershipLookup,
+  hubAllowsNotification,
+  type HubNotificationEvent,
   isNotificationRuntimeFreshTimestamp,
   readTurnReply,
   shouldAttemptSystemTaskNotification,
@@ -1408,5 +1416,145 @@ describe("isNotificationRuntimeFreshTimestamp", () => {
     expect(
       isNotificationRuntimeFreshTimestamp("2026-04-05T10:00:11.000Z", runtimeStartedAtMs),
     ).toBe(true);
+  });
+});
+
+const HUB_ID = ProjectId.makeUnsafe("hub-1");
+const REPOSITORY_ID = ProjectId.makeUnsafe("repository-1");
+const COORDINATOR_ID = ThreadId.makeUnsafe("coordinator-1");
+const WORKER_ID = ThreadId.makeUnsafe("worker-1");
+
+function hubSummary(overrides: Partial<ProjectAgentSummary> = {}): ProjectAgentSummary {
+  return {
+    projectId: HUB_ID,
+    configured: true,
+    coordinatorName: "alpha",
+    coordinatorThreadId: COORDINATOR_ID,
+    coordinatorStatus: "idle",
+    revision: 1,
+    memberThreadIds: [WORKER_ID],
+    linkedProjectIds: [REPOSITORY_ID],
+    ...overrides,
+  } as ProjectAgentSummary;
+}
+
+describe("hub membership", () => {
+  const place = (id: string, projectId: ProjectId, parentThreadId: ThreadId | null = null) => ({
+    id: ThreadId.makeUnsafe(id),
+    projectId,
+    parentThreadId,
+  });
+
+  it("finds the coordinator, workers in linked repositories, and their subagents", () => {
+    const hubOf = createHubMembershipLookup([hubSummary()]);
+    expect(hubOf(place(COORDINATOR_ID, HUB_ID))).toEqual({ hubId: HUB_ID, isCoordinator: true });
+    expect(hubOf(place(WORKER_ID, REPOSITORY_ID))).toEqual({ hubId: HUB_ID, isCoordinator: false });
+    expect(hubOf(place("subagent", REPOSITORY_ID, WORKER_ID))).toEqual({
+      hubId: HUB_ID,
+      isCoordinator: false,
+    });
+    expect(hubOf(place("other-hub-thread", HUB_ID))).toEqual({
+      hubId: HUB_ID,
+      isCoordinator: false,
+    });
+  });
+
+  it("leaves other threads in a linked repository and unconfigured hubs alone", () => {
+    expect(createHubMembershipLookup([hubSummary()])(place("unrelated", REPOSITORY_ID))).toBeNull();
+    expect(
+      createHubMembershipLookup([hubSummary({ configured: false })])(place("thread", HUB_ID)),
+    ).toBeNull();
+  });
+});
+
+describe("hubAllowsNotification", () => {
+  const allows = (
+    event: HubNotificationEvent,
+    isCoordinator: boolean,
+    notifications: Partial<HubNotificationSettings> = {},
+  ) =>
+    hubAllowsNotification({
+      event,
+      membership: { hubId: HUB_ID, isCoordinator },
+      hubs: {
+        [HUB_ID]: {
+          ...DEFAULT_HUB_SETTINGS,
+          notifications: { ...DEFAULT_HUB_SETTINGS.notifications, ...notifications },
+        },
+      },
+    });
+
+  it("uses the defaults for a hub without saved choices", () => {
+    const byDefault = (event: HubNotificationEvent, isCoordinator: boolean) =>
+      hubAllowsNotification({
+        event,
+        membership: { hubId: HUB_ID, isCoordinator },
+        hubs: undefined,
+      });
+    expect(byDefault("finished-turn", true)).toBe(true);
+    expect(byDefault("finished-turn", false)).toBe(false);
+    expect(byDefault("failed", false)).toBe(true);
+    expect(byDefault("needs-input", false)).toBe(true);
+  });
+
+  it("follows each choice", () => {
+    expect(allows("finished-turn", true, { coordinatorPosts: false })).toBe(false);
+    expect(allows("finished-turn", false, { everyTurn: true })).toBe(true);
+    expect(allows("finished-turn", true, { coordinatorPosts: false, everyTurn: true })).toBe(true);
+    expect(allows("failed", true, { errors: false })).toBe(false);
+    expect(allows("needs-input", false, { needsInput: false })).toBe(false);
+  });
+});
+
+describe("collectFailedThreadCandidates", () => {
+  const running = makeThread({});
+  const failed = makeThread({
+    latestTurn: {
+      ...running.latestTurn!,
+      state: "error",
+      completedAt: "2026-04-05T10:01:00.000Z",
+    },
+    session: {
+      ...running.session!,
+      status: "error",
+      orchestrationStatus: "error",
+      lastError: "The model is unavailable.",
+    },
+  });
+
+  it("reports a new failure once with its reason", () => {
+    const [failure] = collectFailedThreadCandidates([running], [failed]);
+    expect(failure).toMatchObject({
+      threadId: running.id,
+      failedAt: "2026-04-05T10:01:00.000Z",
+      reason: "The model is unavailable.",
+    });
+    expect(buildThreadFailedCopy(failure!)).toEqual({
+      title: "Polish notifications",
+      body: "The model is unavailable.",
+    });
+    expect(collectFailedThreadCandidates([failed], [{ ...failed }])).toEqual([]);
+    expect(collectFailedThreadCandidates([], [failed])).toEqual([]);
+  });
+
+  it("ignores an old session error once the next turn runs", () => {
+    const retried = {
+      ...failed,
+      latestTurn: { ...running.latestTurn!, turnId: TurnId.makeUnsafe("turn-2") },
+    };
+    expect(collectFailedThreadCandidates([failed], [retried])).toEqual([]);
+  });
+
+  it("ignores a snoozed thread and has text for a failure without a reason", () => {
+    expect(
+      collectFailedThreadCandidates(
+        [running],
+        [{ ...failed, snoozedUntil: "2026-04-06T10:00:00.000Z" }],
+      ),
+    ).toEqual([]);
+    const { lastError: _reason, ...sessionWithoutReason } = failed.session!;
+    const silent = { ...failed, session: sessionWithoutReason };
+    const [failure] = collectFailedThreadCandidates([running], [silent]);
+    expect(buildThreadFailedCopy(failure!).body).toBe("Stopped with an error");
   });
 });

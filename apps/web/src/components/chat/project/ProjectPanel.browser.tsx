@@ -81,6 +81,8 @@ const harness = vi.hoisted(() => {
 vi.mock("~/nativeApi", () => ({
   readNativeApi: () => harness.api,
   ensureNativeApi: () => harness.api,
+  onNativeApiServerCapabilitiesChange: () => () => undefined,
+  readNativeApiServerCapability: () => false,
 }));
 
 vi.mock("~/components/PluginLibrary", () => ({

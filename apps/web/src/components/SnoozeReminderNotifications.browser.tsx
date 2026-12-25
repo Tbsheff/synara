@@ -1,4 +1,5 @@
 import { ThreadId } from "@synara/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -37,6 +38,7 @@ const title = "Review the deferred change";
 const body = "Ready to pick this thread back up.";
 
 let root: Root;
+let queryClient: QueryClient;
 let host: HTMLDivElement;
 let threadId: ThreadId;
 let snapshotSequence: number;
@@ -68,9 +70,11 @@ function renderRuntime() {
   flushSync(() =>
     root.render(
       <StrictMode>
-        <ToastProvider>
-          <TaskCompletionNotifications />
-        </ToastProvider>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <TaskCompletionNotifications />
+          </ToastProvider>
+        </QueryClientProvider>
       </StrictMode>,
     ),
   );
@@ -102,6 +106,7 @@ beforeEach(() => {
     toastIds.push(id);
     return id;
   });
+  queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
