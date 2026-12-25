@@ -6,8 +6,8 @@ import {
 } from "~/components/chat/group/groupSettingsDialog.logic";
 import { useProjectAgentSummariesStore } from "~/components/chat/project/useProjectAgentSummaries";
 import { t } from "~/i18n";
-import { readNativeApi } from "~/nativeApi";
 import { createGroupProject } from "./groupProjects";
+import { requireHostSession, type HostSession } from "./hostSession";
 import { errorText } from "./hubActions";
 import { uploadLibraryFile } from "./libraryUpload";
 import { newCommandId, newProjectId } from "./utils";
@@ -47,7 +47,7 @@ const isSkippedPathSegment = (segment: string) =>
 
 export function hubFileItems(files: Iterable<File>): HubContextItem[] {
   return Array.from(files, (file) => ({ file, path: file.webkitRelativePath || file.name }))
-    .filter(({ path }) => !path.split("/").some(isSkippedPathSegment))
+    .filter(({ path }) => !path.split("/").slice(1).some(isSkippedPathSegment))
     .map(({ file, path }) => ({ id: `file:${path}`, kind: "file", label: path, file }));
 }
 
@@ -63,80 +63,92 @@ export class HubCreation {
   #projectTitle: string | null = null;
   #configureRequest: { readonly id: string; readonly fingerprint: string } | null = null;
   #hub: CreatedHub | null = null;
-  readonly #added = new Set<string>();
+  #session: HostSession | null = null;
+  readonly #added = new WeakSet<HubContextItem>();
 
   get containerExists() {
     return this.#projectTitle !== null;
   }
 
-  async run(draft: HubDraft): Promise<HubCreationResult> {
-    const api = readNativeApi();
-    if (!api?.projectAgent) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-    if (!this.#hub) {
-      await this.#ensureContainer(draft.title);
-      this.#hub = await this.#configure(draft);
-    }
-    return { hub: this.#hub, failures: await this.#addContext(this.#hub.projectId, draft.context) };
+  get isOnCurrentHost() {
+    return this.#session?.isCurrent() === true;
   }
 
-  async #ensureContainer(title: string) {
-    if (this.#projectTitle === title) return;
-    if (this.#projectTitle !== null && this.#projectId) {
-      await readNativeApi()?.orchestration.dispatchCommand({
-        type: "project.meta.update",
-        commandId: newCommandId(),
-        projectId: this.#projectId,
-        title,
-      });
-      this.#projectTitle = title;
-      return;
+  async run(draft: HubDraft): Promise<HubCreationResult> {
+    const session = (this.#session ??= requireHostSession());
+    if (!this.#hub) {
+      const projectId = await this.#ensureContainer(session, draft.title);
+      this.#hub = await this.#configure(session, projectId, draft);
     }
-    const projectId = this.#projectId ?? newProjectId();
-    this.#projectId = projectId;
-    const createdId = await createGroupProject({ title, projectId });
+    const failures = await this.#addContext(session, this.#hub.projectId, draft.context);
+    return { hub: this.#hub, failures };
+  }
+
+  async #ensureContainer(session: HostSession, title: string): Promise<ProjectId> {
+    const projectId = (this.#projectId ??= newProjectId());
+    if (this.#projectTitle === title) return projectId;
+    if (this.#projectTitle !== null) {
+      await session.call((api) =>
+        api.orchestration.dispatchCommand({
+          type: "project.meta.update",
+          commandId: newCommandId(),
+          projectId,
+          title,
+        }),
+      );
+      this.#projectTitle = title;
+      return projectId;
+    }
+    const createdId = await session.call(() => createGroupProject({ title, projectId }));
     if (!createdId) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
     if (createdId !== projectId) {
       this.#projectId = null;
       throw new Error(t("workspace:hubDuplicate"));
     }
     this.#projectTitle = title;
+    return projectId;
   }
 
-  async #configure(draft: HubDraft): Promise<CreatedHub> {
-    const api = readNativeApi()?.projectAgent;
-    const projectId = this.#projectId;
-    if (!api || !projectId) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
+  async #configure(
+    session: HostSession,
+    projectId: ProjectId,
+    draft: HubDraft,
+  ): Promise<CreatedHub> {
     const { title, goal, instructions, modelSelection } = draft;
     const fingerprint = JSON.stringify([title, goal, instructions, modelSelection]);
     if (this.#configureRequest?.fingerprint !== fingerprint) {
       this.#configureRequest = { id: crypto.randomUUID(), fingerprint };
     }
+    const requestId = this.#configureRequest.id;
     const baseline = buildGroupSettingsBaseline({
       config: null,
       projectName: title,
       defaultModelSelection: modelSelection,
     });
-    const overview = await api.configure(
-      buildGroupConfigureInput({
-        projectId,
-        mode: "onboarding",
-        requestId: this.#configureRequest.id,
-        baseline,
-        draft: { ...baseline.draft, goal: goal.trim() },
-        expectedRevision: 0,
-        importedInstructions: instructions.trim(),
-      }),
-    );
+    const input = buildGroupConfigureInput({
+      projectId,
+      mode: "onboarding",
+      requestId,
+      baseline,
+      draft: { ...baseline.draft, goal: goal.trim() },
+      expectedRevision: 0,
+      importedInstructions: instructions.trim(),
+    });
+    const overview = await session.call((api) => api.projectAgent.configure(input));
     useProjectAgentSummariesStore.getState().applyOverview(overview);
     return { projectId, coordinatorThreadId: overview.config?.coordinatorThreadId ?? null };
   }
 
-  async #addContext(projectId: ProjectId, context: readonly HubContextItem[]) {
+  async #addContext(
+    session: HostSession,
+    projectId: ProjectId,
+    context: readonly HubContextItem[],
+  ) {
     const failures = new Map<string, string>();
     for (const item of context) {
-      if (this.#added.has(item.id)) continue;
-      await addContextItem(projectId, item).then(
-        () => this.#added.add(item.id),
+      if (this.#added.has(item)) continue;
+      await addContextItem(session, projectId, item).then(
+        () => this.#added.add(item),
         (error: unknown) => failures.set(item.id, errorText(error)),
       );
     }
@@ -144,19 +156,21 @@ export class HubCreation {
   }
 }
 
-async function addContextItem(projectId: ProjectId, item: HubContextItem) {
-  if (item.kind === "file") return uploadLibraryFile(projectId, item.label, item.file);
-  await linkRepositoryToHub(projectId, item.projectId);
+async function addContextItem(session: HostSession, projectId: ProjectId, item: HubContextItem) {
+  if (item.kind === "file") {
+    return session.call(() => uploadLibraryFile(projectId, item.label, item.file));
+  }
+  await linkRepositoryToHub(session, projectId, item.projectId);
 }
 
-export async function linkRepositoryToHub(projectId: ProjectId, linkedProjectId: ProjectId) {
-  const api = readNativeApi()?.projectAgent;
-  if (!api) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-  const overview = await api.linkProject({
-    requestId: crypto.randomUUID(),
-    projectId,
-    linkedProjectId,
-  });
+export async function linkRepositoryToHub(
+  session: HostSession,
+  projectId: ProjectId,
+  linkedProjectId: ProjectId,
+) {
+  const overview = await session.call((api) =>
+    api.projectAgent.linkProject({ requestId: crypto.randomUUID(), projectId, linkedProjectId }),
+  );
   useProjectAgentSummariesStore.getState().applyOverview(overview);
   return overview;
 }

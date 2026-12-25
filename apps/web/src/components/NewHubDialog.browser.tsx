@@ -3,7 +3,7 @@ import "../index.css";
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 const harness = vi.hoisted(() => ({
   configure: vi.fn(),
@@ -20,13 +20,16 @@ const api = {
   },
 };
 
+let currentApi: unknown = api;
+
 vi.mock("../nativeApi", () => ({
-  readNativeApi: () => api,
+  readNativeApi: () => currentApi,
   ensureNativeApi: () => api,
   readNativeApiServerCapability: () => false,
   onNativeApiServerCapabilitiesChange: () => () => {},
 }));
 
+import type { MovableChat } from "../lib/chatHubMove";
 import { useStore } from "../store";
 import type { Project } from "../types";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -49,6 +52,7 @@ let failingUploads: Set<string>;
 beforeEach(() => {
   uploads = [];
   failingUploads = new Set();
+  currentApi = api;
   useStore.setState(useStore.getInitialState(), true);
   useProjectAgentSummariesStore.setState(useProjectAgentSummariesStore.getInitialState(), true);
   useWorkspacePathsStore.setState({ groupsWorkspaceRoot: "/Users/tester/Groups" });
@@ -104,13 +108,14 @@ function folderFile(path: string, text: string) {
   return file;
 }
 
-async function openFilledDialog() {
+async function openFilledDialog(sourceChat?: MovableChat) {
   const onCreated = vi.fn();
   const onOpenChange = vi.fn();
   await render(
     <NewHubDialog
       open
       modelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+      sourceChat={sourceChat}
       onOpenChange={onOpenChange}
       onCreated={onCreated}
     />,
@@ -179,4 +184,67 @@ it("keeps the hub when an upload fails and retries only that file", async () => 
   expect(harness.dispatchCommand).toHaveBeenCalledOnce();
   expect(harness.configure).toHaveBeenCalledOnce();
   expect(harness.linkProject).toHaveBeenCalledOnce();
+});
+
+it("uploads a different file that replaces an added one, and a hidden file picked by name", async () => {
+  failingUploads.add("plan.txt");
+  const { onCreated } = await openFilledDialog();
+  chooseFiles("Add files", [
+    new File(["old"], "goals.txt"),
+    new File(["plan"], "plan.txt"),
+    new File(["rules"], ".editorconfig"),
+  ]);
+  await page.getByRole("button", { name: "Create hub" }).click();
+  await expect.element(page.getByText("The disk is full.")).toBeVisible();
+
+  failingUploads.clear();
+  chooseFiles("Add files", [new File(["new"], "goals.txt")]);
+  await page.getByRole("button", { name: "Retry" }).click();
+
+  await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(uploads.map(({ name, body }) => [name, body])).toEqual([
+    ["goals.txt", "old"],
+    ["plan.txt", "plan"],
+    [".editorconfig", "rules"],
+    ["goals.txt", "new"],
+    ["plan.txt", "plan"],
+  ]);
+});
+
+it("still hands the chat over when the dialog is closed after a failed upload", async () => {
+  failingUploads.add("goals.txt");
+  const { onCreated } = await openFilledDialog({
+    id: ThreadId.makeUnsafe("chat"),
+    title: "Fix the cart",
+    repository: null,
+  });
+  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  await page.getByRole("button", { name: "Create hub" }).click();
+  await expect.element(page.getByText("The disk is full.")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(onCreated).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ coordinatorThreadId: COORDINATOR_ID }),
+  );
+});
+
+it("stops when the user switches computers while the hub is set up", async () => {
+  const { onCreated } = await openFilledDialog();
+  const otherLink = vi.fn();
+  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  harness.configure.mockImplementationOnce(async ({ projectId }) => {
+    currentApi = { ...api, projectAgent: { ...api.projectAgent, linkProject: otherLink } };
+    return overview(projectId, []);
+  });
+  await page.getByRole("button", { name: "Create hub" }).click();
+
+  await expect.element(page.getByRole("alert")).toHaveTextContent("You switched to another");
+  expect(otherLink).not.toHaveBeenCalled();
+  expect(uploads).toEqual([]);
+  expect(useProjectAgentSummariesStore.getState().summariesByProjectId.size).toBe(0);
+
+  currentApi = api;
+  await page.getByRole("button", { name: "Create hub" }).click();
+  await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(harness.dispatchCommand).toHaveBeenCalledOnce();
+  expect(uploads).toHaveLength(1);
 });

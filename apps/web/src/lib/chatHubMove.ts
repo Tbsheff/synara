@@ -4,11 +4,11 @@ import { threadHasInFlightTurn } from "@synara/shared/groupThreadState";
 import { useProjectAgentSummariesStore } from "~/components/chat/project/useProjectAgentSummaries";
 import { toastManager } from "~/components/ui/toast";
 import { t } from "~/i18n";
-import { readNativeApi } from "~/nativeApi";
 import type { SidebarThreadSummary } from "~/types";
 import { contextMenuGroup } from "./contextMenuGroup";
 import { THREAD_CONTEXT_MENU_ICONS } from "./contextMenuIcons";
 import { postGroupPickup } from "./groupProjects";
+import { readHostSession, type HostSession } from "./hostSession";
 import { errorText, showRetryableError, syncShellSnapshot } from "./hubActions";
 import { linkRepositoryToHub } from "./hubCreation";
 
@@ -107,32 +107,34 @@ export function sendChatToCoordinator(
   );
 }
 
-async function linkChatRepository(chat: MovableChat, hub: NamedProject) {
-  const api = readNativeApi()?.projectAgent;
-  if (!api) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-  const overview = await api.getOverview({ projectId: hub.id });
+async function linkChatRepository(session: HostSession, chat: MovableChat, hub: NamedProject) {
+  const overview = await session.call((api) => api.projectAgent.getOverview({ projectId: hub.id }));
   if (!chat.repository || overview.linkedProjectIds.includes(chat.repository.id)) return overview;
-  return linkRepositoryToHub(hub.id, chat.repository.id);
+  return linkRepositoryToHub(session, hub.id, chat.repository.id);
 }
+
+const askOnHost = (session: HostSession, question: string) =>
+  session.call((api) => api.dialogs.confirm(question)).catch(() => false);
 
 export async function continueChatInHub(
   chat: MovableChat,
   hub: NamedProject,
   onOpenThread: (threadId: ThreadId) => void,
 ): Promise<void> {
-  const confirmed = await readNativeApi()?.dialogs.confirm(
-    chat.repository
-      ? t("workspace:confirmChatContinueWithRepository", {
-          hub: hub.name,
-          repo: chat.repository.name,
-        })
-      : t("workspace:confirmChatContinue", { hub: hub.name }),
-  );
-  if (!confirmed) return;
+  const session = readHostSession();
+  if (!session) return;
+  const question = chat.repository
+    ? t("workspace:confirmChatContinueWithRepository", {
+        hub: hub.name,
+        repo: chat.repository.name,
+      })
+    : t("workspace:confirmChatContinue", { hub: hub.name });
   const send = async () => {
-    const coordinatorThreadId = (await linkChatRepository(chat, hub)).config?.coordinatorThreadId;
+    const overview = await linkChatRepository(session, chat, hub);
+    const coordinatorThreadId = overview.config?.coordinatorThreadId;
     if (!coordinatorThreadId) throw new Error(t("workspace:setUpTheHubSCoordinatorToHandThe"));
-    if (await sendChatToCoordinator(coordinatorThreadId, chat)) onOpenThread(coordinatorThreadId);
+    const sent = await sendChatToCoordinator(coordinatorThreadId, chat);
+    if (sent && session.isCurrent()) onOpenThread(coordinatorThreadId);
   };
   const attempt = (): Promise<void> =>
     send().catch((error: unknown) => {
@@ -142,7 +144,7 @@ export async function continueChatInHub(
         retry: attempt,
       });
     });
-  await attempt();
+  if (await askOnHost(session, question)) await attempt();
 }
 
 export async function moveChatToHub(
@@ -150,14 +152,16 @@ export async function moveChatToHub(
   hub: NamedProject,
   onOpenThread: (threadId: ThreadId) => void,
 ): Promise<void> {
-  const confirmed = await readNativeApi()?.dialogs.confirm(
-    t("workspace:confirmChatMove", { hub: hub.name, repo: chat.repository?.name ?? "" }),
-  );
-  if (!confirmed) return;
+  const session = readHostSession();
+  if (!session) return;
+  const question = t("workspace:confirmChatMove", {
+    hub: hub.name,
+    repo: chat.repository?.name ?? "",
+  });
   const move = async () => {
-    const api = readNativeApi()?.hubMove;
-    if (!api) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-    const moved = await api.moveThread({ hubProjectId: hub.id, sourceThreadId: chat.id });
+    const moved = await session.call((api) =>
+      api.hubMove.moveThread({ hubProjectId: hub.id, sourceThreadId: chat.id }),
+    );
     useProjectAgentSummariesStore.getState().applyEvent({
       type: "thread-index-upserted",
       projectId: hub.id,
@@ -178,8 +182,8 @@ export async function moveChatToHub(
       title: t("workspace:chatMovedToHub", { hub: hub.name }),
       description: t("workspace:chatMovedToHubHint"),
     });
-    await syncShellSnapshot().catch(() => undefined);
-    onOpenThread(moved.workerThreadId);
+    await syncShellSnapshot(session).catch(() => undefined);
+    if (session.isCurrent()) onOpenThread(moved.workerThreadId);
   };
   const attempt = (): Promise<void> =>
     move().catch((error: unknown) => {
@@ -189,5 +193,5 @@ export async function moveChatToHub(
         retry: attempt,
       });
     });
-  await attempt();
+  if (await askOnHost(session, question)) await attempt();
 }

@@ -2,8 +2,8 @@ import type { ProjectId } from "@synara/contracts";
 import { useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { readHostSession } from "~/lib/hostSession";
 import { errorText } from "~/lib/hubActions";
-import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { buildGroupDeletedNotice } from "./chat/group/groupLifecycle.logic";
 import {
@@ -70,12 +70,13 @@ function HubDeleteForm({
   const nameMatches = confirmName === hub.name;
 
   const deleteHub = async () => {
-    const api = readNativeApi()?.projectAgent;
-    if (!api || !nameMatches || deleting) return;
+    const session = readHostSession();
+    if (!session || !nameMatches || deleting) return;
     onDeletingChange(true);
     setError(null);
-    const attempt = await api
-      .deleteGroup({ requestId: crypto.randomUUID(), projectId: hub.id, confirmName })
+    const input = { requestId: crypto.randomUUID(), projectId: hub.id, confirmName };
+    const attempt = await session
+      .call((api) => api.projectAgent.deleteGroup(input))
       .then(
         (result) => ({ result, cause: null }),
         (cause: unknown) => ({ result: null, cause }),

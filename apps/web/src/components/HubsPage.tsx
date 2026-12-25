@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { readHostSession } from "~/lib/hostSession";
 import { runHubLifecycleAction, syncShellSnapshot } from "~/lib/hubActions";
 import type { CreatedHub } from "~/lib/hubCreation";
 import { EllipsisIcon, PlusIcon } from "~/lib/icons";
@@ -76,9 +77,13 @@ export function HubsPage({
     else setSettings({ projectId, mode: "onboarding" });
   };
   const openCreatedHub = (hub: CreatedHub) => {
-    void syncShellSnapshot()
+    const session = readHostSession();
+    if (!session) return;
+    void syncShellSnapshot(session)
       .catch(() => undefined)
-      .then(() => openHub(hub.projectId, hub.coordinatorThreadId));
+      .then(() => {
+        if (session.isCurrent()) openHub(hub.projectId, hub.coordinatorThreadId);
+      });
   };
 
   return (

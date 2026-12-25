@@ -2051,6 +2051,7 @@
   "recapSavedAt": "{{timezone}} · saved {{date}}",
   "chooseAFolderOn": "Choose a folder on {{host}}",
   "hubFileNotAdded": "{{name}} was not added.",
+  "hubHostChanged": "You switched to another computer. Switch back, then try again.",
   "hubSetupUnfinished": "The hub exists, but its setup did not finish. Try again.",
   "hubWorkOnQuestion": "What do you want to work on?",
   "hubFieldOptional": "(optional)",

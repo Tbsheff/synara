@@ -47,17 +47,34 @@ export interface NewHubDialogProps {
 
 export function NewHubDialog(props: NewHubDialogProps) {
   const [busy, setBusy] = useState(false);
+  const [creation, setCreation] = useState(() => new HubCreation());
+  const [hub, setHub] = useState<CreatedHub | null>(null);
+  const openHub = (createdHub: CreatedHub) => {
+    props.onOpenChange(false);
+    props.onCreated(createdHub);
+  };
   return (
     <Dialog
       open={props.open}
       onOpenChange={(open) => {
-        if (!busy) props.onOpenChange(open);
+        if (busy) return;
+        if (!open && hub && props.sourceChat && creation.isOnCurrentHost) openHub(hub);
+        else props.onOpenChange(open);
+      }}
+      onOpenChangeComplete={(open) => {
+        if (open) return;
+        setHub(null);
+        setCreation(new HubCreation());
       }}
     >
       <DialogPopup className="max-w-lg">
         <NewHubForm
           key={props.sourceChat?.id ?? "blank"}
           {...props}
+          creation={creation}
+          hub={hub}
+          onHubChange={setHub}
+          onOpenHub={openHub}
           busy={busy}
           onBusyChange={setBusy}
         />
@@ -69,18 +86,24 @@ export function NewHubDialog(props: NewHubDialogProps) {
 function NewHubForm({
   modelSelection,
   sourceChat,
+  creation,
+  hub,
+  onHubChange,
+  onOpenHub,
   busy,
   onBusyChange,
   onOpenChange,
-  onCreated,
 }: NewHubDialogProps & {
+  readonly creation: HubCreation;
+  readonly hub: CreatedHub | null;
+  readonly onHubChange: (hub: CreatedHub) => void;
+  readonly onOpenHub: (hub: CreatedHub) => void;
   readonly busy: boolean;
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
   const formId = useId();
   const projects = useStore((state) => state.projects);
-  const [creation] = useState(() => new HubCreation());
   const [name, setName] = useState(sourceChat?.title.slice(0, GROUP_NAME_MAX_CHARS) ?? "");
   const [goal, setGoal] = useState("");
   const [instructions, setInstructions] = useState("");
@@ -90,10 +113,13 @@ function NewHubForm({
       : [],
   );
   const [failures, setFailures] = useState(NO_FAILURES);
-  const [hub, setHub] = useState<CreatedHub | null>(null);
   const [error, setError] = useState<string | null>(null);
   const title = name.trim();
 
+  const openHub = (createdHub: CreatedHub) => {
+    if (creation.isOnCurrentHost) onOpenHub(createdHub);
+    else setError(t("workspace:hubHostChanged"));
+  };
   const submit = async () => {
     if (busy || !title || !modelSelection) return;
     onBusyChange(true);
@@ -110,21 +136,14 @@ function NewHubForm({
       setError(`${heading} ${errorText(attempt.cause)}`);
       return;
     }
-    setHub(attempt.result.hub);
+    onHubChange(attempt.result.hub);
     setFailures(attempt.result.failures);
-    if (attempt.result.failures.size > 0) return;
-    onOpenChange(false);
-    onCreated(attempt.result.hub);
+    if (attempt.result.failures.size === 0) openHub(attempt.result.hub);
   };
 
   const removeItem = (id: string) => {
     setContext((items) => items.filter((item) => item.id !== id));
     setFailures((current) => new Map([...current].filter(([failedId]) => failedId !== id)));
-  };
-  const openHub = () => {
-    if (!hub) return;
-    onOpenChange(false);
-    onCreated(hub);
   };
 
   return (
@@ -204,15 +223,16 @@ function NewHubForm({
             </p>
           </div>
           <p role="alert" className="text-ui-sm text-destructive empty:hidden">
-            {failures.size > 0
-              ? t("workspace:hubContextNotAdded", { count: failures.size })
-              : error}
+            {error ??
+              (failures.size > 0
+                ? t("workspace:hubContextNotAdded", { count: failures.size })
+                : null)}
           </p>
         </form>
       </DialogPanel>
       <DialogFooter>
         {hub ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={openHub}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => openHub(hub)}>
             {t("workspace:openHub")}
           </Button>
         ) : (

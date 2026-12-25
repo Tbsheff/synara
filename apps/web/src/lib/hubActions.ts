@@ -3,8 +3,8 @@ import type { ProjectId } from "@synara/contracts";
 import { useProjectAgentSummariesStore } from "~/components/chat/project/useProjectAgentSummaries";
 import { toastManager } from "~/components/ui/toast";
 import { t } from "~/i18n";
-import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
+import { readHostSession, type HostSession } from "./hostSession";
 
 export type HubLifecycleAction = "pause" | "resume" | "archive" | "unarchive";
 
@@ -49,11 +49,13 @@ export function showRetryableError(input: {
 export async function runHubLifecycleAction(
   action: HubLifecycleAction,
   hub: { readonly id: ProjectId; readonly name: string },
+  originSession?: HostSession,
 ): Promise<boolean> {
-  const api = readNativeApi()?.projectAgent;
-  if (!api) return false;
+  const session = originSession ?? readHostSession();
+  if (!session) return false;
   const request = { requestId: crypto.randomUUID(), projectId: hub.id };
-  const done = await api[PROJECT_AGENT_METHODS[action]](request).then(
+  const change = session.call((api) => api.projectAgent[PROJECT_AGENT_METHODS[action]](request));
+  const done = await change.then(
     (overview) => {
       useProjectAgentSummariesStore.getState().applyOverview(overview);
       return true;
@@ -62,7 +64,7 @@ export async function runHubLifecycleAction(
       showRetryableError({
         title: t(FAILURE_TITLE_KEYS[action]),
         description: errorText(error),
-        retry: () => runHubLifecycleAction(action, hub),
+        retry: () => runHubLifecycleAction(action, hub, session),
       });
       return false;
     },
@@ -75,7 +77,7 @@ export async function runHubLifecycleAction(
         children: t("workspace:toast_undo"),
         onClick: () => {
           toastManager.close(toastId);
-          void runHubLifecycleAction("unarchive", hub);
+          void runHubLifecycleAction("unarchive", hub, session);
         },
       },
     });
@@ -83,7 +85,7 @@ export async function runHubLifecycleAction(
   return done;
 }
 
-export async function syncShellSnapshot(): Promise<void> {
-  const snapshot = await readNativeApi()?.orchestration.getShellSnapshot();
-  if (snapshot) useStore.getState().syncServerShellSnapshot(snapshot);
+export async function syncShellSnapshot(session: HostSession): Promise<void> {
+  const snapshot = await session.call((api) => api.orchestration.getShellSnapshot());
+  useStore.getState().syncServerShellSnapshot(snapshot);
 }
