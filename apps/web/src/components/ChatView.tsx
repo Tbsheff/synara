@@ -471,6 +471,11 @@ import {
   shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./chat/project/coordinatorSuggestions.logic";
+const GroupSettingsDialog = lazy(() =>
+  import("./chat/group/GroupSettingsDialog").then((module) => ({
+    default: module.GroupSettingsDialog,
+  })),
+);
 const LazyProjectPanel = lazy(() =>
   import("./chat/project/ProjectPanel").then((module) => ({ default: module.ProjectPanel })),
 );
@@ -7998,6 +8003,21 @@ const ChatView = memo(function ChatView({
                 if (!open) setCoordinatorSettingsSection(undefined);
               }}
             />
+          ) : null}
+          {externalProjectPanelManaged && activeProject && coordinatorSettingsOpen ? (
+            <Suspense fallback={null}>
+              <GroupSettingsDialog
+                key={activeProject.id}
+                open
+                mode="edit"
+                projectId={activeProject.id}
+                projectName={activeProjectDisplayName ?? activeProject.name}
+                workspacePath={activeProject.cwd}
+                defaultModelSelection={groupPanelDefaultModelSelection}
+                initialSection={coordinatorSettingsSection}
+                onOpenChange={setCoordinatorSettingsOpen}
+              />
+            </Suspense>
           ) : null}
           {projectPanelEnabled && (libraryPanelVisible || hasOpenedLibrary) ? (
             <Suspense fallback={null}>
