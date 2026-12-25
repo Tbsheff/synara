@@ -1,7 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { LIBRARY_REMOTE_URL_PATTERN, type LibraryCommit } from "@synara/contracts";
+import {
+  LIBRARY_REMOTE_URL_PATTERN,
+  ThreadId,
+  type LibraryCommit,
+  type LibrarySource,
+} from "@synara/contracts";
 import { Effect, Semaphore } from "effect";
 
 import { GitCommandError } from "../git/Errors.ts";
@@ -200,6 +205,103 @@ export function libraryHistory(
       });
     }
     return commits;
+  });
+}
+
+const LIBRARY_SOURCE_MAX_COMMITS = 5_000;
+const LIBRARY_SOURCE_MAX_BYTES = 8 * 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function parseLibraryAddSubject(
+  subject: string,
+  touchedPath: string,
+): Omit<LibrarySource, "relativePath"> | null {
+  if (subject === `Add ${touchedPath}`) {
+    return { addedBy: "user", threadId: null, threadTitle: null };
+  }
+  const segments = touchedPath.split("/");
+  const folder = segments[0] === "Artifacts" && segments.length > 2 ? segments[1]! : null;
+  for (let length = segments.length; length > 0; length -= 1) {
+    const prefix = `Add ${segments.slice(0, length).join("/")} from `;
+    if (!subject.startsWith(prefix)) continue;
+    const label = subject.slice(prefix.length).trim();
+    const suffix = /^(.*?)\s*\[([^[\]\s]+)\]$/.exec(label);
+    const suffixId = suffix?.[2] ?? "";
+    const suffixIsThreadId = UUID_PATTERN.test(suffixId) || encodeURIComponent(suffixId) === folder;
+    const folderId = folder !== null && UUID_PATTERN.test(folder) ? folder : null;
+    const threadId = suffixIsThreadId ? suffixId : folderId;
+    const title = suffixIsThreadId ? (suffix?.[1] ?? "") : label;
+    return {
+      addedBy: "thread",
+      threadId: threadId === null ? null : ThreadId.makeUnsafe(threadId),
+      threadTitle: title || null,
+    };
+  }
+  return null;
+}
+
+function parseNameStatus(tokens: readonly string[]) {
+  const changes: Array<{ status: string; from: string; touched: string }> = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const status = /^([AMTDRC])\d*$/.exec(tokens[index]!.trim())?.[1];
+    if (!status) continue;
+    const pathCount = status === "R" || status === "C" ? 2 : 1;
+    const from = tokens[index + 1];
+    const touched = tokens[index + pathCount];
+    index += pathCount;
+    if (from && touched && status !== "D") changes.push({ status, from, touched });
+  }
+  return changes;
+}
+
+export function readLibrarySources(
+  git: GitCoreShape,
+  root: string,
+): Effect.Effect<readonly LibrarySource[], GitCommandError> {
+  const read = (operation: string, args: readonly string[]) =>
+    git.execute({
+      operation,
+      cwd: root,
+      args,
+      env: LIBRARY_GIT_ENV,
+      maxOutputBytes: LIBRARY_SOURCE_MAX_BYTES,
+      outputMode: "truncate",
+    });
+  return Effect.gen(function* () {
+    const tracked = yield* read("library.sourceFiles", ["ls-files", "-z"]);
+    const log = yield* read("library.sources", [
+      "log",
+      `--max-count=${LIBRARY_SOURCE_MAX_COMMITS}`,
+      "--format=%x1e%s",
+      "--name-status",
+      "-M",
+      "-z",
+    ]);
+    const todayPathByPathAtCommit = new Map(
+      tracked.stdout
+        .split("\0")
+        .slice(0, -1)
+        .map((file) => [file, file]),
+    );
+    const sources: LibrarySource[] = [];
+    for (const record of log.stdout.split("\x1e").slice(1)) {
+      const [subject = "", ...tokens] = record.split("\0");
+      const renamed: Array<readonly [from: string, today: string]> = [];
+      for (const { status, from, touched } of parseNameStatus(tokens)) {
+        const today = todayPathByPathAtCommit.get(touched);
+        if (today === undefined) continue;
+        const source = parseLibraryAddSubject(subject, touched);
+        if (source) {
+          sources.push({ relativePath: today, ...source });
+          todayPathByPathAtCommit.delete(touched);
+        } else if (status === "R") {
+          todayPathByPathAtCommit.delete(touched);
+          renamed.push([from, today]);
+        }
+      }
+      for (const [from, today] of renamed) todayPathByPathAtCommit.set(from, today);
+    }
+    return sources;
   });
 }
 

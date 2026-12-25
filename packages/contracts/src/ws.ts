@@ -122,6 +122,11 @@ import {
   ProjectAgentResolveWorkerInput,
 } from "./projectAgent";
 import {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibrarySetPinnedInput,
+} from "./projectLibrary";
+import {
   MateStreamEvent,
   MatesCancelDelegationInput,
   MatesCardActionInput,
@@ -629,6 +634,9 @@ export const WS_METHODS = {
   projectAgentLibraryHistory: "projectAgent.library.history",
   projectAgentLibraryRestore: "projectAgent.library.restore",
   projectAgentLibraryStatus: "projectAgent.library.status",
+  projectAgentLibraryContext: "projectAgent.library.context",
+  projectAgentLibrarySetPinned: "projectAgent.library.setPinned",
+  projectAgentLibraryPlanUpload: "projectAgent.library.planUpload",
   projectAgentResolveWorker: "projectAgent.resolveWorker",
   subscribeProjectAgentEvents: "projectAgent.subscribe",
 
@@ -1033,6 +1041,9 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectAgentLibraryHistory, ProjectAgentLibraryHistoryInput),
   tagRequestBody(WS_METHODS.projectAgentLibraryRestore, ProjectAgentLibraryRestoreInput),
   tagRequestBody(WS_METHODS.projectAgentLibraryStatus, ProjectAgentLibraryStatusInput),
+  tagRequestBody(WS_METHODS.projectAgentLibraryContext, ProjectAgentLibraryContextInput),
+  tagRequestBody(WS_METHODS.projectAgentLibrarySetPinned, ProjectAgentLibrarySetPinnedInput),
+  tagRequestBody(WS_METHODS.projectAgentLibraryPlanUpload, ProjectAgentLibraryPlanUploadInput),
   tagRequestBody(WS_METHODS.projectAgentResolveWorker, ProjectAgentResolveWorkerInput),
   tagRequestBody(WS_METHODS.subscribeProjectAgentEvents, ProjectAgentSubscribeInput),
   tagRequestBody(WS_METHODS.matesList, MatesListInput),

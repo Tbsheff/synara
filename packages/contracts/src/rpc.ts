@@ -216,6 +216,14 @@ import {
   ProjectTask,
   ProjectThreadIndexEntry,
 } from "./projectAgent";
+import {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryContextResult,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibraryPlanUploadResult,
+  ProjectAgentLibrarySetPinnedInput,
+  ProjectAgentLibrarySetPinnedResult,
+} from "./projectLibrary";
 import { OpenInEditorInput } from "./editor";
 import {
   ExternalMcpCreateIntegrationInput,
@@ -2638,6 +2646,24 @@ export const WsProjectAgentLibraryStatusRpc = Rpc.make(WS_METHODS.projectAgentLi
   success: ProjectAgentLibraryStatusResult,
   error: WsRpcError,
 });
+export const WsProjectAgentLibraryContextRpc = Rpc.make(WS_METHODS.projectAgentLibraryContext, {
+  payload: ProjectAgentLibraryContextInput,
+  success: ProjectAgentLibraryContextResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentLibrarySetPinnedRpc = Rpc.make(WS_METHODS.projectAgentLibrarySetPinned, {
+  payload: ProjectAgentLibrarySetPinnedInput,
+  success: ProjectAgentLibrarySetPinnedResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentLibraryPlanUploadRpc = Rpc.make(
+  WS_METHODS.projectAgentLibraryPlanUpload,
+  {
+    payload: ProjectAgentLibraryPlanUploadInput,
+    success: ProjectAgentLibraryPlanUploadResult,
+    error: WsRpcError,
+  },
+);
 export const WsProjectAgentResolveWorkerRpc = Rpc.make(WS_METHODS.projectAgentResolveWorker, {
   payload: ProjectAgentResolveWorkerInput,
   success: ProjectAgentResolveWorkerResult,
@@ -3236,6 +3262,9 @@ export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentLibraryHistoryRpc,
   WsProjectAgentLibraryRestoreRpc,
   WsProjectAgentLibraryStatusRpc,
+  WsProjectAgentLibraryContextRpc,
+  WsProjectAgentLibrarySetPinnedRpc,
+  WsProjectAgentLibraryPlanUploadRpc,
   WsProjectAgentResolveWorkerRpc,
   WsSubscribeProjectAgentEventsRpc,
 );

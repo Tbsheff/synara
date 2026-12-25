@@ -1,4 +1,4 @@
-import type { LibraryEntry } from "@synara/contracts";
+import type { LibraryEntry, LibrarySource } from "@synara/contracts";
 
 import { getFileIconName } from "~/file-icons";
 
@@ -12,7 +12,7 @@ export interface LibrarySortState {
   readonly direction: LibrarySortDirection;
 }
 
-export const DEFAULT_LIBRARY_SORT: LibrarySortState = { key: "name", direction: "asc" };
+export const DEFAULT_LIBRARY_SORT: LibrarySortState = { key: "modifiedAt", direction: "desc" };
 
 export interface LibraryRow {
   readonly entry: LibraryEntry;
@@ -94,7 +94,7 @@ export function entryMatchesLibraryFilters(
 }
 
 export function nextLibrarySort(current: LibrarySortState, key: LibrarySortKey): LibrarySortState {
-  if (current.key !== key) return { key, direction: "asc" };
+  if (current.key !== key) return { key, direction: key === "name" ? "asc" : "desc" };
   return { key, direction: current.direction === "asc" ? "desc" : "asc" };
 }
 
@@ -163,6 +163,31 @@ export function flattenLibraryRows(input: {
   const rows: LibraryRow[] = [];
   flattenInto(rows, "", 0, input);
   return rows;
+}
+
+export type LiveTitleByDeliveryFolder = ReadonlyMap<string, string>;
+
+export type LibraryEntrySource =
+  | { readonly kind: "user" }
+  | { readonly kind: "thread"; readonly title: string | null };
+
+export const libraryDeliveryFolder = (threadId: string) =>
+  `Artifacts/${encodeURIComponent(threadId)}`;
+
+export function resolveLibraryEntrySource(
+  entry: Pick<LibraryEntry, "relativePath">,
+  sources: ReadonlyMap<string, LibrarySource>,
+  deliveryTitles: LiveTitleByDeliveryFolder,
+): LibraryEntrySource | null {
+  const source = sources.get(entry.relativePath);
+  if (source?.addedBy === "user") return { kind: "user" };
+  const [parent, thread, ...rest] = entry.relativePath.split("/");
+  const folderTitle = rest.length > 0 ? deliveryTitles.get(`${parent}/${thread}`) : undefined;
+  if (!source) return folderTitle ? { kind: "thread", title: folderTitle } : null;
+  const liveTitle = source.threadId
+    ? deliveryTitles.get(libraryDeliveryFolder(source.threadId))
+    : folderTitle;
+  return { kind: "thread", title: liveTitle ?? source.threadTitle };
 }
 
 export const DEFAULT_EXPANDED_DIRECTORIES: ReadonlySet<string> = new Set(["Artifacts"]);

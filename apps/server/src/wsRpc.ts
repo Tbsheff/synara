@@ -141,11 +141,14 @@ import {
   createLibraryDirectory,
   deleteLibraryEntry,
   ensureLibraryRepo,
+  listLibraryContext,
   listLibraryEntries,
+  planLibraryUpload,
   searchLibraryEntries,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
   resolveLibraryRoot,
+  setLibraryPin,
 } from "./projectAgent/libraryStore";
 import {
   commitLibraryChange,
@@ -3911,6 +3914,66 @@ const makeWsRpcHandlersLayer = () =>
               }),
             ),
             "Failed to load library status",
+          ),
+        [WS_METHODS.projectAgentLibraryContext]: (input) =>
+          rpcEffect(
+            withLibraryRootLock(
+              input.projectId,
+              Effect.gen(function* () {
+                const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                const context = yield* withLibraryQueue(
+                  root,
+                  ensureLibraryRepo(git, root, input.projectId, {
+                    isManaged: libraryIsManaged,
+                  }).pipe(Effect.andThen(listLibraryContext(git, root))),
+                );
+                return { root, ...context };
+              }),
+            ),
+            "Failed to load the hub library",
+          ),
+        [WS_METHODS.projectAgentLibrarySetPinned]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withLibraryRootLock(
+                  input.projectId,
+                  Effect.gen(function* () {
+                    const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                    const pins = yield* withLibraryQueue(
+                      root,
+                      ensureLibraryRepo(git, root, input.projectId, {
+                        isManaged: libraryIsManaged,
+                      }).pipe(
+                        Effect.andThen(setLibraryPin(root, input.relativePath, input.pinned)),
+                      ),
+                    );
+                    return { pins };
+                  }),
+                ),
+                "Failed to update the pinned files",
+              ),
+            ),
+          ),
+        [WS_METHODS.projectAgentLibraryPlanUpload]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withLibraryRootLock(
+                  input.projectId,
+                  Effect.gen(function* () {
+                    const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                    return yield* withLibraryQueue(
+                      root,
+                      ensureLibraryRepo(git, root, input.projectId, {
+                        isManaged: libraryIsManaged,
+                      }).pipe(Effect.andThen(planLibraryUpload(root, input))),
+                    );
+                  }),
+                ),
+                "Failed to check the upload",
+              ),
+            ),
           ),
         [WS_METHODS.projectAgentResolveWorker]: (input) =>
           rpcEffect(

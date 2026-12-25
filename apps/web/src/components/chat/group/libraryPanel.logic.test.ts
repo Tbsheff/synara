@@ -59,12 +59,12 @@ describe("sortLibraryEntries", () => {
     ).toEqual(["Alpha", "Beta", "zeta.md", "alpha.md"]);
   });
 
-  it("flips direction on repeat key and resets ascending on a new key", () => {
+  it("flips direction on repeat key and starts dates with the newest", () => {
     const asc = { key: "name", direction: "asc" } as const;
     expect(nextLibrarySort(asc, "name")).toEqual({ key: "name", direction: "desc" });
     expect(nextLibrarySort(asc, "modifiedAt")).toEqual({
       key: "modifiedAt",
-      direction: "asc",
+      direction: "desc",
     });
     expect(nextLibrarySort({ key: "name", direction: "desc" }, "name")).toEqual({
       key: "name",
