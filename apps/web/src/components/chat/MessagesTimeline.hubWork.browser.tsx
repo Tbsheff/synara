@@ -87,37 +87,23 @@ function Timeline() {
 }
 
 describe("Hub work in the coordinator transcript", () => {
-  it("keeps queued work and durable progress under the original request after the turn ends", async () => {
+  it("shows queued work as a quiet row under its request and opens the thread once it exists", async () => {
     onOpenThread.mockClear();
     const screen = await render(<Timeline />);
     try {
       await expect.element(page.getByText("Queued", { exact: true })).toBeInTheDocument();
       await expect.element(page.getByText("Waiting for a free thread slot")).toBeInTheDocument();
-      const request = document.querySelector('[data-chat-find-document-id="request-hub-work"]');
-      const card = document.querySelector('article[aria-label="Work: Fix login"]');
-      expect(request).not.toBeNull();
-      expect(card).not.toBeNull();
-      expect(card!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        request!.getBoundingClientRect().bottom,
+      await expect.element(page.getByRole("button", { name: /Fix login/ })).not.toBeInTheDocument();
+      const request = document.querySelector('[data-chat-find-document-id="request-hub-work"]')!;
+      const row = document.querySelector('[data-hub-work-row="hub-work-1"]')!;
+      expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        request.getBoundingClientRect().bottom,
       );
-      expect(
-        request!.compareDocumentPosition(card!) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
 
-      const title = page.getByText("Fix login", { exact: true });
-      const queuedLeft = title.element().getBoundingClientRect().left;
       await page.getByRole("button", { name: "Complete work" }).click();
-      await expect.element(page.getByText("Login repaired", { exact: true })).toBeInTheDocument();
-      expect(title.element().getBoundingClientRect().left).toBeCloseTo(queuedLeft);
-      const resultText = document.createRange();
-      resultText.selectNodeContents(page.getByText("Login repaired").element());
-      expect(resultText.getBoundingClientRect().left).toBeCloseTo(queuedLeft);
-      await page.getByRole("button", { name: "Show progress for Fix login" }).click();
-      await expect
-        .element(page.getByRole("listitem", { name: "Verify login: completed" }))
-        .toBeInTheDocument();
-      expect(document.querySelectorAll('article[aria-label="Work: Fix login"]')).toHaveLength(1);
-      await page.getByRole("button", { name: "Fix login", exact: true }).click();
+      await expect.element(page.getByText("Completed", { exact: true })).toBeInTheDocument();
+      expect(document.querySelectorAll('[data-hub-work-row="hub-work-1"]')).toHaveLength(1);
+      await page.getByRole("button", { name: /Fix login/ }).click();
       expect(onOpenThread).toHaveBeenCalledWith(workerId);
     } finally {
       await screen.unmount();

@@ -21,6 +21,8 @@ describe("AsyncUserInputCard", () => {
       <AsyncUserInputCard messageId={messageId} input={{ questions }} onRespond={onRespond} />,
     );
     await screen.getByRole("button", { name: "1 question", exact: true }).click();
+    await expect.element(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
+    await screen.getByRole("button", { name: /A/ }).first().click();
     await screen.getByRole("button", { name: "Send answer" }).click();
     await expect.element(screen.getByText("Answered", { exact: true })).toBeVisible();
     await screen.rerender(
@@ -55,7 +57,7 @@ describe("AsyncUserInputCard", () => {
     await capsule.click();
     await expect
       .element(screen.getByRole("button", { name: /On launch/ }))
-      .toHaveAttribute("aria-pressed", "true");
+      .toHaveAttribute("aria-pressed", "false");
     expect(onRespond).not.toHaveBeenCalled();
     await screen.getByRole("button", { name: /On reconnect/ }).click();
     await screen.getByRole("button", { name: "Next", exact: true }).click();
@@ -167,7 +169,7 @@ describe("AsyncUserInputCard", () => {
       .toHaveAttribute("aria-pressed", "true");
     await expect
       .element(screen.getByRole("button", { name: /Gamma/ }))
-      .toHaveAttribute("aria-pressed", "true");
+      .toHaveAttribute("aria-pressed", "false");
     await screen.getByRole("textbox", { name: "Conversation composer" }).fill("123");
     await expect
       .element(screen.getByRole("button", { name: /Beta/ }))

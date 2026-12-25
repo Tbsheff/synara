@@ -37,7 +37,7 @@ function makeWorkItem(overrides: Partial<HubWorkItem> = {}): HubWorkItem {
 }
 
 describe("HubWorkItemCard", () => {
-  it("keeps the row flat with aligned, separately focusable controls", async () => {
+  it("renders a quiet card container with aligned, separately focusable controls and link affordance", async () => {
     const onOpenThread = vi.fn();
     const screen = await render(
       <div className="dark w-[640px] bg-background p-4">
@@ -67,12 +67,13 @@ describe("HubWorkItemCard", () => {
       const toggleEl = toggleButton.element() as HTMLElement;
       const titleEl = titleButton.element() as HTMLElement;
       const titleTextEl = titleEl.querySelector("span")!;
-      const statusEl = statusLabel.element().parentElement!;
+      const statusEl = statusLabel.element().parentElement!.parentElement!;
 
       const cardStyle = getComputedStyle(cardEl);
-      expect(cardStyle.boxShadow).toBe("none");
-      expect(cardStyle.borderTopWidth).toBe("0px");
-      expect(cardStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(cardEl.dataset.interactive).toBe("true");
+      expect(cardStyle.boxShadow).not.toBe("none");
+      expect(Number.parseFloat(cardStyle.borderTopLeftRadius)).toBeGreaterThanOrEqual(8);
+      expect(titleEl.querySelector("svg")).not.toBeNull();
 
       const titleRect = titleEl.getBoundingClientRect();
       const titleTextRect = titleTextEl.getBoundingClientRect();
@@ -122,6 +123,34 @@ describe("HubWorkItemCard", () => {
     }
   });
 
+  it("distinguishes non-clickable queued cards from clickable thread cards", async () => {
+    const screen = await render(
+      <div className="w-[480px] bg-background p-4">
+        <HubWorkItemCard
+          item={makeWorkItem({
+            title: "Queued build",
+            workerThreadId: null,
+            state: "queued",
+            queueReason: "Waiting for an available worker slot",
+            progress: null,
+          })}
+          onOpenThread={() => {}}
+        />
+      </div>,
+    );
+    try {
+      const cardEl = document.querySelector<HTMLElement>(
+        'article[aria-label="Work: Queued build"]',
+      )!;
+      expect(cardEl.dataset.tone).toBe("quiet");
+      expect(cardEl.dataset.interactive).toBeUndefined();
+      expect(cardEl.querySelector("button")).toBeNull();
+      await expect.element(page.getByText("Waiting for an available worker slot")).toBeVisible();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("wraps long titles in narrow containers and keeps status on the first line", async () => {
     const screen = await render(
       <div className="dark w-[260px] bg-background p-2">
@@ -139,7 +168,8 @@ describe("HubWorkItemCard", () => {
       const cardEl = document.querySelector<HTMLElement>("article")!;
       const titleEl = cardEl.querySelectorAll<HTMLElement>("button")[1]!;
       const titleTextEl = titleEl.querySelector("span")!;
-      const statusEl = page.getByText("Waiting on you", { exact: true }).element().parentElement!;
+      const statusEl = page.getByText("Waiting on you", { exact: true }).element()
+        .parentElement!.parentElement!;
 
       const cardRect = cardEl.getBoundingClientRect();
       const titleRect = titleEl.getBoundingClientRect();
