@@ -115,6 +115,8 @@ vi.mock("~/nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => harness.api,
   ensureNativeApi: () => harness.api,
+  onNativeApiServerCapabilitiesChange: () => () => undefined,
+  readNativeApiServerCapability: () => false,
 }));
 
 vi.mock("~/components/PluginLibrary", () => ({

@@ -3765,9 +3765,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
     forget: (input, principal) =>
       Effect.gen(function* () {
         yield* requireProjectAccess(principal, input.projectId);
-        if (principal.kind === "user" || principal.kind === "unmanaged") {
+        if (principal.kind === "unmanaged") {
           return yield* Effect.fail(
-            fail("Only hub threads and the coordinator can remove hub memory.", "forbidden"),
+            fail("Only the user and this hub's threads can remove hub memory.", "forbidden"),
           );
         }
         const existingReceipt = yield* replayReceipt(
@@ -3780,15 +3780,34 @@ export const makeProjectAgentService = Effect.gen(function* () {
           try: () => normalizeProjectDocumentPath(input.path),
           catch: () => fail(`Memory path "${input.path}" is not a valid document path.`, "invalid"),
         });
-        if (!GROUP_MEMORY_NOTE_PATTERN.test(logicalPath)) {
+        if (logicalPath.toLowerCase() === MEMORY_AUTO_DOCUMENT_PATH.toLowerCase()) {
+          return yield* Effect.fail(fail("The memory index cannot be deleted.", "forbidden"));
+        }
+        const removable =
+          principal.kind === "user"
+            ? isMemoryDocumentPath(logicalPath)
+            : GROUP_MEMORY_NOTE_PATTERN.test(logicalPath);
+        if (!removable) {
           return yield* Effect.fail(
-            fail(`Only hub memory notes (memory/<date>-<slug>.md) can be forgotten.`, "forbidden"),
+            fail(
+              principal.kind === "user"
+                ? "Only files in this hub's memory can be deleted here."
+                : "Only hub memory notes (memory/<date>-<slug>.md) can be forgotten.",
+              "forbidden",
+            ),
           );
         }
         const head = yield* repository
           .getDocumentHead(input.projectId, logicalPath)
           .pipe(Effect.mapError(toServiceError("Failed to load hub memory.")));
+        const dropIndexEntry = updateMemoryIndex({
+          projectId: input.projectId,
+          logicalPath,
+          title: "",
+          summary: null,
+        });
         if (Option.isNone(head)) {
+          yield* dropIndexEntry;
           const result = { deleted: false };
           yield* storeReceipt(input.requestId, input.projectId, "forget", result);
           return result;
@@ -3803,17 +3822,15 @@ export const makeProjectAgentService = Effect.gen(function* () {
             }),
           catch: toServiceError("Failed to remove the memory mirror file."),
         });
-        yield* updateMemoryIndex({
-          projectId: input.projectId,
-          logicalPath,
-          title: "",
-          summary: null,
-        });
+        yield* dropIndexEntry;
         yield* appendActivity({
           projectId: input.projectId,
           kind: "document-written",
-          actorKind: principal.kind === "coordinator" ? "coordinator" : "worker",
-          actorThreadId: principal.threadId,
+          actorKind:
+            principal.kind === "user" || principal.kind === "coordinator"
+              ? principal.kind
+              : "worker",
+          actorThreadId: principal.kind === "user" ? null : principal.threadId,
           goalId: null,
           taskId: principal.kind === "worker" ? principal.taskId : null,
           source: null,

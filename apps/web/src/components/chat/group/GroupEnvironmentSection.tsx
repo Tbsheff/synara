@@ -25,6 +25,7 @@ import { useStore } from "~/store";
 import { useWorkspacePathsStore } from "~/workspacePathsStore";
 
 import { GroupLinkProjectDialog } from "./GroupLinkProjectDialog";
+import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
 import type { GroupSettingsDraft } from "./groupSettingsDialog.logic";
 import { useTranslation } from "~/i18n";
 
@@ -32,11 +33,13 @@ export function GroupEnvironmentSection(props: {
   readonly workspacePath: string;
   readonly draft: GroupSettingsDraft;
   readonly agent: ReturnType<typeof useProjectAgent>;
+  readonly libraryPath: HubTextFieldControl;
+  readonly libraryRemoteUrl: HubTextFieldControl;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
 }) {
   const { t } = useTranslation();
 
-  const { draft, onChange } = props;
+  const { draft, libraryPath, libraryRemoteUrl, onChange } = props;
   const projects = useStore((state) => state.projects);
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const [linkPickerOpen, setLinkPickerOpen] = useState(false);
@@ -190,13 +193,14 @@ export function GroupEnvironmentSection(props: {
                   {t("workspace:change")}
                 </Button>
               ) : (
-                <Input
-                  value={draft.libraryPath}
-                  onChange={(event) => onChange({ libraryPath: event.target.value })}
-                  placeholder={t("workspace:absolutePath")}
-                  aria-label={t("workspace:libraryLocation")}
-                  className="w-full sm:w-64"
-                />
+                <GroupTextFieldFrame control={libraryPath} className="w-full sm:w-64">
+                  <Input
+                    value={libraryPath.value}
+                    onChange={(event) => libraryPath.onChange(event.target.value)}
+                    placeholder={t("workspace:absolutePath")}
+                    aria-label={t("workspace:libraryLocation")}
+                  />
+                </GroupTextFieldFrame>
               )
             }
           />
@@ -205,13 +209,14 @@ export function GroupEnvironmentSection(props: {
             title="workspace:gitRemote"
             description="workspace:remoteTheLibraryPushesTo"
             control={
-              <Input
-                value={draft.libraryRemoteUrl}
-                onChange={(event) => onChange({ libraryRemoteUrl: event.target.value })}
-                placeholder="https://…"
-                aria-label={t("workspace:libraryGitRemote")}
-                className="w-full sm:w-64"
-              />
+              <GroupTextFieldFrame control={libraryRemoteUrl} className="w-full sm:w-64">
+                <Input
+                  value={libraryRemoteUrl.value}
+                  onChange={(event) => libraryRemoteUrl.onChange(event.target.value)}
+                  placeholder="https://…"
+                  aria-label={t("workspace:libraryGitRemote")}
+                />
+              </GroupTextFieldFrame>
             }
           />
           <SettingsRow

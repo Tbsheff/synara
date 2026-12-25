@@ -2476,12 +2476,6 @@ it.effect("gates the new hub tools by principal kind", () => {
         service.remember({ requestId: "req-u-remember", projectId: groupId, note: "x" }, user),
       ),
       yield* Effect.exit(
-        service.forget(
-          { requestId: "req-u-forget", projectId: groupId, path: "memory/2026-01-01-x.md" },
-          user,
-        ),
-      ),
-      yield* Effect.exit(
         service.linkRepository(
           { requestId: "req-u-link", projectId: groupId, linkedProjectId: ordinaryId },
           user,
@@ -2644,6 +2638,71 @@ it.effect("remember writes a dated note + MEMORY.md line and dedupes repeats", (
       coordinator,
     );
     assert.equal(missing.deleted, false);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("only the user can delete any memory file, and never the index", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const repository = yield* ProjectAgentRepository;
+    yield* configureTestGroup(service, "req-forget-setup");
+    const user = { kind: "user" as const };
+    const config = Option.getOrThrow(yield* repository.getConfig(groupId));
+    const coordinator = {
+      kind: "coordinator" as const,
+      threadId: config.coordinatorThreadId,
+      projectId: groupId,
+    };
+    const worker = {
+      kind: "worker" as const,
+      threadId: ThreadId.makeUnsafe("forget-worker"),
+      projectId: groupId,
+      taskId: null,
+    };
+    const userNote = "memory/notes/releases.md";
+    yield* service.writeDocument(
+      {
+        requestId: "req-forget-write",
+        projectId: groupId,
+        logicalPath: userNote,
+        content: "# Releases\nReleases go out on Tuesdays.\n",
+      },
+      user,
+    );
+    const forget = (
+      requestId: string,
+      path: string,
+      principal: Parameters<typeof service.forget>[1],
+    ) => service.forget({ requestId, projectId: groupId, path }, principal);
+
+    for (const [index, principal] of [
+      coordinator,
+      worker,
+      { ...worker, kind: "unmanaged" as const },
+      { ...worker, projectId: ordinaryId },
+    ].entries()) {
+      const denied = yield* Effect.flip(forget(`req-forget-denied-${index}`, userNote, principal));
+      assert.equal(denied.code, "forbidden");
+    }
+    for (const [index, path] of [
+      "memory/MEMORY.md",
+      "memory/./memory.md",
+      "instructions.md",
+      "docs/project-bot.md",
+    ].entries()) {
+      const denied = yield* Effect.flip(forget(`req-forget-guard-${index}`, path, user));
+      assert.equal(denied.code, "forbidden");
+    }
+    assert.equal(Option.isSome(yield* repository.getDocumentHead(groupId, userNote)), true);
+
+    assert.deepEqual(yield* forget("req-forget-user", userNote, user), { deleted: true });
+    assert.equal(Option.isNone(yield* repository.getDocumentHead(groupId, userNote)), true);
+    const packet = yield* service.formatContextPacketForTurn(config.coordinatorThreadId);
+    assert.equal(packet.includes("Hub memory index"), true);
+    assert.equal(packet.includes(userNote), false);
+    assert.equal(packet.includes("Releases go out on Tuesdays"), false);
+    assert.deepEqual(yield* forget("req-forget-again", userNote, user), { deleted: false });
   }).pipe(Effect.provide(harness.layer));
 });
 

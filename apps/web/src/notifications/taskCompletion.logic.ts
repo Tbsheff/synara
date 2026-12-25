@@ -1,3 +1,11 @@
+import {
+  DEFAULT_HUB_SETTINGS,
+  type HubNotificationSettings,
+  type ProjectAgentSummary,
+  type ProjectId,
+  type ServerSettings,
+  type ThreadId,
+} from "@synara/contracts";
 import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 import {
   defaultTerminalTitleForCliKind,
@@ -89,6 +97,63 @@ export interface TerminalAttentionCandidate {
 }
 
 type ThreadSessionStatus = ThreadSession["status"];
+
+export interface HubMembership {
+  readonly hubId: ProjectId;
+  readonly isCoordinator: boolean;
+}
+
+export type HubMembershipLookup = (
+  thread: Pick<Thread, "id" | "projectId" | "parentThreadId">,
+) => HubMembership | null;
+
+export function createHubMembershipLookup(
+  summaries: Iterable<ProjectAgentSummary>,
+): HubMembershipLookup {
+  const membershipByThreadId = new Map<ThreadId, HubMembership>();
+  const hubIds = new Set<ProjectId>();
+  for (const summary of summaries) {
+    if (!summary.configured) continue;
+    const hubId = summary.projectId;
+    hubIds.add(hubId);
+    for (const threadId of summary.memberThreadIds ?? []) {
+      membershipByThreadId.set(threadId, { hubId, isCoordinator: false });
+    }
+    if (summary.coordinatorThreadId) {
+      membershipByThreadId.set(summary.coordinatorThreadId, { hubId, isCoordinator: true });
+    }
+  }
+  return (thread) => {
+    const own = membershipByThreadId.get(thread.id);
+    if (own) return own;
+    const parent = thread.parentThreadId ? membershipByThreadId.get(thread.parentThreadId) : null;
+    if (parent) return { hubId: parent.hubId, isCoordinator: false };
+    return hubIds.has(thread.projectId) ? { hubId: thread.projectId, isCoordinator: false } : null;
+  };
+}
+
+export type HubNotificationEvent = "finished-turn" | "failed" | "needs-input";
+
+function hubNotificationSettingFor(
+  event: HubNotificationEvent,
+  membership: HubMembership,
+): keyof HubNotificationSettings {
+  if (event === "failed") return "errors";
+  if (event === "needs-input") return "needsInput";
+  return membership.isCoordinator ? "coordinatorPosts" : "everyTurn";
+}
+
+export function hubAllowsNotification(input: {
+  readonly event: HubNotificationEvent;
+  readonly membership: HubMembership;
+  readonly hubs: ServerSettings["hubs"] | undefined;
+}): boolean {
+  const hub = input.hubs?.[input.membership.hubId] ?? DEFAULT_HUB_SETTINGS;
+  const wanted = hub.notifications[hubNotificationSettingFor(input.event, input.membership)];
+  const coordinatorTurnCountsAsAnyTurn =
+    input.event === "finished-turn" && hub.notifications.everyTurn;
+  return wanted || coordinatorTurnCountsAsAnyTurn;
+}
 
 export function shouldShowThreadNotificationToast(input: {
   threadId: Thread["id"];
@@ -287,6 +352,45 @@ export function collectCompletedThreadCandidates(
   }
 
   return candidates;
+}
+
+export interface FailedThreadCandidate {
+  threadId: Thread["id"];
+  title: string;
+  failureKey: string;
+  failedAt: string;
+  reason: string | null;
+}
+
+function threadFailure(thread: Thread): FailedThreadCandidate | null {
+  const turn = thread.latestTurn;
+  const turnFailed = turn?.state === "error";
+  const sessionFailed =
+    turn?.state !== "running" && thread.session?.orchestrationStatus === "error";
+  if (!turnFailed && !sessionFailed) return null;
+  const failedAt = (turnFailed ? turn.completedAt : null) ?? thread.session?.updatedAt;
+  if (!failedAt) return null;
+  return {
+    threadId: thread.id,
+    title: thread.title,
+    failureKey: `${thread.id}:${turn?.turnId ?? "session"}`,
+    failedAt,
+    reason: summarizeAssistantText(thread.session?.lastError ?? thread.error ?? ""),
+  };
+}
+
+export function collectFailedThreadCandidates(
+  previousThreads: readonly Thread[],
+  nextThreads: readonly Thread[],
+): FailedThreadCandidate[] {
+  const previousById = new Map(previousThreads.map((thread) => [thread.id, thread] as const));
+  return nextThreads.flatMap((thread) => {
+    const previous = previousById.get(thread.id);
+    if (!previous || previous === thread || thread.snoozedUntil != null) return [];
+    const failure = threadFailure(thread);
+    if (!failure || threadFailure(previous)?.failureKey === failure.failureKey) return [];
+    return [failure];
+  });
 }
 
 // completedAt is excluded: later events rewrite it with slightly different timestamps, and a turn completes once.
@@ -538,6 +642,16 @@ export function buildTaskCompletionCopy(candidate: CompletedThreadCandidate): {
   return {
     title: threadLabel,
     body: candidate.assistantSummary || t("common:finishedWorking"),
+  };
+}
+
+export function buildThreadFailedCopy(candidate: FailedThreadCandidate): {
+  title: string;
+  body: string;
+} {
+  return {
+    title: candidate.title.trim() || t("workspace:searchPalette_untitledThread"),
+    body: candidate.reason ?? t("workspace:hubNotifyThreadFailed"),
   };
 }
 

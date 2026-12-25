@@ -80,6 +80,7 @@ import {
   WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
@@ -280,6 +281,8 @@ import { getProviderUsageSnapshot } from "./providerUsageSnapshot";
 import { ProfileStatsQuery } from "./profileStats";
 import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
+import { HubUsageQuery } from "./projectAgent/hubUsage";
+import { makeHubSettingsRpcHandlers } from "./wsHubSettingsRpc";
 import { CanvasMediaQuery } from "./canvasMediaQuery";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
@@ -395,6 +398,9 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 // A separate handler layer: one more method in the group above exceeds TypeScript's instantiation limit.
 const AdmittedWsSwarmRpcGroup = WsSwarmRpcGroup.middleware(WsRequestAdmissionMiddleware);
+const AdmittedWsHubSettingsRpcGroup = WsHubSettingsRpcGroup.middleware(
+  WsRequestAdmissionMiddleware,
+);
 
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
@@ -4202,10 +4208,22 @@ const makeWsSwarmRpcHandlersLayer = () =>
     }),
   );
 
+const makeWsHubSettingsRpcHandlersLayer = () =>
+  AdmittedWsHubSettingsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      return makeHubSettingsRpcHandlers({
+        projectAgent: yield* ProjectAgentService,
+        hubUsage: yield* HubUsageQuery,
+        toRpcError: toWsRpcError,
+      });
+    }),
+  );
+
 export const makeWsRpcLayer = () =>
   Layer.mergeAll(
     makeWsRpcHandlersLayer(),
     makeWsSwarmRpcHandlersLayer(),
+    makeWsHubSettingsRpcHandlersLayer(),
     wsRequestAdmissionMiddlewareLayer,
   );
 
@@ -4223,7 +4241,7 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     yield* Effect.scope,
   );
   return yield* RpcServer.toHttpEffectWebsocket(
-    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup),
+    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup).merge(AdmittedWsHubSettingsRpcGroup),
     {
       spanPrefix: "ws.rpc",
       spanAttributes: {

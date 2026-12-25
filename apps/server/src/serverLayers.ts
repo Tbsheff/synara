@@ -69,6 +69,7 @@ import { AutomationRepositoryLive } from "./persistence/Layers/AutomationReposit
 import { TodoRepositoryLive } from "./persistence/Layers/TodoRepository";
 import { TodoServiceLive } from "./todo/Layers/TodoService";
 import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRepository";
+import { HubUsageQueryLive } from "./projectAgent/hubUsage";
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
 import { MateReactorLive } from "./mates/Layers/MateReactor";
@@ -144,6 +145,7 @@ export function makeServerRuntimeServicesLayer(
     ProfileStatsQueryLive,
     RecapStatsQueryLive,
     UsageAnalyticsQueryLive,
+    HubUsageQueryLive,
     ThreadSearchQueryLive,
     CanvasMediaQueryLive,
     OrchestrationLayerLive,

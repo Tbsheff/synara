@@ -21,6 +21,7 @@ import {
   CanvasChatSelectionInput,
   CanvasTurnActivityInput,
 } from "./canvasLibrary";
+import { HubUsageInput } from "./hubUsage";
 import {
   AccountSaveInboxRecapInput,
   ListSavedInboxRecapsInput,
@@ -107,6 +108,7 @@ import {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
   ProjectAgentBackfillInput,
   ProjectAgentListThreadIndexInput,
   ProjectAgentListEvidenceInput,
@@ -616,6 +618,8 @@ export const WS_METHODS = {
   projectAgentListDocuments: "projectAgent.listDocuments",
   projectAgentReadDocument: "projectAgent.readDocument",
   projectAgentWriteDocument: "projectAgent.writeDocument",
+  projectAgentForget: "projectAgent.forget",
+  projectAgentGetUsage: "projectAgent.getUsage",
   projectAgentExportDocuments: "projectAgent.exportDocuments",
   projectAgentRefreshDigest: "projectAgent.refreshDigest",
   projectAgentPauseGroup: "projectAgent.pause",
@@ -1021,6 +1025,8 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectAgentListDocuments, ProjectAgentListDocumentsInput),
   tagRequestBody(WS_METHODS.projectAgentReadDocument, ProjectAgentReadDocumentInput),
   tagRequestBody(WS_METHODS.projectAgentWriteDocument, ProjectAgentWriteDocumentInput),
+  tagRequestBody(WS_METHODS.projectAgentForget, ProjectAgentForgetInput),
+  tagRequestBody(WS_METHODS.projectAgentGetUsage, HubUsageInput),
   tagRequestBody(WS_METHODS.projectAgentExportDocuments, ProjectAgentExportDocumentsInput),
   tagRequestBody(WS_METHODS.projectAgentRefreshDigest, ProjectAgentRefreshDigestInput),
   tagRequestBody(WS_METHODS.projectAgentPauseGroup, ProjectAgentGroupControlInput),

@@ -32,6 +32,7 @@ import type {
   CanvasTurnActivityInput,
   CanvasTurnActivityResult,
 } from "./canvasLibrary";
+import type { HubUsageInput, HubUsageResult } from "./hubUsage";
 import type {
   AccountSaveInboxRecapInput,
   SavedInboxRecap,
@@ -175,6 +176,8 @@ import type {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
+  ProjectAgentForgetResult,
   ProjectAgentBackfillInput,
   ProjectAgentListThreadIndexInput,
   ProjectAgentListThreadIndexResult,
@@ -1992,6 +1995,8 @@ export interface NativeApi {
     ) => Promise<ProjectAgentListDocumentsResult>;
     readDocument: (input: ProjectAgentReadDocumentInput) => Promise<ProjectAgentReadDocumentResult>;
     writeDocument: (input: ProjectAgentWriteDocumentInput) => Promise<ProjectDocumentRevision>;
+    forget: (input: ProjectAgentForgetInput) => Promise<ProjectAgentForgetResult>;
+    getUsage: (input: HubUsageInput) => Promise<HubUsageResult>;
     exportDocuments: (
       input: ProjectAgentExportDocumentsInput,
     ) => Promise<ProjectAgentExportDocumentsResult>;

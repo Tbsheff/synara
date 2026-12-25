@@ -32,6 +32,7 @@ import {
   CanvasTurnActivityInput,
   CanvasTurnActivityResult,
 } from "./canvasLibrary";
+import { HubUsageInput, HubUsageResult } from "./hubUsage";
 import {
   ServerDesktopUpdateInput,
   ServerDesktopUpdateResult,
@@ -190,6 +191,8 @@ import {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
+  ProjectAgentForgetResult,
   ProjectAgentBackfillInput,
   ProjectAgentDeleteGroupInput,
   ProjectAgentDeleteGroupResult,
@@ -2601,6 +2604,16 @@ export const WsProjectAgentWriteDocumentRpc = Rpc.make(WS_METHODS.projectAgentWr
   success: ProjectDocumentRevision,
   error: WsRpcError,
 });
+export const WsProjectAgentForgetRpc = Rpc.make(WS_METHODS.projectAgentForget, {
+  payload: ProjectAgentForgetInput,
+  success: ProjectAgentForgetResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentGetUsageRpc = Rpc.make(WS_METHODS.projectAgentGetUsage, {
+  payload: HubUsageInput,
+  success: HubUsageResult,
+  error: WsRpcError,
+});
 export const WsProjectAgentExportDocumentsRpc = Rpc.make(WS_METHODS.projectAgentExportDocuments, {
   payload: ProjectAgentExportDocumentsInput,
   success: ProjectAgentExportDocumentsResult,
@@ -3208,6 +3221,11 @@ export const WsSwarmStopRpc = Rpc.make(WS_METHODS.swarmStop, {
   error: WsRpcError,
 });
 export const WsSwarmRpcGroup = RpcGroup.make(WsSwarmGetRpc, WsSwarmResolveRpc, WsSwarmStopRpc);
+
+export const WsHubSettingsRpcGroup = RpcGroup.make(
+  WsProjectAgentForgetRpc,
+  WsProjectAgentGetUsageRpc,
+);
 
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,

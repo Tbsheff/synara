@@ -1092,6 +1092,8 @@ export function createWsNativeApi(): NativeApi {
       listDocuments: (input) => executionRequest(WS_METHODS.projectAgentListDocuments, input),
       readDocument: (input) => executionRequest(WS_METHODS.projectAgentReadDocument, input),
       writeDocument: (input) => executionRequest(WS_METHODS.projectAgentWriteDocument, input),
+      forget: (input) => executionRequest(WS_METHODS.projectAgentForget, input),
+      getUsage: (input) => executionRequest(WS_METHODS.projectAgentGetUsage, input),
       exportDocuments: (input) => executionRequest(WS_METHODS.projectAgentExportDocuments, input),
       refreshDigest: (input) => executionRequest(WS_METHODS.projectAgentRefreshDigest, input),
       library: {

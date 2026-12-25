@@ -1,4 +1,5 @@
 import {
+  DEFAULT_HUB_SETTINGS,
   EventId,
   ProjectId,
   ThreadId,
@@ -19,6 +20,12 @@ import {
   ProviderCommandReactor,
   type ProviderCommandReactorShape,
 } from "../Services/ProviderCommandReactor.ts";
+import { ProjectAgentServiceError } from "../../projectAgent/Errors.ts";
+import type { ProjectAgentPrincipal } from "../../projectAgent/principal.ts";
+import {
+  ProjectAgentService,
+  type ProjectAgentServiceShape,
+} from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { OrchestrationCommandInvariantError } from "../Errors.ts";
 import {
@@ -96,6 +103,19 @@ const fixture = (
     let failStream = false;
     let deliveryBlocked = false;
     let deliveryReadFailed = false;
+    let principal: ProjectAgentPrincipal | null = {
+      kind: "unmanaged",
+      threadId: initial.id,
+      projectId: initial.projectId,
+    };
+    const projectAgent = {
+      resolvePrincipalForThread: () =>
+        principal
+          ? Effect.succeed(principal)
+          : Effect.fail(
+              new ProjectAgentServiceError({ message: "Database is busy.", code: "invalid" }),
+            ),
+    } as unknown as ProjectAgentServiceShape;
     const providerCommands = {
       listBlockingDeliveries: () =>
         deliveryReadFailed
@@ -180,6 +200,7 @@ const fixture = (
     } as unknown as ProjectionSnapshotQueryShape;
     const layer = makeUsageLimitRecoveryReactorLive().pipe(
       Layer.provide(Layer.succeed(ProviderCommandReactor, providerCommands)),
+      Layer.provide(Layer.succeed(ProjectAgentService, projectAgent)),
       Layer.provide(Layer.succeed(OrchestrationEngineService, engine)),
       Layer.provide(Layer.succeed(ProjectionSnapshotQuery, query)),
       Layer.provideMerge(ServerSettingsService.layerTest(settings)),
@@ -195,6 +216,9 @@ const fixture = (
       },
       setDeliveryReadFailed: (value: boolean) => {
         deliveryReadFailed = value;
+      },
+      setPrincipal: (value: ProjectAgentPrincipal | null) => {
+        principal = value;
       },
       setBlocked: (value: boolean) => {
         blocked = value;
@@ -435,4 +459,105 @@ it.effect(
         );
       }).pipe(Effect.provide(state.layer), Effect.scoped);
     }),
+);
+
+const HUB_ID = ProjectId.makeUnsafe("usage-limit-hub");
+const hubWorker: ProjectAgentPrincipal = {
+  kind: "worker",
+  threadId: ThreadId.makeUnsafe("usage-limit-thread"),
+  projectId: HUB_ID,
+  taskId: null,
+};
+const hubSettings = (autoContinueAfterUsageLimits: boolean): Partial<ServerSettings> => ({
+  autoResumeAfterUsageLimits: true,
+  hubs: { [HUB_ID]: { ...DEFAULT_HUB_SETTINGS, autoContinueAfterUsageLimits } },
+});
+
+it.effect("continues a hub worker from a linked repository while its hub setting is on", () =>
+  Effect.gen(function* () {
+    const wait = recovery(new Date(Date.now() - 1_000).toISOString());
+    const state = yield* fixture(thread(wait), hubSettings(true));
+    state.setPrincipal(hubWorker);
+    yield* Effect.gen(function* () {
+      yield* (yield* UsageLimitRecoveryReactor).start();
+      yield* drain;
+      assert.deepStrictEqual(
+        state.commands.map((command) => command.type),
+        ["thread.usage-limit.resume"],
+      );
+    }).pipe(Effect.provide(state.layer), Effect.scoped);
+  }),
+);
+
+it.effect("cancels the wait of a hub worker from a linked repository while its hub is off", () =>
+  Effect.gen(function* () {
+    const wait = recovery(new Date(Date.now() - 1_000).toISOString());
+    const state = yield* fixture(thread(wait), hubSettings(false));
+    state.setPrincipal(hubWorker);
+    yield* Effect.gen(function* () {
+      yield* (yield* UsageLimitRecoveryReactor).start();
+      yield* drain;
+      assert.deepStrictEqual(
+        state.commands.map((command) => command.type),
+        ["thread.usage-limit.cancel"],
+      );
+    }).pipe(Effect.provide(state.layer), Effect.scoped);
+  }),
+);
+
+it.effect("keeps continuing threads outside a hub whose setting is off", () =>
+  Effect.gen(function* () {
+    const wait = recovery(new Date(Date.now() - 1_000).toISOString());
+    const state = yield* fixture(thread(wait), hubSettings(false));
+    state.setPrincipal({ ...hubWorker, projectId: ProjectId.makeUnsafe("another-hub") });
+    yield* Effect.gen(function* () {
+      yield* (yield* UsageLimitRecoveryReactor).start();
+      yield* drain;
+      assert.strictEqual(state.commands[0]?.type, "thread.usage-limit.resume");
+    }).pipe(Effect.provide(state.layer), Effect.scoped);
+  }),
+);
+
+it.effect("a quick hub off and on still cancels the pending wait", () =>
+  Effect.gen(function* () {
+    const wait = recovery(new Date(Date.now() + 3_600_000).toISOString());
+    const state = yield* fixture(thread(wait));
+    state.setPrincipal(hubWorker);
+    yield* Effect.gen(function* () {
+      yield* (yield* UsageLimitRecoveryReactor).start();
+      const settings = yield* ServerSettingsService;
+      yield* drain;
+      yield* settings.updateSettings({
+        hubs: { [HUB_ID]: { autoContinueAfterUsageLimits: false } },
+      });
+      yield* settings.updateSettings({
+        hubs: { [HUB_ID]: { autoContinueAfterUsageLimits: true } },
+      });
+      yield* drain;
+      assert.deepStrictEqual(
+        state.commands.map((command) => command.type),
+        ["thread.usage-limit.cancel"],
+      );
+    }).pipe(Effect.provide(state.layer), Effect.scoped);
+  }),
+);
+
+it.effect("holds a wait while its hub cannot be resolved instead of continuing it", () =>
+  Effect.gen(function* () {
+    const wait = recovery(new Date(Date.now() - 1_000).toISOString());
+    const state = yield* fixture(thread(wait), hubSettings(false));
+    state.setPrincipal(null);
+    yield* Effect.gen(function* () {
+      yield* (yield* UsageLimitRecoveryReactor).start();
+      yield* drain;
+      assert.strictEqual(state.commands.length, 0);
+      state.setPrincipal(hubWorker);
+      yield* TestClock.adjust("5 seconds");
+      yield* drain;
+      assert.deepStrictEqual(
+        state.commands.map((command) => command.type),
+        ["thread.usage-limit.cancel"],
+      );
+    }).pipe(Effect.provide(state.layer), Effect.scoped);
+  }),
 );
