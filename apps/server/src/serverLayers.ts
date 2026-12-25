@@ -5,6 +5,7 @@ import { OrchestrationCommandReceiptRepositoryLive } from "./persistence/Layers/
 import { QueuedTurnPromotionRepositoryLive } from "./persistence/Layers/QueuedTurnPromotions";
 import { HubWorkRepositoryLive } from "./persistence/Layers/HubWorkRepository";
 import { SwarmRepositoryLive } from "./persistence/Layers/SwarmRepository";
+import { HubMessageRepositoryLive } from "./persistence/Layers/HubMessageRepository";
 import { ManagedAttachmentRepositoryLive } from "./persistence/Layers/ManagedAttachments";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Layer } from "effect";
@@ -158,6 +159,7 @@ export function makeServerRuntimeServicesLayer(
     QueuedTurnPromotionRepositoryLive,
     HubWorkRepositoryLive,
     SwarmRepositoryLive,
+    HubMessageRepositoryLive,
     ProjectAgentRepositoryLive,
     MateRepositoryLive,
     ManagedAttachmentRepositoryLive,

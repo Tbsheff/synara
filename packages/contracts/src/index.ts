@@ -58,6 +58,7 @@ export * from "./projectLibrary";
 export * from "./hubCards";
 export * from "./hubWork";
 export * from "./swarm";
+export * from "./hubMessaging";
 export * from "./mates";
 export * from "./chatRecaps";
 export * from "./projectImport";

@@ -61,6 +61,7 @@ import {
   WsProjectAgentRpcGroup,
   WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMessagingRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
@@ -307,7 +308,8 @@ const makeRpcClient = RpcClient.make(
     .merge(WsMatesRpcGroup)
     .merge(WsInboxRecapsRpcGroup)
     .merge(WsSwarmRpcGroup)
-    .merge(WsHubSettingsRpcGroup),
+    .merge(WsHubSettingsRpcGroup)
+    .merge(WsHubMessagingRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -704,6 +706,22 @@ export function swarmsRefusalForHost(
   if (capabilities?.includes(WS_SWARMS_CAPABILITY)) return null;
   return new WsRpcError({
     message: t("chat:swarm_hostUnavailable"),
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const HUB_MESSAGING_METHOD_PREFIX = "hubMessaging.";
+
+export function hubMessagingRefusalForHost(
+  method: string,
+  hostBuild: string | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(HUB_MESSAGING_METHOD_PREFIX)) return null;
+  const isSameBuildAsClient = hostBuild === APP_VERSION;
+  if (isSameBuildAsClient) return null;
+  return new WsRpcError({
+    message: t("workspace:hubMessaging_hostUnavailable"),
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -1493,6 +1511,11 @@ export class WsTransport {
         if (matesRefusal) throw matesRefusal;
         const swarmsRefusal = swarmsRefusalForHost(method, this.compatibility?.capabilities);
         if (swarmsRefusal) throw swarmsRefusal;
+        const hubMessagingRefusal = hubMessagingRefusalForHost(
+          method,
+          this.compatibility?.serverBuild,
+        );
+        if (hubMessagingRefusal) throw hubMessagingRefusal;
         const inboxRecapsRefusal = inboxRecapsRefusalForHost(
           method,
           this.compatibility?.capabilities,

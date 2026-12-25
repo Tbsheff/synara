@@ -8,6 +8,7 @@ import {
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { SwarmRepository } from "./persistence/Services/SwarmRepository";
 import { makeSwarmRpcHandlers } from "./wsSwarmRpc";
+import { makeHubMessagingRpcHandlers } from "./hubMessaging/hubMessagingRpc";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
@@ -82,6 +83,7 @@ import {
   WsProjectAgentRpcGroup,
   WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMessagingRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -402,6 +404,9 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
 // A separate handler layer: one more method in the group above exceeds TypeScript's instantiation limit.
 const AdmittedWsSwarmRpcGroup = WsSwarmRpcGroup.middleware(WsRequestAdmissionMiddleware);
 const AdmittedWsHubSettingsRpcGroup = WsHubSettingsRpcGroup.middleware(
+  WsRequestAdmissionMiddleware,
+);
+const AdmittedWsHubMessagingRpcGroup = WsHubMessagingRpcGroup.middleware(
   WsRequestAdmissionMiddleware,
 );
 
@@ -4282,11 +4287,15 @@ const makeWsHubSettingsRpcHandlersLayer = () =>
     }),
   );
 
+const makeWsHubMessagingRpcHandlersLayer = () =>
+  AdmittedWsHubMessagingRpcGroup.toLayer(makeHubMessagingRpcHandlers(toWsRpcError));
+
 export const makeWsRpcLayer = () =>
   Layer.mergeAll(
     makeWsRpcHandlersLayer(),
     makeWsSwarmRpcHandlersLayer(),
     makeWsHubSettingsRpcHandlersLayer(),
+    makeWsHubMessagingRpcHandlersLayer(),
     wsRequestAdmissionMiddlewareLayer,
   );
 
@@ -4304,7 +4313,9 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     yield* Effect.scope,
   );
   return yield* RpcServer.toHttpEffectWebsocket(
-    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup).merge(AdmittedWsHubSettingsRpcGroup),
+    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup)
+      .merge(AdmittedWsHubSettingsRpcGroup)
+      .merge(AdmittedWsHubMessagingRpcGroup),
     {
       spanPrefix: "ws.rpc",
       spanAttributes: {

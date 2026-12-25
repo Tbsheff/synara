@@ -402,6 +402,7 @@ import {
   HubPendingApprovals,
   type HubPendingApprovalsProps,
 } from "./chat/group/HubPendingApprovals";
+import { HubMessageApproval } from "./chat/group/HubMessageApproval";
 import { ComposerDelegatedThreadsCapsule } from "./chat/ComposerDelegatedThreadsCapsule";
 import { ComposerRunningAgentsCapsule } from "./chat/ComposerRunningAgentsCapsule";
 import {
@@ -6954,6 +6955,9 @@ const ChatView = memo(function ChatView({
             onOpenThread={handleOpenHubThread}
           />
         )
+      ) : null}
+      {isCoordinatorConversation && !renderHubApprovals ? (
+        <HubMessageApproval projectId={activeThreadProjectId} threadId={activeThreadIdValue} />
       ) : null}
       {renderTranscript ? null : activePendingApproval ? (
         <div className="pb-2">

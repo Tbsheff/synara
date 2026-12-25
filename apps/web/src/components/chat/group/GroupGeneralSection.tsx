@@ -15,6 +15,7 @@ import { cn } from "~/lib/utils";
 import { COORDINATOR_COLOR_OPTIONS, COORDINATOR_ICON_OPTIONS } from "./coordinatorAppearance";
 import { GroupEffortRow, GroupModelRow } from "./GroupModelEffortRow";
 import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
+import { HubMessagingSetting } from "./HubMessagingSetting";
 import { GROUP_NAME_MAX_CHARS, type GroupSettingsDraft } from "./groupSettingsDialog.logic";
 import { useTranslation } from "~/i18n";
 
@@ -195,6 +196,7 @@ export function GroupGeneralSection(props: {
       </SettingsSectionShell>
 
       {props.notifications}
+      <HubMessagingSetting projectCwd={props.projectCwd} />
     </div>
   );
 }
