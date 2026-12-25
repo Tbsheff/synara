@@ -202,6 +202,14 @@ import type {
   ProjectThreadIndexEntry,
 } from "./projectAgent";
 import type {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryContextResult,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibraryPlanUploadResult,
+  ProjectAgentLibrarySetPinnedInput,
+  ProjectAgentLibrarySetPinnedResult,
+} from "./projectLibrary";
+import type {
   Mate,
   MateDelegation,
   MateMergeProof,
@@ -2022,6 +2030,15 @@ export interface NativeApi {
         input: ProjectAgentLibraryRestoreInput,
       ) => Promise<ProjectAgentLibraryMutationResult>;
       status: (input: ProjectAgentLibraryStatusInput) => Promise<ProjectAgentLibraryStatusResult>;
+      context: (
+        input: ProjectAgentLibraryContextInput,
+      ) => Promise<ProjectAgentLibraryContextResult>;
+      setPinned: (
+        input: ProjectAgentLibrarySetPinnedInput,
+      ) => Promise<ProjectAgentLibrarySetPinnedResult>;
+      planUpload: (
+        input: ProjectAgentLibraryPlanUploadInput,
+      ) => Promise<ProjectAgentLibraryPlanUploadResult>;
     };
     subscribe: (input: { projectId: string }) => Promise<void>;
     unsubscribe: (input: { projectId: string }) => Promise<void>;

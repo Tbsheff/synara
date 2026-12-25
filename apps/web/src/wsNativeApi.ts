@@ -1104,6 +1104,9 @@ export function createWsNativeApi(): NativeApi {
         history: (input) => executionRequest(WS_METHODS.projectAgentLibraryHistory, input),
         restore: (input) => executionRequest(WS_METHODS.projectAgentLibraryRestore, input),
         status: (input) => executionRequest(WS_METHODS.projectAgentLibraryStatus, input),
+        context: (input) => executionRequest(WS_METHODS.projectAgentLibraryContext, input),
+        setPinned: (input) => executionRequest(WS_METHODS.projectAgentLibrarySetPinned, input),
+        planUpload: (input) => executionRequest(WS_METHODS.projectAgentLibraryPlanUpload, input),
       },
       subscribe: async (input) => {
         const count = (projectAgentSubscribeCounts.get(input.projectId) ?? 0) + 1;

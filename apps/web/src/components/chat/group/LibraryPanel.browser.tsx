@@ -1,10 +1,15 @@
 import "../../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { LibraryEntry } from "@synara/contracts";
-import { ProjectId } from "@synara/contracts";
-import { page } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  LibraryEntry,
+  LibrarySource,
+  LibraryUploadConflict,
+  ProjectAgentStreamEvent,
+} from "@synara/contracts";
+import { ProjectId, ThreadId } from "@synara/contracts";
+import { page, userEvent } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -12,12 +17,24 @@ const harness = vi.hoisted(() => ({
   dirEntries: {} as Record<string, LibraryEntry[]>,
   listCalls: [] as Array<string | undefined>,
   uploaded: [] as string[],
+  pins: [] as string[],
+  sources: [] as LibrarySource[],
+  instructions: "",
+  emit: (_event: ProjectAgentStreamEvent) => {},
   fetchImpl: undefined as
     | ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
     | undefined,
   api: {
     projectAgent: {
+      getOverview: vi.fn(async () => ({ configured: true })),
+      readDocument: vi.fn(),
+      subscribe: vi.fn(async () => {}),
+      unsubscribe: vi.fn(async () => {}),
+      onEvent: vi.fn(),
       library: {
+        context: vi.fn(),
+        setPinned: vi.fn(),
+        planUpload: vi.fn(),
         list: vi.fn(),
         mkdir: vi.fn(),
         rename: vi.fn(),
@@ -33,7 +50,7 @@ const harness = vi.hoisted(() => ({
       },
     },
     contextMenu: {
-      show: vi.fn(async () => null),
+      show: vi.fn(async (): Promise<string | null> => null),
     },
     projects: {
       readFile: vi.fn(async () => ({
@@ -58,6 +75,13 @@ vi.mock("~/nativeApi", async (importOriginal) => ({
   ensureNativeApi: () => harness.api,
 }));
 
+vi.mock("./GroupSettingsDialog", () => ({
+  GroupSettingsDialog: (props: { open: boolean; initialSection?: string }) =>
+    props.open ? <div role="dialog">Settings: {props.initialSection}</div> : null,
+}));
+
+import { toastManager } from "~/components/ui/toast";
+import { useStore } from "~/store";
 import { LibraryPanel } from "./LibraryPanel";
 
 const projectId = ProjectId.makeUnsafe("group-1");
@@ -78,7 +102,87 @@ const dirEntry = (name: string): LibraryEntry => ({
   modifiedAt: "2026-01-01T00:00:00Z",
 });
 
-beforeEach(() => {
+const libraryContext = () => ({
+  root: "/library",
+  entries: harness.rootEntries,
+  pins: harness.rootEntries.filter((entry) => harness.pins.includes(entry.relativePath)),
+  sources: harness.sources,
+});
+
+const showContext = () =>
+  harness.api.projectAgent.library.context.mockImplementation(async () => libraryContext());
+
+const planUpload = (conflicts: LibraryUploadConflict[] = [], oversized: string[] = []) =>
+  harness.api.projectAgent.library.planUpload.mockImplementation(
+    async (input: { files: Array<{ path: string }> }) => ({
+      accepted: input.files.map((file) => file.path).filter((path) => !oversized.includes(path)),
+      skipped: [],
+      oversized,
+      maxFileBytes: 25 * 1024 * 1024,
+      conflicts,
+    }),
+  );
+
+const acceptUploads = () => {
+  harness.fetchImpl = async (input) => {
+    const params = new URL(String(input)).searchParams;
+    harness.uploaded.push(
+      [params.get("relativePath"), params.get("name")].filter(Boolean).join("/"),
+    );
+    return new Response("{}", { status: 201 });
+  };
+};
+
+function pickFiles(container: Element, kind: "files" | "folder", paths: readonly string[]) {
+  const input = container.querySelector<HTMLInputElement>(
+    kind === "folder" ? "input[webkitdirectory]" : "input[type=file]:not([webkitdirectory])",
+  )!;
+  const transfer = new DataTransfer();
+  for (const path of paths) {
+    const file = new File([path], path.split("/").at(-1)!);
+    if (kind === "folder") Object.defineProperty(file, "webkitRelativePath", { value: path });
+    transfer.items.add(file);
+  }
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: paths.map((path, index) => {
+      const file = transfer.files[index]!;
+      if (kind === "folder") Object.defineProperty(file, "webkitRelativePath", { value: path });
+      return file;
+    }),
+  });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useStore.setState(useStore.getInitialState(), true);
+});
+
+beforeEach(async () => {
+  await page.viewport(560, 720);
+  harness.pins = [];
+  harness.sources = [];
+  harness.instructions = "";
+  harness.fetchImpl = undefined;
+  const agent = harness.api.projectAgent;
+  agent.library.context.mockReset().mockRejectedValue(new Error("Unknown method"));
+  agent.library.planUpload.mockReset();
+  agent.library.setPinned
+    .mockReset()
+    .mockImplementation(async (input: { relativePath: string; pinned: boolean }) => {
+      harness.pins = harness.pins.filter((pin) => pin !== input.relativePath);
+      if (input.pinned) harness.pins.push(input.relativePath);
+      return { pins: libraryContext().pins };
+    });
+  agent.readDocument.mockReset().mockImplementation(async () => ({
+    document: { content: harness.instructions, revision: 1 },
+    head: { conflictPending: false },
+  }));
+  agent.onEvent.mockReset().mockImplementation((listener: typeof harness.emit) => {
+    harness.emit = listener;
+    return () => {};
+  });
   harness.rootEntries = [];
   harness.dirEntries = {};
   harness.listCalls = [];
@@ -136,6 +240,7 @@ describe("LibraryPanel", () => {
         truncated: false,
       }),
     );
+    await page.getByRole("button", { name: "Search library" }).click();
     const search = container.querySelector("input:not([type=file])")!;
     await page.elementLocator(search).fill("Guide");
     await expect.element(page.getByText("Guide.md", { exact: true })).toBeVisible();
@@ -165,6 +270,7 @@ describe("LibraryPanel", () => {
         };
       },
     );
+    await page.getByRole("button", { name: "Search library" }).click();
     const search = container.querySelector("input:not([type=file])")!;
     await page.elementLocator(search).fill("Guide");
     await page.getByRole("button", { name: "Load more results" }).click();
@@ -185,11 +291,17 @@ describe("LibraryPanel", () => {
     await expect.element(page.getByText("note.md", { exact: true })).toBeVisible();
     expect(container.querySelector('[data-library-view="list"]')).not.toBeNull();
 
-    await page.getByRole("radio", { name: "Grid" }).click();
-    expect(container.querySelector('[data-library-view="grid"]')).not.toBeNull();
-
-    await page.getByRole("radio", { name: "List" }).click();
-    expect(container.querySelector('[data-library-view="list"]')).not.toBeNull();
+    for (const [name, view] of [
+      ["Grid", "grid"],
+      ["List", "list"],
+    ] as const) {
+      await page.getByRole("button", { name: "Filter and view" }).click();
+      await page.getByRole("menuitemradio", { name }).click();
+      await userEvent.keyboard("{Escape}");
+      await expect
+        .poll(() => container.querySelector(`[data-library-view="${view}"]`))
+        .not.toBeNull();
+    }
   });
 
   it("refreshes in place on focus without wiping expanded subfolders", async () => {
@@ -291,32 +403,172 @@ describe("LibraryPanel", () => {
     });
   });
 
-  it("uploads a file through the hidden input and refetches", async () => {
-    harness.rootEntries = [dirEntry("Artifacts")];
-    harness.fetchImpl = async (input) => {
-      const url = new URL(String(input));
-      if (url.pathname === "/api/library/upload") {
-        const name = url.searchParams.get("name");
-        if (name) harness.uploaded.push(name);
-        harness.rootEntries = [dirEntry("Artifacts"), fileEntry("note.md")];
-        return new Response(JSON.stringify(fileEntry("note.md")), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return new Response("not found", { status: 404 });
-    };
+  it("adds a folder with its structure and leaves hidden files behind", async () => {
+    showContext();
+    planUpload();
+    acceptUploads();
     const { container } = await renderPanel();
+    await page.getByRole("button", { name: "Add to Library" }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Add folder" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    harness.rootEntries = [dirEntry("docs")];
+    pickFiles(container, "folder", [
+      "docs/readme.md",
+      "docs/guides/start.md",
+      "docs/.env",
+      "docs/node_modules/pkg/index.js",
+    ]);
 
-    await page.getByRole("button", { name: /Add/ }).click();
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
-    expect(input).not.toBeNull();
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["hello"], "note.md", { type: "text/markdown" }));
-    input!.files = transfer.files;
-    input!.dispatchEvent(new Event("change", { bubbles: true }));
+    await expect.element(page.getByRole("button", { name: "docs" })).toBeVisible();
+    expect(harness.uploaded).toEqual(["docs/readme.md", "docs/guides/start.md"]);
+    expect(harness.api.projectAgent.library.planUpload).toHaveBeenCalledTimes(1);
+  });
 
-    await expect.element(page.getByText("note.md", { exact: true })).toBeVisible();
-    expect(harness.uploaded).toEqual(["note.md"]);
+  it.each([
+    ["Replace", ["docs/a.md", "plan.md"]],
+    ["Keep both", ["docs (2)/a.md", "plan.md"]],
+    ["Cancel", []],
+  ])("asks before a taken name is used: %s", async (choice, uploaded) => {
+    showContext();
+    acceptUploads();
+    planUpload([{ name: "docs", kind: "directory", keepBothName: "docs (2)", replaceable: true }]);
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Drag a file here to pin it")).toBeVisible();
+    pickFiles(container, "folder", ["docs/a.md", "plan.md"]);
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog.getByText("Keep both saves as docs (2)")).toBeVisible();
+    expect(harness.uploaded).toEqual([]);
+    await dialog.getByRole("button", { name: choice }).click();
+    await expect.poll(() => harness.uploaded).toEqual(uploaded);
+    await expect.element(page.getByRole("button", { name: "Add to Library" })).toBeEnabled();
+  });
+
+  it("names a file that is too large and still adds the rest", async () => {
+    showContext();
+    acceptUploads();
+    planUpload([], ["movie.mp4"]);
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Drag a file here to pin it")).toBeVisible();
+    pickFiles(container, "files", ["movie.mp4", "note.md"]);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("movie.mp4 is over the 25.0 MB file limit, so it was not added.");
+    await expect.poll(() => harness.uploaded).toEqual(["note.md"]);
+  });
+
+  it("shows progress and says how far a stopped or failed upload got", async () => {
+    showContext();
+    planUpload();
+    const replies: Array<(response: Response) => void> = [];
+    harness.fetchImpl = (_input, init) =>
+      new Promise((resolve, reject) => {
+        replies.push(resolve);
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Drag a file here to pin it")).toBeVisible();
+    pickFiles(container, "files", ["a.md", "b.md", "c.md"]);
+    await expect.poll(() => replies.length).toBe(1);
+    replies[0]!(new Response("{}", { status: 201 }));
+    await expect
+      .element(page.getByRole("progressbar", { name: "Adding 1 of 3 files" }))
+      .toHaveAttribute("aria-valuenow", "33");
+    await page.getByRole("button", { name: "Stop" }).click();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Stopped after adding 1 of 3 files.");
+
+    pickFiles(container, "files", ["a.md", "b.md"]);
+    await expect.poll(() => replies.length).toBe(3);
+    replies[2]!(new Response(JSON.stringify({ error: "Disk is full." }), { status: 500 }));
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Added 0 of 2 files, then stopped: Disk is full.");
+  });
+
+  it("reports an upload that fails after the panel is gone", async () => {
+    showContext();
+    planUpload();
+    const toast = vi.spyOn(toastManager, "add");
+    let reply!: (response: Response) => void;
+    harness.fetchImpl = () => new Promise((resolve) => (reply = resolve));
+    const { container, unmount } = await renderPanel();
+    await expect.element(page.getByText("Drag a file here to pin it")).toBeVisible();
+    pickFiles(container, "files", ["a.md"]);
+    await expect.element(page.getByRole("progressbar")).toBeVisible();
+    await unmount();
+    reply(new Response(JSON.stringify({ error: "Disk is full." }), { status: 500 }));
+    await expect
+      .poll(() => toast.mock.calls.at(-1)?.[0])
+      .toMatchObject({
+        type: "error",
+        title: "Disk is full.",
+      });
+    toast.mockRestore();
+  });
+
+  it("pins a dragged file, keeps it after a reload and unpins it from its menu", async () => {
+    showContext();
+    harness.rootEntries = [fileEntry("plan.md"), fileEntry("notes.md")];
+    const first = await renderPanel();
+    const pinned = page.getByRole("region", { name: "Pinned" });
+    await userEvent.dragAndDrop(
+      page.getByRole("button", { name: "plan.md" }),
+      page.getByTestId("library-pin-drop"),
+    );
+    await expect.element(pinned.getByRole("button", { name: "plan.md" })).toBeVisible();
+    await first.unmount();
+
+    await renderPanel();
+    await expect.element(pinned.getByRole("button", { name: "plan.md" })).toBeVisible();
+    harness.api.contextMenu.show.mockResolvedValueOnce("toggle-pin");
+    await pinned.getByRole("button", { name: "More actions" }).click();
+    await expect.element(pinned.getByText("Drag a file here to pin it")).toBeVisible();
+    expect(harness.api.projectAgent.library.setPinned).toHaveBeenLastCalledWith({
+      projectId,
+      relativePath: "plan.md",
+      pinned: false,
+    });
+  });
+
+  it("previews the instructions, follows a saved edit and opens the editor", async () => {
+    showContext();
+    harness.instructions = "# Instructions\n\nLead with the result.";
+    useStore.setState({
+      projects: [
+        { id: projectId, name: "Demo", cwd: "/demo", defaultModelSelection: null },
+      ] as never,
+    });
+    await renderPanel();
+    const preview = page.getByTestId("library-instructions-preview");
+    await expect.element(preview).toHaveTextContent(/^Lead with the result\.$/);
+    await page.getByRole("button", { name: "Edit instructions" }).click();
+    await expect.element(page.getByRole("dialog")).toHaveTextContent("Settings: memory");
+
+    harness.instructions = "Ask before you publish.";
+    harness.emit({
+      type: "document-head-updated",
+      head: { projectId, logicalPath: "instructions.md" },
+    } as ProjectAgentStreamEvent);
+    await expect.element(preview).toHaveTextContent("Ask before you publish.");
+  });
+
+  it("lists user files and thread files together with where they came from", async () => {
+    showContext();
+    const threadId = ThreadId.makeUnsafe("3f1c2f0a-1111-4111-8111-000000000001");
+    const report = `Artifacts/${threadId}/report.md`;
+    harness.rootEntries = [fileEntry("plan.md"), fileEntry("report.md", report)];
+    harness.sources = [
+      { relativePath: "plan.md", addedBy: "user", threadId: null, threadTitle: null },
+      { relativePath: report, addedBy: "thread", threadId, threadTitle: "Summarize survey" },
+    ];
+    await renderPanel();
+    await expect
+      .element(page.getByRole("button", { name: /plan\.md\s*Added by you/ }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: /report\.md\s*Summarize survey/ }))
+      .toBeVisible();
+    expect(page.getByText("Artifacts", { exact: true }).query()).toBeNull();
   });
 });

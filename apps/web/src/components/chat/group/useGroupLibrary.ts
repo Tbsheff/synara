@@ -1,14 +1,14 @@
 import {
   type LibraryCommit,
   type LibraryEntry,
+  type ProjectAgentLibraryContextResult,
   type ProjectAgentLibraryStatusResult,
   type ProjectId,
 } from "@synara/contracts";
-import { LIBRARY_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { useEffect, useRef, useState } from "react";
 
 import { DEFAULT_EXPANDED_DIRECTORIES } from "./libraryPanel.logic";
-import { resolveWsHttpUrl } from "~/lib/wsHttpUrl";
+import { settleAttempt } from "~/lib/settle";
 import { readNativeApi } from "~/nativeApi";
 
 const ROOT_DIRECTORY = "";
@@ -17,12 +17,26 @@ const ROOT_DIRECTORY = "";
 const libraryErrorMessage = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
 
-const libraryUploadErrorMessage = (payload: unknown, status: number) => {
-  const message = (payload as { readonly error?: unknown } | null)?.error;
-  return typeof message === "string" ? message : `Library upload failed with status ${status}.`;
-};
-
 type NativeLibraryApi = NonNullable<ReturnType<typeof readNativeApi>>["projectAgent"]["library"];
+
+const initiallyExpandedDirectories = (
+  entries: readonly LibraryEntry[],
+  context: ProjectAgentLibraryContextResult | null,
+) =>
+  context
+    ? []
+    : entries.filter(
+        (entry) =>
+          entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
+      );
+
+const readContextUnlessHostIsOlder = async (library: NativeLibraryApi, projectId: ProjectId) => {
+  try {
+    return await library.context({ projectId });
+  } catch {
+    return null;
+  }
+};
 
 export function useGroupLibrary(input: {
   readonly projectId: ProjectId | null;
@@ -33,6 +47,7 @@ export function useGroupLibrary(input: {
     new Map(),
   );
   const [status, setStatus] = useState<ProjectAgentLibraryStatusResult | null>(null);
+  const [context, setContext] = useState<ProjectAgentLibraryContextResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const projectIdRef = useRef(input.projectId);
@@ -106,6 +121,7 @@ export function useGroupLibrary(input: {
       setRoot(null);
       setEntriesByDir(new Map());
       setStatus(null);
+      setContext(null);
       loadedDirs.current = new Set();
       return;
     }
@@ -113,17 +129,16 @@ export function useGroupLibrary(input: {
     const stillCurrent = () =>
       projectIdRef.current === projectId && loadGeneration.current === generation;
     setEntriesByDir(new Map());
+    setContext(null);
     loadedDirs.current = new Set();
     void (async () => {
       try {
-        const [listed, nextStatus] = await Promise.all([
+        const [listed, nextStatus, nextContext] = await Promise.all([
           api.projectAgent.library.list({ projectId }),
           api.projectAgent.library.status({ projectId }),
+          readContextUnlessHostIsOlder(api.projectAgent.library, projectId),
         ]);
-        const rootDirs = listed.entries.filter(
-          (entry) =>
-            entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
-        );
+        const rootDirs = initiallyExpandedDirectories(listed.entries, nextContext);
         const childListings = await Promise.all(
           rootDirs.map((entry) =>
             api.projectAgent.library.list({
@@ -148,6 +163,7 @@ export function useGroupLibrary(input: {
         setEntriesByDir(entriesByDir);
         setRoot(listed.root);
         setStatus(nextStatus);
+        setContext(nextContext);
         setError(null);
       } catch (cause) {
         if (!stillCurrent()) return;
@@ -191,8 +207,13 @@ export function useGroupLibrary(input: {
   const refreshStatus = async (projectId: ProjectId) => {
     const api = readNativeApi();
     if (!api?.projectAgent) return;
-    const nextStatus = await api.projectAgent.library.status({ projectId }).catch(() => null);
-    if (nextStatus && projectIdRef.current === projectId) setStatus(nextStatus);
+    const [nextStatus, nextContext] = await Promise.all([
+      api.projectAgent.library.status({ projectId }).catch(() => null),
+      readContextUnlessHostIsOlder(api.projectAgent.library, projectId),
+    ]);
+    if (projectIdRef.current !== projectId) return;
+    if (nextStatus) setStatus(nextStatus);
+    if (nextContext) setContext(nextContext);
   };
 
   const runMutation = async (
@@ -207,11 +228,7 @@ export function useGroupLibrary(input: {
     try {
       await work(api.projectAgent.library, projectId);
       if (projectIdRef.current === projectId) {
-        const refreshed = await reloadLoadedDirectories(projectId);
-        await refreshStatus(projectId);
-        if (projectIdRef.current === projectId) {
-          if (refreshed) setError(null);
-        }
+        await refresh(projectId);
       }
       succeeded = true;
     } catch (cause) {
@@ -267,50 +284,35 @@ export function useGroupLibrary(input: {
       await library.restore({ projectId, relativePath, sha });
     });
 
-  const upload = async (relativeDirectory: string | undefined, file: File) => {
+  const setPinned = async (relativePath: string, pinned: boolean) => {
+    const api = readNativeApi();
     const projectId = projectIdRef.current;
-    if (!projectId) return false;
-    const params = new URLSearchParams({ projectId, name: file.name });
-    if (relativeDirectory) params.set("relativePath", relativeDirectory);
-    setBusy(true);
-    let succeeded = false;
-    try {
-      const url = resolveWsHttpUrl(`${LIBRARY_UPLOAD_ROUTE_PATH}?${params.toString()}`, {
-        requireBackend: true,
-      });
-      const response = await fetch(url, {
-        method: "POST",
-        credentials: "include",
-        body: file,
-      });
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as unknown;
-        if (projectIdRef.current === projectId) {
-          setError(libraryUploadErrorMessage(payload, response.status));
-        }
-      } else {
-        if (projectIdRef.current === projectId) {
-          const refreshed = await reloadLoadedDirectories(projectId);
-          await refreshStatus(projectId);
-          if (projectIdRef.current === projectId) {
-            if (refreshed) setError(null);
-          }
-        }
-        succeeded = true;
-      }
-    } catch (cause) {
-      if (projectIdRef.current === projectId) {
-        setError(libraryErrorMessage(cause, "Library upload failed."));
-      }
+    if (!api?.projectAgent || !projectId) return;
+    const result = await settleAttempt(
+      () => api.projectAgent.library.setPinned({ projectId, relativePath, pinned }),
+      (cause) => libraryErrorMessage(cause, "Failed to update the pinned files."),
+    );
+    if (projectIdRef.current !== projectId) return;
+    if (typeof result === "string") {
+      setError(result);
+      return;
     }
-    if (projectIdRef.current === projectId) setBusy(false);
-    return succeeded;
+    setContext((current) => current && { ...current, pins: result.pins });
+    setError(null);
+  };
+
+  const refresh = async (projectId: ProjectId) => {
+    if (projectIdRef.current !== projectId) return;
+    const refreshed = await reloadLoadedDirectories(projectId);
+    await refreshStatus(projectId);
+    if (projectIdRef.current === projectId && refreshed) setError(null);
   };
 
   return {
     root,
     entriesByDir,
     status,
+    context,
     error,
     busy,
     load,
@@ -320,8 +322,8 @@ export function useGroupLibrary(input: {
     deleteEntry,
     history,
     restore,
-    upload,
-    setError,
+    setPinned,
+    refresh,
   };
 }
 
