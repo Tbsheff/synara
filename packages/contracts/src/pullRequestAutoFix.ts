@@ -11,6 +11,7 @@ export const PullRequestAutoFixPauseReason = Schema.Literals([
   "attempt-limit",
   "no-push",
   "dispatch-interrupted",
+  "stopped",
 ]);
 export type PullRequestAutoFixPauseReason = typeof PullRequestAutoFixPauseReason.Type;
 

@@ -583,6 +583,63 @@
     border-top: 1px solid var(--activity-card-divider);
   }
 
+  .hub-card {
+    --hub-card-bg: var(--card);
+    --hub-card-bg-hover: var(--card);
+    --hub-card-shadow:
+      0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent),
+      0 1px 2px -1px color-mix(in srgb, var(--foreground) 5%, transparent),
+      0 2px 4px -2px color-mix(in srgb, var(--foreground) 3%, transparent);
+    --hub-card-shadow-hover:
+      0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent),
+      0 2px 6px -2px color-mix(in srgb, var(--foreground) 7%, transparent);
+    background: var(--hub-card-bg);
+    box-shadow: var(--hub-card-shadow);
+    transition:
+      background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+      box-shadow 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .hub-card[data-interactive="true"]:hover {
+    background: var(--hub-card-bg-hover);
+    box-shadow: var(--hub-card-shadow-hover);
+  }
+
+  .hub-card[data-tone="quiet"] {
+    --hub-card-bg: color-mix(in srgb, var(--foreground) 2%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 6.5%, transparent);
+  }
+
+  .hub-card[data-tone="warning"] {
+    --hub-card-bg: color-mix(in srgb, var(--status-waiting) 5%, var(--card));
+    --hub-card-shadow:
+      0 0 0 1px color-mix(in srgb, var(--status-waiting) 24%, transparent),
+      0 1px 2px -1px color-mix(in srgb, var(--foreground) 4%, transparent);
+  }
+
+  .dark .hub-card {
+    --hub-card-bg: color-mix(in srgb, var(--foreground) 3%, var(--background));
+    --hub-card-bg-hover: color-mix(in srgb, var(--foreground) 5%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent);
+    --hub-card-shadow-hover: 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
+  }
+
+  .dark .hub-card[data-tone="quiet"] {
+    --hub-card-bg: color-mix(in srgb, var(--foreground) 1.8%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 6.5%, transparent);
+  }
+
+  .dark .hub-card[data-tone="warning"] {
+    --hub-card-bg: color-mix(in srgb, var(--status-waiting) 7%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--status-waiting) 24%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hub-card {
+      transition: none;
+    }
+  }
+
   .group\/activity-row:is(:hover, :focus-within)
     [data-activity-title-row][data-has-actions="true"] {
     mask-image: linear-gradient(

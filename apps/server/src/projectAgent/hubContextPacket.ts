@@ -1,3 +1,6 @@
+import { PROJECT_AGENT_CONTEXT_BUDGET_CHARS } from "@synara/contracts";
+import { truncateToContextBudget } from "@synara/shared/projectAgent";
+
 export type HubContextPacketProvenance =
   | "user-instructions"
   | "server-state"
@@ -38,4 +41,24 @@ const ROLE_INTRO: Readonly<Record<HubContextPacketRole, string>> = {
 
 export function hubContextPacketRoleIntro(role: HubContextPacketRole): string {
   return ROLE_INTRO[role];
+}
+
+const OMISSION_NOTICE_CHARS = 800;
+
+export function renderHubContextPacket(
+  prefix: string,
+  sections: ReadonlyArray<{ readonly label: string; readonly text: string }>,
+): string {
+  const budget = PROJECT_AGENT_CONTEXT_BUDGET_CHARS - prefix.length - 2;
+  const complete = truncateToContextBudget(sections, budget);
+  if (!complete.truncated) return `${prefix}\n\n${complete.packet}`;
+  const cut = truncateToContextBudget(sections, budget - OMISSION_NOTICE_CHARS);
+  const omitted: string[] = [];
+  let end = -2;
+  for (const { label, text } of sections) {
+    end += `\n\n## ${label}\n${text}`.length;
+    if (end > cut.characterCount - "\n\n[truncated]".length) omitted.push(label.split(" — ")[0]!);
+  }
+  const notice = `\nCut short or left out: ${omitted.join(", ")}. Read them with the Hub tools before relying on them.`;
+  return `${prefix}\n\n${cut.packet}${notice.slice(0, OMISSION_NOTICE_CHARS)}`;
 }

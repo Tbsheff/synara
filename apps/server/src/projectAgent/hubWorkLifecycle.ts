@@ -8,6 +8,7 @@ import {
   isThreadActivelyWorking,
 } from "@synara/shared/groupThreadState";
 import type { ProjectionThreadMessage } from "../persistence/Services/ProjectionThreadMessages";
+import { isPullRequestAutoFixMessage } from "../pullRequestAutoFix/pullRequestAutoFixDecision";
 
 export interface HubWorkLifecycleInput {
   readonly record: HubWorkRecord;
@@ -41,6 +42,16 @@ function admissionHasSettled(input: HubWorkLifecycleInput): boolean {
   return Boolean(terminalSession || steeredTurn);
 }
 
+const FAILED_OUTCOMES = new Set(["failed", "missing", "interrupted", "stopped"]);
+
+function failedWorkerOutcome({ worker, shell }: HubWorkLifecycleInput): string | null {
+  if (!worker?.settleOutcome || !FAILED_OUTCOMES.has(worker.settleOutcome)) return null;
+  const requestedAt = shell?.latestTurn?.requestedAt;
+  const belongsToAnOlderTurn =
+    requestedAt !== undefined && worker.settledAt !== null && worker.settledAt < requestedAt;
+  return belongsToAnOlderTurn ? null : worker.settleOutcome;
+}
+
 export function resolveHubWorkLifecycle(
   input: HubWorkLifecycleInput,
 ): Partial<HubWorkRecord> | null {
@@ -53,7 +64,8 @@ export function resolveHubWorkLifecycle(
     shell && shell.archivedAt === null && (hasPendingTurn || waiting || hasLiveWork(shell));
   if (record.state === "cancelled") return { state: "cancelled", slotHeld: Boolean(busy) };
   if (!shell) return { state: "failed", slotHeld: false };
-  if (shell.archivedAt !== null) return { state: "cancelled", slotHeld: false };
+  if (shell.archivedAt !== null)
+    return { state: record.state === "completed" ? "completed" : "cancelled", slotHeld: false };
   if (hasPendingTurn) return { state: "working", slotHeld: true };
   if (waiting) return { state: "waiting", slotHeld: true };
   if (hasLiveWork(shell))
@@ -76,10 +88,25 @@ export function resolveHubWorkLifecycle(
   if (worker?.needsYou) return { ...update, state: "waiting" };
   if (shell.session?.status === "error" || shell.latestTurn?.state === "error")
     return { ...update, state: "failed" };
+  const failedOutcome = failedWorkerOutcome(input);
+  if (failedOutcome)
+    return {
+      ...update,
+      state: "failed",
+      resultSummary: `Worker ${failedOutcome}. Check the thread before continuing.`,
+    };
+  const result = record.progress?.result;
+  const keepsEarlierOutcome = isPullRequestAutoFixMessage(shell.latestTurn?.pendingMessageId);
+  if (
+    shell.latestTurn?.state === "completed" &&
+    result &&
+    (keepsEarlierOutcome || result.turnId === shell.latestTurn.turnId)
+  )
+    return { ...update, state: result.outcome, resultSummary: record.progress?.summary ?? null };
   if (
     shell.latestTurn?.state === "completed" &&
     worker?.resultAt &&
-    worker.resultAt >= shell.latestTurn.requestedAt
+    (keepsEarlierOutcome || worker.resultAt >= shell.latestTurn.requestedAt)
   )
     return {
       ...update,

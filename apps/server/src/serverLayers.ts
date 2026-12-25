@@ -5,6 +5,7 @@ import { OrchestrationCommandReceiptRepositoryLive } from "./persistence/Layers/
 import { QueuedTurnPromotionRepositoryLive } from "./persistence/Layers/QueuedTurnPromotions";
 import { HubWorkRepositoryLive } from "./persistence/Layers/HubWorkRepository";
 import { SwarmRepositoryLive } from "./persistence/Layers/SwarmRepository";
+import { HubMessageRepositoryLive } from "./persistence/Layers/HubMessageRepository";
 import { ManagedAttachmentRepositoryLive } from "./persistence/Layers/ManagedAttachments";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Layer } from "effect";
@@ -69,9 +70,11 @@ import { AutomationRepositoryLive } from "./persistence/Layers/AutomationReposit
 import { TodoRepositoryLive } from "./persistence/Layers/TodoRepository";
 import { TodoServiceLive } from "./todo/Layers/TodoService";
 import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRepository";
+import { HubUsageQueryLive } from "./projectAgent/hubUsage";
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
 import { MateReactorLive } from "./mates/Layers/MateReactor";
+import { HubAutoResolveReactorLive } from "./hubAutoResolve/HubAutoResolveReactor";
 import { MateServiceLive } from "./mates/Layers/MateService";
 import { MateRepositoryLive } from "./persistence/Layers/MateRepository";
 import { ProjectPullRequestPinsLive } from "./persistence/Layers/ProjectPullRequestPins";
@@ -143,6 +146,7 @@ export function makeServerRuntimeServicesLayer(
     ProfileStatsQueryLive,
     RecapStatsQueryLive,
     UsageAnalyticsQueryLive,
+    HubUsageQueryLive,
     ThreadSearchQueryLive,
     CanvasMediaQueryLive,
     OrchestrationLayerLive,
@@ -155,6 +159,7 @@ export function makeServerRuntimeServicesLayer(
     QueuedTurnPromotionRepositoryLive,
     HubWorkRepositoryLive,
     SwarmRepositoryLive,
+    HubMessageRepositoryLive,
     ProjectAgentRepositoryLive,
     MateRepositoryLive,
     ManagedAttachmentRepositoryLive,
@@ -209,6 +214,7 @@ export function makeServerRuntimeServicesLayer(
     ProviderCommandReactorLive,
     ProjectAgentReactorLive,
     MateReactorLive,
+    HubAutoResolveReactorLive,
     AgentGatewayLive,
     AutomationWatchGatesLive,
   ).pipe(Layer.provideMerge(tier3WithMates));

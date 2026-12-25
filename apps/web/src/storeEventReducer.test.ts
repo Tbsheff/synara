@@ -2412,6 +2412,29 @@ describe("store event reducer", () => {
     expect(threadsOf(retryable)[0]?.hasPendingUserInput).toBe(true);
   });
 
+  it("keeps the server's pending approval when a thread without loaded history gets an event", () => {
+    const next = applyOrchestrationEvents(
+      makeState(makeThread({ hasPendingApprovals: true, activities: [] })),
+      [
+        makeDomainEvent("thread.session-set", {
+          threadId: ThreadId.makeUnsafe("thread-1"),
+          session: {
+            threadId: ThreadId.makeUnsafe("thread-1"),
+            status: "running",
+            providerName: "codex",
+            runtimeMode: "approval-required",
+            activeTurnId: TurnId.makeUnsafe("turn-1"),
+            lastError: null,
+            updatedAt: "2026-02-27T00:01:00.000Z",
+          },
+        }),
+      ],
+    );
+
+    expect(threadsOf(next)[0]?.hasPendingApprovals).toBe(true);
+    expect(next.sidebarThreadSummaryById["thread-1"]?.hasPendingApprovals).toBe(true);
+  });
+
   it("clears pending approval summary state when an approval response is requested", () => {
     const initialState = syncServerReadModel(
       makeState(

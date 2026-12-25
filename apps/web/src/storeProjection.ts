@@ -1224,6 +1224,8 @@ function deriveThreadStateSignals(
   const actionableInteractions = thread.pendingInteractions?.filter(
     (interaction) => interaction.status === "pending" || interaction.status === "retryable",
   );
+  const hasLocalHistory = thread.activities.length > 0;
+  const serverSignals = hasLocalHistory ? undefined : thread;
   return {
     latestUserMessageAt: metadata.latestUserMessageAt,
     latestHumanMessageAt:
@@ -1232,9 +1234,11 @@ function deriveThreadStateSignals(
         : metadata.latestHumanMessageAt,
     hasPendingApprovals:
       actionableInteractions?.some((interaction) => interaction.interactionKind === "approval") ??
+      serverSignals?.hasPendingApprovals ??
       metadata.hasPendingApprovals,
     hasPendingUserInput:
       actionableInteractions?.some((interaction) => interaction.interactionKind === "userInput") ??
+      serverSignals?.hasPendingUserInput ??
       metadata.hasPendingUserInput,
     hasActionableProposedPlan: metadata.hasActionableProposedPlan,
   };

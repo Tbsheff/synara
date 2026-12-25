@@ -1,9 +1,22 @@
 import "~/index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProjectId, ThreadId } from "@synara/contracts";
-import type { ProjectAgentOverview } from "@synara/contracts";
-import { page } from "vitest/browser";
+import {
+  DEFAULT_HUB_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ThreadId,
+} from "@synara/contracts";
+import type {
+  HubSettings,
+  HubUsageResult,
+  ProjectAgentConfigureInput,
+  ProjectAgentOverview,
+  ProjectDocumentHead,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@synara/contracts";
+import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -34,7 +47,9 @@ const api = vi.hoisted(() => {
       getOverview: vi.fn(),
       listTasks: vi.fn(async () => ({ tasks: [] })),
       listActivity: vi.fn(async () => ({ activity: [], nextCursor: null })),
-      listDocuments: vi.fn(async () => ({ documents: [] })),
+      listDocuments: vi.fn(async () => ({ documents: [] as ProjectDocumentHead[] })),
+      forget: vi.fn(),
+      getUsage: vi.fn(),
       listThreadIndex: vi.fn(async () => ({ threads: [] as Array<{ threadId: string }> })),
       subscribe: vi.fn(async () => undefined),
       unsubscribe: vi.fn(async () => undefined),
@@ -57,7 +72,11 @@ const api = vi.hoisted(() => {
       })),
     },
     orchestration: { dispatchCommand: vi.fn(async () => ({ sequence: 1 })) },
-    server: { getConfig: vi.fn(async () => ({ cwd: "/srv" })) },
+    server: {
+      getConfig: vi.fn(async () => ({ cwd: "/srv" })),
+      getSettings: vi.fn(),
+      updateSettings: vi.fn(),
+    },
     provider: { listModels: vi.fn(async () => ({ models: [], source: "disabled" })) },
   };
 });
@@ -65,6 +84,8 @@ const api = vi.hoisted(() => {
 vi.mock("~/nativeApi", () => ({
   readNativeApi: () => api,
   ensureNativeApi: () => api,
+  onNativeApiServerCapabilitiesChange: () => () => undefined,
+  readNativeApiServerCapability: () => true,
 }));
 
 vi.mock("~/components/PluginLibrary", () => ({
@@ -131,242 +152,437 @@ function renderDialog(props: Partial<Parameters<typeof GroupSettingsDialog>[0]> 
   );
 }
 
+let hub: ProjectAgentOverview;
+let settings: ServerSettings;
+
+type HubConfig = NonNullable<ProjectAgentOverview["config"]>;
+
+function changeHubElsewhere(changes: Partial<HubConfig>) {
+  hub = overview({ config: { ...hub.config!, ...changes, revision: hub.config!.revision + 1 } });
+}
+
+function saveHub(input: ProjectAgentConfigureInput): ProjectAgentOverview {
+  if (input.expectedRevision !== undefined && input.expectedRevision !== hub.config?.revision) {
+    throw new Error("The hub changed since it was read.");
+  }
+  changeHubElsewhere({
+    goal: input.goal ?? "",
+    autoMemoryEnabled: input.autoMemoryEnabled ?? true,
+    limits: { ...hub.config!.limits, ...input.limits },
+    ...(input.coordinatorIcon === undefined ? {} : { coordinatorIcon: input.coordinatorIcon }),
+    ...(input.coordinatorColor === undefined ? {} : { coordinatorColor: input.coordinatorColor }),
+  } as Partial<HubConfig>);
+  return hub;
+}
+
+function saveServerSettings(patch: ServerSettingsPatch): ServerSettings {
+  const hubs: Record<string, HubSettings> = { ...settings.hubs };
+  for (const [hubId, hubPatch] of Object.entries(patch.hubs ?? {})) {
+    const saved = hubs[hubId] ?? DEFAULT_HUB_SETTINGS;
+    hubs[hubId] = {
+      ...saved,
+      ...hubPatch,
+      notifications: { ...saved.notifications, ...hubPatch.notifications },
+    } as HubSettings;
+  }
+  settings = { ...settings, hubs };
+  return settings;
+}
+
+function lastConfigure(): ProjectAgentConfigureInput {
+  return api.projectAgent.configure.mock.lastCall?.[0] as ProjectAgentConfigureInput;
+}
+
+async function openSection(name: string) {
+  await page
+    .getByRole("navigation", { name: "Hub settings sections" })
+    .getByRole("button", { name })
+    .click();
+}
+
+const saveChanges = () => page.getByRole("button", { name: "Save changes", exact: true });
+const discard = () => page.getByRole("button", { name: "Discard", exact: true });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  hub = overview();
+  settings = { ...DEFAULT_SERVER_SETTINGS, autoResumeAfterUsageLimits: true };
+  api.projectAgent.getOverview.mockImplementation(async () => hub);
+  api.projectAgent.configure.mockImplementation(async (input: ProjectAgentConfigureInput) =>
+    saveHub(input),
+  );
+  api.projectAgent.listDocuments.mockResolvedValue({ documents: [] });
+  api.projectAgent.listThreadIndex.mockResolvedValue({ threads: [] });
+  api.projectAgent.forget.mockResolvedValue({});
+  api.projectAgent.getUsage.mockResolvedValue({ projectId: PROJECT_ID, threads: [] });
+  api.server.getSettings.mockImplementation(async () => settings);
+  api.server.updateSettings.mockImplementation(async (patch: ServerSettingsPatch) =>
+    saveServerSettings(patch),
+  );
+  useStore.setState(useStore.getInitialState(), true);
+});
+
 describe("GroupSettingsDialog", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    api.projectAgent.getOverview.mockResolvedValue(overview());
-    api.projectAgent.configure.mockResolvedValue(overview());
-    useStore.setState({ projects: [], sidebarThreadSummaryById: {} });
-  });
-
-  it("switches between nav sections", async () => {
+  it("shows each section with its own settings", async () => {
     await renderDialog();
-
     await expect.element(page.getByLabelText("Hub name")).toBeInTheDocument();
+    await expect.element(page.getByRole("textbox", { name: "Instructions" })).toBeInTheDocument();
+    expect(page.getByRole("button", { name: "Pause", exact: true }).elements()).toHaveLength(0);
 
-    await page.getByRole("button", { name: "Memory" }).click();
-    await expect.element(page.getByLabelText("Hub instructions")).toBeInTheDocument();
+    await openSection("Memory");
+    await expect.element(page.getByLabelText("Hub goal")).toHaveValue("ship it");
 
-    await page.getByRole("button", { name: "Environment" }).click();
-    expect(document.body.textContent).toContain("Linked repositories");
+    await openSection("Environment");
+    await expect
+      .element(page.getByRole("heading", { name: "Linked repositories" }))
+      .toBeInTheDocument();
 
-    await page.getByRole("button", { name: "Plugins" }).click();
+    await openSection("Plugins");
     await expect.element(page.getByTestId("plugin-library-stub")).toBeInTheDocument();
+
+    await openSection("Advanced");
+    await expect
+      .element(page.getByRole("button", { name: "Pause", exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Restart", exact: true }))
+      .toBeInTheDocument();
   });
 
   it("opens at initialSection when provided", async () => {
     await renderDialog({ initialSection: "memory" });
-    await expect.element(page.getByLabelText("Hub instructions")).toBeInTheDocument();
+    await expect.element(page.getByLabelText("Hub goal")).toBeInTheDocument();
   });
 
-  it("saves General edits through projectAgent.configure", async () => {
+  it("saves a choice as soon as it is made", async () => {
     await renderDialog();
-
-    await page.getByLabelText("Hub goal").fill("grow the library");
     await page.getByRole("combobox", { name: "Parallel threads" }).click();
     await page.getByRole("option", { name: "3", exact: true }).click();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
 
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.projectId).toBe(PROJECT_ID);
-    expect(payload.goal).toBe("grow the library");
-    expect(payload.expectedRevision).toBe(4);
-    expect(payload.captureEnabled).toBe(true);
-    expect(payload.autoMemoryEnabled).toBe(true);
-    expect(payload.limits).toMatchObject({ maxConcurrentWorkers: 3 });
-    expect(payload.coordinatorModelSelection).toEqual({
-      provider: "codex",
-      model: "gpt-5-codex",
+    await vi.waitFor(() => expect(hub.config?.limits.maxConcurrentWorkers).toBe(3));
+    expect(lastConfigure()).toMatchObject({
+      projectId: PROJECT_ID,
+      goal: "ship it",
+      expectedRevision: 4,
+      captureEnabled: true,
+      autoMemoryEnabled: true,
+      coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+      workerRouting: { environment: "local" },
     });
-    expect(payload.workerRouting).toMatchObject({
-      modelSelection: { provider: "codex", model: "gpt-5-codex" },
-      environment: "local",
-    });
-    expect(typeof payload.requestId).toBe("string");
+    expect(saveChanges().elements()).toHaveLength(0);
     expect(api.orchestration.dispatchCommand).not.toHaveBeenCalled();
   });
 
-  it("shows the effective ceiling for a legacy limit while preserving the saved value until explicitly changed", async () => {
-    const existing = overview();
-    const legacy = overview({
-      config: {
-        ...existing.config!,
-        limits: { ...existing.config!.limits, maxConcurrentWorkers: 16 },
-      },
-    });
-    api.projectAgent.getOverview.mockResolvedValue(legacy);
-    api.projectAgent.configure.mockResolvedValue(legacy);
-    const screen = await renderDialog();
-    try {
-      await vi.waitFor(
-        () =>
-          expect(
-            document.querySelector('[role="combobox"][aria-label="Parallel threads"]')?.textContent,
-          ).toBe("8"),
-        { timeout: 1_000 },
-      );
-      await page.getByLabelText("Hub goal").fill("keep existing limits");
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-      const unchanged = api.projectAgent.configure.mock.calls[0]?.[0] as {
-        limits: { maxConcurrentWorkers: number };
-      };
-      expect(unchanged.limits.maxConcurrentWorkers).toBe(16);
+  it("turns memory notes off without saving the goal that is still being typed", async () => {
+    await renderDialog({ initialSection: "memory" });
+    await page.getByLabelText("Hub goal").fill("half a sen");
+    await expect.element(saveChanges()).toBeVisible();
+    api.projectAgent.configure.mockClear();
 
-      await page.getByRole("combobox", { name: "Parallel threads" }).click();
-      await page.getByRole("option", { name: "8", exact: true }).click();
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledTimes(2));
-      const explicitlyChanged = api.projectAgent.configure.mock.calls[1]?.[0] as {
-        limits: { maxConcurrentWorkers: number };
-      };
-      expect(explicitlyChanged.limits.maxConcurrentWorkers).toBe(8);
-    } finally {
-      await screen.unmount();
-    }
+    const goal = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Hub goal"]')!;
+    expect(document.activeElement).toBe(goal);
+    document
+      .querySelector<HTMLElement>('[role="switch"][aria-label="Include extra thread notes"]')!
+      .click();
+
+    await vi.waitFor(() => expect(hub.config?.autoMemoryEnabled).toBe(false));
+    expect(hub.config?.goal).toBe("ship it");
+    expect(goal.value).toBe("half a sen");
   });
 
-  it("clears the footer save error when the draft changes", async () => {
-    api.projectAgent.configure.mockRejectedValue(new Error("invalid remote URL"));
+  it("shows Save changes and Discard only while a text is edited", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await expect.element(goal).toHaveValue("ship it");
+    expect(saveChanges().elements()).toHaveLength(0);
+
+    await goal.fill("grow the library");
+    await saveChanges().click();
+    await vi.waitFor(() => expect(hub.config?.goal).toBe("grow the library"));
+    await vi.waitFor(() => expect(saveChanges().elements()).toHaveLength(0));
+    expect(api.projectAgent.configure).toHaveBeenCalledOnce();
+    await expect.element(goal).toHaveValue("grow the library");
+  });
+
+  it("discards an edit without saving it", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await goal.fill("never mind");
+    await discard().click();
+    await expect.element(goal).toHaveValue("ship it");
+    await vi.waitFor(() => expect(discard().elements()).toHaveLength(0));
+    expect(api.projectAgent.configure).not.toHaveBeenCalled();
+  });
+
+  it("saves an edited text when the user leaves the field", async () => {
     await renderDialog();
+    const instructions = page.getByRole("textbox", { name: "Instructions" });
+    await expect.element(instructions).toHaveValue("Be nice.");
+    await instructions.fill("Always write tests first.");
+    await userEvent.keyboard("{Tab}{Tab}{Tab}");
 
-    await page.getByLabelText("Hub goal").fill("first attempt");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("invalid remote URL");
-    });
-
-    await page.getByLabelText("Hub goal").fill("corrected value");
-    await vi.waitFor(() => {
-      expect(document.body.textContent).not.toContain("invalid remote URL");
-    });
-  });
-
-  it("saves coordinator icon and color through configure", async () => {
-    await renderDialog();
-
-    const brainButton = page.getByRole("button", { name: "Hub icon Brain" });
-    await brainButton.click();
-    await expect.element(brainButton).toHaveAttribute("aria-pressed", "true");
-
-    const violetSwatch = page.getByRole("button", { name: "Hub icon color Violet" });
-    await violetSwatch.click();
-    await expect.element(violetSwatch).toHaveAttribute("aria-pressed", "true");
-
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.coordinatorIcon).toBe("brain");
-    expect(payload.coordinatorColor).toBe("violet");
-  });
-
-  it("clears stored appearance with Use default", async () => {
-    api.projectAgent.getOverview.mockResolvedValue(
-      overview({
-        config: {
-          ...(overview().config as object),
-          coordinatorIcon: "brain",
-          coordinatorColor: "violet",
-        } as never,
-      }),
+    await vi.waitFor(() =>
+      expect(api.projectAgent.writeDocument).toHaveBeenCalledWith(
+        expect.objectContaining({
+          logicalPath: "instructions.md",
+          content: "Always write tests first.",
+          expectedRevision: 1,
+        }),
+      ),
     );
-    await renderDialog();
+  });
 
+  it("keeps the typed text when the hub changed elsewhere, then lets the user replace it", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await goal.fill("my goal");
+    changeHubElsewhere({ goal: "their goal" });
+
+    await saveChanges().click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("changed somewhere else");
+    await expect.element(goal).toHaveValue("my goal");
+    expect(hub.config?.goal).toBe("their goal");
+
+    await saveChanges().click();
+    await vi.waitFor(() => expect(hub.config?.goal).toBe("my goal"));
+    await vi.waitFor(() => expect(page.getByRole("alert").elements()).toHaveLength(0));
+  });
+
+  it("shows the other version after a conflict is discarded", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await goal.fill("my goal");
+    changeHubElsewhere({ goal: "their goal" });
+    await saveChanges().click();
+    await expect.element(page.getByRole("alert")).toBeInTheDocument();
+
+    await discard().click();
+    await expect.element(goal).toHaveValue("their goal");
+    expect(hub.config?.goal).toBe("their goal");
+  });
+
+  it("saves edited text on close, and stays open on the text that could not be saved", async () => {
+    const onOpenChange = vi.fn();
+    await renderDialog({ initialSection: "memory", onOpenChange });
+    await page.getByLabelText("Hub goal").fill("my goal");
+    await openSection("Usage");
+    await vi.waitFor(() => expect(hub.config?.goal).toBe("my goal"));
+
+    await openSection("Memory");
+    api.projectAgent.configure.mockRejectedValue(new Error("Server is offline"));
+    await page.getByLabelText("Hub goal").fill("a newer goal");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Server is offline");
+    await expect.element(page.getByLabelText("Hub goal")).toHaveValue("a newer goal");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    api.projectAgent.configure.mockImplementation(async (input: ProjectAgentConfigureInput) =>
+      saveHub(input),
+    );
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(hub.config?.goal).toBe("a newer goal");
+  });
+
+  it("waits for a choice in progress on close, and stays open when it fails", async () => {
+    const onOpenChange = vi.fn();
+    let fail: (error: Error) => void = () => undefined;
+    api.projectAgent.configure.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    );
+    await renderDialog({ onOpenChange });
+    await page.getByRole("button", { name: "Hub icon Brain" }).click();
+    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fail(new Error("Server is offline"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Server is offline");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it("shows the effective ceiling for a legacy limit and keeps the saved value until it is changed", async () => {
+    hub = overview({
+      config: { ...hub.config!, limits: { ...hub.config!.limits, maxConcurrentWorkers: 16 } },
+    });
+    await renderDialog();
     await expect
-      .element(page.getByRole("button", { name: "Hub icon Brain" }))
-      .toHaveAttribute("aria-pressed", "true");
+      .element(page.getByRole("combobox", { name: "Parallel threads" }))
+      .toHaveTextContent("8");
+
+    await page.getByRole("button", { name: "Hub icon Brain" }).click();
+    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
+    expect(lastConfigure().limits?.maxConcurrentWorkers).toBe(16);
+
+    await page.getByRole("combobox", { name: "Parallel threads" }).click();
+    await page.getByRole("option", { name: "8", exact: true }).click();
+    await vi.waitFor(() => expect(hub.config?.limits.maxConcurrentWorkers).toBe(8));
+  });
+
+  it("saves and clears the coordinator icon and color", async () => {
+    await renderDialog();
+    const brain = page.getByRole("button", { name: "Hub icon Brain" });
+    await brain.click();
+    await expect.element(brain).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Hub icon color Violet" }).click();
+    await vi.waitFor(() =>
+      expect(hub.config).toMatchObject({ coordinatorIcon: "brain", coordinatorColor: "violet" }),
+    );
 
     await page.getByRole("button", { name: "Use the default hub icon" }).click();
-    await expect
-      .element(page.getByRole("button", { name: "Hub icon Brain" }))
-      .toHaveAttribute("aria-pressed", "false");
-
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.coordinatorIcon).toBeNull();
-    expect(payload.coordinatorColor).toBeNull();
-  });
-
-  it("dispatches project.meta.update when the hub is renamed", async () => {
-    await renderDialog();
-
-    await page.getByLabelText("Hub name").fill("beta");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    expect(api.orchestration.dispatchCommand).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "project.meta.update", title: "beta" }),
+    await expect.element(brain).toHaveAttribute("aria-pressed", "false");
+    await vi.waitFor(() =>
+      expect(hub.config).toMatchObject({ coordinatorIcon: null, coordinatorColor: null }),
     );
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.coordinatorName).toBe("beta");
   });
 
-  it("saves a rename after Pause and Resume in the same dialog", async () => {
-    await renderDialog();
-    await expect.element(page.getByLabelText("Hub name")).toBeInTheDocument();
-
-    const lifecycle = (revision: number, pausedAt: string | null) =>
-      overview({ config: { ...overview().config!, revision, pausedAt } });
-    api.projectAgent.pauseGroup.mockResolvedValue(lifecycle(5, "2026-09-02T00:00:00.000Z"));
-    api.projectAgent.getOverview.mockResolvedValue(lifecycle(5, "2026-09-02T00:00:00.000Z"));
+  it("renames the hub with Enter, also after Pause and Resume", async () => {
+    await renderDialog({ initialSection: "advanced" });
+    api.projectAgent.pauseGroup.mockImplementation(async () => {
+      changeHubElsewhere({ pausedAt: "2026-09-02T00:00:00.000Z" });
+      return hub;
+    });
+    api.projectAgent.resumeGroup.mockImplementation(async () => {
+      changeHubElsewhere({ pausedAt: null });
+      return hub;
+    });
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    api.projectAgent.resumeGroup.mockResolvedValue(lifecycle(6, null));
-    api.projectAgent.getOverview.mockResolvedValue(lifecycle(6, null));
     await page.getByRole("button", { name: "Resume", exact: true }).click();
     await expect
       .element(page.getByRole("button", { name: "Pause", exact: true }))
       .toBeInTheDocument();
 
+    await openSection("General");
     await page.getByLabelText("Hub name").fill("beta");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.expectedRevision).toBe(6);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(api.orchestration.dispatchCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "project.meta.update", title: "beta" }),
+      ),
+    );
+    expect(lastConfigure()).toMatchObject({ coordinatorName: "beta", expectedRevision: 6 });
   });
 
-  it("keeps the opened revision when a newer config also changed a setting", async () => {
-    await renderDialog();
-    await expect.element(page.getByLabelText("Hub name")).toBeInTheDocument();
-
-    const config = overview().config!;
-    const pausedAfterOtherSave = overview({
-      config: {
-        ...config,
-        revision: 6,
-        pausedAt: "2026-09-02T00:00:00.000Z",
-        limits: { ...config.limits, maxConcurrentWorkers: 2 },
-      },
+  it("deletes a note after a confirmation and never offers to delete MEMORY.md", async () => {
+    const note = (logicalPath: string): ProjectDocumentHead => ({
+      projectId: PROJECT_ID,
+      logicalPath,
+      revision: 1,
+      contentHash: "h",
+      diskHash: "h",
+      conflictPending: false,
+      updatedAt: "2026-09-01T00:00:00.000Z",
     });
-    api.projectAgent.pauseGroup.mockResolvedValue(pausedAfterOtherSave);
-    api.projectAgent.getOverview.mockResolvedValue(pausedAfterOtherSave);
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await expect
-      .element(page.getByRole("button", { name: "Resume", exact: true }))
-      .toBeInTheDocument();
+    let documents = [
+      note("memory/MEMORY.md"),
+      note("memory/2026-09-01-release-day.md"),
+      note("memory/style.md"),
+    ];
+    api.projectAgent.listDocuments.mockImplementation(async () => ({ documents }));
+    api.projectAgent.forget.mockImplementation(async (input: { path: string }) => {
+      documents = documents.filter((document) => document.logicalPath !== input.path);
+      return {};
+    });
+    await renderDialog({ initialSection: "memory" });
 
-    await page.getByLabelText("Hub name").fill("beta");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const deleteNote = page.getByRole("button", { name: "Delete 2026-09-01-release-day.md" });
+    await expect.element(deleteNote).toBeInTheDocument();
+    expect(page.getByRole("button", { name: "Delete MEMORY.md" }).elements()).toHaveLength(0);
 
-    await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
-    const payload = api.projectAgent.configure.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(payload.expectedRevision).toBe(4);
+    await deleteNote.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    expect(api.projectAgent.forget).not.toHaveBeenCalled();
+
+    await deleteNote.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await vi.waitFor(() =>
+      expect(api.projectAgent.forget).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: PROJECT_ID,
+          path: "memory/2026-09-01-release-day.md",
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(deleteNote.elements()).toHaveLength(0));
+    await expect.element(page.getByRole("button", { name: "Delete style.md" })).toBeInTheDocument();
   });
 
-  it("autosaves Memory instructions to instructions.md", async () => {
+  it("shows tokens by thread, the coordinator's share, and what was not reported", async () => {
+    const usage: HubUsageResult = {
+      projectId: PROJECT_ID,
+      threads: [
+        {
+          threadId: ThreadId.makeUnsafe("thread-1"),
+          title: "alpha",
+          role: "coordinator",
+          deleted: false,
+          tokens: 25_000,
+        },
+        {
+          threadId: ThreadId.makeUnsafe("worker-1"),
+          title: "Write the parser",
+          role: "thread",
+          deleted: false,
+          tokens: 75_000,
+        },
+        {
+          threadId: ThreadId.makeUnsafe("worker-2"),
+          title: "Check the links",
+          role: "thread",
+          deleted: false,
+          tokens: null,
+        },
+      ],
+    };
+    api.projectAgent.getUsage.mockResolvedValue(usage);
+    await renderDialog({ initialSection: "usage" });
+    await expect.element(page.getByText("100K tokens")).toBeInTheDocument();
+    await expect.element(page.getByText("25% of reported tokens")).toBeInTheDocument();
+    await expect.element(page.getByText("Write the parser")).toBeInTheDocument();
+    await expect.element(page.getByText("75K tokens")).toBeInTheDocument();
+    await expect.element(page.getByText("Not reported", { exact: true })).toBeInTheDocument();
+  });
+
+  it("saves the per-hub choice to continue after a usage limit", async () => {
     await renderDialog();
+    const autoContinue = page.getByRole("switch", {
+      name: "Continue threads automatically when usage limits reset",
+    });
+    await expect.element(autoContinue).toBeChecked();
+    await autoContinue.click();
+    await expect.element(autoContinue).not.toBeChecked();
+    expect(settings.hubs[PROJECT_ID]?.autoContinueAfterUsageLimits).toBe(false);
+    await autoContinue.click();
+    await expect.element(autoContinue).toBeChecked();
+    expect(settings.hubs[PROJECT_ID]?.autoContinueAfterUsageLimits).toBe(true);
+  });
 
-    await page.getByRole("button", { name: "Memory" }).click();
-    const textarea = page.getByLabelText("Hub instructions");
-    await textarea.fill("Always write tests first.");
-    await page.getByRole("button", { name: "General" }).click();
+  it("says when the per-hub choice has no effect because the global setting is off", async () => {
+    settings = { ...settings, autoResumeAfterUsageLimits: false };
+    await renderDialog();
+    await expect
+      .element(page.getByText(/This has no effect until you turn on/))
+      .toBeInTheDocument();
+  });
 
-    await vi.waitFor(() => expect(api.projectAgent.writeDocument).toHaveBeenCalled());
-    const write = api.projectAgent.writeDocument.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(write.logicalPath).toBe("instructions.md");
-    expect(write.content).toBe("Always write tests first.");
+  it.each([
+    ["Coordinator posts", "coordinatorPosts", true],
+    ["Errors", "errors", true],
+    ["Needs your input", "needsInput", true],
+    ["Every finished turn", "everyTurn", false],
+  ] as const)("saves the %s notification choice for this hub", async (name, key, initial) => {
+    await renderDialog();
+    const toggle = page.getByRole("switch", { name, exact: true });
+    await expect.element(toggle).toHaveAttribute("aria-checked", String(initial));
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-checked", String(!initial));
+    expect(settings.hubs[PROJECT_ID]?.notifications).toEqual({
+      ...DEFAULT_HUB_SETTINGS.notifications,
+      [key]: !initial,
+    });
   });
 
   it("links and unlinks repositories from Environment", async () => {
@@ -382,8 +598,8 @@ describe("GroupSettingsDialog", () => {
     api.projectAgent.unlinkProject.mockResolvedValue(overview());
 
     await renderDialog();
-    await page.getByRole("button", { name: "Environment" }).click();
-    expect(document.body.textContent).toContain("linked-repo");
+    await openSection("Environment");
+    await expect.element(page.getByText("linked-repo", { exact: true })).toBeInTheDocument();
 
     await page.getByRole("button", { name: "Remove" }).click();
     await vi.waitFor(() =>
@@ -401,58 +617,35 @@ describe("GroupSettingsDialog", () => {
     );
   });
 
-  it("keeps the hub and closes onboarding when discard is declined", async () => {
+  it("closes onboarding on Cancel without deleting the hub", async () => {
     api.projectAgent.getOverview.mockResolvedValue(
       overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
     );
     const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
-
+    await renderDialog({ mode: "onboarding", onOpenChange });
     await page.getByRole("button", { name: "Cancel" }).click();
-    await expect.element(page.getByRole("button", { name: "Keep hub" })).toBeInTheDocument();
-
-    await page.getByRole("button", { name: "Keep hub" }).click();
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Discard this hub?"));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
     expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("discards a still-empty onboarding hub with requireEmpty", async () => {
-    api.projectAgent.getOverview.mockResolvedValue(
-      overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
-    );
+  it("deletes the hub from Advanced after its name is typed, then closes settings", async () => {
     const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
+    await renderDialog({ initialSection: "advanced", onOpenChange });
+    await page.getByRole("button", { name: "Delete hub…" }).click();
+    const dialog = page.getByRole("alertdialog");
+    const confirm = dialog.getByRole("button", { name: "Delete hub", exact: true });
+    await dialog.getByRole("textbox").fill("beta");
+    await expect.element(confirm).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
 
-    await page.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("button", { name: "Discard hub" }).click();
-
-    await vi.waitFor(() =>
-      expect(api.projectAgent.deleteGroup).toHaveBeenCalledWith(
-        expect.objectContaining({
-          projectId: PROJECT_ID,
-          confirmName: "alpha",
-          requireEmpty: true,
-        }),
-      ),
+    await page.getByRole("button", { name: "Delete hub…" }).click();
+    await dialog.getByRole("textbox").fill(" alpha ");
+    await confirm.click();
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+    expect(api.projectAgent.deleteGroup).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ projectId: PROJECT_ID, confirmName: "alpha" }),
     );
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-  });
-
-  it("never offers discard for a hub that already has threads", async () => {
-    api.projectAgent.getOverview.mockResolvedValue(
-      overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
-    );
-    api.projectAgent.listThreadIndex.mockResolvedValue({
-      threads: [{ threadId: "worker-1" }],
-    });
-    const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
-
-    await page.getByRole("button", { name: "Cancel" }).click();
-
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(document.body.textContent).not.toContain("Discard this hub?");
-    expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
   });
 });

@@ -1179,7 +1179,6 @@ export function SingleChatSurface(props: {
   const [requestedHubPanelTab, setRequestedHubPanelTab] = useState<HubRightPaneTabRequest | null>(
     null,
   );
-  const [requestedHubLibrarySeq, setRequestedHubLibrarySeq] = useState(0);
   const scopedRequestedHubPanelTab =
     requestedHubPanelTab?.threadId === props.threadId ? requestedHubPanelTab : null;
   const handleCloseHubWorkerToTab = useCallback(
@@ -1350,6 +1349,27 @@ export function SingleChatSurface(props: {
     setGroupPanelClosed,
     setHubActiveTab,
   ]);
+  const handleSelectUnifiedHubScheduled = useCallback(() => {
+    if (hubProjectId === null) return;
+    if (unifiedSidebar.activeView === "hub-worker") {
+      handleCloseHubWorkerToTab("scheduled");
+      return;
+    }
+    setGroupPanelClosed(hubProjectId, false);
+    setHubActiveTab(hubProjectId, "scheduled");
+    if (dockState.open) {
+      setDockOpen(props.threadId, false);
+    }
+  }, [
+    dockState.open,
+    handleCloseHubWorkerToTab,
+    hubProjectId,
+    props.threadId,
+    setDockOpen,
+    setGroupPanelClosed,
+    setHubActiveTab,
+    unifiedSidebar.activeView,
+  ]);
   const handleOpenPullRequestUrl = useCallback(
     (url: string) => {
       if (!openPullRequestUrlInDock(props.threadId, url)) {
@@ -1385,13 +1405,6 @@ export function SingleChatSurface(props: {
     },
     [hubProjectId, navigate],
   );
-  const handleOpenHubLibrary = useCallback(() => {
-    if (dockState.open) {
-      setDockOpen(props.threadId, false);
-    }
-    setChatScratchpadState({ threadId: props.threadId, surface: "library" });
-    setRequestedHubLibrarySeq((value) => value + 1);
-  }, [dockState.open, props.threadId, setChatScratchpadState, setDockOpen]);
   const handleOpenWorkerTurnDiff = useCallback(
     (workerThreadId: ThreadId, turnId: TurnId, filePath?: string) => {
       requestImmediateDockHydration("diff");
@@ -1797,6 +1810,7 @@ export function SingleChatSurface(props: {
               <FrozenHubLayer isActive={showPanel}>
                 <Suspense fallback={null}>
                   <LazyHubProjectPanel
+                    key={layerContext.projectId}
                     open={showPanel && unifiedSidebar.open}
                     variant="pane"
                     hideHeader
@@ -1819,7 +1833,6 @@ export function SingleChatSurface(props: {
                     onOpenThreadSplit={handleOpenHubThreadSplit}
                     onOpenPullRequest={handleOpenPullRequestUrl}
                     onOpenAutomation={handleOpenHubAutomation}
-                    onOpenLibrary={handleOpenHubLibrary}
                     onClose={() => handleToggleUnifiedHubSidebar(false)}
                     requestedTab={scopedRequestedHubPanelTab ?? undefined}
                   />
@@ -1886,6 +1899,8 @@ export function SingleChatSurface(props: {
           waitingCount: hubWaitingWorkerIds.length,
           onSelectThreads: handleSelectUnifiedHubThreads,
           onSelectContext: handleSelectUnifiedHubContext,
+          scheduledActive: hubViewState.activeTab === "scheduled",
+          onSelectScheduled: handleSelectUnifiedHubScheduled,
           onJumpToNextWaiting:
             hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined,
           onCreateThread: handleCreateHubWorkerThread,
@@ -1947,7 +1962,6 @@ export function SingleChatSurface(props: {
                       onOpenChange: handleToggleHubRightPane,
                       onScratchpadSurfaceChange: handleScratchpadSurfaceChange,
                     },
-                    requestedLibrarySeq: requestedHubLibrarySeq,
                   }
                 : {})}
               viewModeAction={editorViewModeAction}

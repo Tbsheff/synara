@@ -8,6 +8,8 @@ import {
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { SwarmRepository } from "./persistence/Services/SwarmRepository";
 import { makeSwarmRpcHandlers } from "./wsSwarmRpc";
+import { makeHubMessagingRpcHandlers } from "./hubMessaging/hubMessagingRpc";
+import { makeHubMoveRpcHandlers } from "./hubMove/hubMoveRpc";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
@@ -80,7 +82,10 @@ import {
   WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMessagingRpcGroup,
+  WsHubMoveRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -141,11 +146,14 @@ import {
   createLibraryDirectory,
   deleteLibraryEntry,
   ensureLibraryRepo,
+  listLibraryContext,
   listLibraryEntries,
+  planLibraryUpload,
   searchLibraryEntries,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
   resolveLibraryRoot,
+  setLibraryPin,
 } from "./projectAgent/libraryStore";
 import {
   commitLibraryChange,
@@ -280,6 +288,8 @@ import { getProviderUsageSnapshot } from "./providerUsageSnapshot";
 import { ProfileStatsQuery } from "./profileStats";
 import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
+import { HubUsageQuery } from "./projectAgent/hubUsage";
+import { makeHubSettingsRpcHandlers } from "./wsHubSettingsRpc";
 import { CanvasMediaQuery } from "./canvasMediaQuery";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
@@ -395,6 +405,13 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 // A separate handler layer: one more method in the group above exceeds TypeScript's instantiation limit.
 const AdmittedWsSwarmRpcGroup = WsSwarmRpcGroup.middleware(WsRequestAdmissionMiddleware);
+const AdmittedWsHubSettingsRpcGroup = WsHubSettingsRpcGroup.middleware(
+  WsRequestAdmissionMiddleware,
+);
+const AdmittedWsHubMessagingRpcGroup = WsHubMessagingRpcGroup.middleware(
+  WsRequestAdmissionMiddleware,
+);
+const AdmittedWsHubMoveRpcGroup = WsHubMoveRpcGroup.middleware(WsRequestAdmissionMiddleware);
 
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
@@ -2730,6 +2747,15 @@ const makeWsRpcHandlersLayer = () =>
           pullRequestsEffect(pullRequests.detail(input), "Failed to load pull request"),
         [WS_METHODS.pullRequestsDiff]: (input) =>
           pullRequestsEffect(pullRequests.diff(input), "Failed to load pull request diff"),
+        [WS_METHODS.pullRequestsLanding]: (input) =>
+          pullRequestsEffect(
+            github.withRead(github.getPullRequestLanding({ cwd: config.cwd, ...input })).pipe(
+              Effect.map((landing) => ({
+                landing: Array.from(landing, ([number, reason]) => ({ number, reason })),
+              })),
+            ),
+            "Failed to load pull request merge status",
+          ),
         [WS_METHODS.pullRequestsAction]: (input) =>
           pullRequestsEffect(
             pullRequests.action(input).pipe(
@@ -3912,6 +3938,66 @@ const makeWsRpcHandlersLayer = () =>
             ),
             "Failed to load library status",
           ),
+        [WS_METHODS.projectAgentLibraryContext]: (input) =>
+          rpcEffect(
+            withLibraryRootLock(
+              input.projectId,
+              Effect.gen(function* () {
+                const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                const context = yield* withLibraryQueue(
+                  root,
+                  ensureLibraryRepo(git, root, input.projectId, {
+                    isManaged: libraryIsManaged,
+                  }).pipe(Effect.andThen(listLibraryContext(git, root))),
+                );
+                return { root, ...context };
+              }),
+            ),
+            "Failed to load the hub library",
+          ),
+        [WS_METHODS.projectAgentLibrarySetPinned]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withLibraryRootLock(
+                  input.projectId,
+                  Effect.gen(function* () {
+                    const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                    const pins = yield* withLibraryQueue(
+                      root,
+                      ensureLibraryRepo(git, root, input.projectId, {
+                        isManaged: libraryIsManaged,
+                      }).pipe(
+                        Effect.andThen(setLibraryPin(root, input.relativePath, input.pinned)),
+                      ),
+                    );
+                    return { pins };
+                  }),
+                ),
+                "Failed to update the pinned files",
+              ),
+            ),
+          ),
+        [WS_METHODS.projectAgentLibraryPlanUpload]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withLibraryRootLock(
+                  input.projectId,
+                  Effect.gen(function* () {
+                    const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
+                    return yield* withLibraryQueue(
+                      root,
+                      ensureLibraryRepo(git, root, input.projectId, {
+                        isManaged: libraryIsManaged,
+                      }).pipe(Effect.andThen(planLibraryUpload(root, input))),
+                    );
+                  }),
+                ),
+                "Failed to check the upload",
+              ),
+            ),
+          ),
         [WS_METHODS.projectAgentResolveWorker]: (input) =>
           rpcEffect(
             projectAgentService.resolveWorkerAlert(input, { kind: "user" }),
@@ -4193,10 +4279,30 @@ const makeWsSwarmRpcHandlersLayer = () =>
     }),
   );
 
+const makeWsHubSettingsRpcHandlersLayer = () =>
+  AdmittedWsHubSettingsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      return makeHubSettingsRpcHandlers({
+        projectAgent: yield* ProjectAgentService,
+        hubUsage: yield* HubUsageQuery,
+        toRpcError: toWsRpcError,
+      });
+    }),
+  );
+
+const makeWsHubMessagingRpcHandlersLayer = () =>
+  AdmittedWsHubMessagingRpcGroup.toLayer(makeHubMessagingRpcHandlers(toWsRpcError));
+
+const makeWsHubMoveRpcHandlersLayer = () =>
+  AdmittedWsHubMoveRpcGroup.toLayer(makeHubMoveRpcHandlers(toWsRpcError));
+
 export const makeWsRpcLayer = () =>
   Layer.mergeAll(
     makeWsRpcHandlersLayer(),
     makeWsSwarmRpcHandlersLayer(),
+    makeWsHubSettingsRpcHandlersLayer(),
+    makeWsHubMessagingRpcHandlersLayer(),
+    makeWsHubMoveRpcHandlersLayer(),
     wsRequestAdmissionMiddlewareLayer,
   );
 
@@ -4214,7 +4320,10 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     yield* Effect.scope,
   );
   return yield* RpcServer.toHttpEffectWebsocket(
-    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup),
+    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup)
+      .merge(AdmittedWsHubSettingsRpcGroup)
+      .merge(AdmittedWsHubMessagingRpcGroup)
+      .merge(AdmittedWsHubMoveRpcGroup),
     {
       spanPrefix: "ws.rpc",
       spanAttributes: {

@@ -19,6 +19,8 @@ import { ProjectAgentRepository } from "../persistence/Services/ProjectAgentRepo
 import { HubWorkRepositoryLive } from "../persistence/Layers/HubWorkRepository";
 import { ProjectAgentRepositoryLive } from "../persistence/Layers/ProjectAgentRepository";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite";
+import { vi } from "vitest";
+import * as entitlement from "../proEntitlementRegistry";
 import { registerProEntitlement } from "../proEntitlementRegistry";
 import type { ProjectAgentServiceShape } from "../projectAgent/Services/ProjectAgentService";
 import { makeHubWorkGateway } from "./hubWorkGateway";
@@ -272,14 +274,13 @@ tests("Hub work gateway integration", (it) => {
       let pro = false;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          registerProEntitlement({
-            current: () => ({ pro, reason: pro ? "pro" : "not-subscribed", validUntil: null }),
-            refresh: async () => undefined,
-            signedOut: () => undefined,
-            observe: () => undefined,
-          }),
+          vi.spyOn(entitlement, "currentProEntitlement").mockImplementation(() => ({
+            pro,
+            reason: pro ? "pro" : "not-subscribed",
+            validUntil: null,
+          })),
         ),
-        () => Effect.sync(() => registerProEntitlement(undefined)),
+        (spy) => Effect.sync(() => spy.mockRestore()),
       );
       const mate = yield* harness("alto-mate", { mate: true });
       const hub = yield* harness("regular-hub");

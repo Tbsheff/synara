@@ -201,6 +201,7 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_hub_list_work",
   "synara_hub_update_progress",
   "synara_hub_cancel_work",
+  "synara_hub_send_message",
   "synara_swarm_propose",
   "synara_swarm_status",
   "synara_swarm_control",

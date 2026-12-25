@@ -9,12 +9,12 @@ import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
 import {
   buildGroupThreadRows,
   collectGroupAutomations,
-  collectGroupPullRequestRows,
   collectGroupThreadSummaries,
   createGroupAttentionCountSelector,
   createGroupNeedsAttentionSelector,
   firstLineOf,
   groupThreadNeedsAttention,
+  limitGroupThreadEntries,
   orderGroupThreadRowsWithHierarchy,
   partitionGroupThreadRows,
   resolveGroupThreadState,
@@ -311,7 +311,7 @@ describe("buildGroupThreadRows", () => {
       groupProjectId: GROUP_ID,
       groupProjectName: "My hub",
     });
-    expect(row?.resultLine).toBe(expected);
+    expect(row?.line).toEqual({ kind: "text", text: expected });
   });
 
   it("labels linked-repo rows and takes the first description line", () => {
@@ -378,28 +378,107 @@ describe("partitionGroupThreadRows", () => {
   });
 });
 
-describe("collectGroupPullRequestRows", () => {
-  it("lists only hub threads with a PR, open first", () => {
-    const open = makeThread({
-      id: ThreadId.makeUnsafe("t-open"),
-      updatedAt: "2026-03-08T10:00:00.000Z",
-    });
-    const merged = makeThread({
-      id: ThreadId.makeUnsafe("t-merged"),
-      updatedAt: "2026-03-09T10:00:00.000Z",
-    });
-    const noPr = makeThread({ id: ThreadId.makeUnsafe("t-nopr") });
-    const rows = collectGroupPullRequestRows({
-      threads: [open, merged, noPr],
-      pullRequests: new Map([
-        [open.id, makePr({ state: "open" })],
-        [merged.id, makePr({ state: "merged" })],
-      ]),
+describe("thread row line, unread mark and reopen", () => {
+  const completedTurn = {
+    turnId: "turn-1" as never,
+    state: "completed" as const,
+    assistantMessageId: null,
+    requestedAt: "2026-03-09T10:00:00.000Z",
+    startedAt: "2026-03-09T10:00:00.000Z",
+    completedAt: "2026-03-09T10:05:00.000Z",
+  };
+  const buildRow = (
+    thread: SidebarThreadSummary,
+    extra: Partial<Parameters<typeof buildGroupThreadRows>[0]> = {},
+  ) => {
+    const [row] = buildGroupThreadRows({
+      threads: [thread],
+      taskByThreadId: new Map(),
+      indexArchivedThreadIds: new Set(),
+      pullRequests: new Map(),
       projectNameById: new Map(),
       groupProjectId: GROUP_ID,
       groupProjectName: "My hub",
+      ...extra,
     });
-    expect(rows.map((row) => row.thread.id)).toEqual([open.id, merged.id]);
+    return row!;
+  };
+  const withPr = (thread: SidebarThreadSummary, pullRequest: ThreadPullRequest) =>
+    buildRow(thread, { pullRequests: new Map([[thread.id, pullRequest]]) });
+
+  it("says what a waiting thread needs before what it last said", () => {
+    const replied = { latestReplyPreview: "Old reply" };
+    expect(buildRow(makeThread({ ...replied, hasPendingApprovals: true })).line).toEqual({
+      kind: "key",
+      key: "workspace:hubReviewPermission",
+    });
+    expect(buildRow(makeThread({ ...replied, hasPendingUserInput: true })).line).toEqual({
+      kind: "key",
+      key: "workspace:hubAnswerQuestion",
+    });
+    const failed = buildRow(
+      makeThread({ ...replied, latestTurn: { ...completedTurn, state: "error" } }),
+    );
+    expect(failed.line).toEqual({ kind: "key", key: "workspace:hubThreadFailed" });
+  });
+
+  it("says why a landing thread needs nothing", () => {
+    const thread = makeThread({ latestReplyPreview: "Opened the pull request" });
+    expect(withPr(thread, makePr({ landing: "merge-queue" })).line).toEqual({
+      kind: "key",
+      key: "workspace:hubLandingQueue",
+    });
+    expect(withPr(thread, makePr({ landing: "auto-merge" })).line).toEqual({
+      kind: "key",
+      key: "workspace:hubLandingAutoMerge",
+    });
+  });
+
+  it("shows what happened, and falls back to the review request", () => {
+    const replied = makeThread({ latestReplyPreview: "Fixed the parser\nDetails" });
+    expect(withPr(replied, makePr()).line).toEqual({ kind: "text", text: "Fixed the parser" });
+    expect(withPr(makeThread(), makePr()).line).toEqual({
+      kind: "key",
+      key: "workspace:hubReviewPullRequest",
+    });
+  });
+
+  it("marks a finished turn unread until the thread is visited", () => {
+    const finished = { latestTurn: completedTurn, lastVisitedAt: "2026-03-09T10:01:00.000Z" };
+    expect(buildRow(makeThread(finished)).unread).toBe(true);
+    expect(
+      buildRow(makeThread({ ...finished, lastVisitedAt: "2026-03-09T10:06:00.000Z" })).unread,
+    ).toBe(false);
+  });
+
+  it("offers reopen only when reopening would change the state", () => {
+    const thread = makeThread();
+    expect(buildRow(makeThread({ archivedAt: "2026-03-09T11:00:00.000Z" })).canReopen).toBe(true);
+    expect(
+      buildRow(thread, { taskByThreadId: new Map([[thread.id, makeTask({ status: "done" })]]) })
+        .canReopen,
+    ).toBe(true);
+    expect(withPr(thread, makePr({ state: "merged" })).canReopen).toBe(false);
+    expect(buildRow(thread).canReopen).toBe(false);
+  });
+});
+
+describe("limitGroupThreadEntries", () => {
+  const entries = (depths: readonly number[]) =>
+    depths.map((depth, index) => ({
+      depth,
+      row: { thread: makeThread({ id: ThreadId.makeUnsafe(`t-${index}`) }) } as never,
+    }));
+
+  it("shows five rows and counts the rest", () => {
+    const { visible, hiddenCount } = limitGroupThreadEntries(entries([0, 0, 0, 0, 0, 0, 0]));
+    expect([visible.length, hiddenCount]).toEqual([5, 2]);
+    expect(limitGroupThreadEntries(entries([0, 0])).hiddenCount).toBe(0);
+  });
+
+  it("never cuts a parent away from its child threads", () => {
+    const { visible, hiddenCount } = limitGroupThreadEntries(entries([0, 0, 0, 0, 0, 1, 2, 0]));
+    expect([visible.length, hiddenCount]).toEqual([7, 1]);
   });
 });
 

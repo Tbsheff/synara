@@ -1,15 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Textarea } from "./ui/textarea";
-import {
-  buildGroupConfigureInput,
-  buildGroupSettingsBaseline,
-  GROUP_NAME_MAX_CHARS,
-} from "./chat/group/groupSettingsDialog.logic";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
 
-import { createGroupProject, findLegacyStudioContainerForAdoption } from "../lib/groupProjects";
-import { NewThreadIcon, SettingsIcon } from "../lib/icons";
-import { newCommandId, newProjectId } from "../lib/utils";
+import { findLegacyStudioContainerForAdoption } from "../lib/groupProjects";
+import { runHubLifecycleAction } from "../lib/hubActions";
+import { HubIcon, NewThreadIcon, SettingsIcon } from "../lib/icons";
+import { newCommandId } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { useStore } from "../store";
@@ -34,10 +29,7 @@ import {
   createGroupNeedsAttentionSelector,
   type GroupNeedsAttentionGroup,
 } from "./chat/project/groupOverview.logic";
-import {
-  useProjectAgentSummaries,
-  useProjectAgentSummariesStore,
-} from "./chat/project/useProjectAgentSummaries";
+import { useProjectAgentSummaries } from "./chat/project/useProjectAgentSummaries";
 import { DisclosureChevron } from "./ui/DisclosureChevron";
 import {
   SidebarGroup,
@@ -49,8 +41,7 @@ import {
   SidebarMenuSubItem,
 } from "./ui/sidebar";
 import { DisclosureRegion } from "./ui/DisclosureRegion";
-import { RenameDialog } from "./RenameDialog";
-import { toastManager } from "./ui/toast";
+import { NewHubDialog } from "./NewHubDialog";
 import type { Project } from "../types";
 import {
   sidebarHoverRevealHideClassName,
@@ -78,17 +69,6 @@ export function resetStudioAdoptionDispatchedIdsForTests(): void {
   studioAdoptionInFlightIds.clear();
 }
 
-async function unarchiveGroup(projectId: ProjectId) {
-  const api = readNativeApi();
-  if (!api?.projectAgent) return;
-  const overview = await api.projectAgent
-    .unarchiveGroup({ requestId: crypto.randomUUID(), projectId })
-    .catch(() => null);
-  if (overview) {
-    useProjectAgentSummariesStore.getState().applyOverview(overview);
-  }
-}
-
 export function SidebarGroupsSurface({
   groupProjects,
   remoteProjects,
@@ -100,6 +80,8 @@ export function SidebarGroupsSurface({
   renderListSectionHeader,
   renderPinnedThreadsSection,
   onCreated,
+  onBrowseHubs,
+  browsingHubs,
   defaultModelSelection,
   onOpenThread,
   onOpenGroupSettings,
@@ -120,13 +102,11 @@ export function SidebarGroupsSurface({
   readonly renderListSectionHeader: (label: string, toolbar: ReactNode) => ReactNode;
   readonly renderPinnedThreadsSection: () => ReactNode;
   readonly onCreated?: (threadId: ThreadId) => void;
+  readonly onBrowseHubs?: () => void;
+  readonly browsingHubs?: boolean;
   readonly defaultModelSelection?: ModelSelection;
   readonly onOpenThread: (threadId: ThreadId) => void;
-  readonly onOpenGroupSettings: (
-    projectId: ProjectId,
-    mode: "onboarding" | "edit",
-    options?: { readonly discardable?: boolean },
-  ) => void;
+  readonly onOpenGroupSettings: (projectId: ProjectId, mode: "onboarding" | "edit") => void;
   readonly onProjectContextMenu: (projectId: ProjectId, position: { x: number; y: number }) => void;
 }) {
   const { t } = useTranslation();
@@ -228,104 +208,6 @@ export function SidebarGroupsSurface({
     threadsHydrated,
   ]);
 
-  const [goal, setGoal] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const creating = useRef(false);
-  const attempt = useRef<{
-    title: string;
-    projectId: ProjectId;
-    requestId: string;
-    fingerprint: string;
-    created: boolean;
-    projectTitle: string | null;
-  } | null>(null);
-  const createGroup = async (title: string) => {
-    const trimmed = title.trim();
-    if (trimmed.length === 0) {
-      return;
-    }
-    if (creating.current) return;
-    const api = readNativeApi()?.projectAgent;
-    if (!api || !defaultModelSelection) throw new Error("Missing Hub defaults");
-    creating.current = true;
-    const fingerprint = JSON.stringify([trimmed, goal, instructions, defaultModelSelection]);
-    const previous = attempt.current;
-    // A project that already exists is the one to finish, whatever the name is now:
-    // a new id would leave it half set up next to a second Hub.
-    const projectId =
-      previous && (previous.created || previous.title === trimmed)
-        ? previous.projectId
-        : newProjectId();
-    const requestId =
-      previous?.projectId === projectId && previous.fingerprint === fingerprint
-        ? previous.requestId
-        : crypto.randomUUID();
-    let created = previous?.projectId === projectId && previous.created;
-    const currentAttempt = {
-      title: trimmed,
-      projectId,
-      requestId,
-      fingerprint,
-      created,
-      projectTitle: created ? (previous?.projectTitle ?? null) : null,
-    };
-    attempt.current = currentAttempt;
-    const submit = async () => {
-      const id = created ? projectId : await createGroupProject({ title: trimmed, projectId });
-      if (!id) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-      if (id !== projectId) throw new Error(t("workspace:hubDuplicate"));
-      if (api !== readNativeApi()?.projectAgent) return;
-      if (!created) currentAttempt.projectTitle = trimmed;
-      created = true;
-      currentAttempt.created = true;
-      if (currentAttempt.projectTitle !== trimmed) {
-        const orchestration = readNativeApi()?.orchestration;
-        if (!orchestration) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
-        await orchestration.dispatchCommand({
-          type: "project.meta.update",
-          commandId: newCommandId(),
-          projectId,
-          title: trimmed,
-        });
-        currentAttempt.projectTitle = trimmed;
-      }
-      const baseline = buildGroupSettingsBaseline({
-        config: null,
-        projectName: trimmed,
-        defaultModelSelection,
-      });
-      const overview = await api.configure(
-        buildGroupConfigureInput({
-          projectId,
-          mode: "onboarding",
-          requestId,
-          baseline,
-          draft: { ...baseline.draft, goal: goal.trim() },
-          expectedRevision: 0,
-          importedInstructions: instructions.trim(),
-        }),
-      );
-      if (api !== readNativeApi()?.projectAgent) return;
-      useProjectAgentSummariesStore.getState().applyOverview(overview);
-      if (attempt.current === currentAttempt) attempt.current = null;
-      if (overview.config) (onCreated ?? onOpenThread)(overview.config.coordinatorThreadId);
-      else onOpenGroupSettings(projectId, "onboarding");
-    };
-    return submit()
-      .catch((error: unknown) => {
-        toastManager.add({
-          type: "error",
-          title: t(created ? "workspace:hubSetupIncomplete" : "workspace:unableToCreateHub"),
-          description:
-            error instanceof Error ? error.message : t("common:proposedPlan_unknownError"),
-        });
-        throw error;
-      })
-      .finally(() => {
-        creating.current = false;
-      });
-  };
-
   const emptyState = resolveGroupsListEmptyState({
     threadsHydrated,
     groupCount: groupProjects.length,
@@ -345,6 +227,15 @@ export function SidebarGroupsSurface({
               setNewGroupDialogOpen(true);
             }}
           />
+          {onBrowseHubs ? (
+            <SidebarPrimaryAction
+              icon={HubIcon}
+              iconClassName="size-3.5"
+              label={t("workspace:hubsAll")}
+              active={browsingHubs === true}
+              onClick={onBrowseHubs}
+            />
+          ) : null}
         </SidebarMenu>
       </SidebarGroup>
       <SidebarGroup className="px-1.5 py-1.5">
@@ -607,7 +498,7 @@ export function SidebarGroupsSurface({
                       onClick={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        void unarchiveGroup(project.id);
+                        void runHubLifecycleAction("unarchive", project);
                       }}
                     >
                       {t("workspace:detail_unarchive")}
@@ -619,55 +510,15 @@ export function SidebarGroupsSurface({
           </SidebarCollapsibleSection>
         ) : null}
       </SidebarGroup>
-      <RenameDialog
+      <NewHubDialog
         open={newGroupDialogOpen}
-        title={t("workspace:newHub")}
-        description={t("workspace:createAHubContainerForCoordinatedWork")}
-        initialValue=""
-        placeholder={t("workspace:hubName")}
-        saveLabel={t("workspace:createHub")}
-        maxLength={GROUP_NAME_MAX_CHARS}
-        isValueValid={() => Boolean(defaultModelSelection)}
-        onOpenChange={(open) => {
-          if (creating.current) return;
-          setNewGroupDialogOpen(open);
-          if (!open) {
-            attempt.current = null;
-            setGoal("");
-            setInstructions("");
-          }
+        modelSelection={defaultModelSelection}
+        onOpenChange={setNewGroupDialogOpen}
+        onCreated={({ projectId, coordinatorThreadId }) => {
+          if (coordinatorThreadId) (onCreated ?? onOpenThread)(coordinatorThreadId);
+          else onOpenGroupSettings(projectId, "onboarding");
         }}
-        onSave={createGroup}
-      >
-        <div className="mt-3 grid gap-3">
-          <label className="grid gap-1 text-ui-sm font-medium">
-            {t("workspace:optionalHubGoal")}
-            <Textarea
-              rows={2}
-              maxLength={8000}
-              aria-label={t("workspace:optionalHubGoal")}
-              placeholder={t("workspace:hubGoalHint")}
-              value={goal}
-              onChange={(event) => setGoal(event.target.value)}
-            />
-          </label>
-          <label className="grid gap-1 text-ui-sm font-medium">
-            {t("workspace:optionalHubInstructions")}
-            <Textarea
-              rows={3}
-              maxLength={16000}
-              aria-label={t("workspace:optionalHubInstructions")}
-              placeholder={t("workspace:instructionsEveryThreadInThisHubFollows")}
-              value={instructions}
-              onChange={(event) => setInstructions(event.target.value)}
-            />
-          </label>
-          <p className="text-ui-sm text-muted-foreground">
-            {t("workspace:coordinatorModel")} ·{" "}
-            {defaultModelSelection?.model ?? t("workspace:missingHubModel")}
-          </p>
-        </div>
-      </RenameDialog>
+      />
     </>
   );
 }

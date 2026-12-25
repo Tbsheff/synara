@@ -32,6 +32,7 @@ import type {
   CanvasTurnActivityInput,
   CanvasTurnActivityResult,
 } from "./canvasLibrary";
+import type { HubUsageInput, HubUsageResult } from "./hubUsage";
 import type {
   AccountSaveInboxRecapInput,
   SavedInboxRecap,
@@ -175,6 +176,8 @@ import type {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
+  ProjectAgentForgetResult,
   ProjectAgentBackfillInput,
   ProjectAgentListThreadIndexInput,
   ProjectAgentListThreadIndexResult,
@@ -198,6 +201,14 @@ import type {
   ProjectTask,
   ProjectThreadIndexEntry,
 } from "./projectAgent";
+import type {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryContextResult,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibraryPlanUploadResult,
+  ProjectAgentLibrarySetPinnedInput,
+  ProjectAgentLibrarySetPinnedResult,
+} from "./projectLibrary";
 import type {
   Mate,
   MateDelegation,
@@ -236,6 +247,14 @@ import type {
   SwarmResolveInput,
   SwarmStopInput,
 } from "./swarm";
+import type { HubMoveThreadInput, HubMoveThreadResult } from "./hubMove";
+import type {
+  HubMessage,
+  HubMessagingListPendingResult,
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
 import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -306,6 +325,8 @@ import type {
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
+  PullRequestLandingInput,
+  PullRequestLandingResult,
   PullRequestSetPinnedInput,
   PullRequestSetPinnedResult,
 } from "./pullRequests";
@@ -1753,6 +1774,7 @@ export interface NativeApi {
   pullRequests: {
     detail: (input: PullRequestDetailInput) => Promise<PullRequestDetail>;
     diff: (input: PullRequestDetailInput) => Promise<PullRequestDiffResult>;
+    landing: (input: PullRequestLandingInput) => Promise<PullRequestLandingResult>;
     action: (input: PullRequestActionInput) => Promise<PullRequestActionResult>;
     comment: (input: PullRequestCommentInput) => Promise<PullRequestActionResult>;
     editTitle: (input: PullRequestEditTitleInput) => Promise<PullRequestActionResult>;
@@ -1989,6 +2011,8 @@ export interface NativeApi {
     ) => Promise<ProjectAgentListDocumentsResult>;
     readDocument: (input: ProjectAgentReadDocumentInput) => Promise<ProjectAgentReadDocumentResult>;
     writeDocument: (input: ProjectAgentWriteDocumentInput) => Promise<ProjectDocumentRevision>;
+    forget: (input: ProjectAgentForgetInput) => Promise<ProjectAgentForgetResult>;
+    getUsage: (input: HubUsageInput) => Promise<HubUsageResult>;
     exportDocuments: (
       input: ProjectAgentExportDocumentsInput,
     ) => Promise<ProjectAgentExportDocumentsResult>;
@@ -2014,6 +2038,15 @@ export interface NativeApi {
         input: ProjectAgentLibraryRestoreInput,
       ) => Promise<ProjectAgentLibraryMutationResult>;
       status: (input: ProjectAgentLibraryStatusInput) => Promise<ProjectAgentLibraryStatusResult>;
+      context: (
+        input: ProjectAgentLibraryContextInput,
+      ) => Promise<ProjectAgentLibraryContextResult>;
+      setPinned: (
+        input: ProjectAgentLibrarySetPinnedInput,
+      ) => Promise<ProjectAgentLibrarySetPinnedResult>;
+      planUpload: (
+        input: ProjectAgentLibraryPlanUploadInput,
+      ) => Promise<ProjectAgentLibraryPlanUploadResult>;
     };
     subscribe: (input: { projectId: string }) => Promise<void>;
     unsubscribe: (input: { projectId: string }) => Promise<void>;
@@ -2047,6 +2080,15 @@ export interface NativeApi {
     get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
     resolve: (input: SwarmResolveInput) => Promise<Swarm>;
     stop: (input: SwarmStopInput) => Promise<Swarm>;
+  };
+  hubMessaging: {
+    listPending: (input: HubMessagingProjectInput) => Promise<HubMessagingListPendingResult>;
+    resolve: (input: HubMessagingResolveInput) => Promise<HubMessage>;
+    getSettings: (input: HubMessagingProjectInput) => Promise<HubMessagingSettings>;
+    updateSettings: (input: HubMessagingSettings) => Promise<HubMessagingSettings>;
+  };
+  hubMove: {
+    moveThread: (input: HubMoveThreadInput) => Promise<HubMoveThreadResult>;
   };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;

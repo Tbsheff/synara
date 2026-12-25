@@ -3,8 +3,10 @@ import type {
   OrchestrationThreadPullRequest,
   OrchestrationThreadPullRequestLink,
   ProjectId,
+  PullRequestLandingReason,
   ThreadId,
 } from "@synara/contracts";
+import { PULL_REQUEST_LANDING_MAX_ITEMS } from "@synara/contracts";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import {
   isExplicitPullRequestLinkSource,
@@ -17,9 +19,15 @@ import { useMemo } from "react";
 
 import { resolveSidebarThreadPullRequest } from "../components/Sidebar.logic";
 import { gitResolvePullRequestQueryOptions, gitStatusQueryOptions } from "../lib/gitReactQuery";
+import { parseGitHubItemUrl } from "../lib/linkContextMenu";
+import { ensureNativeApi } from "../nativeApi";
 import type { SidebarThreadSummary } from "../types";
 
-export type ThreadPullRequest = GitStatusResult["pr"];
+export type ThreadPullRequest =
+  | (NonNullable<GitStatusResult["pr"]> & {
+      readonly landing?: PullRequestLandingReason | undefined;
+    })
+  | null;
 
 export type ThreadPullRequestSource = Pick<
   SidebarThreadSummary,
@@ -45,6 +53,7 @@ function resolveCurrentExplicitPullRequestLink(
 const THREAD_PR_STALE_TIME_MS = 30_000;
 // Every visible row costs one GitHub API call per tick, so badges poll at the relaxed git-status cadence.
 const THREAD_PR_REFETCH_INTERVAL_MS = 300_000;
+const THREAD_PR_LANDING_REFETCH_INTERVAL_MS = 60_000;
 
 export function toThreadPullRequest(
   pr:
@@ -234,4 +243,81 @@ export function useThreadPullRequests(input: {
     threadStoredPrQueries,
     threadStoredPrTargets,
   ]);
+}
+
+interface LandingRequest {
+  readonly repository: string;
+  readonly numbers: readonly number[];
+}
+
+export function collectLandingRequests(
+  pullRequests: Iterable<ThreadPullRequest>,
+): LandingRequest[] {
+  const numbersByRepository = new Map<string, Set<number>>();
+  for (const pullRequest of pullRequests) {
+    if (pullRequest?.state !== "open" || pullRequest.isDraft) continue;
+    const target = parseGitHubItemUrl(pullRequest.url);
+    if (target?.kind !== "pullRequest") continue;
+    const repository = target.repository.toLowerCase();
+    const numbers = numbersByRepository.get(repository) ?? new Set<number>();
+    numbersByRepository.set(repository, numbers.add(target.number));
+  }
+  return [...numbersByRepository].flatMap(([repository, numbers]) => {
+    const sorted = [...numbers].toSorted((left, right) => left - right);
+    const requests: LandingRequest[] = [];
+    for (let start = 0; start < sorted.length; start += PULL_REQUEST_LANDING_MAX_ITEMS) {
+      requests.push({
+        repository,
+        numbers: sorted.slice(start, start + PULL_REQUEST_LANDING_MAX_ITEMS),
+      });
+    }
+    return requests;
+  });
+}
+
+export function applyLandingReasons(
+  pullRequests: ReadonlyMap<ThreadId, ThreadPullRequest>,
+  reasonByKey: Readonly<Record<string, PullRequestLandingReason>>,
+): ReadonlyMap<ThreadId, ThreadPullRequest> {
+  if (Object.keys(reasonByKey).length === 0) return pullRequests;
+  return new Map(
+    Array.from(pullRequests, ([threadId, pullRequest]) => {
+      const target = pullRequest ? parseGitHubItemUrl(pullRequest.url) : null;
+      const landing = target
+        ? reasonByKey[`${target.repository.toLowerCase()}#${target.number}`]
+        : undefined;
+      return [threadId, pullRequest && landing ? { ...pullRequest, landing } : pullRequest];
+    }),
+  );
+}
+
+export function useLandingPullRequests(
+  pullRequests: ReadonlyMap<ThreadId, ThreadPullRequest>,
+  enabled: boolean,
+): ReadonlyMap<ThreadId, ThreadPullRequest> {
+  const requests = useMemo(
+    () => (enabled ? collectLandingRequests(pullRequests.values()) : []),
+    [enabled, pullRequests],
+  );
+  const reasonByKey = useQueries({
+    queries: requests.map((request) => ({
+      queryKey: ["pull-requests", "landing", request.repository, request.numbers] as const,
+      queryFn: () => ensureNativeApi().pullRequests.landing(request),
+      staleTime: THREAD_PR_STALE_TIME_MS,
+      refetchInterval: THREAD_PR_LANDING_REFETCH_INTERVAL_MS,
+      refetchIntervalInBackground: false,
+    })),
+    combine: (results): Record<string, PullRequestLandingReason> =>
+      Object.fromEntries(
+        results.flatMap((result, index) =>
+          result.isError
+            ? []
+            : (result.data?.landing ?? []).map(
+                ({ number, reason }) =>
+                  [`${requests[index]?.repository}#${number}`, reason] as const,
+              ),
+        ),
+      ),
+  });
+  return useMemo(() => applyLandingReasons(pullRequests, reasonByKey), [pullRequests, reasonByKey]);
 }

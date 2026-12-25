@@ -32,6 +32,7 @@ import {
   CanvasTurnActivityInput,
   CanvasTurnActivityResult,
 } from "./canvasLibrary";
+import { HubUsageInput, HubUsageResult } from "./hubUsage";
 import {
   ServerDesktopUpdateInput,
   ServerDesktopUpdateResult,
@@ -152,7 +153,15 @@ import {
   MateSettings,
   MateDelegation,
 } from "./mates";
+import { HubMoveThreadInput, HubMoveThreadResult } from "./hubMove";
 import { Swarm, SwarmGetInput, SwarmGetResult, SwarmResolveInput, SwarmStopInput } from "./swarm";
+import {
+  HubMessage,
+  HubMessagingListPendingResult,
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
 import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -190,6 +199,8 @@ import {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
+  ProjectAgentForgetResult,
   ProjectAgentBackfillInput,
   ProjectAgentDeleteGroupInput,
   ProjectAgentDeleteGroupResult,
@@ -216,6 +227,14 @@ import {
   ProjectTask,
   ProjectThreadIndexEntry,
 } from "./projectAgent";
+import {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryContextResult,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibraryPlanUploadResult,
+  ProjectAgentLibrarySetPinnedInput,
+  ProjectAgentLibrarySetPinnedResult,
+} from "./projectLibrary";
 import { OpenInEditorInput } from "./editor";
 import {
   ExternalMcpCreateIntegrationInput,
@@ -377,6 +396,8 @@ import {
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
+  PullRequestLandingInput,
+  PullRequestLandingResult,
   PullRequestSetPinnedInput,
   PullRequestSetPinnedResult,
   PullRequestsUnavailableError,
@@ -1406,6 +1427,12 @@ export const WsPullRequestsDetailRpc = Rpc.make(WS_METHODS.pullRequestsDetail, {
 export const WsPullRequestsDiffRpc = Rpc.make(WS_METHODS.pullRequestsDiff, {
   payload: PullRequestDetailInput,
   success: PullRequestDiffResult,
+  error: PullRequestsRpcError,
+});
+
+export const WsPullRequestsLandingRpc = Rpc.make(WS_METHODS.pullRequestsLanding, {
+  payload: PullRequestLandingInput,
+  success: PullRequestLandingResult,
   error: PullRequestsRpcError,
 });
 
@@ -2593,6 +2620,16 @@ export const WsProjectAgentWriteDocumentRpc = Rpc.make(WS_METHODS.projectAgentWr
   success: ProjectDocumentRevision,
   error: WsRpcError,
 });
+export const WsProjectAgentForgetRpc = Rpc.make(WS_METHODS.projectAgentForget, {
+  payload: ProjectAgentForgetInput,
+  success: ProjectAgentForgetResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentGetUsageRpc = Rpc.make(WS_METHODS.projectAgentGetUsage, {
+  payload: HubUsageInput,
+  success: HubUsageResult,
+  error: WsRpcError,
+});
 export const WsProjectAgentExportDocumentsRpc = Rpc.make(WS_METHODS.projectAgentExportDocuments, {
   payload: ProjectAgentExportDocumentsInput,
   success: ProjectAgentExportDocumentsResult,
@@ -2638,6 +2675,24 @@ export const WsProjectAgentLibraryStatusRpc = Rpc.make(WS_METHODS.projectAgentLi
   success: ProjectAgentLibraryStatusResult,
   error: WsRpcError,
 });
+export const WsProjectAgentLibraryContextRpc = Rpc.make(WS_METHODS.projectAgentLibraryContext, {
+  payload: ProjectAgentLibraryContextInput,
+  success: ProjectAgentLibraryContextResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentLibrarySetPinnedRpc = Rpc.make(WS_METHODS.projectAgentLibrarySetPinned, {
+  payload: ProjectAgentLibrarySetPinnedInput,
+  success: ProjectAgentLibrarySetPinnedResult,
+  error: WsRpcError,
+});
+export const WsProjectAgentLibraryPlanUploadRpc = Rpc.make(
+  WS_METHODS.projectAgentLibraryPlanUpload,
+  {
+    payload: ProjectAgentLibraryPlanUploadInput,
+    success: ProjectAgentLibraryPlanUploadResult,
+    error: WsRpcError,
+  },
+);
 export const WsProjectAgentResolveWorkerRpc = Rpc.make(WS_METHODS.projectAgentResolveWorker, {
   payload: ProjectAgentResolveWorkerInput,
   success: ProjectAgentResolveWorkerResult,
@@ -2757,6 +2812,7 @@ export type WsFeatureRpc =
   | typeof WsGitHubInboxIssueCommentRpc
   | typeof WsPullRequestsDetailRpc
   | typeof WsPullRequestsDiffRpc
+  | typeof WsPullRequestsLandingRpc
   | typeof WsPullRequestsActionRpc
   | typeof WsPullRequestsCommentRpc
   | typeof WsPullRequestsEditTitleRpc
@@ -3007,6 +3063,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsGitHubInboxIssueCommentRpc,
   WsPullRequestsDetailRpc,
   WsPullRequestsDiffRpc,
+  WsPullRequestsLandingRpc,
   WsPullRequestsActionRpc,
   WsPullRequestsCommentRpc,
   WsPullRequestsEditTitleRpc,
@@ -3199,6 +3256,45 @@ export const WsSwarmStopRpc = Rpc.make(WS_METHODS.swarmStop, {
 });
 export const WsSwarmRpcGroup = RpcGroup.make(WsSwarmGetRpc, WsSwarmResolveRpc, WsSwarmStopRpc);
 
+export const WsHubSettingsRpcGroup = RpcGroup.make(
+  WsProjectAgentForgetRpc,
+  WsProjectAgentGetUsageRpc,
+);
+
+export const WsHubMessagingListPendingRpc = Rpc.make(WS_METHODS.hubMessagingListPending, {
+  payload: HubMessagingProjectInput,
+  success: HubMessagingListPendingResult,
+  error: WsRpcError,
+});
+export const WsHubMessagingResolveRpc = Rpc.make(WS_METHODS.hubMessagingResolve, {
+  payload: HubMessagingResolveInput,
+  success: HubMessage,
+  error: WsRpcError,
+});
+export const WsHubMessagingGetSettingsRpc = Rpc.make(WS_METHODS.hubMessagingGetSettings, {
+  payload: HubMessagingProjectInput,
+  success: HubMessagingSettings,
+  error: WsRpcError,
+});
+export const WsHubMessagingUpdateSettingsRpc = Rpc.make(WS_METHODS.hubMessagingUpdateSettings, {
+  payload: HubMessagingSettings,
+  success: HubMessagingSettings,
+  error: WsRpcError,
+});
+export const WsHubMessagingRpcGroup = RpcGroup.make(
+  WsHubMessagingListPendingRpc,
+  WsHubMessagingResolveRpc,
+  WsHubMessagingGetSettingsRpc,
+  WsHubMessagingUpdateSettingsRpc,
+);
+
+export const WsHubMoveThreadRpc = Rpc.make(WS_METHODS.hubMoveThread, {
+  payload: HubMoveThreadInput,
+  success: HubMoveThreadResult,
+  error: WsRpcError,
+});
+export const WsHubMoveRpcGroup = RpcGroup.make(WsHubMoveThreadRpc);
+
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,
   WsProjectAgentListSummariesRpc,
@@ -3236,6 +3332,9 @@ export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentLibraryHistoryRpc,
   WsProjectAgentLibraryRestoreRpc,
   WsProjectAgentLibraryStatusRpc,
+  WsProjectAgentLibraryContextRpc,
+  WsProjectAgentLibrarySetPinnedRpc,
+  WsProjectAgentLibraryPlanUploadRpc,
   WsProjectAgentResolveWorkerRpc,
   WsSubscribeProjectAgentEventsRpc,
 );

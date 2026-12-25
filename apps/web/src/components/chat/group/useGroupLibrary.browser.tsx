@@ -1,5 +1,5 @@
 import { ProjectId } from "@synara/contracts";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -9,18 +9,17 @@ const harness = vi.hoisted(() => ({
     mkdir: vi.fn(),
     rename: vi.fn(),
     delete: vi.fn(),
+    context: vi.fn(),
   },
 }));
 
 vi.mock("~/nativeApi", () => ({
   readNativeApi: () => ({ projectAgent: { library: harness.library } }),
 }));
-vi.mock("~/lib/wsHttpUrl", () => ({ resolveWsHttpUrl: (path: string) => path }));
 
 import { useGroupLibrary } from "./useGroupLibrary";
 
 const firstProject = ProjectId.makeUnsafe("first");
-const secondProject = ProjectId.makeUnsafe("second");
 
 const directory = (relativePath: string) => ({
   name: relativePath.split("/").at(-1)!,
@@ -38,42 +37,11 @@ beforeEach(() => {
     lastPushAt: null,
     lastPushError: null,
   });
+  harness.library.context.mockReset().mockRejectedValue(new Error("Unknown method"));
   harness.library.mkdir.mockReset().mockResolvedValue({ commitSha: "commit" });
   harness.library.rename.mockReset().mockResolvedValue({ commitSha: "commit" });
   harness.library.delete.mockReset().mockResolvedValue({ commitSha: "commit" });
 });
-afterEach(() => vi.unstubAllGlobals());
-
-it.each([false, true])(
-  "keeps a rejected upload unsuccessful after project switch: %s",
-  async (switchProject) => {
-    let resolveResponse!: (response: Response) => void;
-    const response = new Promise<Response>((resolve) => {
-      resolveResponse = resolve;
-    });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => response),
-    );
-    const hook = await renderHook(
-      (props = { projectId: firstProject }) => useGroupLibrary({ ...props, enabled: true }),
-      { initialProps: { projectId: firstProject } },
-    );
-    try {
-      await vi.waitFor(() => expect(hook.result.current.root).toBe("/library"));
-      const upload = hook.result.current.upload(undefined, new File(["hello"], "note.md"));
-      if (switchProject) await hook.rerender({ projectId: secondProject });
-      resolveResponse(new Response(JSON.stringify({ error: "Library is full." }), { status: 413 }));
-      expect(await upload).toBe(false);
-      await vi.waitFor(() => {
-        expect(hook.result.current.busy).toBe(false);
-        expect(hook.result.current.error).toBe(switchProject ? null : "Library is full.");
-      });
-    } finally {
-      await hook.unmount();
-    }
-  },
-);
 
 it("waits for each directory refresh reply before starting the next request budget", async () => {
   const hook = await renderHook(() => useGroupLibrary({ projectId: firstProject, enabled: true }));
@@ -111,10 +79,6 @@ it("waits for each directory refresh reply before starting the next request budg
 it.each(["mutation", "upload"])(
   "retains a directory refresh failure after a committed %s",
   async (operation) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status: 204 })),
-    );
     const hook = await renderHook(() =>
       useGroupLibrary({ projectId: firstProject, enabled: true }),
     );
@@ -125,11 +89,11 @@ it.each(["mutation", "upload"])(
         if (relativePath === "one") throw new Error("Directory refresh timed out.");
         return { root: "/library", entries: [] };
       });
-      const result =
-        operation === "mutation"
-          ? await hook.result.current.mkdir("new-folder")
-          : await hook.result.current.upload(undefined, new File(["hello"], "note.md"));
-      expect(result).toBe(true);
+      if (operation === "mutation") {
+        expect(await hook.result.current.mkdir("new-folder")).toBe(true);
+      } else {
+        await hook.result.current.refresh(firstProject);
+      }
       await vi.waitFor(() => {
         expect(hook.result.current.busy).toBe(false);
         expect(hook.result.current.error).toBe("Directory refresh timed out.");

@@ -1,5 +1,8 @@
 import {
+  GROUP_THREAD_FAMILY_PRIORITY,
   GROUP_THREAD_SECTIONS,
+  orderGroupThreadRowsWithHierarchy,
+  type GroupThreadHierarchyEntry,
   type GroupThreadRow,
   type GroupThreadSectionId,
 } from "./groupOverview.logic";
@@ -10,47 +13,40 @@ export type HubThreadDateBucketId = "today" | "yesterday" | "earlier";
 
 export interface HubThreadStatusBadgeSpec {
   readonly id: GroupThreadSectionId;
-  readonly label: string;
-  readonly dotClass: string;
-  readonly pillClassName: string;
-  readonly pulse: boolean;
+  readonly labelKey: string;
+  readonly toneClassName: string;
 }
 
 export const HUB_THREAD_STATUS_BADGES: Record<GroupThreadSectionId, HubThreadStatusBadgeSpec> = {
+  review: {
+    id: "review",
+    labelKey: "workspace:hubStateReview",
+    toneClassName: "text-status-review",
+  },
   waiting: {
     id: "waiting",
-    label: "Waiting on you",
-    dotClass: "bg-status-waiting",
-    pillClassName: "text-status-waiting",
-    pulse: false,
+    labelKey: "workspace:hubStateWaiting",
+    toneClassName: "text-status-waiting",
   },
   working: {
     id: "working",
-    label: "Working",
-    dotClass: "bg-status-working",
-    pillClassName: "text-status-working",
-    pulse: true,
+    labelKey: "workspace:hubStateWorking",
+    toneClassName: "text-status-working",
   },
-  review: {
-    id: "review",
-    label: "Ready for review",
-    dotClass: "bg-status-review",
-    pillClassName: "text-status-review",
-    pulse: false,
+  landing: {
+    id: "landing",
+    labelKey: "workspace:hubStateLanding",
+    toneClassName: "text-status-merged",
   },
   idle: {
     id: "idle",
-    label: "Idle",
-    dotClass: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
-    pillClassName: "text-muted-foreground",
-    pulse: false,
+    labelKey: "workspace:hubStateIdle",
+    toneClassName: "text-muted-foreground",
   },
   resolved: {
     id: "resolved",
-    label: "Resolved",
-    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    pillClassName: "text-[var(--color-text-foreground-tertiary)]",
-    pulse: false,
+    labelKey: "workspace:hubStateResolved",
+    toneClassName: "text-[var(--color-text-foreground-tertiary)]",
   },
 };
 
@@ -100,6 +96,8 @@ export function filterHubThreadRows(
     const title = row.thread.title.toLowerCase();
     if (title.includes(normalized)) return true;
     if (row.projectName && row.projectName.toLowerCase().includes(normalized)) return true;
+    if (row.resultLine?.toLowerCase().includes(normalized)) return true;
+    if (row.line?.kind === "text" && row.line.text.toLowerCase().includes(normalized)) return true;
     if (row.taskLine && row.taskLine.toLowerCase().includes(normalized)) return true;
     if (row.thread.branch && row.thread.branch.toLowerCase().includes(normalized)) return true;
     if (row.pullRequest) {
@@ -143,11 +141,11 @@ export function sortHubThreadRows(
 
 const HUB_THREAD_DATE_BUCKETS: ReadonlyArray<{
   readonly id: HubThreadDateBucketId;
-  readonly label: string;
+  readonly labelKey: string;
 }> = [
-  { id: "today", label: "Today" },
-  { id: "yesterday", label: "Yesterday" },
-  { id: "earlier", label: "Earlier" },
+  { id: "today", labelKey: "workspace:today" },
+  { id: "yesterday", labelKey: "workspace:yesterday" },
+  { id: "earlier", labelKey: "workspace:earlier" },
 ];
 
 export function resolveHubThreadDateBucket(
@@ -166,90 +164,97 @@ export function resolveHubThreadDateBucket(
 
 export interface HubThreadGroup {
   readonly id: string;
-  readonly label: string | null;
+  readonly labelKey: string | null;
   readonly defaultOpen: boolean;
   readonly stateId?: GroupThreadSectionId | undefined;
-  readonly rows: readonly GroupThreadRow[];
+  readonly entries: readonly GroupThreadHierarchyEntry[];
 }
 
-function groupHubThreadRowsByDate(
-  rows: readonly GroupThreadRow[],
-  sortBy: HubThreadSortBy,
-  nowMs: number,
-): HubThreadGroup[] {
-  const buckets = new Map<HubThreadDateBucketId, GroupThreadRow[]>();
-  for (const spec of HUB_THREAD_DATE_BUCKETS) {
-    buckets.set(spec.id, []);
-  }
-  for (const row of rows) {
-    const dateIso = sortBy === "created" ? row.thread.createdAt : rowLastActivityIso(row);
-    buckets.get(resolveHubThreadDateBucket(dateIso, nowMs))?.push(row);
-  }
-  return HUB_THREAD_DATE_BUCKETS.flatMap((spec) => {
-    const bucketRows = buckets.get(spec.id) ?? [];
-    if (bucketRows.length === 0) return [];
-    return [
-      {
-        id: spec.id,
-        label: spec.label,
-        defaultOpen: true,
-        rows: sortHubThreadRows(bucketRows, sortBy),
-      },
-    ];
-  });
-}
-
-function groupHubThreadRowsByStatus(
-  rows: readonly GroupThreadRow[],
-  sortBy: HubThreadSortBy,
-  sectionIds?: readonly GroupThreadSectionId[],
-): HubThreadGroup[] {
-  const visibleSections = sectionIds
-    ? GROUP_THREAD_SECTIONS.filter((section) => sectionIds.includes(section.id))
-    : GROUP_THREAD_SECTIONS;
-  const byState = new Map<GroupThreadSectionId, GroupThreadRow[]>();
-  for (const section of visibleSections) {
-    byState.set(section.id, []);
-  }
-  for (const row of rows) {
-    byState.get(row.state)?.push(row);
-  }
-  return visibleSections.flatMap((section) => {
-    const sectionRows = byState.get(section.id) ?? [];
-    if (sectionRows.length === 0) return [];
-    return [
-      {
-        id: section.id,
-        label: section.label,
-        defaultOpen: section.defaultOpen,
-        stateId: section.id,
-        rows: sortHubThreadRows(sectionRows, sortBy),
-      },
-    ];
-  });
-}
+const familyPriority = new Map(GROUP_THREAD_FAMILY_PRIORITY.map((id, rank) => [id, rank]));
 
 export function groupHubThreadRows(
   rows: readonly GroupThreadRow[],
   options: {
     readonly groupBy: HubThreadGroupBy;
     readonly sortBy: HubThreadSortBy;
+    readonly pinnedIds?: readonly string[] | undefined;
     readonly nowMs?: number | undefined;
-    readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
   },
 ): HubThreadGroup[] {
-  const { groupBy, sortBy, sectionIds } = options;
-  const scopedRows = sectionIds ? rows.filter((row) => sectionIds.includes(row.state)) : rows;
-  if (scopedRows.length === 0) {
-    return [];
+  const { groupBy, sortBy } = options;
+  const sorted = sortHubThreadRows(rows, sortBy);
+  const entries = orderGroupThreadRowsWithHierarchy(sorted);
+  const pinOrder = new Map(options.pinnedIds?.map((id, index) => [id, index]));
+  const pinned = new Map<number, GroupThreadHierarchyEntry[]>();
+  const buckets = new Map<string, GroupThreadHierarchyEntry[]>();
+  const now = options.nowMs ?? Date.now();
+
+  for (let start = 0; start < entries.length; ) {
+    const root = entries[start]!.row;
+    let priority = Infinity;
+    let pin = Infinity;
+    let end = start;
+    do {
+      const { row } = entries[end++]!;
+      priority = Math.min(priority, familyPriority.get(row.state) ?? Infinity);
+      pin = Math.min(pin, pinOrder.get(row.thread.id) ?? Infinity);
+    } while (end < entries.length && entries[end]!.depth > 0);
+    const family = entries.slice(start, end);
+    start = end;
+    if (Number.isFinite(pin)) {
+      pinned.set(pin, family);
+      continue;
+    }
+
+    let key = "all";
+    if (groupBy === "status") {
+      key = GROUP_THREAD_FAMILY_PRIORITY[priority] ?? root.state;
+    } else if (groupBy === "date") {
+      key = resolveHubThreadDateBucket(
+        sortBy === "created" ? root.thread.createdAt : rowLastActivityIso(root),
+        now,
+      );
+    }
+    const bucket = buckets.get(key) ?? [];
+    for (const entry of family) bucket.push(entry);
+    buckets.set(key, bucket);
   }
-  if (groupBy === "none") {
-    return [
-      { id: "all", label: null, defaultOpen: true, rows: sortHubThreadRows(scopedRows, sortBy) },
-    ];
+
+  return buildHubThreadGroups(groupBy, pinned, buckets);
+}
+
+function buildHubThreadGroups(
+  groupBy: HubThreadGroupBy,
+  pinned: ReadonlyMap<number, GroupThreadHierarchyEntry[]>,
+  buckets: ReadonlyMap<string, GroupThreadHierarchyEntry[]>,
+): HubThreadGroup[] {
+  const groups: HubThreadGroup[] = [];
+  if (pinned.size) {
+    const pinnedRows = [...pinned].toSorted(([a], [b]) => a - b).flatMap(([, family]) => family);
+    groups.push({
+      id: "pinned",
+      labelKey: "workspace:hubStatePinned",
+      defaultOpen: true,
+      entries: pinnedRows,
+    });
   }
-  if (groupBy === "date") {
-    return groupHubThreadRowsByDate(scopedRows, sortBy, options.nowMs ?? Date.now());
+  const specs =
+    groupBy === "status"
+      ? GROUP_THREAD_SECTIONS
+      : groupBy === "date"
+        ? HUB_THREAD_DATE_BUCKETS
+        : [{ id: "all", labelKey: null }];
+  for (const spec of specs) {
+    const bucket = buckets.get(spec.id);
+    if (!bucket) continue;
+    const status = "defaultOpen" in spec ? spec : undefined;
+    groups.push({
+      id: spec.id,
+      labelKey: spec.labelKey,
+      defaultOpen: status?.defaultOpen ?? true,
+      stateId: status?.id,
+      entries: bucket,
+    });
   }
-  return groupHubThreadRowsByStatus(scopedRows, sortBy, sectionIds);
+  return groups;
 }

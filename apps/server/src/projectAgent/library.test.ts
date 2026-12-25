@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ProjectId } from "@synara/contracts";
+import { ProjectId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@synara/contracts";
 import { Effect, Exit, FileSystem, Layer } from "effect";
 import { describe, expect } from "vitest";
 
@@ -19,6 +19,7 @@ import {
   libraryHistory,
   pushLibraryIfConfigured,
   readLibraryPushStatus,
+  readLibrarySources,
   restoreLibraryEntry,
   withLibraryQueue,
   withLibraryQueues,
@@ -28,15 +29,19 @@ import {
   createLibraryDirectory,
   deleteLibraryEntry,
   ensureLibraryRepo,
+  listLibraryContext,
   listLibraryEntries,
+  listLibraryPins,
   searchLibraryEntries,
   moveLibraryRoot,
   normalizeLibraryRelativePath,
+  planLibraryUpload,
   renameLibraryEntry,
   resolveLibraryCreateTarget,
   resolveLibraryRoot,
   resolveLibraryTarget,
   resolveLibraryWriteTarget,
+  setLibraryPin,
 } from "./libraryStore.ts";
 
 const testProjectId = ProjectId.makeUnsafe("group-library-owner");
@@ -165,6 +170,23 @@ it.layer(TestLayer)("hub library", (it) => {
       const history = yield* libraryHistory(git, root, "Artifacts/note.md");
       expect(history[0]?.sha).toBe(commitSha);
       expect(history[0]?.message).toBe("Add Artifacts/note.md");
+    }),
+  );
+
+  it.effect("commits even when a git hook on this machine would refuse", () =>
+    Effect.gen(function* () {
+      const git = yield* GitCore;
+      const root = path.join(yield* makeTmpDir, "library");
+      yield* ensureLibraryRepo(git, root, testProjectId);
+      const hooks = path.join(root, ".git", "hooks");
+      yield* Effect.promise(async () => {
+        await fs.mkdir(hooks, { recursive: true });
+        await fs.writeFile(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        await fs.writeFile(path.join(root, "script.ts"), "// a comment\n");
+      });
+      yield* commitLibraryChange(git, root, "Add script.ts");
+      const [latest] = yield* libraryHistory(git, root, "script.ts");
+      expect(latest?.message).toBe("Add script.ts");
     }),
   );
 
@@ -744,6 +766,168 @@ it.layer(TestLayer)("hub library", (it) => {
       );
       expect(entries.find((entry) => entry.name === ".git")).toBeUndefined();
       expect(entries.find((entry) => entry.name === ".gitkeep")).toBeUndefined();
+    }),
+  );
+
+  it.effect("plans a folder upload, keeps its structure and skips what must not be copied", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir;
+      const kept = [".agents/readme.md", ".agents/skills/deep/one.md", ".env"];
+      const skipped = [
+        ".agents/.env",
+        ".agents/.DS_Store",
+        ".agents/skills/.cache/x",
+        ".agents/node_modules/pkg/index.js",
+        ".agents/.git/config",
+        ".agents/Thumbs.db",
+        "node_modules/index.js",
+        ".GIT/config",
+      ];
+      const plan = yield* planLibraryUpload(root, {
+        files: [
+          ...[...kept, ...skipped].map((file) => ({ path: file, sizeBytes: 1 })),
+          { path: ".agents/video.mp4", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 },
+        ],
+      });
+      expect(plan.accepted).toEqual(kept);
+      expect(plan.skipped).toEqual(skipped);
+      expect(plan.oversized).toEqual([".agents/video.mp4"]);
+      expect(plan.conflicts).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses an upload that leaves the library", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir;
+      const outside = yield* makeTmpDir;
+      yield* Effect.promise(() => fs.symlink(outside, path.join(root, "link")));
+      for (const escape of [
+        "../x.md",
+        "docs/../../x.md",
+        "/etc/x.md",
+        "docs\\..\\..\\x",
+        "C:\\x",
+      ]) {
+        const error = yield* failureOf(
+          planLibraryUpload(root, { files: [{ path: escape, sizeBytes: 1 }] }),
+        );
+        expect((error as LibraryError).code, escape).toBe("forbidden");
+      }
+      const files = [{ path: "x.md", sizeBytes: 1 }];
+      for (const relativeDirectory of ["link", "../", ".git"]) {
+        yield* failureOf(planLibraryUpload(root, { relativeDirectory, files }));
+      }
+      const throughLink = yield* planLibraryUpload(root, {
+        files: [{ path: "link/x.md", sizeBytes: 1 }],
+      });
+      expect(throughLink.conflicts).toEqual([
+        { name: "link", kind: "directory", keepBothName: "link (2)", replaceable: false },
+      ]);
+    }),
+  );
+
+  it.effect("reports taken names once each with a free name to keep both", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTmpDir;
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(root, "Work", "docs", "guide.md"), { recursive: true });
+        await fs.mkdir(path.join(root, "Work", "assets"));
+        await fs.writeFile(path.join(root, "Work", "plan.md"), "old");
+        await fs.writeFile(path.join(root, "Work", "Plan (2).md"), "old");
+      });
+      const plan = yield* planLibraryUpload(root, {
+        relativeDirectory: "Work",
+        files: [
+          "plan.md",
+          "plan (3).md",
+          "docs/guide.md",
+          "assets/a.png",
+          "assets/b.png",
+          "new.md",
+        ].map((file) => ({ path: file, sizeBytes: 1 })),
+      });
+      expect(plan.conflicts).toEqual([
+        { name: "plan.md", kind: "file", keepBothName: "plan (4).md", replaceable: true },
+        { name: "docs", kind: "directory", keepBothName: "docs (2)", replaceable: false },
+        { name: "assets", kind: "directory", keepBothName: "assets (2)", replaceable: true },
+      ]);
+    }),
+  );
+
+  it.effect("keeps pins through renames and moves, and drops deleted files", () =>
+    Effect.gen(function* () {
+      const git = yield* GitCore;
+      const root = path.join(yield* makeTmpDir, "library");
+      yield* ensureLibraryRepo(git, root, testProjectId);
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(root, "docs"));
+        for (const file of ["a.md", "docs/b.md", "docs/c.md"]) {
+          await fs.writeFile(path.join(root, file), file);
+        }
+      });
+      const paths = (target: string) =>
+        Effect.map(listLibraryPins(target), (pins) => pins.map((pin) => pin.relativePath));
+      for (const file of ["a.md", "docs/b.md", "docs/c.md", "a.md"]) {
+        yield* setLibraryPin(root, file, true);
+      }
+      expect(yield* paths(root)).toEqual(["docs/b.md", "docs/c.md", "a.md"]);
+      yield* renameLibraryEntry(root, "a.md", "z.md");
+      yield* renameLibraryEntry(root, "docs", "guides");
+      yield* deleteLibraryEntry(root, "guides/c.md");
+      expect(yield* paths(root)).toEqual(["guides/b.md", "z.md"]);
+      const moved = path.join(yield* makeTmpDir, "moved");
+      yield* moveLibraryRoot({ fromRoot: root, toRoot: moved, projectId: testProjectId });
+      expect(yield* paths(moved)).toEqual(["guides/b.md", "z.md"]);
+      yield* setLibraryPin(moved, "z.md", false);
+      expect(yield* paths(moved)).toEqual(["guides/b.md"]);
+      yield* failureOf(setLibraryPin(moved, "guides", true));
+      yield* failureOf(setLibraryPin(moved, "missing.md", true));
+      yield* failureOf(setLibraryPin(moved, "../outside.md", true));
+    }),
+  );
+
+  it.effect("lists user files and thread deliveries together with who added them", () =>
+    Effect.gen(function* () {
+      const git = yield* GitCore;
+      const root = path.join(yield* makeTmpDir, "library");
+      yield* ensureLibraryRepo(git, root, testProjectId);
+      const threadId = "3f1c2f0a-1111-4111-8111-000000000001";
+      const add = (file: string, message: string, contents = file) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+            await fs.writeFile(path.join(root, file), contents);
+          });
+          yield* commitLibraryChange(git, root, message);
+        });
+      const delivery = `Artifacts/${threadId}`;
+      yield* add("notes from Bob.md", "Add notes from Bob.md");
+      yield* add(`${delivery}/report.md`, `Add ${delivery}/report.md from Research [WIP]`);
+      yield* add(`${delivery}/site/index.html`, `Add ${delivery}/site from Build [${threadId}]`);
+      yield* add("shared.md", "Add shared.md from Research");
+      yield* add("shared.md", "Add shared.md", "replaced by the user");
+      yield* add("Artifacts/hand-made/x.md", "Add Artifacts/hand-made/x.md");
+      yield* renameLibraryEntry(root, "notes from Bob.md", "bob.md");
+      yield* commitLibraryChange(git, root, "Rename notes from Bob.md to bob.md");
+
+      const context = yield* listLibraryContext(git, root);
+      expect(context.entries.map((entry) => entry.relativePath).toSorted()).toEqual([
+        `${delivery}/report.md`,
+        `${delivery}/site`,
+        "Artifacts/hand-made",
+        "bob.md",
+        "shared.md",
+      ]);
+      const sourceOf = (file: string) => {
+        const source = context.sources.find((entry) => entry.relativePath === file);
+        return source && [source.addedBy, source.threadId, source.threadTitle];
+      };
+      expect(sourceOf("bob.md")).toEqual(["user", null, null]);
+      expect(sourceOf("shared.md")).toEqual(["user", null, null]);
+      expect(sourceOf("Artifacts/hand-made")).toEqual(["user", null, null]);
+      expect(sourceOf(`${delivery}/report.md`)).toEqual(["thread", threadId, "Research [WIP]"]);
+      expect(sourceOf(`${delivery}/site`)).toEqual(["thread", threadId, "Build"]);
+      expect(yield* readLibrarySources(git, root)).toHaveLength(5);
     }),
   );
 });

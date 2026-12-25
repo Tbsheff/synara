@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { IsoDateTime, NonNegativeInt, TrimmedString } from "./baseSchemas";
+import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedString } from "./baseSchemas";
 import { DEFAULT_GIT_TEXT_GENERATION_MODEL } from "./model";
 import { ModelSelection, ProviderKind, RuntimeMode, ThreadEnvironmentMode } from "./orchestration";
 import { ProviderInstanceConfigMap, ProviderInstanceId } from "./providerInstance";
@@ -166,6 +166,25 @@ export const NewThreadDefaults = Schema.Struct({
 });
 export type NewThreadDefaults = typeof NewThreadDefaults.Type;
 
+const SettingOnByDefault = Schema.Boolean.pipe(Schema.withDecodingDefault(() => true));
+const SettingOffByDefault = Schema.Boolean.pipe(Schema.withDecodingDefault(() => false));
+
+export const HubNotificationSettings = Schema.Struct({
+  coordinatorPosts: SettingOnByDefault,
+  errors: SettingOnByDefault,
+  needsInput: SettingOnByDefault,
+  everyTurn: SettingOffByDefault,
+});
+export type HubNotificationSettings = typeof HubNotificationSettings.Type;
+
+export const HubSettings = Schema.Struct({
+  autoContinueAfterUsageLimits: SettingOnByDefault,
+  notifications: HubNotificationSettings.pipe(Schema.withDecodingDefault(() => ({}))),
+});
+export type HubSettings = typeof HubSettings.Type;
+
+export const DEFAULT_HUB_SETTINGS: HubSettings = Schema.decodeSync(HubSettings)({});
+
 export const ServerSettings = Schema.Struct({
   autoResumeAfterUsageLimits: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
   // Server-owned epoch: disabling invalidates pending waits across a rapid re-enable/restart.
@@ -215,6 +234,7 @@ export const ServerSettings = Schema.Struct({
   usageLimitSources: UsageLimitSourceConfigMap,
   skills: SkillsServerSettings.pipe(Schema.withDecodingDefault(() => ({}))),
   newThreadDefaults: NewThreadDefaults.pipe(Schema.withDecodingDefault(() => ({}))),
+  hubs: Schema.Record(ProjectId, HubSettings).pipe(Schema.withDecodingDefault(() => ({}))),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -234,6 +254,19 @@ const ModelSelectionPatch = Schema.Struct({
   model: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(256))),
   options: Schema.optionalKey(Schema.Unknown),
 });
+
+const HubSettingsPatch = Schema.Struct({
+  autoContinueAfterUsageLimits: Schema.optionalKey(Schema.Boolean),
+  notifications: Schema.optionalKey(
+    Schema.Struct({
+      coordinatorPosts: Schema.optionalKey(Schema.Boolean),
+      errors: Schema.optionalKey(Schema.Boolean),
+      needsInput: Schema.optionalKey(Schema.Boolean),
+      everyTurn: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+});
+export type HubSettingsPatch = typeof HubSettingsPatch.Type;
 
 const ProviderSettingsBasePatch = {
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -330,6 +363,7 @@ export const ServerSettingsPatch = Schema.Struct({
       runtimeMode: Schema.optionalKey(Schema.NullOr(RuntimeMode)),
     }),
   ),
+  hubs: Schema.optionalKey(Schema.Record(ProjectId, HubSettingsPatch)),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;

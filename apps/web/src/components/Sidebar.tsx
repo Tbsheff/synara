@@ -42,7 +42,6 @@ import {
   AddPlusIcon,
   ArchiveIcon,
   BookIcon,
-  BotIcon,
   BugReportIcon,
   CircleQuestionIcon,
   ClockIcon,
@@ -54,6 +53,7 @@ import {
   ExternalLinkIcon,
   FolderOpenIcon,
   GiftIcon,
+  HubIcon,
   InboxIcon,
   InfinityIcon,
   KanbanIcon,
@@ -164,13 +164,7 @@ import {
 import { useRailShellStore } from "../railShellStore";
 import { isElectron } from "../env";
 import { formatRelativeTime } from "../lib/relativeTime";
-import {
-  isMacNavigatorPlatform,
-  newCommandId,
-  newProjectId,
-  newThreadId,
-  randomUUID,
-} from "../lib/utils";
+import { isMacNavigatorPlatform, newCommandId, newThreadId } from "../lib/utils";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import {
   buildGitHubProjectProvisionRequest,
@@ -241,7 +235,19 @@ import {
   readNativeApiServerCapability,
 } from "../nativeApi";
 import { isHomeChatContainerProject, prewarmHomeChatProject } from "../lib/chatProjects";
-import { createGroupProject, isGroupContainerProject, postGroupPickup } from "../lib/groupProjects";
+import { isGroupContainerProject } from "../lib/groupProjects";
+import {
+  buildChatMoveMenu,
+  continueChatInHub,
+  moveChatToHub,
+  parseChatMoveAction,
+  refuseRunningChat,
+  sendChatToCoordinator,
+  type MovableChat,
+} from "../lib/chatHubMove";
+import { HubDeleteDialog } from "./HubDeleteDialog";
+import { HubMenuItems, type HubMenuProject } from "./HubMenuItems";
+import { NewHubDialog } from "./NewHubDialog";
 import { useProjectEnvironmentStore } from "../projectEnvironmentStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useLatestProjectStore } from "../latestProjectStore";
@@ -688,8 +694,6 @@ type ProjectContextMenuId =
   | "stop-dev"
   | "open-dev-server"
   | "rename"
-  | "edit-project-agent"
-  | "toggle-pin-project-agent"
   | "toggle-pin"
   | "archive-threads"
   | "delete-threads"
@@ -815,10 +819,6 @@ function resolveWorktreeBadgeLabel(
     envMode: thread.envMode,
     worktreePath: thread.worktreePath,
   }).worktreeBadgeLabel;
-}
-
-function groupPickupMessageText(sourceThread: Pick<Thread, "id" | "title">): string {
-  return `A thread was handed to this hub for you to pick up: "${sourceThread.title ?? "Untitled thread"}" (thread id ${sourceThread.id}). Use synara_read_thread to read it and continue the work it was doing.`;
 }
 
 type ThreadMetaChip = {
@@ -1945,10 +1945,6 @@ const SidebarInner = memo(function SidebarInner({
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
   const unpinProject = usePinnedProjectsStore((store) => store.unpinProject);
   const prunePinnedProjects = usePinnedProjectsStore((store) => store.prunePinnedProjects);
-  const pinnedProjectAgentIds = usePinnedProjectAgentsStore((store) => store.pinnedProjectAgentIds);
-  const toggleProjectAgentPinned = usePinnedProjectAgentsStore(
-    (store) => store.toggleProjectAgentPinned,
-  );
   const prunePinnedProjectAgents = usePinnedProjectAgentsStore(
     (store) => store.prunePinnedProjectAgents,
   );
@@ -2227,9 +2223,12 @@ const SidebarInner = memo(function SidebarInner({
   const [projectAgentDialogState, setProjectAgentDialogState] = useState<{
     projectId: ProjectId;
     mode: "onboarding" | "edit";
-    firstMessage?: string;
-    discardable?: boolean;
   } | null>(null);
+  const [newHubDialog, setNewHubDialog] = useState<{
+    readonly open: boolean;
+    readonly sourceChat: MovableChat | null;
+  }>({ open: false, sourceChat: null });
+  const [hubToDelete, setHubToDelete] = useState<HubMenuProject | null>(null);
   // Onboarding's coordinator activation outlives the dialog; cancel on unmount and first navigation so it never yanks the user away.
   const pendingCoordinatorActivationRef = useRef<{
     readonly cancel: () => void;
@@ -3967,135 +3966,6 @@ const SidebarInner = memo(function SidebarInner({
     [navigate, projectCwdById, queryClient, syncServerShellSnapshot, t],
   );
 
-  const postGroupPickupMessage = useCallback(
-    async (coordinatorThreadId: ThreadId, text: string): Promise<boolean> => {
-      return postGroupPickup(
-        coordinatorThreadId,
-        text,
-        t("workspace:hubVerifyPickup"),
-        (error, retry) => {
-          toastManager.add({
-            type: "error",
-            title: t("workspace:couldNotNotifyTheCoordinator"),
-            description:
-              error instanceof Error ? error.message : t("common:proposedPlan_unknownError"),
-            actionProps: { children: t("workspace:hubCheckRetry"), onClick: () => void retry() },
-          });
-        },
-      );
-    },
-    [t],
-  );
-
-  const continueThreadAsGroup = useCallback(
-    async (thread: Thread) => {
-      const api = readNativeApi();
-      if (!api?.projectAgent) return;
-      const repo = useStore.getState().projects.find((project) => project.id === thread.projectId);
-      if (
-        !repo ||
-        !(await api.dialogs.confirm(
-          t("workspace:confirmNewHubHandoff", {
-            repo: repo.name,
-            hub: thread.title ?? t("workspace:newHub"),
-          }),
-        )) ||
-        api !== readNativeApi()
-      )
-        return;
-      const requestedId = newProjectId();
-      const groupId = await createGroupProject({
-        projectId: requestedId,
-        title: thread.title ?? t("workspace:newHub"),
-      }).catch(() => null);
-      if (groupId && groupId !== requestedId) {
-        toastManager.add({ type: "error", title: t("workspace:hubDuplicate") });
-        return;
-      }
-      if (!groupId) {
-        toastManager.add({
-          type: "error",
-          title: t("workspace:unableToCreateHub"),
-          description: t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"),
-        });
-        return;
-      }
-      if (api !== readNativeApi()) return;
-      const overview = await api.projectAgent
-        .linkProject({
-          requestId: randomUUID(),
-          projectId: groupId,
-          linkedProjectId: thread.projectId,
-        })
-        .catch(() => null);
-      if (!overview) {
-        toastManager.add({
-          type: "error",
-          title: t("workspace:hubCreatedButTheProjectCouldNotBeLinked"),
-          description: t("workspace:linkTheRepositoryFromTheHubSSettingsInstead"),
-        });
-      }
-      setProjectAgentDialogState({
-        projectId: groupId,
-        mode: "onboarding",
-        ...(overview ? { firstMessage: groupPickupMessageText(thread) } : {}),
-        discardable: true,
-      });
-    },
-    [t, setProjectAgentDialogState],
-  );
-  const moveThreadToGroup = useCallback(
-    async (thread: Thread, targetGroupProjectId: ProjectId) => {
-      const api = readNativeApi();
-      if (!api?.projectAgent) return;
-      const projects = useStore.getState().projects;
-      const hub = projects.find((project) => project.id === targetGroupProjectId);
-      const repo = projects.find((project) => project.id === thread.projectId);
-      if (
-        !hub ||
-        !repo ||
-        !(await api.dialogs.confirm(
-          t("workspace:confirmHubHandoff", { hub: hub.name, repo: repo.name }),
-        )) ||
-        api !== readNativeApi()
-      )
-        return;
-      const current = await api.projectAgent
-        .getOverview({ projectId: targetGroupProjectId })
-        .catch(() => null);
-      if (api !== readNativeApi()) return;
-      const overview = current?.linkedProjectIds.includes(thread.projectId)
-        ? current
-        : await api.projectAgent
-            .linkProject({
-              requestId: randomUUID(),
-              projectId: targetGroupProjectId,
-              linkedProjectId: thread.projectId,
-            })
-            .catch(() => null);
-      if (!overview) {
-        toastManager.add({
-          type: "error",
-          title: t("workspace:couldNotMoveTheThreadToTheHub"),
-          description: t("workspace:theProjectMayAlreadyBeLinkedToThatHub"),
-        });
-        return;
-      }
-      if (api !== readNativeApi()) return;
-      const coordinatorThreadId = overview.config?.coordinatorThreadId;
-      if (coordinatorThreadId) {
-        await postGroupPickupMessage(coordinatorThreadId, groupPickupMessageText(thread));
-      } else {
-        toastManager.add({
-          type: "info",
-          title: t("workspace:projectLinked"),
-          description: t("workspace:setUpTheHubSCoordinatorToHandThe"),
-        });
-      }
-    },
-    [postGroupPickupMessage, t],
-  );
-
   const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
   const handleThreadContextMenu = useCallback(
     async (
@@ -4242,34 +4112,24 @@ const SidebarInner = memo(function SidebarInner({
             const summary = summaryFor(project.id);
             return (
               groupProjectIdSet.has(project.id) &&
-              summary?.archivedAt == null &&
-              summary?.pausedAt == null
+              summary?.configured === true &&
+              summary.archivedAt == null &&
+              summary.pausedAt == null
             );
           })
         : [];
+      const chatRepository = projects.find(
+        (project) =>
+          project.id === thread.projectId &&
+          isOrdinarySpaceProject(project, {
+            homeDir,
+            chatWorkspaceRoot,
+            studioWorkspaceRoot,
+            groupsWorkspaceRoot,
+          }),
+      );
       const hubItems = canUseHubActions
-        ? contextMenuGroup(
-            {
-              id: "hub",
-              label: t("workspace:hub"),
-              icon: THREAD_CONTEXT_MENU_ICONS.group,
-              separatorBefore: true,
-            },
-            [
-              {
-                id: "continue-as-group",
-                label: t("workspace:continueAsANewHub"),
-                standaloneLabel: t("workspace:continueAsAHub"),
-                icon: THREAD_CONTEXT_MENU_ICONS.group,
-              },
-              ...eligibleGroups.map((project, index) => ({
-                id: `move-to-group:${project.id}`,
-                label: t("workspace:continueInHubNamed", { name: project.name }),
-                icon: THREAD_CONTEXT_MENU_ICONS.group,
-                separatorBefore: index === 0,
-              })),
-            ],
-          )
+        ? buildChatMoveMenu({ hubs: eligibleGroups, inRepository: chatRepository !== undefined })
         : [];
       // One desktop is a plain row; several share a row whose submenu lists them.
       // A side chat stays in its source chat's side panel: it never gets a pane of its own.
@@ -4588,15 +4448,30 @@ const SidebarInner = memo(function SidebarInner({
         copyThreadIdToClipboard(threadId);
         return;
       }
-      if (clicked === "continue-as-group") {
-        await continueThreadAsGroup(thread);
-        return;
-      }
-      if (typeof clicked === "string" && clicked.startsWith("move-to-group:")) {
-        const targetProjectId = clicked.slice("move-to-group:".length);
-        const target = eligibleGroups.find((project) => project.id === targetProjectId);
-        if (target) {
-          await moveThreadToGroup(thread, target.id);
+      const moveAction = parseChatMoveAction(clicked);
+      if (moveAction) {
+        const latest = useStore.getState().sidebarThreadSummaryById[threadId] ?? threadSummary;
+        if (!latest || refuseRunningChat(latest)) return;
+        const chat = {
+          id: threadId,
+          title: thread.title ?? t("workspace:newHub"),
+          repository: chatRepository ?? null,
+        };
+        const hub =
+          moveAction.kind === "new-hub"
+            ? undefined
+            : eligibleGroups.find((project) => project.id === moveAction.hubProjectId);
+        const openHubThread = (hubThreadId: ThreadId) => {
+          void navigate({ to: "/$threadId", params: { threadId: hubThreadId } });
+        };
+        if (moveAction.kind === "new-hub") {
+          setNewHubDialog({ open: true, sourceChat: chat });
+        } else if (hub) {
+          await (moveAction.kind === "move" ? moveChatToHub : continueChatInHub)(
+            chat,
+            hub,
+            openHubThread,
+          );
         }
         return;
       }
@@ -4626,12 +4501,13 @@ const SidebarInner = memo(function SidebarInner({
       clearThreadNotification,
       continueHandoffInThread,
       mateProjectIds,
-      continueThreadAsGroup,
+      chatWorkspaceRoot,
       forkThread,
       groupProjectIdSet,
+      groupsWorkspaceRoot,
       handoffThread,
+      homeDir,
       membersLoaded,
-      moveThreadToGroup,
       handleMarkThreadUnread,
       navigate,
       nestChildThreads,
@@ -4646,10 +4522,12 @@ const SidebarInner = memo(function SidebarInner({
       sidebarThreadSummaryById,
       setThreadSnoozedUntil,
       snoozeThread,
+      studioWorkspaceRoot,
       summariesByProjectId,
       summaryFor,
       toggleThreadPinned,
       t,
+      setNewHubDialog,
       setSnoozeDialogThreadId,
     ],
   );
@@ -5114,19 +4992,8 @@ const SidebarInner = memo(function SidebarInner({
         setEditProjectDialog({ projectId, open: true });
         return;
       }
-      if (clicked === "edit-project-agent") {
-        setProjectAgentDialogState({
-          projectId,
-          mode: summaryFor(projectId)?.configured ? "edit" : "onboarding",
-        });
-        return;
-      }
       if (clicked === "toggle-pin") {
         toggleProjectPinned(projectId);
-        return;
-      }
-      if (clicked === "toggle-pin-project-agent") {
-        toggleProjectAgentPinned(projectId);
         return;
       }
       if (clicked === "archive-threads") {
@@ -5223,13 +5090,10 @@ const SidebarInner = memo(function SidebarInner({
       projectById,
       removeDeletedProjectFromClientState,
       sidebarThreads,
-      summaryFor,
-      toggleProjectAgentPinned,
       toggleProjectPinned,
       t,
       setRelocateProjectDialogId,
       setEditProjectDialog,
-      setProjectAgentDialogState,
       setProjectContextMenuState,
     ],
   );
@@ -5915,10 +5779,6 @@ const SidebarInner = memo(function SidebarInner({
     [optimisticPinnedStateByProjectId, persistedPinnedProjectIds, standardProjectsBase],
   );
   const pinnedProjectIdSet = useMemo(() => new Set(pinnedProjectIds), [pinnedProjectIds]);
-  const pinnedProjectAgentIdSet = useMemo(
-    () => new Set(pinnedProjectAgentIds),
-    [pinnedProjectAgentIds],
-  );
   const standardProjects = useMemo(
     () => orderPinnedProjectsForSidebar(standardProjectsBase, pinnedProjectIds),
     [pinnedProjectIds, standardProjectsBase],
@@ -8709,6 +8569,10 @@ const SidebarInner = memo(function SidebarInner({
   const editProjectDialogProject = editProjectDialog
     ? (projectById.get(editProjectDialog.projectId) ?? null)
     : null;
+  const newHubModelSelection = resolveDraftFallbackModelSelection({
+    projectDefault: null,
+    newChatDefault,
+  });
   const openNewCoordinator = (coordinatorThreadId: ThreadId) => {
     pendingCoordinatorActivationRef.current?.cancel();
     pendingCoordinatorActivationRef.current = {
@@ -8739,6 +8603,12 @@ const SidebarInner = memo(function SidebarInner({
   const projectContextMenuProject = projectContextMenuState
     ? (projectById.get(projectContextMenuState.projectId) ?? null)
     : null;
+  const projectContextMenuIsHub = isGroupContainerProject(projectContextMenuProject, {
+    homeDir,
+    chatWorkspaceRoot,
+    studioWorkspaceRoot,
+    groupsWorkspaceRoot,
+  });
   const projectContextMenuThreads = useMemo(
     () =>
       projectContextMenuState
@@ -8827,7 +8697,10 @@ const SidebarInner = memo(function SidebarInner({
     handleSidebarViewChange("threads");
   };
 
-  const orchestratorsSection = (
+  const openHubsPage = () => {
+    void navigate({ to: "/hubs" });
+  };
+  const orchestratorTiles = (
     <SidebarOrchestratorsSection
       groupProjects={groupProjects}
       activeThreadId={visualActiveSidebarThreadId}
@@ -8880,11 +8753,24 @@ const SidebarInner = memo(function SidebarInner({
             }
           : undefined
       }
-      onCreateHub={() => {
-        void navigate({ to: "/hubs" });
-      }}
+      onCreateHub={() => setNewHubDialog({ open: true, sourceChat: null })}
       onProjectContextMenu={handleProjectContextMenu}
     />
+  );
+  const orchestratorsSection = (
+    <>
+      {orchestratorTiles}
+      {groupsSectionVisible && groupProjects.length > 0 ? (
+        <SidebarMenu className="mb-3">
+          <SidebarPrimaryAction
+            icon={HubIcon}
+            iconClassName="size-3.5"
+            label={t("workspace:hubsAll")}
+            onClick={openHubsPage}
+          />
+        </SidebarMenu>
+      ) : null}
+    </>
   );
 
   const pinActivityChrome =
@@ -9050,11 +8936,10 @@ const SidebarInner = memo(function SidebarInner({
           />
         </SidebarMenu>
         <SidebarGroupsSurface
-          defaultModelSelection={resolveDraftFallbackModelSelection({
-            projectDefault: null,
-            newChatDefault,
-          })}
+          defaultModelSelection={newHubModelSelection}
           onCreated={openNewCoordinator}
+          onBrowseHubs={openHubsPage}
+          browsingHubs={pathname === "/hubs"}
           groupProjects={groupProjects}
           remoteProjects={remoteGroupProjects.map((entry) => (
             <SidebarMenuItem key={entry.key}>{renderWorkspaceProject(entry, null)}</SidebarMenuItem>
@@ -9067,8 +8952,8 @@ const SidebarInner = memo(function SidebarInner({
           renderListSectionHeader={renderListSectionHeader}
           renderPinnedThreadsSection={renderPinnedThreadsSection}
           onOpenThread={activateThreadFromSidebarIntent}
-          onOpenGroupSettings={(projectId, mode, options) => {
-            setProjectAgentDialogState({ projectId, mode, ...options });
+          onOpenGroupSettings={(projectId, mode) => {
+            setProjectAgentDialogState({ projectId, mode });
           }}
           onProjectContextMenu={handleProjectContextMenu}
         />
@@ -9633,219 +9518,195 @@ const SidebarInner = memo(function SidebarInner({
             sideOffset={0}
             className={PROJECT_CONTEXT_MENU_PANEL_CLASS_NAME}
           >
-            <MenuGroup>
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(
-                    projectContextMenuState.projectId,
-                    "open-in-finder",
-                  )
+            {projectContextMenuIsHub ? (
+              <HubMenuItems
+                hub={projectContextMenuProject}
+                summary={summaryFor(projectContextMenuProject.id)}
+                onOpenSettings={(projectId, mode) =>
+                  setProjectAgentDialogState({ projectId, mode })
                 }
-              >
-                <ProjectContextMenuIcon icon={FolderOpenIcon} />
-                <span>{t("workspace:project_openInFinder")}</span>
-              </MenuItem>
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(
-                    projectContextMenuState.projectId,
-                    "open-in-kanban",
-                  )
-                }
-              >
-                <ProjectContextMenuIcon icon={KanbanIcon} />
-                <span>{t("workspace:project_openInKanban")}</span>
-              </MenuItem>
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(
-                    projectContextMenuState.projectId,
-                    "copy-path",
-                  )
-                }
-              >
-                <ProjectContextMenuIcon icon={CopyIcon} />
-                <span>{t("workspace:copyPath")}</span>
-              </MenuItem>
-              <MenuSeparator />
-              {projectContextMenuIsRunning ? (
+                onDelete={setHubToDelete}
+              />
+            ) : (
+              <MenuGroup>
                 <MenuItem
                   className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                   onClick={() =>
                     void handleProjectContextMenuAction(
                       projectContextMenuState.projectId,
-                      "stop-dev",
+                      "open-in-finder",
                     )
                   }
                 >
-                  <ProjectContextMenuIcon icon={StopFilledIcon} />
-                  <span>{t("workspace:project_stopDev")}</span>
+                  <ProjectContextMenuIcon icon={FolderOpenIcon} />
+                  <span>{t("workspace:project_openInFinder")}</span>
                 </MenuItem>
-              ) : (
                 <MenuItem
                   className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                   onClick={() =>
                     void handleProjectContextMenuAction(
                       projectContextMenuState.projectId,
-                      "start-dev",
+                      "open-in-kanban",
                     )
                   }
                 >
-                  <ProjectContextMenuIcon icon={PlayIcon} />
-                  <span>{t("workspace:runDialog_startDev")}</span>
+                  <ProjectContextMenuIcon icon={KanbanIcon} />
+                  <span>{t("workspace:project_openInKanban")}</span>
                 </MenuItem>
-              )}
-              {projectContextMenuHasOpenServer ? (
                 <MenuItem
                   className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                   onClick={() =>
                     void handleProjectContextMenuAction(
                       projectContextMenuState.projectId,
-                      "open-dev-server",
+                      "copy-path",
                     )
                   }
                 >
-                  <ProjectContextMenuIcon icon={ExternalLinkIcon} />
-                  <span>{t("workspace:project_openDevServer")}</span>
+                  <ProjectContextMenuIcon icon={CopyIcon} />
+                  <span>{t("workspace:copyPath")}</span>
                 </MenuItem>
-              ) : null}
-              <MoveProjectToSpaceMenu
-                spaceId={projectContextMenuProject.spaceId ?? null}
-                spaces={spaces}
-                voidSpace={voidSpace}
-                onMove={(spaceId) =>
-                  void handleMoveProjectToSpace(projectContextMenuProject.id, spaceId)
-                }
-              >
                 <MenuSeparator />
-                <MenuItem
-                  className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                  onClick={() => {
-                    const projectId = projectContextMenuProject.id;
-                    handleCloseProjectContextMenu();
-                    openSpaceCreator(projectId);
-                  }}
-                >
-                  <span className={PROJECT_CONTEXT_MENU_ICON_CLASS_NAME}>
-                    <AddPlusIcon />
-                  </span>
-                  <span>{t("workspace:newSpace2")}</span>
-                </MenuItem>
-              </MoveProjectToSpaceMenu>
-              <MenuSeparator />
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(projectContextMenuState.projectId, "rename")
-                }
-              >
-                <ProjectContextMenuIcon icon={PencilIcon} />
-                <span>{t("workspace:editProject")}</span>
-              </MenuItem>
-              {isGroupContainerProject(projectContextMenuProject, {
-                homeDir,
-                chatWorkspaceRoot,
-                studioWorkspaceRoot,
-                groupsWorkspaceRoot,
-              }) && summaryFor(projectContextMenuState.projectId)?.configured ? (
-                <>
+                {projectContextMenuIsRunning ? (
                   <MenuItem
                     className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                     onClick={() =>
                       void handleProjectContextMenuAction(
                         projectContextMenuState.projectId,
-                        "edit-project-agent",
+                        "stop-dev",
                       )
                     }
                   >
-                    <ProjectContextMenuIcon icon={BotIcon} />
-                    <span>{t("workspace:editCoordinator")}</span>
+                    <ProjectContextMenuIcon icon={StopFilledIcon} />
+                    <span>{t("workspace:project_stopDev")}</span>
                   </MenuItem>
+                ) : (
                   <MenuItem
                     className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                     onClick={() =>
                       void handleProjectContextMenuAction(
                         projectContextMenuState.projectId,
-                        "toggle-pin-project-agent",
+                        "start-dev",
                       )
                     }
                   >
-                    <ProjectContextMenuIcon icon={PinIcon} />
-                    <span>
-                      {pinActionLabel(
-                        "coordinator",
-                        pinnedProjectAgentIdSet.has(projectContextMenuState.projectId),
-                      )}
+                    <ProjectContextMenuIcon icon={PlayIcon} />
+                    <span>{t("workspace:runDialog_startDev")}</span>
+                  </MenuItem>
+                )}
+                {projectContextMenuHasOpenServer ? (
+                  <MenuItem
+                    className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                    onClick={() =>
+                      void handleProjectContextMenuAction(
+                        projectContextMenuState.projectId,
+                        "open-dev-server",
+                      )
+                    }
+                  >
+                    <ProjectContextMenuIcon icon={ExternalLinkIcon} />
+                    <span>{t("workspace:project_openDevServer")}</span>
+                  </MenuItem>
+                ) : null}
+                <MoveProjectToSpaceMenu
+                  spaceId={projectContextMenuProject.spaceId ?? null}
+                  spaces={spaces}
+                  voidSpace={voidSpace}
+                  onMove={(spaceId) =>
+                    void handleMoveProjectToSpace(projectContextMenuProject.id, spaceId)
+                  }
+                >
+                  <MenuSeparator />
+                  <MenuItem
+                    className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                    onClick={() => {
+                      const projectId = projectContextMenuProject.id;
+                      handleCloseProjectContextMenu();
+                      openSpaceCreator(projectId);
+                    }}
+                  >
+                    <span className={PROJECT_CONTEXT_MENU_ICON_CLASS_NAME}>
+                      <AddPlusIcon />
                     </span>
+                    <span>{t("workspace:newSpace2")}</span>
                   </MenuItem>
-                </>
-              ) : null}
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(projectContextMenuState.projectId, "relocate")
-                }
-              >
-                <ProjectContextMenuIcon icon={FolderOpenIcon} />
-                <span>{t("workspace:changeProjectPath2")}</span>
-              </MenuItem>
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(
-                    projectContextMenuState.projectId,
-                    "toggle-pin",
-                  )
-                }
-              >
-                <ProjectContextMenuIcon icon={PinIcon} />
-                <span>{pinActionLabel("project", projectContextMenuIsPinned)}</span>
-              </MenuItem>
-              {projectContextMenuHasArchivableThreads || projectContextMenuHasAnyThreads ? (
+                </MoveProjectToSpaceMenu>
                 <MenuSeparator />
-              ) : null}
-              {projectContextMenuHasArchivableThreads ? (
+                <MenuItem
+                  className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                  onClick={() =>
+                    void handleProjectContextMenuAction(projectContextMenuState.projectId, "rename")
+                  }
+                >
+                  <ProjectContextMenuIcon icon={PencilIcon} />
+                  <span>{t("workspace:editProject")}</span>
+                </MenuItem>
                 <MenuItem
                   className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                   onClick={() =>
                     void handleProjectContextMenuAction(
                       projectContextMenuState.projectId,
-                      "archive-threads",
+                      "relocate",
                     )
                   }
                 >
-                  <ProjectContextMenuIcon icon={ArchiveIcon} />
-                  <span>{t("workspace:project_archiveThreads")}</span>
+                  <ProjectContextMenuIcon icon={FolderOpenIcon} />
+                  <span>{t("workspace:changeProjectPath2")}</span>
                 </MenuItem>
-              ) : null}
-              {projectContextMenuHasAnyThreads ? (
                 <MenuItem
                   className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
                   onClick={() =>
                     void handleProjectContextMenuAction(
                       projectContextMenuState.projectId,
-                      "delete-threads",
+                      "toggle-pin",
                     )
                   }
                 >
-                  <ProjectContextMenuIcon icon={Trash2} />
-                  <span>{t("workspace:project_deleteThreads")}</span>
+                  <ProjectContextMenuIcon icon={PinIcon} />
+                  <span>{pinActionLabel("project", projectContextMenuIsPinned)}</span>
                 </MenuItem>
-              ) : null}
-              <MenuSeparator />
-              <MenuItem
-                className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                onClick={() =>
-                  void handleProjectContextMenuAction(projectContextMenuState.projectId, "delete")
-                }
-              >
-                <ProjectContextMenuIcon icon={XIcon} />
-                <span>{t("workspace:edit_remove")}</span>
-              </MenuItem>
-            </MenuGroup>
+                {projectContextMenuHasArchivableThreads || projectContextMenuHasAnyThreads ? (
+                  <MenuSeparator />
+                ) : null}
+                {projectContextMenuHasArchivableThreads ? (
+                  <MenuItem
+                    className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                    onClick={() =>
+                      void handleProjectContextMenuAction(
+                        projectContextMenuState.projectId,
+                        "archive-threads",
+                      )
+                    }
+                  >
+                    <ProjectContextMenuIcon icon={ArchiveIcon} />
+                    <span>{t("workspace:project_archiveThreads")}</span>
+                  </MenuItem>
+                ) : null}
+                {projectContextMenuHasAnyThreads ? (
+                  <MenuItem
+                    className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                    onClick={() =>
+                      void handleProjectContextMenuAction(
+                        projectContextMenuState.projectId,
+                        "delete-threads",
+                      )
+                    }
+                  >
+                    <ProjectContextMenuIcon icon={Trash2} />
+                    <span>{t("workspace:project_deleteThreads")}</span>
+                  </MenuItem>
+                ) : null}
+                <MenuSeparator />
+                <MenuItem
+                  className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                  onClick={() =>
+                    void handleProjectContextMenuAction(projectContextMenuState.projectId, "delete")
+                  }
+                >
+                  <ProjectContextMenuIcon icon={XIcon} />
+                  <span>{t("workspace:edit_remove")}</span>
+                </MenuItem>
+              </MenuGroup>
+            )}
           </ComposerPickerMenuPopup>
         </Menu>
       ) : null}
@@ -10016,6 +9877,24 @@ const SidebarInner = memo(function SidebarInner({
         </Suspense>
       ) : null}
 
+      <NewHubDialog
+        open={newHubDialog.open}
+        sourceChat={newHubDialog.sourceChat}
+        modelSelection={newHubModelSelection}
+        onOpenChange={(open) => setNewHubDialog((current) => ({ ...current, open }))}
+        onCreated={({ projectId, coordinatorThreadId }) => {
+          if (!coordinatorThreadId) {
+            setProjectAgentDialogState({ projectId, mode: "onboarding" });
+            return;
+          }
+          if (newHubDialog.sourceChat) {
+            void sendChatToCoordinator(coordinatorThreadId, newHubDialog.sourceChat);
+          }
+          openNewCoordinator(coordinatorThreadId);
+        }}
+      />
+      <HubDeleteDialog hub={hubToDelete} onClose={() => setHubToDelete(null)} />
+
       {projectAgentDialogProject ? (
         <Suspense fallback={null}>
           <LazyGroupSettingsDialog
@@ -10026,7 +9905,6 @@ const SidebarInner = memo(function SidebarInner({
             projectName={projectAgentDialogProject.name}
             workspacePath={projectAgentDialogProject.cwd}
             defaultModelSelection={projectAgentDialogProject.defaultModelSelection ?? null}
-            allowDiscard={projectAgentDialogState?.discardable === true}
             onOpenChange={(open) => {
               if (!open) {
                 setProjectAgentDialogState(null);
@@ -10035,10 +9913,6 @@ const SidebarInner = memo(function SidebarInner({
             onSaved={(overview) => {
               if (projectAgentDialogState?.mode !== "onboarding") return;
               const coordinatorThreadId = overview.config?.coordinatorThreadId;
-              const firstMessage = projectAgentDialogState.firstMessage;
-              if (coordinatorThreadId && firstMessage) {
-                void postGroupPickupMessage(coordinatorThreadId, firstMessage);
-              }
               if (coordinatorThreadId) {
                 openNewCoordinator(coordinatorThreadId);
               }

@@ -78,6 +78,10 @@ export interface HubWorkService {
     projectId: ProjectId,
   ) => Effect.Effect<HubWorkRecord | null, ProjectAgentServiceError>;
   readonly reconcile: (projectId: ProjectId) => Effect.Effect<void, ProjectAgentServiceError>;
+  readonly resolveFollowupTarget: (
+    callerThreadId: ThreadId,
+    workItemId: string,
+  ) => Effect.Effect<ThreadId, ProjectAgentServiceError>;
   readonly admitFollowup: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string;
@@ -105,6 +109,7 @@ export interface HubWorkService {
     readonly callerThreadId: ThreadId;
     readonly workItemId: string;
     readonly expectedRevision: number;
+    readonly result?: NonNullable<HubWorkProgress["result"]>;
     readonly steps: readonly HubWorkProgressStep[];
     readonly summary?: string;
   }) => Effect.Effect<HubWorkRecord, ProjectAgentServiceError>;
@@ -117,6 +122,11 @@ export interface HubWorkService {
     principal: ProjectAgentPrincipal,
   ) => Effect.Effect<readonly HubWorkItem[], ProjectAgentServiceError>;
 }
+
+const workerCanNoLongerComplete = (item: HubWorkRecord) =>
+  item.state === "cancelled" ||
+  (item.state === "failed" &&
+    (item.workerThreadId === null || item.progress?.result?.outcome === "failed"));
 
 const fail = (message: string, code: ProjectAgentServiceError["code"] = "forbidden") =>
   new ProjectAgentServiceError({ message, code });
@@ -303,9 +313,27 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
             return yield* Effect.fail(
               fail(`Task key '${taskKey}' appears twice in one hub work plan.`, "invalid"),
             );
+          const prerequisites = task.spec.dependsOn?.map(normalizeHubTaskKey) ?? [];
+          if (
+            prerequisites.some((key) => !key || !claimedKeys.has(key)) ||
+            new Set(prerequisites).size !== prerequisites.length
+          ) {
+            return yield* Effect.fail(
+              fail(
+                `Task '${taskKey}' requires distinct earlier task keys in this plan.`,
+                "invalid",
+              ),
+            );
+          }
           claimedKeys.add(taskKey);
           // The frozen key belongs to the plan; the routing reason only annotates the decision and is not part of its identity.
-          const frozenSpec = { ...task.spec, taskKey };
+          const frozenSpec = {
+            ...task.spec,
+            taskKey,
+            ...(prerequisites.length
+              ? { dependsOn: prerequisites.map((key) => key!).toSorted() }
+              : {}),
+          };
           const { routingReason, ...decisionSpec } = frozenSpec;
           const fingerprint = hubWorkTaskFingerprint({
             sourceMessages: taskSources,
@@ -358,6 +386,11 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         for (const decision of fresh) {
           taskIndex += 1;
           const spec = decision.spec;
+          const dependencyIds = spec.dependsOn?.map(
+            (key) =>
+              frozenByKey.get(key)?.id ??
+              hubWorkWorkItemId({ projectId: principal.projectId, scopeKey, taskKey: key }),
+          );
           const record = yield* Schema.decodeUnknownEffect(HubWorkRecord)({
             id: hubWorkWorkItemId({
               projectId: principal.projectId,
@@ -380,6 +413,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
             sourceMessageId: decision.taskSources[0]!.messageId,
             sourceMessages: decision.taskSources,
             creationSpec: spec,
+            ...(dependencyIds?.length ? { dependencyIds } : {}),
             title:
               (
                 decision.task.title ??
@@ -391,7 +425,9 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
                 .slice(0, 240) || "Task",
             workerThreadId: null,
             state: "queued",
-            queueReason: "Waiting for an available worker slot",
+            queueReason: dependencyIds?.length
+              ? "Waiting for prerequisite tasks"
+              : "Waiting for an available worker slot",
             resultSummary: null,
             progress: null,
             slotHeld: false,
@@ -430,6 +466,32 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         const claimed = yield* repository.claimNext(projectId).pipe(Effect.mapError(serviceError));
         if (claimed) yield* notify(claimed);
         return claimed;
+      }),
+
+    resolveFollowupTarget: (callerThreadId, workItemId) =>
+      Effect.gen(function* () {
+        const principal = yield* projectAgentService.resolvePrincipalForThread(callerThreadId);
+        if (principal.kind !== "coordinator")
+          return yield* Effect.fail(fail("Only the Hub coordinator can route work."));
+        const record = yield* repository.get(workItemId).pipe(Effect.mapError(serviceError));
+        if (
+          !record ||
+          record.projectId !== principal.projectId ||
+          record.sourceThreadId !== callerThreadId
+        )
+          return yield* Effect.fail(fail("Task not found in this Hub.", "not-found"));
+        if (record.state === "cancelled")
+          return yield* Effect.fail(fail("This hub task was cancelled.", "conflict"));
+        if (!record.workerThreadId)
+          return yield* Effect.fail(
+            fail(
+              record.state === "failed"
+                ? (record.resultSummary ?? "Task failed before starting.")
+                : "Task has no worker yet. Check synara_hub_list_work before sending. Do not duplicate it.",
+              "conflict",
+            ),
+          );
+        return record.workerThreadId;
       }),
 
     admitFollowup: (input) =>
@@ -564,13 +626,39 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
               .listLinkedProjectIds(projectId)
               .pipe(Effect.mapError(serviceError)),
           );
+          const byId = new Map(records.map((item) => [item.id, item]));
           for (const record of queued) {
+            const prerequisites = record.dependencyIds?.map((id) => byId.get(id)) ?? [];
+            const blocked = prerequisites.find((item) => item && workerCanNoLongerComplete(item));
+            if (blocked || prerequisites.includes(undefined)) {
+              const failed = yield* save(record, {
+                state: "failed",
+                queueReason: null,
+                resultSummary: blocked
+                  ? `Prerequisite "${blocked.title}" was ${blocked.state}. Resolve it before submitting new work.`
+                  : "Missing prerequisite. Check the original work plan.",
+              }).pipe(
+                Effect.catchIf(
+                  (error) => error.code === "conflict",
+                  () => Effect.succeed(null),
+                ),
+              );
+              if (failed) byId.set(record.id, failed);
+              continue;
+            }
+            const waiting = prerequisites.find((item) => item?.state !== "completed");
             const queueReason =
               !config.enabled || config.pausedAt !== null || config.archivedAt !== null
                 ? "Resume this hub before starting work"
                 : record.targetProjectId !== projectId && !linkedIds.has(record.targetProjectId)
                   ? "Link this repository before starting"
-                  : "Waiting for an available worker slot";
+                  : waiting?.state === "failed"
+                    ? `"${waiting.title}" stopped before it reported an outcome. Retry it or cancel this task`
+                    : waiting?.state === "idle"
+                      ? `Ask "${waiting.title}" to report its outcome with synara_hub_update_progress`
+                      : waiting
+                        ? `Waiting for "${waiting.title}" (${waiting.state})`
+                        : "Waiting for an available worker slot";
             if (record.queueReason !== queueReason)
               yield* save(record, { queueReason }).pipe(
                 Effect.catchIf(
@@ -740,6 +828,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           return yield* Effect.fail(fail("Progress step identifiers must be unique.", "invalid"));
         const progress = yield* Schema.decodeUnknownEffect(HubWorkProgress)({
           revision: revision + 1,
+          ...(input.result ? { result: input.result } : {}),
           steps: input.steps,
           ...(input.summary !== undefined ? { summary: input.summary } : {}),
         }).pipe(Effect.mapError(serviceError));

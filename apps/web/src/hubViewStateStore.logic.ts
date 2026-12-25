@@ -1,6 +1,5 @@
 import type { ProjectId, ThreadId } from "@synara/contracts";
 
-import type { GroupPanelSectionId } from "./components/chat/project/groupPanelSections";
 import type { HubThreadGroupBy, HubThreadSortBy } from "./components/chat/project/hubThreads.logic";
 import type { HubRightPaneTab } from "./components/chat/project/hubWorkerPane.logic";
 
@@ -18,7 +17,6 @@ export interface HubViewState {
   readonly threadsSortBy: HubThreadSortBy;
   readonly threadsSearchQuery: string;
   readonly expandedBuckets: readonly string[];
-  readonly openFooterSection: GroupPanelSectionId | null;
 }
 
 export const DEFAULT_HUB_VIEW_STATE: HubViewState = Object.freeze({
@@ -31,7 +29,6 @@ export const DEFAULT_HUB_VIEW_STATE: HubViewState = Object.freeze({
   threadsSortBy: "last_activity",
   threadsSearchQuery: "",
   expandedBuckets: Object.freeze([]),
-  openFooterSection: null,
 });
 
 function isHubRightPaneTab(value: unknown): value is HubRightPaneTab {
@@ -44,10 +41,6 @@ function isHubThreadGroupBy(value: unknown): value is HubThreadGroupBy {
 
 function isHubThreadSortBy(value: unknown): value is HubThreadSortBy {
   return value === "last_activity" || value === "created" || value === "name";
-}
-
-function isGroupPanelSectionId(value: unknown): value is GroupPanelSectionId {
-  return value === "pull-requests" || value === "automations";
 }
 
 function normalizeStringList(value: unknown, limit?: number): readonly string[] {
@@ -98,8 +91,7 @@ export function isDefaultHubViewState(state: HubViewState): boolean {
     state.threadsGroupBy === DEFAULT_HUB_VIEW_STATE.threadsGroupBy &&
     state.threadsSortBy === DEFAULT_HUB_VIEW_STATE.threadsSortBy &&
     state.threadsSearchQuery.length === 0 &&
-    state.expandedBuckets.length === 0 &&
-    state.openFooterSection === null
+    state.expandedBuckets.length === 0
   );
 }
 
@@ -130,9 +122,6 @@ export function sanitizeHubViewState(raw: unknown): HubViewState {
   const threadsSearchQuery =
     typeof record.threadsSearchQuery === "string" ? record.threadsSearchQuery : "";
   const expandedBuckets = normalizeStringList(record.expandedBuckets);
-  const openFooterSection = isGroupPanelSectionId(record.openFooterSection)
-    ? record.openFooterSection
-    : null;
   const next: HubViewState = {
     openWorkerThreadId,
     recentWorkerThreadIds,
@@ -143,7 +132,6 @@ export function sanitizeHubViewState(raw: unknown): HubViewState {
     threadsSortBy,
     threadsSearchQuery,
     expandedBuckets,
-    openFooterSection,
   };
   return isDefaultHubViewState(next) ? DEFAULT_HUB_VIEW_STATE : next;
 }
@@ -268,16 +256,6 @@ export function setHubBucketExpandedInState(
     ? [...state.expandedBuckets, bucketId]
     : state.expandedBuckets.filter((id) => id !== bucketId);
   return { ...state, expandedBuckets };
-}
-
-export function setHubOpenFooterSectionInState(
-  state: HubViewState,
-  openFooterSection: GroupPanelSectionId | null,
-): HubViewState {
-  if (state.openFooterSection === openFooterSection) {
-    return state;
-  }
-  return { ...state, openFooterSection };
 }
 
 export interface EffectiveHubWorkerResolution {

@@ -1,11 +1,10 @@
 import { useState } from "react";
 
-import { Input } from "~/components/ui/input";
+import { HubDeleteDialog } from "~/components/HubDeleteDialog";
 import { Button } from "~/components/ui/button";
 import { SettingsCard, SettingsSectionShell } from "~/components/settings/SettingsPanelPrimitives";
 import { toastManager } from "~/components/ui/toast";
 
-import { buildGroupDeletedNotice } from "./groupLifecycle.logic";
 import type { useProjectAgent } from "../project/useProjectAgent";
 import { useTranslation } from "~/i18n";
 
@@ -17,16 +16,13 @@ export function GroupLifecycleSection(props: {
   const { t } = useTranslation();
 
   const { agent, projectName } = props;
-  const [confirmName, setConfirmName] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
   const config = agent.overview?.config ?? null;
   if (!config) return null;
   const paused = config.pausedAt != null;
   const archived = config.archivedAt != null;
-  const busy = agent.busy || deleting;
-  const nameMatches = confirmName.trim() === projectName.trim() && projectName.trim().length > 0;
+  const busy = agent.busy;
 
   const run = async (work: () => Promise<unknown>, errorTitle: string) => {
     const result = await work();
@@ -39,34 +35,8 @@ export function GroupLifecycleSection(props: {
     }
   };
 
-  const handleDelete = async () => {
-    if (!nameMatches || busy) return;
-    setDeleting(true);
-    const result = await agent
-      .deleteGroup(config.projectId, confirmName)
-      .finally(() => setDeleting(false));
-    if (result === null) {
-      toastManager.add({
-        type: "error",
-        title: t("workspace:unableToDeleteHub"),
-        description: agent.error ?? t("common:proposedPlan_unknownError"),
-      });
-      return;
-    }
-    const notice = buildGroupDeletedNotice(result);
-    if (notice) {
-      toastManager.add({
-        type: "info",
-        title: t("workspace:hubDeleted"),
-        description: notice.description,
-        data: { copyItems: notice.copyItems },
-      });
-    }
-    props.onDeleted();
-  };
-
   return (
-    <div className="space-y-6 pt-6">
+    <div className="space-y-6">
       <SettingsSectionShell title="workspace:lifecycle">
         <SettingsCard>
           <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -151,52 +121,23 @@ export function GroupLifecycleSection(props: {
                 {t("workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe")}
               </p>
             </div>
-            {confirmOpen ? (
-              <div className="space-y-2">
-                <Input
-                  value={confirmName}
-                  onChange={(event) => setConfirmName(event.target.value)}
-                  placeholder={t("workspace:typeToConfirm", { value0: projectName })}
-                  aria-label={t("workspace:typeTheHubNameToConfirmDeletion")}
-                />
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={!nameMatches || busy}
-                    onClick={() => void handleDelete()}
-                  >
-                    {deleting ? t("workspace:deleting") : t("workspace:deleteHub")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={deleting}
-                    onClick={() => {
-                      setConfirmOpen(false);
-                      setConfirmName("");
-                    }}
-                  >
-                    {t("common:form_cancel")}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <Button
-                type="button"
-                variant="destructive-outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => setConfirmOpen(true)}
-              >
-                {t("workspace:deleteHub2")}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="destructive-outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirmOpen(true)}
+            >
+              {t("workspace:deleteHub2")}
+            </Button>
           </div>
         </SettingsCard>
       </SettingsSectionShell>
+      <HubDeleteDialog
+        hub={confirmOpen ? { id: config.projectId, name: projectName } : null}
+        onClose={() => setConfirmOpen(false)}
+        onDeleted={props.onDeleted}
+      />
     </div>
   );
 }

@@ -44,7 +44,9 @@ import {
   type WorktreeSetupSnapshot,
   type WorktreeSetupStep,
 } from "../../types";
-import { HubWorkItemCards } from "./group/HubWorkItemCard";
+import { HubWorkItemRows } from "./group/HubWorkItemRows";
+import { HubAssistantMarkdown } from "./project/HubAssistantMarkdown";
+import { hasHubCardFence } from "./project/hubCards.logic";
 import { AsyncUserInputCard } from "./AsyncUserInputCard";
 import ChatMarkdown from "../ChatMarkdown";
 import {
@@ -827,6 +829,7 @@ function resolveRenderedAssistantMarkdownText(
 function TimelineAssistantPrimaryContent(props: {
   readonly row: AssistantMessageTimelineRow;
   readonly renderedMarkdownText: string | null;
+  readonly showHubCards: boolean;
   readonly resolveInlineVisualEmbed: (messageId: MessageId) => (visualId: string) => ReactNode;
   readonly markdownCwd: string | undefined;
   readonly threadId: string | null | undefined;
@@ -840,6 +843,7 @@ function TimelineAssistantPrimaryContent(props: {
   const {
     row,
     renderedMarkdownText,
+    showHubCards,
     resolveInlineVisualEmbed,
     markdownCwd,
     threadId,
@@ -864,7 +868,9 @@ function TimelineAssistantPrimaryContent(props: {
   return (
     <div data-assistant-message-id={row.message.id} data-chat-find-document-id={row.message.id}>
       <InlineVisualEmbedContext.Provider value={resolveInlineVisualEmbed(row.message.id)}>
-        <ChatMarkdown
+        <HubAssistantMarkdown
+          sourceMessageId={row.message.id}
+          enabled={showHubCards}
           text={renderedMarkdownText}
           cwd={markdownCwd}
           threadId={threadId}
@@ -3118,7 +3124,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         data-chat-find-segment-index={row.segmentIndex}
       >
         <InlineVisualEmbedContext.Provider value={resolveInlineVisualEmbed(row.message.id)}>
-          <ChatMarkdown
+          <HubAssistantMarkdown
+            sourceMessageId={row.message.id}
+            enabled={conversationOnly}
             text={segmentText}
             cwd={markdownCwd}
             threadId={threadId}
@@ -3263,7 +3271,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             </div>
           </div>
           {messageWorkItems?.length ? (
-            <HubWorkItemCards items={messageWorkItems} onOpenThread={onOpenThread} />
+            <HubWorkItemRows items={messageWorkItems} onOpenThread={onOpenThread} />
           ) : null}
         </div>
         {showNonCompletedTurnHeader && row.turnHeader ? (
@@ -3382,6 +3390,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           <TimelineAssistantPrimaryContent
             row={row}
             renderedMarkdownText={renderedMarkdownText}
+            showHubCards={conversationOnly}
             resolveInlineVisualEmbed={resolveInlineVisualEmbed}
             markdownCwd={markdownCwd}
             threadId={threadId}
@@ -3808,7 +3817,8 @@ function hasTransientMessageRowState(
     state.submittingEditedUserMessageId === messageId ||
     state.expandedCollapsedWork[messageId] ||
     state.settledTurnCollapseTransitions[messageId] !== undefined ||
-    state.hubWorkItemsByMessageId?.has(messageId)
+    state.hubWorkItemsByMessageId?.has(messageId) ||
+    hasHubCardFence(row.message.text)
   ) {
     return true;
   }

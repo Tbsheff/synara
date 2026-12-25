@@ -59,12 +59,12 @@ describe("sortLibraryEntries", () => {
     ).toEqual(["Alpha", "Beta", "zeta.md", "alpha.md"]);
   });
 
-  it("flips direction on repeat key and resets ascending on a new key", () => {
+  it("flips direction on repeat key and starts dates with the newest", () => {
     const asc = { key: "name", direction: "asc" } as const;
     expect(nextLibrarySort(asc, "name")).toEqual({ key: "name", direction: "desc" });
     expect(nextLibrarySort(asc, "modifiedAt")).toEqual({
       key: "modifiedAt",
-      direction: "asc",
+      direction: "desc",
     });
     expect(nextLibrarySort({ key: "name", direction: "desc" }, "name")).toEqual({
       key: "name",
@@ -164,6 +164,16 @@ describe("flattenLibraryRows", () => {
       typeFilter: "images",
     });
     expect(rows.map((row) => row.entry.relativePath)).toEqual(["Images", "Images/shot.png"]);
+  });
+
+  it("keeps an unopened directory under a type filter, since it may hold a match", () => {
+    const rows = flattenLibraryRows({
+      ...base,
+      entriesByDir: new Map([["", entriesByDir.get("")!]]),
+      expandedDirectories: new Set<string>(),
+      typeFilter: "images",
+    });
+    expect(rows.map((row) => row.entry.relativePath)).toEqual(["Artifacts"]);
   });
 });
 

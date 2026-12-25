@@ -2,11 +2,13 @@ import {
   CommandId,
   type OrchestrationEvent,
   type OrchestrationThreadShell,
+  type ServerSettings,
   type ThreadId,
 } from "@synara/contracts";
 import { Cause, Clock, Duration, Effect, Layer, Option, Queue, Schedule, Stream } from "effect";
 
 import { ProviderCommandReactor } from "../Services/ProviderCommandReactor.ts";
+import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
@@ -27,6 +29,14 @@ function changesRecovery(event: OrchestrationEvent): boolean {
   );
 }
 
+function hubsWithAutoContinueOff(settings: ServerSettings): ReadonlySet<string> {
+  return new Set(
+    Object.entries(settings.hubs).flatMap(([projectId, hub]) =>
+      hub.autoContinueAfterUsageLimits ? [] : [projectId],
+    ),
+  );
+}
+
 export const makeUsageLimitRecoveryReactorLive = () =>
   Layer.effect(
     UsageLimitRecoveryReactor,
@@ -35,6 +45,30 @@ export const makeUsageLimitRecoveryReactorLive = () =>
       const query = yield* ProjectionSnapshotQuery;
       const serverSettings = yield* ServerSettingsService;
       const providerCommands = yield* Effect.serviceOption(ProviderCommandReactor);
+      const projectAgent = yield* Effect.serviceOption(ProjectAgentService);
+
+      const hubPolicy = (
+        threadId: ThreadId,
+        hubsOff: ReadonlySet<string>,
+      ): Effect.Effect<"allowed" | "off" | "unknown"> => {
+        if (hubsOff.size === 0 || Option.isNone(projectAgent)) return Effect.succeed("allowed");
+        return projectAgent.value.resolvePrincipalForThread(threadId).pipe(
+          Effect.map((principal) =>
+            principal.kind !== "user" &&
+            principal.kind !== "unmanaged" &&
+            hubsOff.has(principal.projectId)
+              ? ("off" as const)
+              : ("allowed" as const),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(
+              error.code === "not-found" || error.code === "forbidden"
+                ? ("allowed" as const)
+                : ("unknown" as const),
+            ),
+          ),
+        );
+      };
 
       const runSession = Effect.scoped(
         Effect.gen(function* () {
@@ -104,23 +138,42 @@ export const makeUsageLimitRecoveryReactorLive = () =>
                       cancelRecovery(thread.id, thread.usageLimitRecovery);
                     }
                   }
+                } else {
+                  const hubsOffInThisEvent = hubsWithAutoContinueOff(settings);
+                  for (const [threadId, recovery] of Array.from(recoveries)) {
+                    if ((yield* hubPolicy(threadId, hubsOffInThisEvent)) === "off") {
+                      cancelRecovery(threadId, recovery);
+                    }
+                  }
                 }
                 yield* Queue.offer(wakeups, undefined);
               }),
             ),
           );
 
+          const cancelForbiddenWaitsAndFindUnresolvedHubs = (settings: ServerSettings) =>
+            Effect.gen(function* () {
+              const hubsOff = hubsWithAutoContinueOff(settings);
+              const unresolvedHubs = new Set<ThreadId>();
+              for (const [threadId, recovery] of Array.from(recoveries)) {
+                if (
+                  !settings.autoResumeAfterUsageLimits ||
+                  recovery.policyEpoch !== settings.usageLimitRecoveryEpoch
+                ) {
+                  cancelRecovery(threadId, recovery);
+                  continue;
+                }
+                const policy = yield* hubPolicy(threadId, hubsOff);
+                if (policy === "off") cancelRecovery(threadId, recovery);
+                if (policy === "unknown") unresolvedHubs.add(threadId);
+              }
+              return unresolvedHubs;
+            });
+
           const runPass = Effect.gen(function* () {
             let delayMs = RECHECK_INTERVAL_MS;
             const settings = yield* serverSettings.getSettings;
-            for (const [threadId, recovery] of recoveries) {
-              if (
-                !settings.autoResumeAfterUsageLimits ||
-                recovery.policyEpoch !== settings.usageLimitRecoveryEpoch
-              ) {
-                cancelRecovery(threadId, recovery);
-              }
-            }
+            const unresolvedHubs = yield* cancelForbiddenWaitsAndFindUnresolvedHubs(settings);
             for (const [id, { threadId, recovery }] of Array.from(cancellations)) {
               const cancelled = yield* engine
                 .dispatch({
@@ -163,6 +216,10 @@ export const makeUsageLimitRecoveryReactorLive = () =>
               if (!Number.isFinite(dueInMs)) continue;
               if (dueInMs > 0) {
                 delayMs = Math.min(delayMs, dueInMs);
+                continue;
+              }
+              if (unresolvedHubs.has(threadId)) {
+                delayMs = Math.min(delayMs, RETRY_INTERVAL_MS);
                 continue;
               }
               const key = recoveryKey(threadId, recovery.id);

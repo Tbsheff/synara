@@ -5,8 +5,17 @@ import * as path from "node:path";
 
 import { pngDimensions } from "../pngHeader.ts";
 import {
+  isSkippedLibraryUploadPath,
+  LIBRARY_MAX_PINS,
+  LIBRARY_UPLOAD_MAX_FILES,
+  LIBRARY_UPLOAD_MAX_TOTAL_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type LibraryEntry,
+  type LibrarySource,
+  type LibraryUploadConflict,
+  type LibraryUploadFile,
+  type ProjectAgentLibraryPlanUploadResult,
   type ProjectId,
 } from "@synara/contracts";
 import { normalizeProjectDocumentPath } from "@synara/shared/projectAgent";
@@ -21,7 +30,7 @@ import {
   resolveRealPathWithinRoot,
 } from "../workspace/realPathContainment.ts";
 import { LibraryError } from "./Errors.ts";
-import { commitLibraryChange, initLibraryRepo } from "./libraryGit.ts";
+import { commitLibraryChange, initLibraryRepo, readLibrarySources } from "./libraryGit.ts";
 import { projectContextRoot } from "./materializer.ts";
 
 const fail = (message: string, code: "not-found" | "forbidden" | "invalid" | "conflict") =>
@@ -71,7 +80,7 @@ const IGNORED_ENTRY_NAMES = new Set([
 export const isGitDirName = (name: string) => name.toLowerCase() === GIT_DIR_SEGMENT;
 
 // Reserved everywhere: an upload or rename onto .gitignore would rewrite repo policy, and .GITIGNORE hits it on case-insensitive filesystems.
-const isReservedEntryName = (name: string) =>
+export const isReservedEntryName = (name: string) =>
   [...IGNORED_ENTRY_NAMES].some((reserved) => reserved.toLowerCase() === name.toLowerCase());
 
 const hasGitMetadataSegment = (target: string) =>
@@ -297,12 +306,8 @@ export function createLibraryDirectory(
   });
 }
 
-// Inspect the leaf with lstat so a symlink is unlinked rather than followed into its target.
-export function deleteLibraryEntry(
-  root: string,
-  relativePath: string,
-): Effect.Effect<void, LibraryError> {
-  return Effect.gen(function* () {
+const lstatLibraryEntry = (root: string, relativePath: string) =>
+  Effect.gen(function* () {
     const normalized = yield* normalizeLibraryRelativePath(relativePath);
     const parentRelative = path.posix.dirname(normalized);
     const leaf = path.posix.basename(normalized);
@@ -315,6 +320,99 @@ export function deleteLibraryEntry(
       try: () => fs.lstat(target),
       catch: () => fail(`Library path "${normalized}" was not found.`, "not-found"),
     });
+    return { normalized, leaf, target, stat };
+  });
+
+const libraryPinsPath = (root: string) => path.join(root, GIT_DIR_SEGMENT, "synara-pins.json");
+
+const readPinnedPaths = (root: string) =>
+  Effect.promise(async (): Promise<readonly string[]> => {
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(libraryPinsPath(root), "utf8"));
+      return Array.isArray(parsed)
+        ? parsed.filter((entry): entry is string => typeof entry === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+const writePinnedPaths = (root: string, pins: readonly string[]) =>
+  Effect.tryPromise({
+    try: async () => {
+      const temporary = `${libraryPinsPath(root)}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify(pins), "utf8");
+      await fs.rename(temporary, libraryPinsPath(root));
+    },
+    catch: toPathError("Could not save the pinned files."),
+  });
+
+const updatePinsWithoutFailingTheFileChange = (
+  root: string,
+  next: (pin: string) => string | null,
+) =>
+  Effect.gen(function* () {
+    const pins = yield* readPinnedPaths(root);
+    const updated = pins.flatMap((pin) => next(pin) ?? []);
+    if (updated.length === pins.length && updated.every((pin, index) => pin === pins[index])) {
+      return;
+    }
+    yield* writePinnedPaths(root, updated).pipe(
+      Effect.catch((cause) => Effect.logWarning("failed to update library pins", { cause })),
+    );
+  });
+
+const isAtOrInside = (candidate: string, parent: string) =>
+  candidate === parent || candidate.startsWith(`${parent}/`);
+
+export function listLibraryPins(root: string): Effect.Effect<LibraryEntry[]> {
+  return Effect.gen(function* () {
+    const pins: LibraryEntry[] = [];
+    for (const pin of yield* readPinnedPaths(root)) {
+      const found = yield* lstatLibraryEntry(root, pin).pipe(
+        Effect.catch(() => Effect.succeed(null)),
+      );
+      if (!found?.stat.isFile()) continue;
+      pins.push({
+        name: found.leaf,
+        relativePath: found.normalized,
+        kind: "file",
+        sizeBytes: found.stat.size,
+        modifiedAt: found.stat.mtime.toISOString(),
+      });
+    }
+    return pins;
+  });
+}
+
+export function setLibraryPin(
+  root: string,
+  relativePath: string,
+  pinned: boolean,
+): Effect.Effect<LibraryEntry[], LibraryError> {
+  return Effect.gen(function* () {
+    const normalized = yield* normalizeLibraryRelativePath(relativePath);
+    const others = (yield* listLibraryPins(root))
+      .map((pin) => pin.relativePath)
+      .filter((pin) => pin !== normalized);
+    if (pinned) {
+      const { stat } = yield* lstatLibraryEntry(root, normalized);
+      if (!stat.isFile()) return yield* fail("Only files can be pinned.", "invalid");
+      if (others.length >= LIBRARY_MAX_PINS) {
+        return yield* fail(`You can pin up to ${LIBRARY_MAX_PINS} files.`, "invalid");
+      }
+    }
+    yield* writePinnedPaths(root, pinned ? [...others, normalized] : others);
+    return yield* listLibraryPins(root);
+  });
+}
+
+export function deleteLibraryEntry(
+  root: string,
+  relativePath: string,
+): Effect.Effect<void, LibraryError> {
+  return Effect.gen(function* () {
+    const { normalized, target, stat } = yield* lstatLibraryEntry(root, relativePath);
     yield* Effect.tryPromise({
       try: () =>
         stat.isDirectory() && !stat.isSymbolicLink()
@@ -322,6 +420,9 @@ export function deleteLibraryEntry(
           : fs.rm(target),
       catch: toPathError(`Could not delete library entry "${normalized}".`),
     });
+    yield* updatePinsWithoutFailingTheFileChange(root, (pin) =>
+      isAtOrInside(pin, normalized) ? null : pin,
+    );
   });
 }
 
@@ -345,6 +446,11 @@ export function renameLibraryEntry(
       try: () => fs.rename(source, destination),
       catch: toPathError(`Could not rename "${from}" to "${to}".`),
     });
+    const fromPath = yield* normalizeLibraryRelativePath(from);
+    const toPath = yield* normalizeLibraryRelativePath(to);
+    yield* updatePinsWithoutFailingTheFileChange(root, (pin) =>
+      isAtOrInside(pin, fromPath) ? `${toPath}${pin.slice(fromPath.length)}` : pin,
+    );
   });
 }
 
@@ -455,6 +561,173 @@ export function searchLibraryEntries(
       }
     }
     return { entries: matches, nextCursor: null, truncated: budget.truncated };
+  });
+}
+
+const LIBRARY_DELIVERIES_DIR = "Artifacts";
+
+const libraryFolderSource = (
+  folder: string,
+  sources: readonly LibrarySource[],
+): LibrarySource | null => {
+  const inside = sources.filter((source) => source.relativePath.startsWith(`${folder}/`));
+  const first = inside[0];
+  if (!first) return null;
+  return inside.every(
+    (source) =>
+      source.addedBy === first.addedBy &&
+      source.threadId === first.threadId &&
+      source.threadTitle === first.threadTitle,
+  )
+    ? { ...first, relativePath: folder }
+    : null;
+};
+
+export function listLibraryContext(git: GitCoreShape, root: string) {
+  return Effect.gen(function* () {
+    const fileSources = yield* readLibrarySources(git, root);
+    const entries: LibraryEntry[] = [];
+    for (const entry of yield* listLibraryEntries(root)) {
+      if (entry.kind !== "directory" || entry.name !== LIBRARY_DELIVERIES_DIR) {
+        entries.push(entry);
+        continue;
+      }
+      for (const delivery of yield* listLibraryEntries(root, entry.relativePath)) {
+        const madeByThread =
+          delivery.kind === "directory" &&
+          fileSources.some(
+            (source) =>
+              source.addedBy === "thread" &&
+              source.threadId !== null &&
+              encodeURIComponent(source.threadId) === delivery.name &&
+              source.relativePath.startsWith(`${delivery.relativePath}/`),
+          );
+        if (madeByThread) entries.push(...(yield* listLibraryEntries(root, delivery.relativePath)));
+        else entries.push(delivery);
+      }
+    }
+    const folderSources = entries.flatMap((entry) =>
+      entry.kind === "directory"
+        ? (libraryFolderSource(entry.relativePath, fileSources) ?? [])
+        : [],
+    );
+    return {
+      entries,
+      pins: yield* listLibraryPins(root),
+      sources: [...fileSources, ...folderSources],
+    };
+  });
+}
+
+const lstatOrNull = (target: string) => Effect.promise(() => fs.lstat(target).catch(() => null));
+
+const keepBothName = (name: string, kind: "file" | "directory", taken: ReadonlySet<string>) => {
+  const parsed = path.posix.parse(name);
+  const [stem, extension] = kind === "file" ? [parsed.name, parsed.ext] : [name, ""];
+  let candidate = name;
+  for (let copy = 2; taken.has(candidate.toLowerCase()); copy += 1) {
+    candidate = `${stem} (${copy})${extension}`;
+  }
+  return candidate;
+};
+
+const canReplaceUploadTarget = (parent: string, uploadPaths: readonly string[]) =>
+  Effect.gen(function* () {
+    for (const uploadPath of uploadPaths) {
+      const segments = uploadPath.split("/");
+      for (let length = 1; length <= segments.length; length += 1) {
+        const stat = yield* lstatOrNull(path.join(parent, ...segments.slice(0, length)));
+        if (stat === null) break;
+        if (length === segments.length ? !stat.isFile() : !stat.isDirectory()) return false;
+      }
+    }
+    return true;
+  });
+
+const leavesLibraryRoot = (uploadPath: string) =>
+  /^([a-z]:)?[\\/]/i.test(uploadPath) || uploadPath.split(/[\\/]/).includes("..");
+
+const sortUploadFiles = (files: readonly LibraryUploadFile[]) =>
+  Effect.gen(function* () {
+    const accepted: string[] = [];
+    const skipped: string[] = [];
+    const oversized: string[] = [];
+    let totalBytes = 0;
+    for (const file of files) {
+      if (leavesLibraryRoot(file.path)) {
+        return yield* fail(`Upload path "${file.path}" escapes the library root.`, "forbidden");
+      }
+      const normalized = yield* normalizeLibraryRelativePath(file.path).pipe(
+        Effect.catch(() => Effect.succeed(null)),
+      );
+      if (normalized !== file.path || isSkippedLibraryUploadPath(file.path)) {
+        skipped.push(file.path);
+      } else if (file.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+        oversized.push(file.path);
+      } else {
+        accepted.push(file.path);
+        totalBytes += file.sizeBytes;
+      }
+    }
+    if (accepted.length > LIBRARY_UPLOAD_MAX_FILES) {
+      return yield* fail(
+        `You can add up to ${LIBRARY_UPLOAD_MAX_FILES} files at a time.`,
+        "invalid",
+      );
+    }
+    if (totalBytes > LIBRARY_UPLOAD_MAX_TOTAL_BYTES) {
+      return yield* fail("You can add up to 2 GB at a time.", "invalid");
+    }
+    return { accepted, skipped, oversized };
+  });
+
+const findUploadConflicts = (parent: string, accepted: readonly string[]) =>
+  Effect.gen(function* () {
+    const pathsByTopName = new Map<string, string[]>();
+    for (const file of accepted) {
+      const name = file.split("/")[0]!;
+      const group = pathsByTopName.get(name);
+      if (group) group.push(file);
+      else pathsByTopName.set(name, [file]);
+    }
+    const siblings = yield* Effect.tryPromise({
+      try: () => fs.readdir(parent),
+      catch: toPathError("Failed to list the library directory."),
+    });
+    const taken = new Set(
+      [...siblings, ...pathsByTopName.keys()].map((name) => name.toLowerCase()),
+    );
+    const conflicts: LibraryUploadConflict[] = [];
+    for (const [name, paths] of pathsByTopName) {
+      if ((yield* lstatOrNull(path.join(parent, name))) === null) continue;
+      const kind = paths.some((file) => file.includes("/")) ? "directory" : "file";
+      const copyName = keepBothName(name, kind, taken);
+      taken.add(copyName.toLowerCase());
+      conflicts.push({
+        name,
+        kind,
+        keepBothName: copyName,
+        replaceable: yield* canReplaceUploadTarget(parent, paths),
+      });
+    }
+    return conflicts;
+  });
+
+export function planLibraryUpload(
+  root: string,
+  input: {
+    readonly relativeDirectory?: string | undefined;
+    readonly files: readonly LibraryUploadFile[];
+  },
+): Effect.Effect<ProjectAgentLibraryPlanUploadResult, LibraryError> {
+  return Effect.gen(function* () {
+    const parent = yield* resolveLibraryDir(root, input.relativeDirectory);
+    const sorted = yield* sortUploadFiles(input.files);
+    return {
+      ...sorted,
+      maxFileBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      conflicts: yield* findUploadConflicts(parent, sorted.accepted),
+    };
   });
 }
 

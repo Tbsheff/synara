@@ -10,8 +10,11 @@ import type { AppState } from "../../../storeState";
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
 import type { SidebarThreadSummary } from "../../../types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
+import { hasUnseenCompletion } from "../../Sidebar.logic";
 import {
+  canSessionAnswerPendingRequests,
   groupThreadNeedsAttention as sharedGroupThreadNeedsAttention,
+  isGroupTaskFinished,
   resolveGroupThreadState,
   type GroupThreadSectionId,
   type GroupThreadStateThread,
@@ -21,56 +24,37 @@ export type { GroupThreadSectionId };
 
 export interface GroupThreadSectionSpec {
   readonly id: GroupThreadSectionId;
-  readonly label: string;
-  readonly dotClass: string;
-  readonly pulse: boolean;
+  readonly labelKey: string;
   readonly defaultOpen: boolean;
 }
 
 export const GROUP_THREAD_SECTIONS: readonly GroupThreadSectionSpec[] = [
-  {
-    id: "waiting",
-    label: "Waiting on you",
-    dotClass: "bg-status-waiting",
-    pulse: false,
-    defaultOpen: true,
-  },
-  {
-    id: "working",
-    label: "Working",
-    dotClass: "bg-status-working",
-    pulse: true,
-    defaultOpen: true,
-  },
-  {
-    id: "review",
-    label: "Ready for review",
-    dotClass: "bg-status-review",
-    pulse: false,
-    defaultOpen: true,
-  },
-  {
-    id: "idle",
-    label: "Idle",
-    dotClass: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
-    pulse: false,
-    defaultOpen: true,
-  },
-  {
-    id: "resolved",
-    label: "Resolved",
-    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    pulse: false,
-    defaultOpen: false,
-  },
+  { id: "review", labelKey: "workspace:hubStateReview", defaultOpen: true },
+  { id: "waiting", labelKey: "workspace:hubStateWaiting", defaultOpen: true },
+  { id: "working", labelKey: "workspace:hubStateWorking", defaultOpen: true },
+  { id: "landing", labelKey: "workspace:hubStateLanding", defaultOpen: true },
+  { id: "idle", labelKey: "workspace:hubStateIdle", defaultOpen: true },
+  { id: "resolved", labelKey: "workspace:hubStateResolved", defaultOpen: false },
+];
+
+export const GROUP_THREAD_FAMILY_PRIORITY: readonly GroupThreadSectionId[] = [
+  "waiting",
+  "working",
+  "review",
+  "landing",
+  "idle",
+  "resolved",
 ];
 
 export const groupThreadNeedsAttention: (thread: GroupThreadStateThread) => boolean =
   sharedGroupThreadNeedsAttention;
 export { resolveGroupThreadState };
 
-function hasIncludedAncestor(
-  thread: Pick<SidebarThreadSummary, "sourceThreadId" | "parentThreadId">,
+export function hasIncludedAncestor(
+  thread: {
+    readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly parentThreadId?: ThreadId | null | undefined;
+  },
   includedIds: ReadonlySet<ThreadId>,
 ): boolean {
   return (
@@ -123,6 +107,10 @@ export function collectGroupThreadSummaries(input: {
   return candidates.filter((thread) => includedIds.has(thread.id));
 }
 
+export type GroupThreadRowLine =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "key"; readonly key: string };
+
 export interface GroupThreadRow {
   readonly thread: SidebarThreadSummary;
   readonly task: ProjectTask | null;
@@ -131,6 +119,9 @@ export interface GroupThreadRow {
   readonly projectName: string | null;
   readonly resultLine: string | null;
   readonly taskLine: string | null;
+  readonly line: GroupThreadRowLine | null;
+  readonly unread: boolean;
+  readonly canReopen: boolean;
 }
 
 export function firstLineOf(text: string | null | undefined): string | null {
@@ -138,7 +129,71 @@ export function firstLineOf(text: string | null | undefined): string | null {
   return line === null ? null : line.trim();
 }
 
-export function buildGroupThreadRows(input: {
+function textLine(text: string | null | undefined): GroupThreadRowLine | null {
+  const line = firstLineOf(text);
+  return line === null ? null : { kind: "text", text: line };
+}
+
+function keyLine(key: string): GroupThreadRowLine {
+  return { kind: "key", key: `workspace:${key}` };
+}
+
+function resolveWaitingLine(thread: SidebarThreadSummary, resultLine: string | null) {
+  if (canSessionAnswerPendingRequests(thread.session)) {
+    if (thread.hasPendingApprovals) return keyLine("hubReviewPermission");
+    if (thread.hasPendingUserInput) return keyLine("hubAnswerQuestion");
+  }
+  const failed =
+    thread.session?.orchestrationStatus === "error" || thread.latestTurn?.state === "error";
+  if (failed) return textLine(thread.session?.lastError) ?? keyLine("hubThreadFailed");
+  return textLine(resultLine ?? thread.latestReplyPreview) ?? keyLine("hubReviewThread");
+}
+
+function resolveWorkingLine(
+  thread: SidebarThreadSummary & { readonly isQueued: boolean },
+  work: HubWorkItem | undefined,
+  taskLine: string | null,
+) {
+  if (thread.isQueued) return textLine(work?.queueReason) ?? keyLine("hubThreadQueued");
+  const step = work?.progress?.steps.find((entry) => entry.status === "inProgress");
+  return textLine(step?.text ?? work?.progress?.summary ?? taskLine);
+}
+
+function resolveGroupThreadRowLine(input: {
+  readonly thread: SidebarThreadSummary & { readonly isQueued: boolean };
+  readonly state: GroupThreadSectionId;
+  readonly work: HubWorkItem | undefined;
+  readonly pullRequest: ThreadPullRequest;
+  readonly resultLine: string | null;
+  readonly taskLine: string | null;
+  readonly projectName: string | null;
+}): GroupThreadRowLine | null {
+  const { thread, state, resultLine, taskLine } = input;
+  if (state === "waiting") return resolveWaitingLine(thread, resultLine);
+  if (state === "working") return resolveWorkingLine(thread, input.work, taskLine);
+  if (state === "landing") {
+    return keyLine(
+      input.pullRequest?.landing === "merge-queue" ? "hubLandingQueue" : "hubLandingAutoMerge",
+    );
+  }
+  const happened = textLine(resultLine ?? thread.latestReplyPreview);
+  if (happened) return happened;
+  if (state === "review") {
+    return keyLine(input.pullRequest ? "hubReviewPullRequest" : "hubReviewThread");
+  }
+  return textLine(taskLine ?? input.projectName);
+}
+
+function resolveWorkResultLine(
+  thread: SidebarThreadSummary,
+  work: HubWorkItem | undefined,
+): string | null {
+  if (work?.state !== "completed" && work?.state !== "failed") return null;
+  const isCurrent = !thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt;
+  return isCurrent ? firstLineOf(work.resultSummary) : null;
+}
+
+interface BuildGroupThreadRowsInput {
   readonly threads: readonly SidebarThreadSummary[];
   readonly taskByThreadId: ReadonlyMap<ThreadId, ProjectTask>;
   readonly indexArchivedThreadIds: ReadonlySet<ThreadId>;
@@ -149,50 +204,60 @@ export function buildGroupThreadRows(input: {
   readonly needsYouThreadIds?: ReadonlySet<ThreadId>;
   readonly latestWorkByThread?: ReadonlyMap<ThreadId, HubWorkItem>;
   readonly queuedThreadIds?: ReadonlySet<ThreadId>;
-}): GroupThreadRow[] {
-  const rows: GroupThreadRow[] = [];
-  for (const thread of input.threads) {
-    const work = input.latestWorkByThread?.get(thread.id);
-    const task = input.taskByThreadId.get(thread.id) ?? null;
-    const pullRequest = input.pullRequests.get(thread.id) ?? null;
-    const state = resolveGroupThreadState({
-      thread: {
-        ...thread,
-        needsYou: input.needsYouThreadIds?.has(thread.id) === true,
-        isQueued: input.queuedThreadIds?.has(thread.id) === true,
-      },
-      task,
-      indexArchived: input.indexArchivedThreadIds.has(thread.id),
-      pullRequest,
-    });
-    const projectName =
-      thread.projectId !== input.groupProjectId
-        ? (input.projectNameById.get(thread.projectId) ?? null)
-        : null;
-    const result =
-      work &&
-      (work.state === "completed" || work.state === "failed") &&
-      (!thread.latestTurn || work.updatedAt >= thread.latestTurn.requestedAt)
-        ? firstLineOf(work.resultSummary)
-        : null;
-    rows.push({
+}
+
+function resolveForeignProjectName(
+  thread: SidebarThreadSummary,
+  input: BuildGroupThreadRowsInput,
+): string | null {
+  if (thread.projectId === input.groupProjectId) return null;
+  const name = input.projectNameById.get(thread.projectId) ?? null;
+  return name === input.groupProjectName ? null : name;
+}
+
+function buildGroupThreadRow(
+  summary: SidebarThreadSummary,
+  input: BuildGroupThreadRowsInput,
+): GroupThreadRow {
+  const work = input.latestWorkByThread?.get(summary.id);
+  const task = input.taskByThreadId.get(summary.id) ?? null;
+  const pullRequest = input.pullRequests.get(summary.id) ?? null;
+  const indexArchived = input.indexArchivedThreadIds.has(summary.id);
+  const thread = {
+    ...summary,
+    needsYou: input.needsYouThreadIds?.has(summary.id) === true,
+    isQueued: input.queuedThreadIds?.has(summary.id) === true,
+  };
+  const state = resolveGroupThreadState({ thread, task, indexArchived, pullRequest });
+  const projectName = resolveForeignProjectName(summary, input);
+  const taskLine = firstLineOf(task?.description);
+  const resultLine = resolveWorkResultLine(summary, work);
+  return {
+    thread: summary,
+    task,
+    state,
+    pullRequest,
+    projectName,
+    resultLine,
+    taskLine,
+    line: resolveGroupThreadRowLine({
       thread,
-      task,
       state,
+      work,
       pullRequest,
-      projectName:
-        projectName === input.groupProjectName || thread.projectId === input.groupProjectId
-          ? null
-          : projectName,
-      resultLine:
-        result ??
-        (state === "review" && thread.latestTurn?.state === "completed"
-          ? firstLineOf(thread.latestReplyPreview)
-          : null),
-      taskLine: task === null ? null : firstLineOf(task.description),
-    });
-  }
-  return rows;
+      resultLine,
+      taskLine,
+      projectName,
+    }),
+    unread: state !== "working" && state !== "resolved" && hasUnseenCompletion(summary),
+    canReopen:
+      state === "resolved" &&
+      (summary.archivedAt != null || indexArchived || isGroupTaskFinished(task)),
+  };
+}
+
+export function buildGroupThreadRows(input: BuildGroupThreadRowsInput): GroupThreadRow[] {
+  return input.threads.map((thread) => buildGroupThreadRow(thread, input));
 }
 
 export function partitionGroupThreadRows(
@@ -271,43 +336,15 @@ export function orderGroupThreadRowsWithHierarchy(
   return ordered;
 }
 
-export interface GroupPullRequestRow {
-  readonly thread: SidebarThreadSummary;
-  readonly pullRequest: NonNullable<ThreadPullRequest>;
-  readonly projectName: string | null;
-}
+export const GROUP_THREAD_COLLAPSED_ROWS = 5;
 
-export function collectGroupPullRequestRows(input: {
-  readonly threads: readonly SidebarThreadSummary[];
-  readonly pullRequests: ReadonlyMap<ThreadId, ThreadPullRequest>;
-  readonly projectNameById: ReadonlyMap<ProjectId, string>;
-  readonly groupProjectId: ProjectId;
-  readonly groupProjectName: string;
-}): GroupPullRequestRow[] {
-  const rows: GroupPullRequestRow[] = [];
-  for (const thread of input.threads) {
-    const pullRequest = input.pullRequests.get(thread.id) ?? null;
-    if (pullRequest === null) continue;
-    const projectName =
-      thread.projectId !== input.groupProjectId
-        ? (input.projectNameById.get(thread.projectId) ?? null)
-        : null;
-    rows.push({
-      thread,
-      pullRequest,
-      projectName:
-        projectName === input.groupProjectName || thread.projectId === input.groupProjectId
-          ? null
-          : projectName,
-    });
-  }
-  rows.sort((left, right) => {
-    const leftOpen = left.pullRequest.state === "open" ? 0 : 1;
-    const rightOpen = right.pullRequest.state === "open" ? 0 : 1;
-    if (leftOpen !== rightOpen) return leftOpen - rightOpen;
-    return (right.thread.updatedAt ?? "").localeCompare(left.thread.updatedAt ?? "");
-  });
-  return rows;
+export function limitGroupThreadEntries(
+  entries: readonly GroupThreadHierarchyEntry[],
+  limit: number = GROUP_THREAD_COLLAPSED_ROWS,
+): { readonly visible: readonly GroupThreadHierarchyEntry[]; readonly hiddenCount: number } {
+  let end = Math.min(limit, entries.length);
+  while (end < entries.length && entries[end]!.depth > 0) end += 1;
+  return { visible: entries.slice(0, end), hiddenCount: entries.length - end };
 }
 
 export function collectGroupAutomations(input: {

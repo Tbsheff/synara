@@ -396,6 +396,7 @@ export function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
       },
       listOpenPullRequests: (input) =>
         listPullRequestsWithState(input, { state: "open", defaultLimit: 1 }),
+      getPullRequestLanding: () => Effect.succeed(new Map()),
       listPullRequests: (input) =>
         listPullRequestsWithState(input, { state: "all", defaultLimit: 20 }),
       createPullRequest: (input) =>

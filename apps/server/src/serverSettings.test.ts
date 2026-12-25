@@ -4,7 +4,9 @@ import {
   DEFAULT_DROID_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_HUB_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
+  ProjectId,
   type ServerSettings,
 } from "@synara/contracts";
 import {
@@ -100,6 +102,31 @@ describe("ServerSettingsService", () => {
       );
     },
   );
+
+  it("changes one hub choice without touching its other choices or other hubs", async () => {
+    const hub = ProjectId.makeUnsafe("hub-1");
+    const otherHub = ProjectId.makeUnsafe("hub-2");
+    const hubs = await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        yield* service.start;
+        yield* service.updateSettings({
+          hubs: { [otherHub]: { notifications: { errors: false } } },
+        });
+        yield* service.updateSettings({ hubs: { [hub]: { autoContinueAfterUsageLimits: false } } });
+        yield* service.updateSettings({ hubs: { [hub]: { notifications: { everyTurn: true } } } });
+        return (yield* service.getSettings).hubs;
+      }),
+    );
+    expect(hubs[hub]).toEqual({
+      autoContinueAfterUsageLimits: false,
+      notifications: { ...DEFAULT_HUB_SETTINGS.notifications, everyTurn: true },
+    });
+    expect(hubs[otherHub]).toEqual({
+      autoContinueAfterUsageLimits: true,
+      notifications: { ...DEFAULT_HUB_SETTINGS.notifications, errors: false },
+    });
+  });
 
   it("persists the turn inactivity policy across restart", async () => {
     const value = await runWithSettings(

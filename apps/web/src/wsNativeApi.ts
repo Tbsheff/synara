@@ -763,6 +763,7 @@ export function createWsNativeApi(): NativeApi {
     pullRequests: {
       detail: (input) => executionRequest(WS_METHODS.pullRequestsDetail, input),
       diff: (input) => executionRequest(WS_METHODS.pullRequestsDiff, input),
+      landing: (input) => executionRequest(WS_METHODS.pullRequestsLanding, input),
       action: (input) =>
         executionRequest(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
       comment: (input) => executionRequest(WS_METHODS.pullRequestsComment, input),
@@ -1091,6 +1092,8 @@ export function createWsNativeApi(): NativeApi {
       listDocuments: (input) => executionRequest(WS_METHODS.projectAgentListDocuments, input),
       readDocument: (input) => executionRequest(WS_METHODS.projectAgentReadDocument, input),
       writeDocument: (input) => executionRequest(WS_METHODS.projectAgentWriteDocument, input),
+      forget: (input) => executionRequest(WS_METHODS.projectAgentForget, input),
+      getUsage: (input) => executionRequest(WS_METHODS.projectAgentGetUsage, input),
       exportDocuments: (input) => executionRequest(WS_METHODS.projectAgentExportDocuments, input),
       refreshDigest: (input) => executionRequest(WS_METHODS.projectAgentRefreshDigest, input),
       library: {
@@ -1101,6 +1104,9 @@ export function createWsNativeApi(): NativeApi {
         history: (input) => executionRequest(WS_METHODS.projectAgentLibraryHistory, input),
         restore: (input) => executionRequest(WS_METHODS.projectAgentLibraryRestore, input),
         status: (input) => executionRequest(WS_METHODS.projectAgentLibraryStatus, input),
+        context: (input) => executionRequest(WS_METHODS.projectAgentLibraryContext, input),
+        setPinned: (input) => executionRequest(WS_METHODS.projectAgentLibrarySetPinned, input),
+        planUpload: (input) => executionRequest(WS_METHODS.projectAgentLibraryPlanUpload, input),
       },
       subscribe: async (input) => {
         const count = (projectAgentSubscribeCounts.get(input.projectId) ?? 0) + 1;
@@ -1123,6 +1129,15 @@ export function createWsNativeApi(): NativeApi {
       get: (input) => executionRequest(WS_METHODS.swarmGet, input),
       resolve: (input) => executionRequest(WS_METHODS.swarmResolve, input),
       stop: (input) => executionRequest(WS_METHODS.swarmStop, input),
+    },
+    hubMessaging: {
+      listPending: (input) => executionRequest(WS_METHODS.hubMessagingListPending, input),
+      resolve: (input) => executionRequest(WS_METHODS.hubMessagingResolve, input),
+      getSettings: (input) => executionRequest(WS_METHODS.hubMessagingGetSettings, input),
+      updateSettings: (input) => executionRequest(WS_METHODS.hubMessagingUpdateSettings, input),
+    },
+    hubMove: {
+      moveThread: (input) => executionRequest(WS_METHODS.hubMoveThread, input),
     },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),

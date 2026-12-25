@@ -275,7 +275,7 @@ import {
 } from "../splitViewStore";
 import { useStore } from "../store";
 import { mateEngineSync, saveMateEngineNow } from "../mates/mateEngineSync";
-import { useIsMateProject } from "../mates/mateHubs";
+import { useIsMateProject, useMateProjectIds } from "../mates/mateHubs";
 import { useMateRuleAction } from "./mates/thread/useMateRuleOffer";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useLatestProjectStore } from "../latestProjectStore";
@@ -402,6 +402,7 @@ import {
   HubPendingApprovals,
   type HubPendingApprovalsProps,
 } from "./chat/group/HubPendingApprovals";
+import { HubMessageApproval } from "./chat/group/HubMessageApproval";
 import { ComposerDelegatedThreadsCapsule } from "./chat/ComposerDelegatedThreadsCapsule";
 import { ComposerRunningAgentsCapsule } from "./chat/ComposerRunningAgentsCapsule";
 import {
@@ -460,9 +461,21 @@ import {
 import type { GroupSettingsSection } from "./chat/group/groupSettingsDialog.logic";
 import { CoordinatorSuggestions } from "./chat/project/CoordinatorSuggestions";
 import {
+  HubConversationContext,
+  type HubConversation,
+} from "./chat/project/hubConversationContext";
+import { sendHubUserMessage } from "./chat/project/sendHubUserMessage";
+import {
+  isFirstHub,
+  recommendSetupMessageId,
   shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./chat/project/coordinatorSuggestions.logic";
+const GroupSettingsDialog = lazy(() =>
+  import("./chat/group/GroupSettingsDialog").then((module) => ({
+    default: module.GroupSettingsDialog,
+  })),
+);
 const LazyProjectPanel = lazy(() =>
   import("./chat/project/ProjectPanel").then((module) => ({ default: module.ProjectPanel })),
 );
@@ -717,7 +730,6 @@ interface ChatViewProps {
     readonly onOpenChange: (open: boolean) => void;
     readonly onScratchpadSurfaceChange?: (surface: "environment" | "library" | null) => void;
   };
-  requestedLibrarySeq?: number;
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
   renderPendingApproval?: (input: ChatPendingApprovalSlotInput) => ReactNode;
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
@@ -917,7 +929,6 @@ const ChatView = memo(function ChatView({
   openHubWorkerThreadId,
   requestedHubPanelTab,
   externalProjectPanel,
-  requestedLibrarySeq,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
@@ -2300,10 +2311,20 @@ const ChatView = memo(function ChatView({
     instructionsConfigured: activeGroupSummary?.instructionsConfigured,
     linkedProjectCount: activeGroupSummary?.linkedProjectIds?.length ?? 0,
   });
+  const mateProjectIds = useMateProjectIds();
+  const hubSummariesLoaded = useProjectAgentSummariesStore((state) => state.loaded);
+  const isFirstHubConversation =
+    isCoordinatorConversation &&
+    isFirstHub({
+      projectId: activeThread?.projectId,
+      hubs: summariesByProjectId.values(),
+      loaded: hubSummariesLoaded,
+      mateProjectIds,
+    });
   const showCoordinatorSuggestions =
     isGroupContainer &&
     !isMateHub &&
-    coordinatorSuggestionChips.length > 0 &&
+    (coordinatorSuggestionChips.length > 0 || isFirstHubConversation) &&
     shouldShowCoordinatorSuggestions({
       isCoordinatorThread: isCoordinatorConversation,
       messages: activeThread?.messages ?? EMPTY_MESSAGES,
@@ -3618,8 +3639,6 @@ const ChatView = memo(function ChatView({
     lastRequestedHubPanelTabSeqRef.current = requestedHubPanelTab.seq;
     setProjectFromAuxiliary(true);
   }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
-  const libraryReturnHub = useRef<ProjectId | null>(null);
-  const lastRequestedLibrarySeqRef = useRef<number | null>(requestedLibrarySeq ?? null);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
       if (open) {
@@ -3657,18 +3676,6 @@ const ChatView = memo(function ChatView({
     externalProjectPanel,
     rightDockOpen,
   ]);
-  useEffect(() => {
-    if (
-      requestedLibrarySeq === undefined ||
-      requestedLibrarySeq === 0 ||
-      lastRequestedLibrarySeqRef.current === requestedLibrarySeq
-    ) {
-      return;
-    }
-    lastRequestedLibrarySeqRef.current = requestedLibrarySeq;
-    libraryReturnHub.current = activeProjectId;
-    setLibraryFromAuxiliary(true);
-  }, [activeProjectId, requestedLibrarySeq, setLibraryFromAuxiliary]);
   useEffect(() => {
     if (!externalProjectPanel?.onScratchpadSurfaceChange) {
       return;
@@ -6129,6 +6136,20 @@ const ChatView = memo(function ChatView({
   const handleEditUserMessage = useStableCallback(onEditUserMessage);
   const handleResumeTurn = useStableCallback(onResumeTurn);
   const handleOpenHubThread = useStableCallback(openHubThread);
+  const hubConversationProjectId =
+    isCoordinatorConversation && !isMateHub ? (activeThread?.projectId ?? null) : null;
+  const hubConversation = useMemo<HubConversation | null>(
+    () =>
+      hubConversationProjectId
+        ? {
+            threadId,
+            projectId: hubConversationProjectId,
+            workItems: hubWorkItems,
+            onOpenThread: handleOpenHubThread,
+          }
+        : null,
+    [handleOpenHubThread, hubConversationProjectId, hubWorkItems, threadId],
+  );
   const handleRevertUserMessage = useStableCallback(onRevertUserMessage);
   const handleForkFromMessageStable = useStableCallback(handleForkFromMessage);
   const handleResolveWorktreeSetupStable = useStableCallback(onResolveWorktreeSetup);
@@ -6153,6 +6174,13 @@ const ChatView = memo(function ChatView({
       useProjectAgentSummariesStore.getState().applyOverview(overview);
     }
   });
+  const handleRecommendSetup = useStableCallback(() =>
+    sendHubUserMessage({
+      threadId,
+      messageId: recommendSetupMessageId(threadId),
+      text: t("workspace:hubRecommendSetupMessage"),
+    }),
+  );
   const handleOpenCoordinatorSettings = useStableCallback(
     (section: Parameters<typeof setCoordinatorSettingsSection>[0]) => {
       setCoordinatorSettingsSection(section);
@@ -6666,7 +6694,6 @@ const ChatView = memo(function ChatView({
     ? {
         open: externalProjectPanelManaged ? externalProjectPanel.open : projectPanelVisible,
         onOpenChange: (open: boolean) => {
-          libraryReturnHub.current = null;
           if (externalProjectPanel) {
             if (open) {
               chooseAuxiliarySurface(null);
@@ -6685,10 +6712,7 @@ const ChatView = memo(function ChatView({
   const libraryHeaderState = projectPanelEnabled
     ? {
         open: libraryPanelVisible,
-        onOpenChange: (open: boolean) => {
-          libraryReturnHub.current = null;
-          setLibraryFromAuxiliary(open);
-        },
+        onOpenChange: setLibraryFromAuxiliary,
       }
     : null;
   const showComposerLiveChangesHeader = latestTurnLive && activeTurnLiveDiffState.hasChanges;
@@ -6916,6 +6940,9 @@ const ChatView = memo(function ChatView({
             onOpenThread={handleOpenHubThread}
           />
         )
+      ) : null}
+      {isCoordinatorConversation && !renderHubApprovals ? (
+        <HubMessageApproval projectId={activeThreadProjectId} threadId={activeThreadIdValue} />
       ) : null}
       {renderTranscript ? null : activePendingApproval ? (
         <div className="pb-2">
@@ -7451,6 +7478,12 @@ const ChatView = memo(function ChatView({
       />
     ) : null;
 
+  const hubTranscriptPaneNode = (
+    <HubConversationContext.Provider value={hubConversation}>
+      {chatTranscriptPaneNode}
+    </HubConversationContext.Provider>
+  );
+
   const groupPausedBannerNode =
     isCoordinatorConversation && activeGroupSummary?.pausedAt ? (
       <div
@@ -7465,6 +7498,9 @@ const ChatView = memo(function ChatView({
       chips={coordinatorSuggestionChips}
       composerHeightPx={composerOverlayHeightPx}
       onOpenSettings={handleOpenCoordinatorSettings}
+      onRecommendSetup={
+        isFirstHubConversation && !activeGroupSummary?.pausedAt ? handleRecommendSetup : undefined
+      }
     />
   ) : null;
 
@@ -7848,7 +7884,7 @@ const ChatView = memo(function ChatView({
                           onCancel: onCancelActivePendingUserInput,
                         },
                       })
-                    : chatTranscriptPaneNode}
+                    : hubTranscriptPaneNode}
                   {groupPausedBannerNode}
                   {coordinatorSuggestionsNode}
                 </div>
@@ -7897,10 +7933,6 @@ const ChatView = memo(function ChatView({
           {projectPanelEnabled && !externalProjectPanelManaged ? (
             <ProjectPanel
               key={String(activeProjectId)}
-              onOpenLibrary={() => {
-                libraryReturnHub.current = activeProjectId;
-                setLibraryFromAuxiliary(true);
-              }}
               open={projectPanelVisible}
               variant={environmentOverlayVariant}
               projectId={activeProjectId}
@@ -7948,6 +7980,21 @@ const ChatView = memo(function ChatView({
               }}
             />
           ) : null}
+          {externalProjectPanelManaged && activeProject && coordinatorSettingsOpen ? (
+            <Suspense fallback={null}>
+              <GroupSettingsDialog
+                key={activeProject.id}
+                open
+                mode="edit"
+                projectId={activeProject.id}
+                projectName={activeProjectDisplayName ?? activeProject.name}
+                workspacePath={activeProject.cwd}
+                defaultModelSelection={groupPanelDefaultModelSelection}
+                initialSection={coordinatorSettingsSection}
+                onOpenChange={setCoordinatorSettingsOpen}
+              />
+            </Suspense>
+          ) : null}
           {projectPanelEnabled && (libraryPanelVisible || hasOpenedLibrary) ? (
             <Suspense fallback={null}>
               <LibraryPanel
@@ -7956,21 +8003,7 @@ const ChatView = memo(function ChatView({
                 open={libraryPanelVisible}
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
-                onClose={() => {
-                  if (externalProjectPanel?.onScratchpadSurfaceChange) {
-                    setLibraryFromAuxiliary(false);
-                  } else if (libraryReturnHub.current === activeProjectId) {
-                    if (externalProjectPanel) {
-                      chooseAuxiliarySurface(null);
-                      externalProjectPanel.onOpenChange(true);
-                    } else {
-                      setProjectFromAuxiliary(true);
-                    }
-                  } else {
-                    setLibraryFromAuxiliary(false);
-                  }
-                  libraryReturnHub.current = null;
-                }}
+                onClose={() => setLibraryFromAuxiliary(false)}
               />
             </Suspense>
           ) : null}

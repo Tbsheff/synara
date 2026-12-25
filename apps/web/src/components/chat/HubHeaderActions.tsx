@@ -97,7 +97,11 @@ export function HubHeaderActions({
         </ComposerPickerMenuPopup>
       </Menu>
       <SurfacePanelToggle
-        state={{ open: rightDockOpen, onOpenChange: onToggleRightDock }}
+        state={{
+          open: rightDockOpen,
+          onOpenChange: onToggleRightDock,
+          attention: !rightDockOpen && (project.attention === true || !!project.attentionCount),
+        }}
         icon={rightDockOpen ? LayoutRightIcon : LayoutAlignRightIcon}
         ariaLabel={t("chat:toggleRightSidebar")}
         tooltip={rightDockOpen ? t("chat:closeRightSidebar") : t("chat:openRightSidebar")}

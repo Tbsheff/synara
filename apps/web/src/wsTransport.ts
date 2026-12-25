@@ -59,7 +59,10 @@ import {
   WsCompatibilityError,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
+  WsHubSettingsRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMessagingRpcGroup,
+  WsHubMoveRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
@@ -305,7 +308,10 @@ const makeRpcClient = RpcClient.make(
     .merge(WsProjectAgentRpcGroup)
     .merge(WsMatesRpcGroup)
     .merge(WsInboxRecapsRpcGroup)
-    .merge(WsSwarmRpcGroup),
+    .merge(WsSwarmRpcGroup)
+    .merge(WsHubSettingsRpcGroup)
+    .merge(WsHubMessagingRpcGroup)
+    .merge(WsHubMoveRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -702,6 +708,45 @@ export function swarmsRefusalForHost(
   if (capabilities?.includes(WS_SWARMS_CAPABILITY)) return null;
   return new WsRpcError({
     message: t("chat:swarm_hostUnavailable"),
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const HUB_MESSAGING_METHOD_PREFIX = "hubMessaging.";
+
+export function hubMessagingRefusalForHost(
+  method: string,
+  hostBuild: string | undefined,
+): WsRpcError | null {
+  if (!method.startsWith(HUB_MESSAGING_METHOD_PREFIX)) return null;
+  const isSameBuildAsClient = hostBuild === APP_VERSION;
+  if (isSameBuildAsClient) return null;
+  return new WsRpcError({
+    message: t("workspace:hubMessaging_hostUnavailable"),
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
+const HUB_METHODS_THAT_DISCONNECT_OLDER_HOSTS: ReadonlySet<string> = new Set([
+  WS_METHODS.pullRequestsLanding,
+  WS_METHODS.projectAgentForget,
+  WS_METHODS.projectAgentGetUsage,
+  WS_METHODS.projectAgentLibraryContext,
+  WS_METHODS.projectAgentLibrarySetPinned,
+  WS_METHODS.projectAgentLibraryPlanUpload,
+  WS_METHODS.hubMoveThread,
+]);
+
+export function hubFeatureRefusalForHost(
+  method: string,
+  hostBuild: string | undefined,
+): WsRpcError | null {
+  if (!HUB_METHODS_THAT_DISCONNECT_OLDER_HOSTS.has(method) || hostBuild === APP_VERSION)
+    return null;
+  return new WsRpcError({
+    message: t("workspace:hubFeature_hostUnavailable"),
     code: "FEATURE_UNAVAILABLE",
     retryable: false,
   });
@@ -1491,6 +1536,13 @@ export class WsTransport {
         if (matesRefusal) throw matesRefusal;
         const swarmsRefusal = swarmsRefusalForHost(method, this.compatibility?.capabilities);
         if (swarmsRefusal) throw swarmsRefusal;
+        const hubMessagingRefusal = hubMessagingRefusalForHost(
+          method,
+          this.compatibility?.serverBuild,
+        );
+        if (hubMessagingRefusal) throw hubMessagingRefusal;
+        const hubFeatureRefusal = hubFeatureRefusalForHost(method, this.compatibility?.serverBuild);
+        if (hubFeatureRefusal) throw hubFeatureRefusal;
         const inboxRecapsRefusal = inboxRecapsRefusalForHost(
           method,
           this.compatibility?.capabilities,

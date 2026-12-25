@@ -1,4 +1,5 @@
 import { DEFAULT_PROJECT_AGENT_LIMITS, type ModelSelection } from "@synara/contracts";
+import type { ReactNode } from "react";
 
 import { Input } from "~/components/ui/input";
 import {
@@ -11,14 +12,11 @@ import { SelectItem } from "~/components/ui/select";
 import { dialogFieldLabelClassName } from "~/components/ui/dialog";
 import { cn } from "~/lib/utils";
 
-import { CharacterCountTextarea } from "./CharacterCountTextarea";
 import { COORDINATOR_COLOR_OPTIONS, COORDINATOR_ICON_OPTIONS } from "./coordinatorAppearance";
 import { GroupEffortRow, GroupModelRow } from "./GroupModelEffortRow";
-import {
-  GROUP_GOAL_MAX_CHARS,
-  GROUP_NAME_MAX_CHARS,
-  type GroupSettingsDraft,
-} from "./groupSettingsDialog.logic";
+import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
+import { HubMessagingSetting } from "./HubMessagingSetting";
+import { GROUP_NAME_MAX_CHARS, type GroupSettingsDraft } from "./groupSettingsDialog.logic";
 import { useTranslation } from "~/i18n";
 
 function appearanceOptionClassName(selected: boolean): string {
@@ -35,6 +33,10 @@ export function GroupGeneralSection(props: {
   readonly draft: GroupSettingsDraft;
   readonly defaultModelSelection: ModelSelection | null;
   readonly projectCwd: string;
+  readonly name: HubTextFieldControl;
+  readonly instructions: ReactNode;
+  readonly autoContinue?: ReactNode;
+  readonly notifications?: ReactNode;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
 }) {
   const { t } = useTranslation();
@@ -47,16 +49,16 @@ export function GroupGeneralSection(props: {
     <div className="space-y-6">
       <SettingsSectionShell title="workspace:hub">
         <SettingsCard>
-          <div className="space-y-1.5 px-4 py-3">
-            <p className={cn(dialogFieldLabelClassName)}>{t("common:scripts_name")}</p>
+          <GroupTextFieldFrame control={props.name} className="px-4 py-3">
+            <p className={cn(dialogFieldLabelClassName, "mb-1.5")}>{t("common:scripts_name")}</p>
             <Input
-              value={draft.name}
+              value={props.name.value}
               maxLength={GROUP_NAME_MAX_CHARS}
-              onChange={(event) => onChange({ name: event.target.value })}
+              onChange={(event) => props.name.onChange(event.target.value)}
               placeholder={t("workspace:hubName")}
               aria-label={t("workspace:hubName")}
             />
-          </div>
+          </GroupTextFieldFrame>
           <div className="space-y-1.5 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <p className={cn(dialogFieldLabelClassName)}>{t("workspace:icon")}</p>
@@ -120,19 +122,10 @@ export function GroupGeneralSection(props: {
               })}
             </div>
           </div>
-          <div className="px-4 py-3">
-            <p className={cn(dialogFieldLabelClassName, "mb-1.5")}>{t("chat:goal")}</p>
-            <CharacterCountTextarea
-              value={draft.goal}
-              maxChars={GROUP_GOAL_MAX_CHARS}
-              helper="The outcome you want the coordinator to work toward."
-              placeholder={t("workspace:whatShouldThisHubAccomplish")}
-              aria-label={t("workspace:hubGoal")}
-              onChange={(event) => onChange({ goal: event.target.value })}
-            />
-          </div>
         </SettingsCard>
       </SettingsSectionShell>
+
+      {props.instructions}
 
       <SettingsSectionShell title="workspace:execution">
         <SettingsCard>
@@ -163,6 +156,7 @@ export function GroupGeneralSection(props: {
               </SettingsSelectControl>
             }
           />
+          {props.autoContinue}
         </SettingsCard>
       </SettingsSectionShell>
 
@@ -200,6 +194,9 @@ export function GroupGeneralSection(props: {
           />
         </SettingsCard>
       </SettingsSectionShell>
+
+      {props.notifications}
+      <HubMessagingSetting projectCwd={props.projectCwd} />
     </div>
   );
 }

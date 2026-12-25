@@ -350,6 +350,22 @@ it can send follow-up turns only to workers owned by this hub, not to unrelated 
 hub's workers. Removing the repository link also removes that access. Workers cannot start or
 steer additional worker threads, including when their task has finished or no task was created.
 
+## Task dependencies and recovery
+
+A coordinator can make a task depend on earlier tasks in the same plan. Independent tasks start while a prerequisite runs. If a prerequisite fails or is cancelled, its dependents fail before they start. A dependency controls start order only, so set the base branch separately when work needs another task's changes.
+
+Automatic recovery is limited to two attempts per worker. A refusal stops further attempts and asks for you. Approval and input requests always need a person.
+
+## Quiet threads and pull requests
+
+Synara archives a worker thread after seven days without activity. It keeps threads that are working, waiting on you, scheduled, or linked to an open pull request. Restore an archived thread at any time.
+
+When a worker creates or links its own pull request, Synara watches it. Failed checks and new review comments from people with repository access go back to that worker. Pull requests linked more than 24 hours before the watch starts are not picked up. Synara never merges the pull request.
+
+## Messages between Hubs
+
+A coordinator can send a message to another Hub's coordinator. The first message waits for you: a card shows the exact text with **Allow once**, **Always allow** and **Deny**. The other coordinator reads it as information, not as your instructions.
+
 ## Lifecycle
 
 These controls live at the bottom of settings → **General**, under **Lifecycle** and **Danger

@@ -13,6 +13,7 @@ import type { SidebarThreadSummary } from "../../../types";
 import {
   buildGroupThreadRows,
   collectGroupThreadSummaries,
+  hasIncludedAncestor,
   GROUP_THREAD_SECTIONS,
   partitionGroupThreadRows,
   type GroupThreadRow,
@@ -27,7 +28,7 @@ export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 480;
 
 export type HubWorkerFit = "side-by-side" | "overlay" | "full";
 
-export type HubRightPaneTab = "activity" | "context";
+export type HubRightPaneTab = "activity" | "context" | "scheduled";
 
 export interface HubRightPaneTabRequest {
   readonly tab: HubRightPaneTab;
@@ -158,6 +159,7 @@ export function isHubWorkerThread(input: {
   }
   return (
     thread.projectId === input.hubProjectId ||
+    hasIncludedAncestor(thread, input.memberThreadIds) ||
     thread.parentThreadId === input.coordinatorThreadId ||
     thread.sourceThreadId === input.coordinatorThreadId
   );

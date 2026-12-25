@@ -1,6 +1,7 @@
 import { canvasDockHostId } from "~/rightDockStore.logic";
 
-import { ThreadId, type Mate } from "@synara/contracts";
+import { ThreadId, type Mate, type ServerSettings } from "@synara/contracts";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useMemo, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
@@ -8,7 +9,9 @@ import { resolveVisibleToastThreadIds } from "../components/ui/toastRouteVisibil
 import { useAppSettings, type AppSettings } from "../appSettings";
 import { MATES_ON } from "../betaFeatures";
 import { isElectron } from "../env";
+import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { useDiffRouteSearch } from "../hooks/useDiffRouteSearch";
+import { serverSettingsQueryOptions } from "../lib/serverReactQuery";
 import { selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { selectRightDockState, useRightDockStore } from "../rightDockStore";
 import { useStore } from "../store";
@@ -26,6 +29,11 @@ import {
   buildInputNeededCopy,
   buildMateCompletionCopy,
   buildTaskCompletionCopy,
+  buildThreadFailedCopy,
+  collectFailedThreadCandidates,
+  createHubMembershipLookup,
+  hubAllowsNotification,
+  type HubNotificationEvent,
   collectCompletedThreadCandidates,
   readTurnReply,
   completedThreadNotificationKey,
@@ -264,6 +272,7 @@ export function TaskCompletionNotifications() {
     rightDockState,
     pageThreadIds: matesPageThreadIds,
   });
+  const hubSettings = useQuery(serverSettingsQueryOptions()).data?.hubs;
   const matesMates = useMatesStore((store) => store.data.mates);
   const router = useRouter();
   const notifiedSnoozeKeysRef = useRef(new Set<string>());
@@ -443,9 +452,44 @@ export function TaskCompletionNotifications() {
     threadsHydrated,
     snoozedThreadIds,
     visibleThreadIds,
+    hubSettings,
   });
 
   return null;
+}
+
+function isMateThread(threadId: ThreadId): boolean {
+  return MATES_ON && matesPageForThread(useMatesStore.getState().data, threadId) !== null;
+}
+
+function readHubNotificationRules(
+  visibleThreadIds: ReadonlySet<ThreadId>,
+  hubSettings: ServerSettings["hubs"] | undefined,
+) {
+  const hubOf = createHubMembershipLookup(
+    useProjectAgentSummariesStore.getState().summariesByProjectId.values(),
+  );
+  const shells = useStore.getState().threadShellById;
+  const membershipOf = (threadId: ThreadId) => {
+    const shell = isMateThread(threadId) ? undefined : shells?.[threadId];
+    return shell ? hubOf(shell) : null;
+  };
+  const hubsInView = new Set(
+    [...visibleThreadIds].flatMap((threadId) => membershipOf(threadId)?.hubId ?? []),
+  );
+  return {
+    isHubThread: (threadId: ThreadId) => membershipOf(threadId) !== null,
+    isHubInView: (threadId: ThreadId) => {
+      const membership = membershipOf(threadId);
+      return membership !== null && hubsInView.has(membership.hubId);
+    },
+    silences: (threadId: ThreadId, event: HubNotificationEvent) => {
+      const membership = membershipOf(threadId);
+      return (
+        membership !== null && !hubAllowsNotification({ event, membership, hubs: hubSettings })
+      );
+    },
+  };
 }
 
 // V8 can otherwise keep evicted transcripts in the closure context shared with reminder callbacks.
@@ -455,12 +499,14 @@ function useThreadAndTerminalNotifications({
   threadsHydrated,
   snoozedThreadIds,
   visibleThreadIds,
+  hubSettings,
 }: {
   navigate: ReturnType<typeof useNavigate>;
   settings: AppSettings;
   threadsHydrated: boolean;
   snoozedThreadIds: ReadonlySet<ThreadId>;
   visibleThreadIds: ReadonlySet<ThreadId>;
+  hubSettings: ServerSettings["hubs"] | undefined;
 }) {
   const [notificationThreadsSelector] = useState(createNotificationThreadsSelector);
   const threads = useStore(notificationThreadsSelector);
@@ -470,6 +516,7 @@ function useThreadAndTerminalNotifications({
   const [runtimeStartedAtMs] = useState(() => Date.now());
   const readyRef = useRef(false);
   const notifiedCompletionKeysRef = useRef(new Set<string>());
+  const notifiedFailureKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (!threadsHydrated) {
@@ -503,6 +550,14 @@ function useThreadAndTerminalNotifications({
         isNotificationRuntimeFreshTimestamp(candidate.createdAt, runtimeStartedAtMs) &&
         !snoozedThreadIds.has(candidate.threadId),
     );
+    const hubRules = readHubNotificationRules(visibleThreadIds, hubSettings);
+    const failures = collectFailedThreadCandidates(previousThreadsRef.current, threads).filter(
+      (candidate) =>
+        hubRules.isHubThread(candidate.threadId) &&
+        !snoozedThreadIds.has(candidate.threadId) &&
+        !notifiedFailureKeysRef.current.has(candidate.failureKey) &&
+        isNotificationRuntimeFreshTimestamp(candidate.failedAt, runtimeStartedAtMs),
+    );
     const terminalAttentionCandidates = collectTerminalAttentionCandidates(
       previousTerminalStateRef.current,
       terminalStateByThreadId,
@@ -512,6 +567,7 @@ function useThreadAndTerminalNotifications({
 
     if (
       completions.length === 0 &&
+      failures.length === 0 &&
       inputNeededCandidates.length === 0 &&
       terminalCompletions.length === 0 &&
       terminalAttentionCandidates.length === 0
@@ -523,8 +579,25 @@ function useThreadAndTerminalNotifications({
       enabled: settings.enableSystemTaskCompletionNotifications,
       isWindowForeground: isWindowForeground(),
     });
-    const shouldToast = (threadId: Thread["id"]) =>
-      shouldShowThreadNotificationToast({ threadId, visibleThreadIds });
+    const notify = (
+      copy: ThreadNotificationCopy,
+      threadId: ThreadId,
+      type: "success" | "warning",
+      options: { readonly taskCompletion?: boolean; readonly mate?: Mate | null } = {},
+    ) => {
+      if (
+        settings.enableTaskCompletionToasts &&
+        shouldShowThreadNotificationToast({ threadId, visibleThreadIds }) &&
+        !hubRules.isHubInView(threadId)
+      ) {
+        showThreadToast(copy, threadId, type, navigate, {
+          taskCompletion: options.taskCompletion === true,
+        });
+      }
+      if (shouldAttemptSystemNotification) {
+        void showSystemThreadNotification(copy, threadId, navigate, options.mate ?? null);
+      }
+    };
 
     for (const completion of completions) {
       notifiedCompletionKeysRef.current.add(completedThreadNotificationKey(completion));
@@ -537,17 +610,9 @@ function useThreadAndTerminalNotifications({
         : ({ kind: "thread" } as const);
       if (notice.kind === "quiet") continue;
       const mate = notice.kind === "mate" ? notice.mate : null;
-      const toast = settings.enableTaskCompletionToasts && shouldToast(completion.threadId);
-      const deliver = (copy: ThreadNotificationCopy) => {
-        if (toast) {
-          showThreadToast(copy, completion.threadId, "success", navigate, {
-            taskCompletion: true,
-          });
-        }
-        if (shouldAttemptSystemNotification) {
-          void showSystemThreadNotification(copy, completion.threadId, navigate, mate);
-        }
-      };
+      if (!mate && hubRules.silences(completion.threadId, "finished-turn")) continue;
+      const deliver = (copy: ThreadNotificationCopy) =>
+        notify(copy, completion.threadId, "success", { taskCompletion: true, mate });
       if (!mate) {
         deliver(buildTaskCompletionCopy(completion));
         continue;
@@ -573,52 +638,24 @@ function useThreadAndTerminalNotifications({
       });
     }
 
-    for (const candidate of inputNeededCandidates) {
-      if (MATES_ON && matesPageForThread(useMatesStore.getState().data, candidate.threadId)) {
-        continue;
-      }
-      const copy = buildInputNeededCopy(candidate);
-      if (settings.enableTaskCompletionToasts && shouldToast(candidate.threadId)) {
-        showThreadToast(copy, candidate.threadId, "warning", navigate);
-      }
+    for (const failure of failures) {
+      notifiedFailureKeysRef.current.add(failure.failureKey);
+      if (isMateThread(failure.threadId) || hubRules.silences(failure.threadId, "failed")) continue;
+      notify(buildThreadFailedCopy(failure), failure.threadId, "warning");
+    }
 
-      if (shouldAttemptSystemNotification) {
-        void showSystemThreadNotification(copy, candidate.threadId, navigate);
-      }
+    for (const candidate of inputNeededCandidates) {
+      if (isMateThread(candidate.threadId)) continue;
+      if (hubRules.silences(candidate.threadId, "needs-input")) continue;
+      notify(buildInputNeededCopy(candidate), candidate.threadId, "warning");
     }
 
     for (const completion of terminalCompletions) {
-      const copy = buildTerminalCompletionCopy(completion);
-      if (
-        settings.enableTaskCompletionToasts &&
-        shouldShowThreadNotificationToast({
-          threadId: completion.threadId,
-          visibleThreadIds,
-        })
-      ) {
-        showThreadToast(copy, completion.threadId, "success", navigate);
-      }
-
-      if (shouldAttemptSystemNotification) {
-        void showSystemThreadNotification(copy, completion.threadId, navigate);
-      }
+      notify(buildTerminalCompletionCopy(completion), completion.threadId, "success");
     }
 
     for (const candidate of terminalAttentionCandidates) {
-      const copy = buildTerminalAttentionCopy(candidate);
-      if (
-        settings.enableTaskCompletionToasts &&
-        shouldShowThreadNotificationToast({
-          threadId: candidate.threadId,
-          visibleThreadIds,
-        })
-      ) {
-        showThreadToast(copy, candidate.threadId, "warning", navigate);
-      }
-
-      if (shouldAttemptSystemNotification) {
-        void showSystemThreadNotification(copy, candidate.threadId, navigate);
-      }
+      notify(buildTerminalAttentionCopy(candidate), candidate.threadId, "warning");
     }
   }, [
     navigate,
@@ -631,6 +668,7 @@ function useThreadAndTerminalNotifications({
     threads,
     threadsHydrated,
     visibleThreadIds,
+    hubSettings,
   ]);
 }
 

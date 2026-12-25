@@ -54,8 +54,12 @@ export * from "./feedback";
 export * from "./environment";
 export * from "./project";
 export * from "./projectAgent";
+export * from "./projectLibrary";
+export * from "./hubCards";
 export * from "./hubWork";
 export * from "./swarm";
+export * from "./hubMessaging";
+export * from "./hubMove";
 export * from "./mates";
 export * from "./chatRecaps";
 export * from "./projectImport";
@@ -94,3 +98,4 @@ export * from "./usageLimit";
 export * from "./usageLimitSource";
 
 export * from "./designCanvas";
+export * from "./hubUsage";

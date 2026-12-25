@@ -8,14 +8,13 @@ import {
   buildGroupSettingsDraft,
   FALLBACK_GROUP_MODEL_SELECTION,
   groupSettingsDirtySections,
-  isGroupOnboardingDiscardable,
   memoryNoteDocumentPath,
   modelSelectionsEqual,
-  rebaseGroupSettingsBaseline,
   resolveGroupModelCatalogPrefetchProviders,
   resolveSaveAttemptRequestId,
   saveAttemptFingerprint,
   saveGroupSettings,
+  summarizeHubUsage,
   type GroupSettingsBaseline,
   type GroupSettingsDraft,
 } from "./groupSettingsDialog.logic";
@@ -129,7 +128,7 @@ describe("groupSettingsDirtySections", () => {
     expect(groupSettingsDirtySections(makeDraft(), baseline).size).toBe(0);
   });
 
-  it("marks general for name, icon, goal, and either model selection", () => {
+  it("marks general for name, icon, and either model selection", () => {
     expect(groupSettingsDirtySections(makeDraft({ maxConcurrentWorkers: 2 }), baseline)).toEqual(
       new Set(["general"]),
     );
@@ -137,9 +136,6 @@ describe("groupSettingsDirtySections", () => {
       new Set(["general"]),
     );
     expect(groupSettingsDirtySections(makeDraft({ icon: "🚀" }), baseline)).toEqual(
-      new Set(["general"]),
-    );
-    expect(groupSettingsDirtySections(makeDraft({ goal: "other" }), baseline)).toEqual(
       new Set(["general"]),
     );
     expect(
@@ -158,6 +154,9 @@ describe("groupSettingsDirtySections", () => {
   });
 
   it("marks memory for autoMemoryEnabled only", () => {
+    expect(groupSettingsDirtySections(makeDraft({ goal: "other" }), baseline)).toEqual(
+      new Set(["memory"]),
+    );
     expect(groupSettingsDirtySections(makeDraft({ autoMemoryEnabled: false }), baseline)).toEqual(
       new Set(["memory"]),
     );
@@ -271,47 +270,6 @@ describe("resolveSaveAttemptRequestId", () => {
         generateRequestId: () => "req-fresh",
       }),
     ).toBe("req-fresh");
-  });
-});
-
-describe("rebaseGroupSettingsBaseline", () => {
-  it("adopts a newer revision that only changed lifecycle state or links", () => {
-    const baseline = makeBaseline({ name: "edited" });
-    const paused: ProjectAgentConfig = {
-      ...baseConfig,
-      revision: 5,
-      updatedAt: "2026-09-02T00:00:00.000Z",
-      pausedAt: "2026-09-02T00:00:00.000Z",
-      archivedAt: "2026-09-02T00:00:00.000Z",
-      pausedAutomationIds: [],
-      linkedProjectIds: [ProjectId.makeUnsafe("project-linked")],
-    };
-    expect(rebaseGroupSettingsBaseline(baseline, paused)).toEqual({
-      draft: baseline.draft,
-      config: paused,
-    });
-  });
-
-  it("keeps the baseline when a newer revision changed a setting", () => {
-    const baseline = makeBaseline();
-    const otherSave: ProjectAgentConfig = {
-      ...baseConfig,
-      revision: 5,
-      pausedAt: "2026-09-02T00:00:00.000Z",
-      coordinatorModelSelection: claudeSelection,
-    };
-    expect(rebaseGroupSettingsBaseline(baseline, otherSave)).toBe(baseline);
-  });
-
-  it("keeps the baseline when the config is not newer or is missing", () => {
-    const baseline = makeBaseline();
-    const older: ProjectAgentConfig = {
-      ...baseConfig,
-      revision: 3,
-      pausedAt: "2026-09-02T00:00:00.000Z",
-    };
-    expect(rebaseGroupSettingsBaseline(baseline, older)).toBe(baseline);
-    expect(rebaseGroupSettingsBaseline(baseline, null)).toBe(baseline);
   });
 });
 
@@ -549,49 +507,37 @@ describe("memoryNoteDocumentPath", () => {
   });
 });
 
-describe("isGroupOnboardingDiscardable", () => {
-  const seedPaths = [
-    "overview.md",
-    "instructions.md",
-    "notes.md",
-    "decisions.md",
-    "archived.md",
-    "artifacts/index.md",
-    "internal/manifest.json",
-    "memory/MEMORY.md",
-    "docs/project-bot.md",
-  ];
-  const empty = {
-    threadIndexCount: 0,
-    sidebarThreadCount: 0,
-    linkedProjectIds: [] as string[],
-    documentPaths: seedPaths,
-  };
-
-  it("is discardable when nothing was added beyond the seeded documents", () => {
-    expect(isGroupOnboardingDiscardable(empty)).toBe(true);
+describe("summarizeHubUsage", () => {
+  const usage = (id: string, role: "coordinator" | "thread", tokens: number | null) => ({
+    threadId: ThreadId.makeUnsafe(id),
+    title: id,
+    role,
+    deleted: false,
+    tokens,
   });
 
-  it("is not discardable once the hub has threads", () => {
-    expect(isGroupOnboardingDiscardable({ ...empty, threadIndexCount: 1 })).toBe(false);
-    expect(isGroupOnboardingDiscardable({ ...empty, sidebarThreadCount: 2 })).toBe(false);
-  });
-
-  it("is not discardable once a repository is linked", () => {
-    expect(isGroupOnboardingDiscardable({ ...empty, linkedProjectIds: ["proj-linked"] })).toBe(
-      false,
-    );
-  });
-
-  it("is not discardable once a real file exists", () => {
+  it("gives the coordinator's share of the reported tokens and counts silent threads", () => {
     expect(
-      isGroupOnboardingDiscardable({
-        ...empty,
-        documentPaths: [...seedPaths, "docs/roadmap.md"],
-      }),
-    ).toBe(false);
+      summarizeHubUsage([
+        usage("lead", "coordinator", 25),
+        usage("one", "thread", 75),
+        usage("two", "thread", null),
+      ]),
+    ).toEqual({
+      totalTokens: 100,
+      coordinatorTokens: 25,
+      coordinatorShare: 0.25,
+      unreportedThreads: 1,
+    });
+  });
+
+  it("never turns missing data into a number", () => {
     expect(
-      isGroupOnboardingDiscardable({ ...empty, documentPaths: [...seedPaths, "uploads/logo.png"] }),
-    ).toBe(false);
+      summarizeHubUsage([usage("lead", "coordinator", null), usage("one", "thread", 75)]),
+    ).toMatchObject({ totalTokens: 75, coordinatorTokens: null, coordinatorShare: null });
+    expect(summarizeHubUsage([usage("one", "thread", null)])).toMatchObject({
+      totalTokens: null,
+      coordinatorShare: null,
+    });
   });
 });

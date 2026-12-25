@@ -1,15 +1,21 @@
 import { PullRequestAutoFixState } from "@synara/contracts";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
-import { toPersistenceSqlOrDecodeError } from "../Errors.ts";
+import { toPersistenceSqlError, toPersistenceSqlOrDecodeError } from "../Errors.ts";
 import {
+  PULL_REQUEST_AUTO_FIX_REVIEW_ACTIVITY_KIND,
   PullRequestAutoFixKey,
   PullRequestAutoFixRepository,
   type PullRequestAutoFixRepositoryShape,
+  PullRequestAutoFixReviewRound,
   PullRequestAutoFixThreadInput,
 } from "../Services/PullRequestAutoFixRepository.ts";
+
+const decodeReviewRound = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PullRequestAutoFixReviewRound),
+);
 
 const makePullRequestAutoFixRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -40,6 +46,26 @@ const makePullRequestAutoFixRepository = Effect.gen(function* () {
       FROM pull_request_auto_fix
       WHERE thread_id = ${threadId}
       ORDER BY pull_request_url ASC
+    `,
+  });
+
+  const listPullRequestRows = SqlSchema.findAll({
+    Request: Schema.Struct({ pullRequestUrl: Schema.String }),
+    Result: Row,
+    execute: ({ pullRequestUrl }) => sql`
+      SELECT
+        thread_id AS "threadId",
+        pull_request_url AS "pullRequestUrl",
+        requested_pull_request_url AS "requestedPullRequestUrl",
+        status AS "status",
+        pause_reason AS "pauseReason",
+        attempts AS "attempts",
+        last_handled_head_sha AS "lastHandledHeadSha",
+        updated_at AS "updatedAt"
+      FROM pull_request_auto_fix
+      WHERE pull_request_url = ${pullRequestUrl}
+        OR requested_pull_request_url = ${pullRequestUrl}
+      ORDER BY thread_id ASC
     `,
   });
 
@@ -115,6 +141,28 @@ const makePullRequestAutoFixRepository = Effect.gen(function* () {
       ),
     );
 
+  const listByPullRequest: PullRequestAutoFixRepositoryShape["listByPullRequest"] = (input) =>
+    listPullRequestRows(input).pipe(
+      Effect.map(decodeRows),
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "PullRequestAutoFixRepository.listByPullRequest:query",
+          "PullRequestAutoFixRepository.listByPullRequest:decodeRows",
+        ),
+      ),
+    );
+
+  const listReviewRounds: PullRequestAutoFixRepositoryShape["listReviewRounds"] = ({ threadId }) =>
+    sql<{ readonly payload: string }>`
+      SELECT payload_json AS "payload"
+      FROM projection_thread_activities
+      WHERE thread_id = ${threadId} AND kind = ${PULL_REQUEST_AUTO_FIX_REVIEW_ACTIVITY_KIND}
+      ORDER BY created_at ASC, sequence ASC
+    `.pipe(
+      Effect.map((rows) => rows.flatMap((row) => Option.toArray(decodeReviewRound(row.payload)))),
+      Effect.mapError(toPersistenceSqlError("PullRequestAutoFixRepository.listReviewRounds:query")),
+    );
+
   const listActive: PullRequestAutoFixRepositoryShape["listActive"] = () =>
     listActiveRows(undefined).pipe(
       Effect.map(decodeRows),
@@ -148,6 +196,8 @@ const makePullRequestAutoFixRepository = Effect.gen(function* () {
 
   return {
     listByThread,
+    listByPullRequest,
+    listReviewRounds,
     listActive,
     upsert,
     delete: deleteState,

@@ -3,99 +3,144 @@ import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
 import { useState } from "react";
-import { ArrowUpRightIcon } from "~/lib/icons";
+import { ArrowUpRightIcon, ChatBubbleIcon, CheckIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { TaskProgressSteps } from "../TaskProgressSteps";
 import { useTranslation } from "~/i18n";
 
-const STATE_PRESENTATION: Record<
+export const HUB_WORK_STATE_PRESENTATION: Record<
   HubWorkItem["state"],
   {
-    readonly label: string;
+    readonly labelKey: `workspace:hubWorkState_${HubWorkItem["state"]}`;
     readonly dotClass: string;
-    readonly textClass: string;
+    readonly pillClass: string;
     readonly pulse?: boolean;
+    readonly showCheck?: boolean;
   }
 > = {
   queued: {
-    label: "Queued",
-    dotClass: "bg-muted-foreground/60",
-    textClass: "text-muted-foreground",
+    labelKey: "workspace:hubWorkState_queued",
+    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
+    pillClass: "text-[var(--color-text-foreground-tertiary)]",
   },
   starting: {
-    label: "Starting",
+    labelKey: "workspace:hubWorkState_starting",
     dotClass: "bg-status-working",
-    textClass: "text-muted-foreground",
+    pillClass: "bg-status-working/10 text-status-working",
     pulse: true,
   },
   working: {
-    label: "Working",
+    labelKey: "workspace:hubWorkState_working",
     dotClass: "bg-status-working",
-    textClass: "text-muted-foreground",
+    pillClass: "bg-status-working/10 text-status-working",
     pulse: true,
   },
   waiting: {
-    label: "Waiting on you",
+    labelKey: "workspace:hubWorkState_waiting",
     dotClass: "bg-status-waiting",
-    textClass: "text-status-waiting",
+    pillClass: "bg-status-waiting/12 text-status-waiting",
   },
   idle: {
-    label: "Idle",
+    labelKey: "workspace:hubWorkState_idle",
     dotClass: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
-    textClass: "text-muted-foreground",
+    pillClass: "text-muted-foreground",
   },
   completed: {
-    label: "Completed",
-    dotClass: "bg-muted-foreground/60",
-    textClass: "text-muted-foreground",
+    labelKey: "workspace:hubWorkState_completed",
+    dotClass: "bg-status-success",
+    pillClass: "text-muted-foreground",
+    showCheck: true,
   },
   failed: {
-    label: "Failed",
+    labelKey: "workspace:hubWorkState_failed",
     dotClass: "bg-status-failure",
-    textClass: "text-status-failure",
+    pillClass: "bg-status-failure/10 text-status-failure",
   },
   cancelled: {
-    label: "Cancelled",
+    labelKey: "workspace:hubWorkState_cancelled",
     dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    textClass: "text-muted-foreground",
+    pillClass: "text-[var(--color-text-foreground-tertiary)]",
   },
 };
 
-function HubWorkItemTitle({
+function HubWorkItemLeading({
+  hasDetails,
+  expanded,
+  isClickable,
   title,
-  workerThreadId,
-  onOpenThread,
+  statePresentation,
+  onToggle,
 }: {
+  hasDetails: boolean;
+  expanded: boolean;
+  isClickable: boolean;
   title: string;
-  workerThreadId: ThreadId | null;
-  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+  statePresentation: (typeof HUB_WORK_STATE_PRESENTATION)[HubWorkItem["state"]];
+  onToggle: () => void;
 }) {
-  if (workerThreadId && onOpenThread) {
+  const { t } = useTranslation();
+  if (hasDetails) {
     return (
-      <button
-        type="button"
-        className="group/task-link col-start-2 flex min-h-7 w-fit max-w-full min-w-0 cursor-pointer items-start gap-1 rounded-md px-1.5 py-1 text-left text-ui leading-5 font-medium text-foreground transition-[background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[var(--color-background-button-secondary-hover)] active:bg-[var(--color-background-button-secondary,var(--muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus,var(--ring))]"
-        onClick={() => onOpenThread(workerThreadId)}
+      <IconButton
+        size="icon-sm"
+        className="size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground motion-safe:active:scale-[0.96] sm:size-7"
+        onClick={onToggle}
+        label={t("workspace:progressFor", {
+          value0: expanded ? t("chat:hide") : t("chat:show"),
+          value1: title,
+        })}
+        aria-expanded={expanded}
       >
-        <span
-          className="line-clamp-3 min-w-0 wrap-anywhere underline decoration-border-strong decoration-1 underline-offset-[3px] transition-[text-decoration-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/task-link:decoration-foreground/60"
-          title={title}
-        >
-          {title}
-        </span>
-        <ArrowUpRightIcon
-          aria-hidden
-          className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/80 transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover/task-link:translate-x-[0.5px] group-hover/task-link:-translate-y-[0.5px] group-hover/task-link:text-foreground motion-reduce:transform-none"
-        />
-      </button>
+        <DisclosureChevron open={expanded} className="size-3.5" />
+      </IconButton>
     );
   }
   return (
-    <p className="col-start-2 flex min-h-7 min-w-0 items-start px-1.5 py-1 text-ui leading-5 text-foreground/75">
-      <span className="line-clamp-3 min-w-0 wrap-anywhere" title={title}>
-        {title}
+    <span className="flex size-7 shrink-0 items-center justify-center" aria-hidden>
+      {isClickable ? (
+        <ChatBubbleIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 group-hover/workcard:text-muted-foreground" />
+      ) : (
+        <span
+          className={cn(
+            "block size-1.5 rounded-full",
+            statePresentation.dotClass,
+            statePresentation.pulse && "motion-safe:animate-pulse",
+          )}
+        />
+      )}
+    </span>
+  );
+}
+
+function HubWorkItemStatusPill({
+  statePresentation,
+}: {
+  statePresentation: (typeof HUB_WORK_STATE_PRESENTATION)[HubWorkItem["state"]];
+}) {
+  const { t } = useTranslation();
+  return (
+    <span className="inline-flex min-h-7 shrink-0 items-center ps-1">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-ui-xs font-medium leading-4",
+          statePresentation.pillClass,
+        )}
+      >
+        {statePresentation.showCheck ? (
+          <CheckIcon className="size-3 shrink-0 text-status-success" aria-hidden />
+        ) : (
+          <span
+            className={cn(
+              "block size-1.5 shrink-0 rounded-full",
+              statePresentation.dotClass,
+              statePresentation.pulse && "motion-safe:animate-pulse",
+            )}
+            aria-hidden
+          />
+        )}
+        <span>{t(statePresentation.labelKey)}</span>
       </span>
-    </p>
+    </span>
   );
 }
 
@@ -109,56 +154,66 @@ export function HubWorkItemCard({
   const { t } = useTranslation();
 
   const [expanded, setExpanded] = useState(false);
+  const workerThreadId = item.workerThreadId;
+  const isClickable = Boolean(workerThreadId && onOpenThread);
   const hasDetails = Boolean(item.progress?.steps.length || item.progress?.summary);
-  const statePresentation = STATE_PRESENTATION[item.state];
+  const statePresentation = HUB_WORK_STATE_PRESENTATION[item.state];
+  const title = (
+    <span
+      className={cn(
+        "line-clamp-3 min-w-0 wrap-anywhere",
+        isClickable &&
+          "underline decoration-border-strong decoration-1 underline-offset-[3px] transition-[text-decoration-color] duration-150 group-hover/title:decoration-foreground/60",
+      )}
+      title={item.title}
+    >
+      {item.title}
+    </span>
+  );
   return (
-    <article className="min-w-0 py-0.5" aria-label={t("workspace:work", { value0: item.title })}>
+    <article
+      className="group/workcard hub-card min-w-0 rounded-xl px-2.5 py-2"
+      data-interactive={isClickable ? "true" : undefined}
+      data-tone={isClickable ? undefined : "quiet"}
+      aria-label={t("workspace:work", { value0: item.title })}
+    >
       <div className="grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-0.5">
-        {hasDetails ? (
-          <IconButton
-            size="icon-sm"
-            className="size-7 shrink-0 rounded-md text-muted-foreground sm:size-7"
-            onClick={() => setExpanded(!expanded)}
-            label={t("workspace:progressFor", {
-              value0: expanded ? t("chat:hide") : t("chat:show"),
-              value1: item.title,
-            })}
-            aria-expanded={expanded}
-          >
-            <DisclosureChevron open={expanded} className="size-3.5" />
-          </IconButton>
-        ) : null}
-        <HubWorkItemTitle
+        <HubWorkItemLeading
+          hasDetails={hasDetails}
+          expanded={expanded}
+          isClickable={isClickable}
           title={item.title}
-          workerThreadId={item.workerThreadId}
-          onOpenThread={onOpenThread}
+          statePresentation={statePresentation}
+          onToggle={() => setExpanded(!expanded)}
         />
-        <span
-          className={cn(
-            "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap pr-1 pl-2 text-ui-xs",
-            statePresentation.textClass,
-          )}
-        >
-          <span
-            className={cn(
-              "block size-1.5 shrink-0 rounded-full",
-              statePresentation.dotClass,
-              statePresentation.pulse && "motion-safe:animate-pulse",
-            )}
-            aria-hidden
-          />
-          <span>{statePresentation.label}</span>
-        </span>
+        {workerThreadId && onOpenThread ? (
+          <button
+            type="button"
+            className="group/title col-start-2 flex min-h-7 min-w-0 cursor-pointer items-start gap-1 rounded-lg px-1.5 py-1 text-left text-ui font-medium leading-5 text-foreground transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)] motion-safe:active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]"
+            onClick={() => onOpenThread(workerThreadId)}
+          >
+            {title}
+            <ArrowUpRightIcon
+              aria-hidden
+              className="mt-[3px] size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)] transition-[color,transform] duration-150 ease-out motion-reduce:transition-none group-hover/workcard:translate-x-[1px] group-hover/workcard:-translate-y-[1px] group-hover/workcard:text-foreground group-hover/title:translate-x-[1px] group-hover/title:-translate-y-[1px] group-hover/title:text-foreground"
+            />
+          </button>
+        ) : (
+          <p className="col-start-2 flex min-h-7 min-w-0 items-center px-1.5 py-1 text-ui font-normal leading-5 text-muted-foreground">
+            {title}
+          </p>
+        )}
+        <HubWorkItemStatusPill statePresentation={statePresentation} />
       </div>
       {item.state === "queued" && item.queueReason ? (
-        <p className="pr-2 pb-1 pl-9 text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
+        <p className="pt-0.5 pr-2 pb-0.5 pl-9 text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
           {item.queueReason}
         </p>
       ) : null}
       <DisclosureRegion open={hasDetails && expanded}>
-        <div className="pr-2 pb-1">
+        <div className="mt-1.5 border-t border-[var(--app-surface-divider)] pt-2 pr-2 pb-0.5">
           {item.progress?.summary ? (
-            <p className="pl-9 text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
+            <p className="pl-9 text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
               {item.progress.summary}
             </p>
           ) : null}
@@ -166,13 +221,13 @@ export function HubWorkItemCard({
             <TaskProgressSteps
               variant="inline"
               steps={item.progress.steps}
-              {...(item.progress?.summary ? { className: "mt-1" } : {})}
+              {...(item.progress?.summary ? { className: "mt-1.5" } : {})}
             />
           ) : null}
         </div>
       </DisclosureRegion>
       {item.resultSummary ? (
-        <p className="pr-2 pb-1 pl-9 whitespace-pre-wrap text-ui-sm leading-5 wrap-anywhere text-muted-foreground">
+        <p className="pt-1 pr-2 pb-0.5 pl-9 whitespace-pre-wrap text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
           {item.resultSummary}
         </p>
       ) : null}
@@ -188,7 +243,7 @@ export function HubWorkItemCards({
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-2">
       {items.map((item) => (
         <HubWorkItemCard key={item.id} item={item} onOpenThread={onOpenThread} />
       ))}

@@ -21,6 +21,7 @@ import {
   CanvasChatSelectionInput,
   CanvasTurnActivityInput,
 } from "./canvasLibrary";
+import { HubUsageInput } from "./hubUsage";
 import {
   AccountSaveInboxRecapInput,
   ListSavedInboxRecapsInput,
@@ -107,6 +108,7 @@ import {
   ProjectAgentWriteDocumentInput,
   ProjectAgentCreateTaskInput,
   ProjectAgentExcludeThreadInput,
+  ProjectAgentForgetInput,
   ProjectAgentBackfillInput,
   ProjectAgentListThreadIndexInput,
   ProjectAgentListEvidenceInput,
@@ -121,6 +123,11 @@ import {
   ProjectAgentLibraryStatusInput,
   ProjectAgentResolveWorkerInput,
 } from "./projectAgent";
+import {
+  ProjectAgentLibraryContextInput,
+  ProjectAgentLibraryPlanUploadInput,
+  ProjectAgentLibrarySetPinnedInput,
+} from "./projectLibrary";
 import {
   MateStreamEvent,
   MatesCancelDelegationInput,
@@ -143,6 +150,12 @@ import {
   MatesUpdateSettingsInput,
 } from "./mates";
 import { SwarmGetInput, SwarmResolveInput, SwarmStopInput } from "./swarm";
+import { HubMoveThreadInput } from "./hubMove";
+import {
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
 import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -313,6 +326,7 @@ import {
   PullRequestCommentInput,
   PullRequestEditTitleInput,
   PullRequestDetailInput,
+  PullRequestLandingInput,
   PullRequestSetPinnedInput,
 } from "./pullRequests";
 import { PullRequestAutoFixGetInput, PullRequestAutoFixSetInput } from "./pullRequestAutoFix";
@@ -430,6 +444,7 @@ export const WS_METHODS = {
   githubInboxIssueComment: "githubInbox.issueComment",
   pullRequestsDetail: "pullRequests.detail",
   pullRequestsDiff: "pullRequests.diff",
+  pullRequestsLanding: "pullRequests.landing",
   pullRequestsAction: "pullRequests.action",
   pullRequestsComment: "pullRequests.comment",
   pullRequestsEditTitle: "pullRequests.editTitle",
@@ -614,6 +629,8 @@ export const WS_METHODS = {
   projectAgentListDocuments: "projectAgent.listDocuments",
   projectAgentReadDocument: "projectAgent.readDocument",
   projectAgentWriteDocument: "projectAgent.writeDocument",
+  projectAgentForget: "projectAgent.forget",
+  projectAgentGetUsage: "projectAgent.getUsage",
   projectAgentExportDocuments: "projectAgent.exportDocuments",
   projectAgentRefreshDigest: "projectAgent.refreshDigest",
   projectAgentPauseGroup: "projectAgent.pause",
@@ -629,6 +646,9 @@ export const WS_METHODS = {
   projectAgentLibraryHistory: "projectAgent.library.history",
   projectAgentLibraryRestore: "projectAgent.library.restore",
   projectAgentLibraryStatus: "projectAgent.library.status",
+  projectAgentLibraryContext: "projectAgent.library.context",
+  projectAgentLibrarySetPinned: "projectAgent.library.setPinned",
+  projectAgentLibraryPlanUpload: "projectAgent.library.planUpload",
   projectAgentResolveWorker: "projectAgent.resolveWorker",
   subscribeProjectAgentEvents: "projectAgent.subscribe",
 
@@ -654,6 +674,11 @@ export const WS_METHODS = {
   swarmGet: "swarm.get",
   swarmResolve: "swarm.resolve",
   swarmStop: "swarm.stop",
+  hubMessagingListPending: "hubMessaging.listPending",
+  hubMessagingResolve: "hubMessaging.resolve",
+  hubMessagingGetSettings: "hubMessaging.getSettings",
+  hubMessagingUpdateSettings: "hubMessaging.updateSettings",
+  hubMoveThread: "hub.moveThread",
 
   inboxRecapsList: "inbox.recaps.list",
   inboxRecapsMarkRead: "inbox.recaps.markRead",
@@ -823,6 +848,7 @@ const WebSocketRequestBody = Schema.Union([
 
   tagRequestBody(WS_METHODS.pullRequestsDetail, PullRequestDetailInput),
   tagRequestBody(WS_METHODS.pullRequestsDiff, PullRequestDetailInput),
+  tagRequestBody(WS_METHODS.pullRequestsLanding, PullRequestLandingInput),
   tagRequestBody(WS_METHODS.pullRequestsAction, PullRequestActionInput),
   tagRequestBody(WS_METHODS.pullRequestsComment, PullRequestCommentInput),
   tagRequestBody(WS_METHODS.pullRequestsEditTitle, PullRequestEditTitleInput),
@@ -1018,6 +1044,8 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectAgentListDocuments, ProjectAgentListDocumentsInput),
   tagRequestBody(WS_METHODS.projectAgentReadDocument, ProjectAgentReadDocumentInput),
   tagRequestBody(WS_METHODS.projectAgentWriteDocument, ProjectAgentWriteDocumentInput),
+  tagRequestBody(WS_METHODS.projectAgentForget, ProjectAgentForgetInput),
+  tagRequestBody(WS_METHODS.projectAgentGetUsage, HubUsageInput),
   tagRequestBody(WS_METHODS.projectAgentExportDocuments, ProjectAgentExportDocumentsInput),
   tagRequestBody(WS_METHODS.projectAgentRefreshDigest, ProjectAgentRefreshDigestInput),
   tagRequestBody(WS_METHODS.projectAgentPauseGroup, ProjectAgentGroupControlInput),
@@ -1033,6 +1061,9 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectAgentLibraryHistory, ProjectAgentLibraryHistoryInput),
   tagRequestBody(WS_METHODS.projectAgentLibraryRestore, ProjectAgentLibraryRestoreInput),
   tagRequestBody(WS_METHODS.projectAgentLibraryStatus, ProjectAgentLibraryStatusInput),
+  tagRequestBody(WS_METHODS.projectAgentLibraryContext, ProjectAgentLibraryContextInput),
+  tagRequestBody(WS_METHODS.projectAgentLibrarySetPinned, ProjectAgentLibrarySetPinnedInput),
+  tagRequestBody(WS_METHODS.projectAgentLibraryPlanUpload, ProjectAgentLibraryPlanUploadInput),
   tagRequestBody(WS_METHODS.projectAgentResolveWorker, ProjectAgentResolveWorkerInput),
   tagRequestBody(WS_METHODS.subscribeProjectAgentEvents, ProjectAgentSubscribeInput),
   tagRequestBody(WS_METHODS.matesList, MatesListInput),
@@ -1056,6 +1087,11 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.swarmGet, SwarmGetInput),
   tagRequestBody(WS_METHODS.swarmResolve, SwarmResolveInput),
   tagRequestBody(WS_METHODS.swarmStop, SwarmStopInput),
+  tagRequestBody(WS_METHODS.hubMessagingListPending, HubMessagingProjectInput),
+  tagRequestBody(WS_METHODS.hubMessagingResolve, HubMessagingResolveInput),
+  tagRequestBody(WS_METHODS.hubMessagingGetSettings, HubMessagingProjectInput),
+  tagRequestBody(WS_METHODS.hubMessagingUpdateSettings, HubMessagingSettings),
+  tagRequestBody(WS_METHODS.hubMoveThread, HubMoveThreadInput),
   tagRequestBody(WS_METHODS.inboxRecapsList, ChatRecapsListInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkRead, ChatRecapsMarkReadInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkAllRead, ChatRecapsMarkAllReadInput),

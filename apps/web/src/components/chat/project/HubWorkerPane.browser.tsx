@@ -2,8 +2,9 @@ import "~/index.css";
 
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
+import { render as renderBare } from "vitest-browser-react";
 
 import { useStore } from "~/store";
 import { makeProject } from "~/storeTestFixtures";
@@ -31,6 +32,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 const mockNativeApi = {
   orchestration: { dispatchCommand: dispatchCommandMock },
   shell: { openExternal: vi.fn() },
+  pullRequests: { landing: vi.fn(async () => ({ landing: [] })) },
 };
 
 vi.mock("~/nativeApi", () => ({
@@ -90,6 +92,15 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
 }));
 
 import { HubWorkerPane } from "./HubWorkerPane";
+
+function render(ui: React.ReactElement) {
+  const queryClient = new QueryClient();
+  return renderBare(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 function makeSidebarThread(
   overrides: Partial<SidebarThreadSummary> & { id: ThreadId },
@@ -241,13 +252,13 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(onClose).toHaveBeenCalledOnce();
-    onClose.mockClear();
     const scrim = rendered.container.querySelector(
       'button[tabindex="-1"][aria-label="Close thread pane"]',
     );
     expect(scrim).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    onClose.mockClear();
     (scrim as HTMLButtonElement).click();
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -336,7 +347,7 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const threadsTab = page.getByRole("tab", { name: /Overview/ });
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
     await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
     await expect.element(threadsTab).toHaveTextContent("2");
     await threadsTab.click();
@@ -445,7 +456,7 @@ describe("HubWorkerPane", () => {
     expect(onCreateThread).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
 
-    const threadsTab = page.getByRole("tab", { name: /Overview/ });
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
     await expect.element(threadsTab).toHaveTextContent("2");
 
     await page.getByTestId("hub-worker-resolve").click();

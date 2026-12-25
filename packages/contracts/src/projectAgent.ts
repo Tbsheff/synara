@@ -46,7 +46,7 @@ export const ProjectAgentLimits = Schema.Struct({
   maxNewWorkersPerTurn: PositiveInt,
   maxWorkerCreationsPerGoal: PositiveInt,
   maxAutomaticContinuationsPerGoal: PositiveInt,
-  maxRepairRoundsPerTask: PositiveInt,
+  maxRepairRoundsPerTask: NonNegativeInt,
 });
 export type ProjectAgentLimits = typeof ProjectAgentLimits.Type;
 

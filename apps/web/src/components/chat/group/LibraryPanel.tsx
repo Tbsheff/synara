@@ -1,14 +1,6 @@
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
 import type { LibraryCommit, LibraryEntry, ProjectId } from "@synara/contracts";
-import { formatBytes } from "@synara/shared/formatBytes";
-import {
-  type MouseEvent as ReactMouseEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -19,37 +11,12 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "~/components/ui/alert-dialog";
-import { IconButton } from "~/components/ui/icon-button";
-import { SearchInput } from "~/components/ui/search-input";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
-import { SettingsSegmentedControl } from "~/components/settings/SettingControls";
-import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
-import { EnvironmentPanelTitle } from "~/components/chat/environment/EnvironmentRow";
-import { FileEntryIcon } from "~/components/chat/FileEntryIcon";
-import { fileRowClassName } from "~/components/chat/fileRowStyles";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { WorkspaceFilePreview } from "~/components/WorkspaceFilePreview";
-import {
-  AddPlusIcon,
-  ArrowLeftIcon,
-  ArrowUpIcon,
-  ArrowDownIcon,
-  CloudSyncIcon,
-  HistoryIcon,
-  PanelCollapseIcon,
-  PanelExpandIcon,
-  XIcon,
-} from "~/lib/icons";
-import { formatRelativeTime } from "~/lib/relativeTime";
+import { ArrowLeftIcon, ArrowUpIcon, ArrowDownIcon, CloudSyncIcon } from "~/lib/icons";
+import { contextMenuGroup } from "~/lib/contextMenuGroup";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -59,6 +26,7 @@ import {
   DEFAULT_EXPANDED_DIRECTORIES,
   DEFAULT_LIBRARY_SORT,
   flattenLibraryRows,
+  libraryDeliveryFolder,
   entryMatchesLibraryFilters,
   sortLibraryEntries,
   type LibraryRow,
@@ -67,9 +35,17 @@ import {
   type LibraryTypeFilter,
   type LibraryViewMode,
   nextLibrarySort,
+  resolveLibraryEntrySource,
   toggleLibraryDirectory,
 } from "./libraryPanel.logic";
+import { LibraryGridTile, LibraryListRow } from "./LibraryEntryViews";
+import { LibraryHistoryView } from "./LibraryHistoryView";
+import { LibraryInstructionsCard } from "./LibraryInstructionsCard";
+import { LibraryPanelHeader } from "./LibraryPanelHeader";
+import { LibraryPinnedSection } from "./LibraryPinnedSection";
+import { LibraryUploadStatus } from "./LibraryUploadStatus";
 import { useGroupLibrary, useLibrarySearch } from "./useGroupLibrary";
+import { useLibraryUpload } from "./useLibraryUpload";
 import { useTranslation } from "~/i18n";
 
 export interface LibraryPanelProps {
@@ -78,31 +54,10 @@ export interface LibraryPanelProps {
   memberThreadIds?: readonly string[];
   projectId: ProjectId | null;
   onClose: () => void;
+  readonly fixedHeight?: boolean;
 }
 
-const TYPE_FILTER_OPTIONS: ReadonlyArray<{
-  readonly value: LibraryTypeFilter;
-  readonly labelKey: string;
-}> = [
-  { value: "all", labelKey: "workspace:all" },
-  { value: "documents", labelKey: "workspace:documents" },
-  { value: "images", labelKey: "workspace:images" },
-  { value: "code", labelKey: "common:code" },
-  { value: "other", labelKey: "chat:other" },
-];
-
-const TYPE_FILTER_LABEL_KEY_BY_VALUE = new Map(
-  TYPE_FILTER_OPTIONS.map((option) => [option.value, option.labelKey]),
-);
-
-const VIEW_MODE_OPTIONS = [
-  { value: "list" as const, labelKey: "workspace:list" },
-  { value: "grid" as const, labelKey: "workspace:grid" },
-];
-
-function deletedPathFromCommitMessage(message: string): string | null {
-  return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
-}
+type LibraryArea = "pins" | "files";
 
 export function LibraryPanel({
   open,
@@ -110,10 +65,14 @@ export function LibraryPanel({
   projectId,
   memberThreadIds,
   onClose,
+  fixedHeight,
 }: LibraryPanelProps) {
-  const { t, formatLocale } = useTranslation();
+  const { t } = useTranslation();
 
   const library = useGroupLibrary({ projectId, enabled: open && projectId !== null });
+  const upload = useLibraryUpload({ projectId, refresh: library.refresh });
+  const busy = library.busy || upload.active;
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>("all");
   const [viewMode, setViewMode] = useState<LibraryViewMode>("list");
@@ -127,14 +86,27 @@ export function LibraryPanel({
   const [historyCommits, setHistoryCommits] = useState<readonly LibraryCommit[] | null>(null);
   const [historyScope, setHistoryScope] = useState<"entry" | "library">("entry");
   const [deleteTarget, setDeleteTarget] = useState<LibraryEntry | null>(null);
-  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ path: string; area: LibraryArea } | null>(
+    null,
+  );
   const [renameDraft, setRenameDraft] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const uploadDirectoryRef = useRef<string | undefined>(undefined);
   const historyGenerationRef = useRef(0);
 
   const searchQuery = open ? query.trim() : "";
   const { page, more } = useLibrarySearch(projectId, searchQuery, library.entriesByDir);
+  const narrowed = searchQuery !== "" || typeFilter !== "all";
+  const context = library.context;
+  const listing = useMemo(
+    () => (context ? new Map(library.entriesByDir).set("", context.entries) : library.entriesByDir),
+    [context, library.entriesByDir],
+  );
+  const sources = useMemo(
+    () => new Map(context?.sources.map((source) => [source.relativePath, source])),
+    [context],
+  );
   const rows = useMemo(
     () =>
       searchQuery && !page?.legacy
@@ -147,13 +119,13 @@ export function LibraryPanel({
             sort,
           ).map((entry) => ({ entry, depth: 0 }))
         : flattenLibraryRows({
-            entriesByDir: library.entriesByDir,
+            entriesByDir: listing,
             expandedDirectories,
             sort,
             typeFilter,
             query,
           }),
-    [library.entriesByDir, expandedDirectories, sort, typeFilter, query, page, searchQuery],
+    [listing, expandedDirectories, sort, typeFilter, query, page, searchQuery],
   );
 
   const openFile = useCallback((entry: LibraryEntry) => {
@@ -175,6 +147,7 @@ export function LibraryPanel({
     (entry: LibraryEntry) => {
       if (entry.kind === "directory") {
         if (searchQuery) {
+          setSearchOpen(false);
           setQuery("");
           const parts = entry.relativePath.split("/");
           const parents = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
@@ -223,56 +196,66 @@ export function LibraryPanel({
     }
   }, [historyPath, historyScope, library]);
 
-  // Cancelling the system picker fires no change event, so the "Upload here" target would leak into the next root-level Add.
-  const pickUploadDirectory = useCallback((directory: string | undefined) => {
-    uploadDirectoryRef.current = directory;
-    fileInputRef.current?.click();
-    const onFocusReturn = () => {
-      window.setTimeout(() => {
-        const input = fileInputRef.current;
-        if (input && (input.files === null || input.files.length === 0)) {
-          uploadDirectoryRef.current = undefined;
-        }
-      }, 250);
-    };
-    window.addEventListener("focus", onFocusReturn, { once: true });
-  }, []);
+  const restoreVersion = async (path: string, sha: string) => {
+    if (!(await library.restore(path, sha))) return;
+    toastManager.add({
+      type: "success",
+      title: t("workspace:restored"),
+      description: t("workspace:wasRestoredFrom", { value0: path, value1: sha.slice(0, 7) }),
+    });
+    void refreshHistory();
+  };
 
-  const handleContextMenu = useCallback(
-    async (entry: LibraryEntry, event: ReactMouseEvent<HTMLElement>) => {
-      event.preventDefault();
-      const api = readNativeApi();
-      if (!api) return;
-      const clicked = await api.contextMenu.show(
-        [
-          { id: "rename" as const, label: t("workspace:rename") },
-          ...(entry.kind === "directory"
-            ? [{ id: "upload-here" as const, label: t("workspace:uploadHere") }]
-            : []),
-          { id: "delete" as const, label: t("computer:detail_delete") },
-          { id: "history" as const, label: t("workspace:history") },
-        ],
-        { x: event.clientX, y: event.clientY },
-      );
-      if (clicked === "upload-here") {
-        pickUploadDirectory(entry.relativePath);
-        return;
-      }
-      if (clicked === "rename") {
-        setRenameTarget(entry.relativePath);
-        setRenameDraft(entry.name);
-        return;
-      }
-      if (clicked === "delete") {
-        setDeleteTarget(entry);
-        return;
-      }
-      if (clicked === "history") {
-        void showHistory(entry);
-      }
-    },
-    [pickUploadDirectory, showHistory, t],
-  );
+  const pickUpload = (kind: "files" | "folder", directory: string | undefined) => {
+    uploadDirectoryRef.current = directory;
+    (kind === "files" ? fileInputRef : folderInputRef).current?.click();
+  };
+
+  const openEntryMenu = async (
+    entry: LibraryEntry,
+    area: LibraryArea,
+    position: { x: number; y: number },
+  ) => {
+    const api = readNativeApi();
+    if (!api) return;
+    const pinned = context?.pins.some((pin) => pin.relativePath === entry.relativePath) ?? false;
+    const clicked = await api.contextMenu.show(
+      [
+        ...(context && entry.kind === "file"
+          ? [
+              {
+                id: "toggle-pin" as const,
+                label: t(pinned ? "workspace:libraryUnpin" : "workspace:libraryPin"),
+              },
+            ]
+          : []),
+        { id: "rename" as const, label: t("workspace:rename") },
+        ...(entry.kind === "directory"
+          ? contextMenuGroup({ id: "upload-here" as const, label: t("workspace:uploadHere") }, [
+              { id: "upload-files" as const, label: t("workspace:libraryUploadHereFiles") },
+              { id: "upload-folder" as const, label: t("workspace:libraryUploadHereFolder") },
+            ])
+          : []),
+        { id: "delete" as const, label: t("computer:detail_delete") },
+        { id: "history" as const, label: t("workspace:history") },
+      ],
+      position,
+    );
+    if (clicked === "toggle-pin") {
+      void library.setPinned(entry.relativePath, !pinned);
+    } else if (clicked === "upload-files") {
+      pickUpload("files", entry.relativePath);
+    } else if (clicked === "upload-folder") {
+      pickUpload("folder", entry.relativePath);
+    } else if (clicked === "rename") {
+      setRenameTarget({ path: entry.relativePath, area });
+      setRenameDraft(entry.name);
+    } else if (clicked === "delete") {
+      setDeleteTarget(entry);
+    } else if (clicked === "history") {
+      void showHistory(entry);
+    }
+  };
 
   const confirmDelete = useCallback(async () => {
     const target = deleteTarget;
@@ -283,7 +266,7 @@ export function LibraryPanel({
   }, [deleteTarget, library, previewPath]);
 
   const commitRename = useCallback(async () => {
-    const target = renameTarget;
+    const target = renameTarget?.path;
     const nextName = renameDraft.trim();
     setRenameTarget(null);
     if (!target || !nextName) return;
@@ -297,19 +280,11 @@ export function LibraryPanel({
     }
   }, [library, renameDraft, renameTarget]);
 
-  const handleUploadChange = useCallback(
-    async (fileList: FileList | null) => {
-      if (!fileList) return;
-      // Upload sequentially so several max-size uploads do not buffer request bodies concurrently.
-      const uploadDirectory = uploadDirectoryRef.current;
-      uploadDirectoryRef.current = undefined;
-      for (const file of Array.from(fileList)) {
-        await library.upload(uploadDirectory, file);
-      }
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    },
-    [library],
-  );
+  const handleUploadChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    void upload.start(uploadDirectoryRef.current, files);
+  };
 
   useEffect(() => {
     if (!open || !projectId) return;
@@ -325,7 +300,7 @@ export function LibraryPanel({
     const members = new Set(memberThreadIds);
     for (const thread of sidebarThreads) {
       if ((thread.projectId === projectId || members.has(thread.id)) && thread.title.trim()) {
-        titles.set(`Artifacts/${thread.id}`, thread.title.trim());
+        titles.set(libraryDeliveryFolder(thread.id), thread.title.trim());
       }
     }
     return titles;
@@ -355,110 +330,61 @@ export function LibraryPanel({
 
   const remoteStatus = library.status;
   const emptyLibrary = rows.length === 0;
+  const entryProps = (row: LibraryRow, area: LibraryArea) => ({
+    row,
+    projectId,
+    source: resolveLibraryEntrySource(row.entry, sources, deliveryTitles),
+    deliveryTitle:
+      row.entry.kind === "directory" ? deliveryTitles.get(row.entry.relativePath) : undefined,
+    renaming: renameTarget?.path === row.entry.relativePath && renameTarget.area === area,
+    renameDraft,
+    onRenameDraftChange: setRenameDraft,
+    onRenameCommit: () => void commitRename(),
+    onRenameCancel: () => setRenameTarget(null),
+    onOpen: handleEntryClick,
+    onMenu: (entry: LibraryEntry, position: { x: number; y: number }) =>
+      void openEntryMenu(entry, area, position),
+  });
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 px-2 pb-1 pt-0.5">
-        <EnvironmentPanelTitle>{t("chat:library")}</EnvironmentPanelTitle>
-        <div className="ml-auto flex items-center gap-0.5">
-          <IconButton
-            type="button"
-            label={t("workspace:addFiles")}
-            tooltip={t("workspace:addFiles")}
-            disabled={library.busy}
-            onClick={() => pickUploadDirectory(undefined)}
-          >
-            <AddPlusIcon className="size-3.5" />
-          </IconButton>
-          <IconButton
-            type="button"
-            label={t("workspace:libraryHistory")}
-            tooltip={t("workspace:history")}
-            onClick={() => void showLibraryHistory()}
-          >
-            <HistoryIcon className="size-3.5" />
-          </IconButton>
-          <IconButton
-            type="button"
-            label={fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")}
-            tooltip={fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
-            onClick={() => setFullHeight((current) => !current)}
-          >
-            {fullHeight ? (
-              <PanelCollapseIcon className="size-3.5" />
-            ) : (
-              <PanelExpandIcon className="size-3.5" />
-            )}
-          </IconButton>
-          <IconButton
-            type="button"
-            label={t("workspace:closeLibrary")}
-            tooltip={t("common:app_close")}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" />
-          </IconButton>
-        </div>
-      </div>
+      <LibraryPanelHeader
+        typeFilter={typeFilter}
+        onTypeFilterChange={setTypeFilter}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        addDisabled={busy || projectId === null}
+        onAdd={(kind) => pickUpload(kind, undefined)}
+        query={query}
+        onQueryChange={setQuery}
+        searchOpen={searchOpen}
+        onSearchOpenChange={setSearchOpen}
+        onShowHistory={() => void showLibraryHistory()}
+        fullHeight={fullHeight}
+        onFullHeightChange={fixedHeight ? undefined : setFullHeight}
+        onClose={onClose}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        aria-label={t("workspace:uploadFilesToTheLibrary")}
+        onChange={handleUploadChange}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        className="hidden"
+        aria-label={t("workspace:libraryAddFolder")}
+        onChange={handleUploadChange}
+        {...{ webkitdirectory: "" }}
+      />
 
-      <div className="px-2 pb-1">
-        <SearchInput
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          maxLength={256}
-          placeholder={t("workspace:searchLibrary2")}
-          aria-label={t("workspace:searchLibrary")}
-        />
-      </div>
-
-      <div className="flex items-center gap-1.5 px-2 pb-1.5">
-        <Select
-          value={typeFilter}
-          onValueChange={(next) => {
-            if (next !== null) setTypeFilter(next as LibraryTypeFilter);
-          }}
-        >
-          <SelectTrigger
-            variant="ghost"
-            size="xs"
-            className="w-auto min-w-0"
-            aria-label={t("workspace:type")}
-          >
-            <SelectValue>
-              {t(TYPE_FILTER_LABEL_KEY_BY_VALUE.get(typeFilter) ?? "workspace:all")}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup surface="composer">
-            {TYPE_FILTER_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {t(option.labelKey)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        <div className="ml-auto">
-          <SettingsSegmentedControl
-            value={viewMode}
-            onValueChange={setViewMode}
-            options={VIEW_MODE_OPTIONS.map((option) => ({
-              value: option.value,
-              label: t(option.labelKey),
-            }))}
-            ariaLabel={t("workspace:viewMode")}
-          />
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          aria-label={t("workspace:uploadFilesToTheLibrary")}
-          onChange={(event) => void handleUploadChange(event.target.files)}
-        />
-      </div>
+      <LibraryUploadStatus upload={upload} />
 
       {remoteStatus?.remoteConfigured ? (
-        <div className="flex items-center gap-1.5 px-2 pb-1.5">
+        <div className="flex items-center gap-1.5 px-3 pb-2">
           <span
             className={cn(
               "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-ui-xs",
@@ -514,125 +440,65 @@ export function LibraryPanel({
           </div>
         </div>
       ) : historyPath !== null ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center px-2 pb-1">
-            <button
-              type="button"
-              aria-label={t("workspace:backToLibraryFromHistory")}
-              title={t("workspace:backToLibrary")}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-ui-sm text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-              onClick={() => {
-                setHistoryPath(null);
-                setHistoryCommits(null);
-              }}
-            >
-              <ArrowLeftIcon className="size-3.5 shrink-0" />
-              <span
-                className="min-w-0 truncate"
-                title={historyScope === "library" ? t("chat:library") : historyPath}
-              >
-                {historyScope === "library"
-                  ? t("workspace:history")
-                  : t("workspace:history2", { value0: historyPath })}
-              </span>
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
-            {historyCommits === null ? (
-              <PanelStateMessage density="compact" fill="flex">
-                <p>{t("workspace:loadingHistory")}</p>
-              </PanelStateMessage>
-            ) : historyCommits.length === 0 ? (
-              <PanelStateMessage density="compact" fill="flex">
-                <p>{t("workspace:noVersionsYet")}</p>
-              </PanelStateMessage>
-            ) : (
-              <ul className="flex flex-col gap-0.5">
-                {historyCommits.map((commit, index) => {
-                  const deletedPath = deletedPathFromCommitMessage(commit.message);
-                  const shaBeforeDelete =
-                    deletedPath !== null ? historyCommits[index + 1]?.sha : undefined;
-                  const restorePath = historyScope === "entry" ? historyPath : deletedPath;
-                  const restoreSha = historyScope === "entry" ? commit.sha : shaBeforeDelete;
-                  return (
-                    <li
-                      key={commit.sha}
-                      className="flex items-center gap-1.5 rounded-md px-2 py-1 text-ui"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-foreground" title={commit.message}>
-                          {commit.message}
-                        </p>
-                        <p className="text-ui-xs text-muted-foreground">
-                          {commit.sha.slice(0, 7)} ·{" "}
-                          {formatRelativeTime(commit.at, undefined, formatLocale)}
-                        </p>
-                      </div>
-                      {restorePath !== null && restoreSha !== undefined ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={library.busy}
-                          onClick={() => {
-                            void library.restore(restorePath, restoreSha).then((restored) => {
-                              if (restored) {
-                                toastManager.add({
-                                  type: "success",
-                                  title: t("workspace:restored"),
-                                  description: t("workspace:wasRestoredFrom", {
-                                    value0: restorePath,
-                                    value1: restoreSha.slice(0, 7),
-                                  }),
-                                });
-                                void refreshHistory();
-                              }
-                            });
-                          }}
-                        >
-                          {t("common:app_restore")}
-                        </Button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
+        <LibraryHistoryView
+          path={historyScope === "library" ? null : historyPath}
+          commits={historyCommits}
+          busy={busy}
+          onBack={() => {
+            setHistoryPath(null);
+            setHistoryCommits(null);
+          }}
+          onRestore={(path, sha) => void restoreVersion(path, sha)}
+        />
       ) : (
-        <>
-          {viewMode === "list" ? (
-            <div className="grid grid-cols-[1fr_auto] items-center gap-1 px-3 pb-0.5 text-ui-xs text-muted-foreground">
-              {(
-                [
-                  ["name", "common:scripts_name"],
-                  ["modifiedAt", "workspace:dateModified"],
-                ] as ReadonlyArray<readonly [LibrarySortKey, string]>
-              ).map(([key, labelKey]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="flex items-center gap-0.5 text-left transition-colors hover:text-foreground"
-                  aria-label={t("workspace:sortBy", { value0: t(labelKey) })}
-                  onClick={() => setSort((current) => nextLibrarySort(current, key))}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3">
+          {projectId !== null && !narrowed ? (
+            <>
+              <LibraryInstructionsCard projectId={projectId} />
+              {library.context ? (
+                <LibraryPinnedSection
+                  onPin={(path) => void library.setPinned(path, true)}
+                  projectId={projectId}
                 >
-                  {t(labelKey)}
-                  {sort.key === key ? (
-                    sort.direction === "asc" ? (
-                      <ArrowUpIcon className="size-2.5" />
-                    ) : (
-                      <ArrowDownIcon className="size-2.5" />
-                    )
-                  ) : null}
-                </button>
-              ))}
-            </div>
+                  {library.context.pins.map((entry) => (
+                    <LibraryListRow
+                      key={entry.relativePath}
+                      {...entryProps({ entry, depth: 0 }, "pins")}
+                      expanded={false}
+                    />
+                  ))}
+                </LibraryPinnedSection>
+              ) : null}
+            </>
           ) : null}
-          <div
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
-            data-library-view={viewMode}
-          >
+          <div className="flex flex-1 flex-col" data-library-view={viewMode}>
+            {viewMode === "list" ? (
+              <div className="flex items-center justify-between gap-2 border-b border-[color:var(--color-border-light)] pr-8 pb-1.5 pl-2 text-ui-sm text-muted-foreground">
+                {(
+                  [
+                    ["name", "common:scripts_name"],
+                    ["modifiedAt", "workspace:libraryEdited"],
+                  ] as ReadonlyArray<readonly [LibrarySortKey, string]>
+                ).map(([key, labelKey]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="flex items-center gap-0.5 rounded-sm text-left outline-hidden transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none"
+                    aria-label={t("workspace:sortBy", { value0: t(labelKey) })}
+                    onClick={() => setSort((current) => nextLibrarySort(current, key))}
+                  >
+                    {t(labelKey)}
+                    {sort.key === key ? (
+                      sort.direction === "asc" ? (
+                        <ArrowUpIcon className="size-2.5" />
+                      ) : (
+                        <ArrowDownIcon className="size-2.5" />
+                      )
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
               <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
                 {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
@@ -648,59 +514,32 @@ export function LibraryPanel({
                 {t("workspace:librarySearching")}
               </p>
             ) : emptyLibrary ? (
-              <PanelStateMessage density="compact" fill="flex">
-                {query || typeFilter !== "all" ? (
+              <PanelStateMessage density="compact" fill="flex" className="min-h-24">
+                {narrowed ? (
                   <p>{t("workspace:noFilesMatch")}</p>
                 ) : (
                   <p>{t("workspace:noFilesYetAddDocumentsOrArtifactsForThis")}</p>
                 )}
               </PanelStateMessage>
             ) : viewMode === "grid" ? (
-              <div className="grid grid-cols-2 gap-1 p-1">
+              <div className="grid grid-cols-2 gap-2">
                 {rows.map((row) => (
-                  <LibraryGridTile
-                    key={row.entry.relativePath}
-                    row={row}
-                    deliveryTitle={
-                      row.entry.kind === "directory"
-                        ? deliveryTitles.get(row.entry.relativePath)
-                        : undefined
-                    }
-                    renaming={renameTarget === row.entry.relativePath}
-                    renameDraft={renameDraft}
-                    onRenameDraftChange={setRenameDraft}
-                    onRenameCommit={() => void commitRename()}
-                    onRenameCancel={() => setRenameTarget(null)}
-                    onOpen={handleEntryClick}
-                    onContextMenu={handleContextMenu}
-                  />
+                  <LibraryGridTile key={row.entry.relativePath} {...entryProps(row, "files")} />
                 ))}
               </div>
             ) : (
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col">
                 {rows.map((row) => (
                   <LibraryListRow
                     key={row.entry.relativePath}
-                    row={row}
-                    deliveryTitle={
-                      row.entry.kind === "directory"
-                        ? deliveryTitles.get(row.entry.relativePath)
-                        : undefined
-                    }
+                    {...entryProps(row, "files")}
                     expanded={expandedDirectories.has(row.entry.relativePath)}
-                    renaming={renameTarget === row.entry.relativePath}
-                    renameDraft={renameDraft}
-                    onRenameDraftChange={setRenameDraft}
-                    onRenameCommit={() => void commitRename()}
-                    onRenameCancel={() => setRenameTarget(null)}
-                    onOpen={handleEntryClick}
-                    onContextMenu={handleContextMenu}
                   />
                 ))}
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );
@@ -711,7 +550,9 @@ export function LibraryPanel({
         open={open}
         variant={variant}
         className="left-0 items-end"
-        cardClassName={cn(fullHeight ? "h-full w-[48rem] max-w-full" : "w-72 max-h-[70%]")}
+        cardClassName={cn(
+          fullHeight ? "h-full w-[48rem] max-w-full" : "w-[22rem] max-w-full max-h-[85%]",
+        )}
       >
         {content}
       </SidePanelOverlay>
@@ -740,7 +581,7 @@ export function LibraryPanel({
             <Button
               size="sm"
               variant="destructive"
-              disabled={library.busy}
+              disabled={busy}
               onClick={() => void confirmDelete()}
             >
               {t("computer:detail_delete")}
@@ -749,131 +590,5 @@ export function LibraryPanel({
         </AlertDialogPopup>
       </AlertDialog>
     </>
-  );
-}
-
-function LibraryListRow(props: {
-  row: LibraryRow;
-  deliveryTitle: string | undefined;
-  expanded: boolean;
-  renaming: boolean;
-  renameDraft: string;
-  onRenameDraftChange: (value: string) => void;
-  onRenameCommit: () => void;
-  onRenameCancel: () => void;
-  onOpen: (entry: LibraryEntry) => void;
-  onContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLElement>) => void;
-}) {
-  const { t, formatLocale } = useTranslation();
-
-  const { entry, depth } = props.row;
-  return (
-    <div
-      className="grid grid-cols-[1fr_auto] items-center gap-1"
-      style={{ paddingLeft: depth * 14 }}
-    >
-      {props.renaming ? (
-        <div className="flex items-center gap-1 px-1 py-0.5">
-          <Input
-            autoFocus
-            value={props.renameDraft}
-            aria-label={t("workspace:rename2", { value0: entry.name })}
-            className="h-6 flex-1 text-ui"
-            onChange={(event) => props.onRenameDraftChange(event.target.value)}
-            onKeyDown={(event) => {
-              // An IME composing text owns Enter.
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
-              if (event.key === "Escape") props.onRenameCancel();
-            }}
-            onBlur={props.onRenameCommit}
-          />
-        </div>
-      ) : (
-        <button
-          type="button"
-          className={fileRowClassName(false, "h-8 px-2")}
-          title={entry.relativePath}
-          onClick={() => props.onOpen(entry)}
-          onContextMenu={(event) => props.onContextMenu(entry, event)}
-        >
-          {entry.kind === "directory" ? (
-            <DisclosureChevron open={props.expanded} className="size-3 shrink-0 opacity-70" />
-          ) : null}
-          <FileEntryIcon
-            pathValue={entry.name}
-            kind={entry.kind}
-            expanded={props.expanded}
-            className="size-3.5 shrink-0 opacity-75"
-          />
-          <span className="min-w-0 truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
-        </button>
-      )}
-      <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-        {entry.kind === "file"
-          ? t("common:symbol9", {
-              value0: formatBytes(entry.sizeBytes),
-              value1: formatRelativeTime(entry.modifiedAt, undefined, formatLocale),
-            })
-          : ""}
-      </span>
-    </div>
-  );
-}
-
-function LibraryGridTile(props: {
-  row: LibraryRow;
-  deliveryTitle: string | undefined;
-  renaming: boolean;
-  renameDraft: string;
-  onRenameDraftChange: (value: string) => void;
-  onRenameCommit: () => void;
-  onRenameCancel: () => void;
-  onOpen: (entry: LibraryEntry) => void;
-  onContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLElement>) => void;
-}) {
-  const { t } = useTranslation();
-
-  const { entry, depth } = props.row;
-  if (props.renaming) {
-    return (
-      <div className="col-span-2 flex items-center gap-1 px-1 py-0.5">
-        <Input
-          autoFocus
-          value={props.renameDraft}
-          aria-label={t("workspace:rename2", { value0: entry.name })}
-          className="h-6 flex-1 text-ui"
-          onChange={(event) => props.onRenameDraftChange(event.target.value)}
-          onKeyDown={(event) => {
-            // An IME composing text owns Enter.
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
-            if (event.key === "Escape") props.onRenameCancel();
-          }}
-          onBlur={props.onRenameCommit}
-        />
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={cn(fileRowClassName(false, "h-9 px-2"), depth > 0 && "col-start-auto")}
-      title={entry.relativePath}
-      onClick={() => props.onOpen(entry)}
-      onContextMenu={(event) => props.onContextMenu(entry, event)}
-    >
-      <FileEntryIcon
-        pathValue={entry.name}
-        kind={entry.kind}
-        className="size-4 shrink-0 opacity-80"
-      />
-      <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
-        <span className="w-full truncate font-medium">{props.deliveryTitle ?? entry.name}</span>
-        {depth > 0 ? (
-          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            {entry.relativePath}
-          </span>
-        ) : null}
-      </span>
-    </button>
   );
 }

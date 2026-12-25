@@ -1,8 +1,8 @@
 import {
   DEFAULT_PROJECT_AGENT_LIMITS,
   NEW_HUB_MAX_CONCURRENT_WORKERS,
+  type HubUsageThread,
   type ModelSelection,
-  PROJECT_AGENT_RESERVED_PATHS,
   type ProviderKind,
   type ProjectAgentConfig,
   type ProjectAgentConfigureInput,
@@ -12,17 +12,40 @@ import {
 import { MEMORY_NOTES_DOCUMENT_PREFIX } from "@synara/shared/projectAgent";
 
 import { isDefaultGroupCoordinatorName } from "../../../lib/groupCoordinatorName";
-import { deepEqualJson } from "../../../storeNormalization";
 
-export const GROUP_SETTINGS_SECTIONS = ["general", "memory", "environment", "plugins"] as const;
+export const GROUP_SETTINGS_SECTIONS = [
+  "general",
+  "memory",
+  "environment",
+  "usage",
+  "plugins",
+  "advanced",
+] as const;
 export type GroupSettingsSection = (typeof GROUP_SETTINGS_SECTIONS)[number];
 
-export const GROUP_SETTINGS_SECTION_LABELS: Record<GroupSettingsSection, string> = {
-  general: "General",
-  memory: "Memory",
-  environment: "Environment",
-  plugins: "Plugins",
-};
+export const GROUP_ONBOARDING_SECTIONS: ReadonlyArray<GroupSettingsSection> = [
+  "general",
+  "memory",
+  "environment",
+  "plugins",
+];
+
+export const GROUP_SETTINGS_SECTION_LABEL_KEYS = {
+  general: "workspace:hubSettingsGeneral",
+  memory: "workspace:hubMemory",
+  environment: "workspace:hubSettingsEnvironment",
+  usage: "workspace:hubSettingsUsage",
+  plugins: "common:plugin_pluginsTab",
+  advanced: "workspace:hubSettingsAdvanced",
+} as const satisfies Record<GroupSettingsSection, string>;
+
+export const HUB_TEXT_FIELD_SECTIONS = {
+  name: "general",
+  instructions: "general",
+  goal: "memory",
+  libraryPath: "environment",
+  libraryRemoteUrl: "environment",
+} as const satisfies Record<string, GroupSettingsSection>;
 
 export const GROUP_NAME_MAX_CHARS = 160;
 export const GROUP_GOAL_MAX_CHARS = 8_000;
@@ -124,29 +147,6 @@ export function buildGroupSettingsBaseline(input: {
   };
 }
 
-function settingsConfigFields(config: ProjectAgentConfig) {
-  const {
-    revision: _revision,
-    updatedAt: _updatedAt,
-    pausedAt: _pausedAt,
-    archivedAt: _archivedAt,
-    pausedAutomationIds: _pausedAutomationIds,
-    linkedProjectIds: _linkedProjectIds,
-    ...settings
-  } = config;
-  return settings;
-}
-
-export function rebaseGroupSettingsBaseline(
-  baseline: GroupSettingsBaseline,
-  next: ProjectAgentConfig | null,
-): GroupSettingsBaseline {
-  if (!baseline.config || !next || next.revision <= baseline.config.revision) return baseline;
-  return deepEqualJson(settingsConfigFields(baseline.config), settingsConfigFields(next))
-    ? { ...baseline, config: next }
-    : baseline;
-}
-
 export function groupSettingsDirtySections(
   draft: GroupSettingsDraft,
   baseline: GroupSettingsDraft,
@@ -155,7 +155,6 @@ export function groupSettingsDirtySections(
   if (
     draft.name.trim() !== baseline.name.trim() ||
     draft.icon !== baseline.icon ||
-    draft.goal !== baseline.goal ||
     draft.coordinatorIcon !== baseline.coordinatorIcon ||
     draft.coordinatorColor !== baseline.coordinatorColor ||
     !modelSelectionsEqual(draft.coordinatorModelSelection, baseline.coordinatorModelSelection) ||
@@ -164,7 +163,7 @@ export function groupSettingsDirtySections(
   ) {
     dirty.add("general");
   }
-  if (draft.autoMemoryEnabled !== baseline.autoMemoryEnabled) {
+  if (draft.goal !== baseline.goal || draft.autoMemoryEnabled !== baseline.autoMemoryEnabled) {
     dirty.add("memory");
   }
   if (
@@ -348,21 +347,23 @@ export function memoryNoteDocumentPath(note: string, now = new Date()): string {
   return `${MEMORY_NOTES_DOCUMENT_PREFIX}${timestamp}-${slug}.md`;
 }
 
-export const GROUP_SEED_DOCUMENT_PATHS: ReadonlySet<string> = new Set([
-  ...PROJECT_AGENT_RESERVED_PATHS,
-  "docs/project-bot.md",
-]);
+export interface HubUsageSummary {
+  readonly totalTokens: number | null;
+  readonly coordinatorTokens: number | null;
+  readonly coordinatorShare: number | null;
+  readonly unreportedThreads: number;
+}
 
-export function isGroupOnboardingDiscardable(input: {
-  readonly threadIndexCount: number;
-  readonly sidebarThreadCount: number;
-  readonly linkedProjectIds: ReadonlyArray<string> | undefined;
-  readonly documentPaths: ReadonlyArray<string>;
-}): boolean {
-  return (
-    input.threadIndexCount === 0 &&
-    input.sidebarThreadCount === 0 &&
-    (input.linkedProjectIds ?? []).length === 0 &&
-    input.documentPaths.every((path) => GROUP_SEED_DOCUMENT_PATHS.has(path))
-  );
+export function summarizeHubUsage(threads: ReadonlyArray<HubUsageThread>): HubUsageSummary {
+  const reported = threads.flatMap((thread) => (thread.tokens === null ? [] : [thread.tokens]));
+  const totalTokens =
+    reported.length === 0 ? null : reported.reduce((total, tokens) => total + tokens, 0);
+  const coordinatorTokens = threads.find((thread) => thread.role === "coordinator")?.tokens ?? null;
+  return {
+    totalTokens,
+    coordinatorTokens,
+    coordinatorShare:
+      coordinatorTokens === null || !totalTokens ? null : coordinatorTokens / totalTokens,
+    unreportedThreads: threads.length - reported.length,
+  };
 }

@@ -279,8 +279,10 @@ describe("SidebarGroupsSurface", () => {
       }));
       if (retry) harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
       await page.getByRole("button", { name: "New hub", exact: true }).click();
-      await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
-      await page.getByRole("textbox", { name: "Goal (optional)" }).fill("Ship the guide");
+      await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
+      await page
+        .getByRole("textbox", { name: "What do you want to work on?" })
+        .fill("Ship the guide");
       await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
       await page.getByRole("button", { name: "Create hub" }).click();
       if (retry) {
@@ -319,10 +321,10 @@ describe("SidebarGroupsSurface", () => {
     }));
     harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
     await page.getByRole("button", { name: "New hub", exact: true }).click();
-    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+    await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
     await page.getByRole("button", { name: "Create hub" }).click();
     await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
-    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas Docs");
+    await page.getByRole("textbox", { name: "Name" }).fill("Atlas Docs");
     await page.getByRole("button", { name: "Create hub" }).click();
     await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
 

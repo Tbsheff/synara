@@ -156,11 +156,19 @@ export const makeHubWorkRepository = Effect.gen(function* () {
         )
         .pipe(Effect.mapError(storageError)),
 
-    list: (projectId) =>
-      sql<RecordRow>`
+    list: (projectId, options) =>
+      (options
+        ? sql<RecordRow>`
+        SELECT record_json AS "recordJson" FROM project_agent_work_items
+        WHERE project_id = ${projectId}
+        ORDER BY state IN ('working','waiting','starting','queued','idle') DESC, sequence DESC
+        LIMIT ${options.recentLimit}
+      `
+        : sql<RecordRow>`
       SELECT record_json AS "recordJson" FROM project_agent_work_items
       WHERE project_id = ${projectId} ORDER BY sequence
-    `.pipe(Effect.flatMap(decodeRows), Effect.mapError(storageError)),
+    `
+      ).pipe(Effect.flatMap(decodeRows), Effect.mapError(storageError)),
 
     listByScope: (projectId, scopeKey) => readScope(projectId, scopeKey),
 
@@ -223,6 +231,14 @@ export const makeHubWorkRepository = Effect.gen(function* () {
                 WHERE linked.project_id = queued.project_id
                   AND linked.linked_project_id = json_extract(queued.record_json, '$.targetProjectId')
               )
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(queued.record_json, '$.dependencyIds') dependency
+              LEFT JOIN project_agent_work_items prerequisite
+                ON prerequisite.work_item_id = dependency.value
+                AND prerequisite.project_id = queued.project_id
+                AND prerequisite.scope_key = queued.scope_key
+              WHERE prerequisite.state IS NOT 'completed'
             )
             AND ${availableCapacity}
           ORDER BY queued.sequence LIMIT 1

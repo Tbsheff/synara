@@ -29,11 +29,15 @@ Choose the count in the chat header to open **Activity**. Start with **Waiting o
 
 Open **Context** to edit instructions, read decisions and the playbook, or find linked repositories. **Include extra thread notes** controls additional context. The shared memory index stays available either way.
 
+Synara uses the current message, assigned task and goal to choose excerpts for a 32,000-character Hub packet, with active work first. Read the source document for full text when you see `[truncated]`. Ask the coordinator explicitly to record a decision. Routine worker updates stay in progress and reports.
+
 Use **Hub settings → Memory** to edit instructions, inspect `MEMORY.md`, and add or remove memory notes. Workers receive shared instructions and memory; coordinator planning and monitoring stay with the coordinator. Linked repositories determine where the coordinator can start repository work. It cannot steer unrelated chats just because they share a linked repository.
 
 ## Keep deliverables in the Library
 
 Open **Library** from **Context** or the chat header. Search finds paths inside unopened folders. Use **Load more results** for the next page. A notice appears if the search is incomplete or limited to loaded folders. Upload files, preview documents, filter and search, or expand the panel for reading. Library changes are versioned in Git. **History → Restore** recovers an earlier version or deleted file.
+
+For a managed local Library with no remote, each managed worker gets its own output folder in its turn instructions. After a successful turn, Synara collects up to 32 finished `.md`, `.txt` or `.csv` files (2 MiB each) from that folder and stores them under the worker ID. It does not scan the rest of the workspace. Workers use the Library tool for other formats, folders or destinations. Keep credentials and private data out of deliverables.
 
 For a remote backup, configure **Environment → Library hosting → Git remote** and **Push on change**. Configure working Git credentials first: background pushes are non-interactive. Inspect **Pushed**, **Not pushed yet**, or **Push failed** rather than assuming a local write reached the remote.
 
@@ -56,3 +60,19 @@ A task accepted into the Hub queue inherits the coordinator's access mode unless
 Delegated work retains the original human request and attachment references alongside the coordinator's brief. Keep source messages and their files until queued tasks start. A stable task key identifies each decision: retries and wakes reuse it instead of creating duplicate workers; a different plan under that key is refused.
 
 Workers receive shared instructions and memory, while coordinator-only playbooks, monitoring rules and reports stay with the coordinator. Context labels identify human instructions, server state, Hub records and other agents' reports. Only the user grants authority for external actions. Ordinary follow-ups **queue** after the current turn; **steer** is for an immediate correction and can interrupt where native steering is unavailable. Non-Git workers can complete normally, and pausing/resuming a Hub no longer strands a settings save.
+
+## Task dependencies and recovery
+
+A coordinator can make a task depend on earlier tasks in the same plan. Independent tasks start while a prerequisite runs. If a prerequisite fails or is cancelled, its dependents fail before they start. A dependency controls start order only, so set the base branch separately when work needs another task's changes.
+
+Automatic recovery is limited to two attempts per worker. A refusal stops further attempts and asks for you. Approval and input requests always need a person.
+
+## Quiet threads and pull requests
+
+Synara archives a worker thread after seven days without activity. It keeps threads that are working, waiting on you, scheduled, or linked to an open pull request. Restore an archived thread at any time.
+
+When a worker creates or links its own pull request, Synara watches it. Failed checks and new review comments from people with repository access go back to that worker. Pull requests linked more than 24 hours before the watch starts are not picked up. Synara never merges the pull request.
+
+## Messages between Hubs
+
+A coordinator can send a message to another Hub's coordinator. The first message waits for you: a card shows the exact text with **Allow once**, **Always allow** and **Deny**. The other coordinator reads it as information, not as your instructions.
