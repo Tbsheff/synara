@@ -309,7 +309,6 @@ function UnifiedHubProjectPanelHarness({
                   isCoordinatorThreadActive
                   onOpenCoordinator={() => {}}
                   onOpenThread={onOpenThread}
-                  onOpenLibrary={() => {}}
                   onOpenThreadSplit={() => {}}
                   onOpenAutomation={() => {}}
                   onClose={() => setGroupPanelClosed(HUB_PROJECT_ID, true)}
@@ -996,7 +995,7 @@ describe("RightDock unified Hub sidebar", () => {
         'button[title="Audit unified sidebar layout"]',
       );
       if (hiddenThreadRow) {
-        expect(window.getComputedStyle(hiddenThreadRow).visibility).toBe("hidden");
+        await expect.poll(() => window.getComputedStyle(hiddenThreadRow).visibility).toBe("hidden");
       }
 
       await page.getByTestId("hub-panel-tab-threads").click();

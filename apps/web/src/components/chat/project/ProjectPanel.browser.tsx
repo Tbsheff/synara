@@ -185,7 +185,6 @@ function panelProps(): React.ComponentProps<typeof ProjectPanel> {
     defaultModelSelection: { provider: "codex", model: "gpt-5-codex" },
     onOpenCoordinator: vi.fn(),
     onOpenThread: vi.fn(),
-    onOpenLibrary: vi.fn(),
     onOpenThreadSplit: vi.fn(),
     onOpenAutomation: vi.fn(),
     onClose: vi.fn(),
@@ -401,7 +400,7 @@ describe("ProjectPanel polished sections", () => {
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     const library = page.getByTestId("hub-context-library");
-    await expect.element(library.getByText("Library", { exact: true })).toBeVisible();
+    await expect.element(library.getByRole("button", { name: "Edit instructions" })).toBeVisible();
     const memory = page.getByRole("button", { name: "Memory" }).element();
     expect(library.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
       memory.getBoundingClientRect().top,
@@ -887,6 +886,8 @@ describe("ProjectPanel polished sections", () => {
     listArtifacts([]);
   });
 
+  const INITIAL_INSTRUCTION_READS = ["instructions card", "inline editor"].length;
+
   function makeDocumentRead(content: string, revision: number) {
     return {
       head: {
@@ -911,7 +912,9 @@ describe("ProjectPanel polished sections", () => {
         return Promise.resolve(makeDocumentRead("", 1));
       }
       reads += 1;
-      return reads === 1 ? Promise.resolve(makeDocumentRead("A", 1)) : delayedRefresh.promise;
+      return reads <= INITIAL_INSTRUCTION_READS
+        ? Promise.resolve(makeDocumentRead("A", 1))
+        : delayedRefresh.promise;
     });
 
     await renderPanel();
@@ -921,7 +924,7 @@ describe("ProjectPanel polished sections", () => {
 
     await page.getByRole("tab", { name: /^Threads/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
-    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(reads).toBe(INITIAL_INSTRUCTION_READS + 1));
 
     (textarea.element() as HTMLTextAreaElement).focus();
     delayedRefresh.resolve(makeDocumentRead("B", 2));
@@ -982,7 +985,9 @@ describe("ProjectPanel polished sections", () => {
         return Promise.resolve(makeDocumentRead("", 1));
       }
       reads += 1;
-      return reads === 1 ? Promise.resolve(makeDocumentRead("A", 1)) : lateRead.promise;
+      return reads <= INITIAL_INSTRUCTION_READS
+        ? Promise.resolve(makeDocumentRead("A", 1))
+        : lateRead.promise;
     });
     harness.api.projectAgent.writeDocument.mockImplementation(
       async (input: { logicalPath: string; content: string; expectedRevision?: number }) => {
@@ -1002,7 +1007,7 @@ describe("ProjectPanel polished sections", () => {
 
     await page.getByRole("tab", { name: /^Threads/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
-    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(reads).toBe(INITIAL_INSTRUCTION_READS + 1));
 
     await textarea.fill("B");
     (textarea.element() as HTMLTextAreaElement).blur();
@@ -1018,5 +1023,23 @@ describe("ProjectPanel polished sections", () => {
     (textarea.element() as HTMLTextAreaElement).blur();
     await vi.waitFor(() => expect(writes.length).toBe(2));
     expect(writes[1]).toEqual({ content: "C", expectedRevision: 2 });
+  });
+
+  it("follows instructions that were saved outside this editor", async () => {
+    let saved = makeDocumentRead("A", 1);
+    harness.api.projectAgent.readDocument.mockImplementation((input?: { logicalPath: string }) =>
+      Promise.resolve(input?.logicalPath === "instructions.md" ? saved : makeDocumentRead("", 1)),
+    );
+    await renderPanel();
+    await page.getByRole("tab", { name: "Context" }).click();
+    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    await expect.element(textarea).toHaveValue("A");
+
+    saved = makeDocumentRead("Saved from the card", 2);
+    for (const notify of harness.projectAgentListeners) {
+      notify({ type: "document-head-updated", head: saved.head });
+    }
+
+    await expect.element(textarea).toHaveValue("Saved from the card");
   });
 });

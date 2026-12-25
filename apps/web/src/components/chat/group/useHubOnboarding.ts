@@ -15,7 +15,6 @@ import type { HubTextFieldControl } from "./GroupTextFieldFrame";
 import {
   buildGroupSettingsBaseline,
   groupSettingsDirtySections,
-  isGroupOnboardingDiscardable,
   resolveSaveAttemptRequestId,
   saveAttemptFingerprint,
   saveGroupSettings,
@@ -37,7 +36,6 @@ export function useHubOnboarding(props: {
   readonly projectName: string;
   readonly defaultModelSelection: ModelSelection | null;
   readonly importedInstructions?: string | undefined;
-  readonly allowDiscard?: boolean | undefined;
   readonly agent: ReturnType<typeof useProjectAgent>;
   readonly onOpenChange: (open: boolean) => void;
   readonly onSaved?: ((overview: ProjectAgentOverview) => void) | undefined;
@@ -60,9 +58,6 @@ export function useHubOnboarding(props: {
   const [baseline, setBaseline] = useState<GroupSettingsBaseline | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
-  const [discardError, setDiscardError] = useState<string | null>(null);
-  const [discarding, setDiscarding] = useState(false);
   const failedAttemptRef = useRef<{ requestId: string; fingerprint: string } | null>(null);
   const openRef = useRef(false);
   const seededNameRef = useRef(props.projectName);
@@ -179,59 +174,6 @@ export function useHubOnboarding(props: {
           autosave: null,
         };
 
-  const requestClose = () => {
-    if (props.allowDiscard !== true) {
-      props.onOpenChange(false);
-      return;
-    }
-    const projectAgent = readNativeApi()?.projectAgent;
-    const sidebarThreadCount = Object.values(useStore.getState().sidebarThreadSummaryById).filter(
-      (summary) => summary?.projectId === props.projectId,
-    ).length;
-    void (async () => {
-      let empty = false;
-      try {
-        if (projectAgent) {
-          const [overview, index, docs] = await Promise.all([
-            projectAgent.getOverview({ projectId: props.projectId }),
-            projectAgent.listThreadIndex({ projectId: props.projectId }),
-            projectAgent.listDocuments({ projectId: props.projectId }),
-          ]);
-          empty = isGroupOnboardingDiscardable({
-            threadIndexCount: index.threads.length,
-            sidebarThreadCount,
-            linkedProjectIds: overview.linkedProjectIds,
-            documentPaths: docs.documents.map((doc) => doc.logicalPath),
-          });
-        }
-      } catch {
-        empty = false;
-      }
-      if (empty) {
-        setDiscardError(null);
-        setDiscardConfirmOpen(true);
-      } else {
-        props.onOpenChange(false);
-      }
-    })();
-  };
-
-  const confirmDiscard = async () => {
-    if (discarding) return;
-    setDiscarding(true);
-    setDiscardError(null);
-    const result = await agent.deleteGroup(props.projectId, props.projectName, {
-      requireEmpty: true,
-    });
-    setDiscarding(false);
-    if (result === null) {
-      setDiscardError(t("settings:couldNotDeleteThisHubTryAgainFromThe"));
-      return;
-    }
-    setDiscardConfirmOpen(false);
-    props.onOpenChange(false);
-  };
-
   return {
     draft,
     unsavedSections:
@@ -241,13 +183,5 @@ export function useHubOnboarding(props: {
     creating,
     createError,
     create: handleCreate,
-    requestClose,
-    discard: {
-      open: discardConfirmOpen,
-      busy: discarding,
-      error: discardError,
-      confirm: confirmDiscard,
-      dismiss: () => setDiscardConfirmOpen(false),
-    },
   };
 }

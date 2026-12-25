@@ -164,6 +164,54 @@ it("creates a hub with a repository, files and a folder", async () => {
   ]);
 });
 
+it("refuses more files than the Library takes at a time and keeps the earlier choice", async () => {
+  await openFilledDialog();
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add folder"]')!;
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: Array.from({ length: 1_001 }, (_, index) => folderFile(`big/${index}.txt`, "")),
+  });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("You picked 1,001 files. Add up to 1,000 at a time.");
+  expect(page.getByText("big/0.txt").elements()).toHaveLength(0);
+
+  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  await expect.element(page.getByText("goals.txt")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Remove web-shop" })).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it.each([
+  [
+    "names one file over the file limit and adds the rest",
+    [26],
+    "0.bin is over the 25.0 MB file limit, so it was not added.",
+    true,
+  ],
+  [
+    "refuses files that are over the total limit together",
+    Array.from({ length: 83 }, () => 25),
+    "You can add up to 2.0 GB at a time.",
+    false,
+  ],
+] as const)("%s", async (_name, megabytes, message, addsSmallFile) => {
+  await openFilledDialog();
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add files"]')!;
+  const large = megabytes.map((size, index) =>
+    Object.defineProperty(new File([], `${index}.bin`), "size", { value: size * 1024 * 1024 }),
+  );
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [...large, new File(["goals"], "goals.txt")],
+  });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect.element(page.getByRole("alert")).toHaveTextContent(message);
+  expect(page.getByText("goals.txt").elements()).toHaveLength(addsSmallFile ? 1 : 0);
+  expect(page.getByText("0.bin", { exact: true }).elements()).toHaveLength(0);
+});
+
 it("keeps the hub when an upload fails and retries only that file", async () => {
   failingUploads.add("goals.txt");
   const { onCreated, onOpenChange } = await openFilledDialog();

@@ -57,7 +57,7 @@ export function LibraryPanelHeader(props: {
   readonly onSearchOpenChange: (open: boolean) => void;
   readonly onShowHistory: () => void;
   readonly fullHeight: boolean;
-  readonly onFullHeightChange: (fullHeight: boolean) => void;
+  readonly onFullHeightChange: ((fullHeight: boolean) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -143,18 +143,22 @@ export function LibraryPanelHeader(props: {
               <MenuItem onClick={props.onShowHistory}>{t("workspace:libraryHistory")}</MenuItem>
             </ComposerPickerMenuPopup>
           </Menu>
-          <IconButton
-            type="button"
-            label={props.fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")}
-            tooltip={props.fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
-            onClick={() => props.onFullHeightChange(!props.fullHeight)}
-          >
-            {props.fullHeight ? (
-              <PanelCollapseIcon className="size-3.5" />
-            ) : (
-              <PanelExpandIcon className="size-3.5" />
-            )}
-          </IconButton>
+          {props.onFullHeightChange ? (
+            <IconButton
+              type="button"
+              label={
+                props.fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")
+              }
+              tooltip={props.fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
+              onClick={() => props.onFullHeightChange?.(!props.fullHeight)}
+            >
+              {props.fullHeight ? (
+                <PanelCollapseIcon className="size-3.5" />
+              ) : (
+                <PanelExpandIcon className="size-3.5" />
+              )}
+            </IconButton>
+          ) : null}
           <IconButton
             type="button"
             label={t("workspace:closeLibrary")}

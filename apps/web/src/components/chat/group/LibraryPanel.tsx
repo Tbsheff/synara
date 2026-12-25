@@ -54,6 +54,7 @@ export interface LibraryPanelProps {
   memberThreadIds?: readonly string[];
   projectId: ProjectId | null;
   onClose: () => void;
+  readonly fixedHeight?: boolean;
 }
 
 type LibraryArea = "pins" | "files";
@@ -64,6 +65,7 @@ export function LibraryPanel({
   projectId,
   memberThreadIds,
   onClose,
+  fixedHeight,
 }: LibraryPanelProps) {
   const { t } = useTranslation();
 
@@ -359,7 +361,7 @@ export function LibraryPanel({
         onSearchOpenChange={setSearchOpen}
         onShowHistory={() => void showLibraryHistory()}
         fullHeight={fullHeight}
-        onFullHeightChange={setFullHeight}
+        onFullHeightChange={fixedHeight ? undefined : setFullHeight}
         onClose={onClose}
       />
       <input

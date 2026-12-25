@@ -26,9 +26,11 @@ interface DeletableHub {
 export function HubDeleteDialog({
   hub,
   onClose,
+  onDeleted,
 }: {
   readonly hub: DeletableHub | null;
   readonly onClose: () => void;
+  readonly onDeleted?: (() => void) | undefined;
 }) {
   const [deleting, setDeleting] = useState(false);
   return (
@@ -46,6 +48,7 @@ export function HubDeleteDialog({
             deleting={deleting}
             onDeletingChange={setDeleting}
             onClose={onClose}
+            onDeleted={onDeleted}
           />
         ) : null}
       </AlertDialogPopup>
@@ -58,23 +61,26 @@ function HubDeleteForm({
   deleting,
   onDeletingChange,
   onClose,
+  onDeleted,
 }: {
   readonly hub: DeletableHub;
   readonly deleting: boolean;
   readonly onDeletingChange: (deleting: boolean) => void;
   readonly onClose: () => void;
+  readonly onDeleted: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
   const [confirmName, setConfirmName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const nameMatches = confirmName === hub.name;
+  const typedName = confirmName.trim();
+  const nameMatches = typedName.length > 0 && typedName === hub.name.trim();
 
   const deleteHub = async () => {
     const session = readHostSession();
     if (!session || !nameMatches || deleting) return;
     onDeletingChange(true);
     setError(null);
-    const input = { requestId: crypto.randomUUID(), projectId: hub.id, confirmName };
+    const input = { requestId: crypto.randomUUID(), projectId: hub.id, confirmName: typedName };
     const attempt = await session
       .call((api) => api.projectAgent.deleteGroup(input))
       .then(
@@ -94,6 +100,7 @@ function HubDeleteForm({
       ...(notice ? { description: notice.description, data: { copyItems: notice.copyItems } } : {}),
     });
     onClose();
+    onDeleted?.();
   };
 
   return (

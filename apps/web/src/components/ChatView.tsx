@@ -730,7 +730,6 @@ interface ChatViewProps {
     readonly onOpenChange: (open: boolean) => void;
     readonly onScratchpadSurfaceChange?: (surface: "environment" | "library" | null) => void;
   };
-  requestedLibrarySeq?: number;
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
   renderPendingApproval?: (input: ChatPendingApprovalSlotInput) => ReactNode;
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
@@ -930,7 +929,6 @@ const ChatView = memo(function ChatView({
   openHubWorkerThreadId,
   requestedHubPanelTab,
   externalProjectPanel,
-  requestedLibrarySeq,
   renderTranscript,
   renderPendingApproval,
   renderHubApprovals,
@@ -3641,8 +3639,6 @@ const ChatView = memo(function ChatView({
     lastRequestedHubPanelTabSeqRef.current = requestedHubPanelTab.seq;
     setProjectFromAuxiliary(true);
   }, [hubWorkerPaneOpen, projectPanelEnabled, requestedHubPanelTab, setProjectFromAuxiliary]);
-  const libraryReturnHub = useRef<ProjectId | null>(null);
-  const lastRequestedLibrarySeqRef = useRef<number | null>(requestedLibrarySeq ?? null);
   const setLibraryFromAuxiliary = useCallback(
     (open: boolean) => {
       if (open) {
@@ -3680,18 +3676,6 @@ const ChatView = memo(function ChatView({
     externalProjectPanel,
     rightDockOpen,
   ]);
-  useEffect(() => {
-    if (
-      requestedLibrarySeq === undefined ||
-      requestedLibrarySeq === 0 ||
-      lastRequestedLibrarySeqRef.current === requestedLibrarySeq
-    ) {
-      return;
-    }
-    lastRequestedLibrarySeqRef.current = requestedLibrarySeq;
-    libraryReturnHub.current = activeProjectId;
-    setLibraryFromAuxiliary(true);
-  }, [activeProjectId, requestedLibrarySeq, setLibraryFromAuxiliary]);
   useEffect(() => {
     if (!externalProjectPanel?.onScratchpadSurfaceChange) {
       return;
@@ -6710,7 +6694,6 @@ const ChatView = memo(function ChatView({
     ? {
         open: externalProjectPanelManaged ? externalProjectPanel.open : projectPanelVisible,
         onOpenChange: (open: boolean) => {
-          libraryReturnHub.current = null;
           if (externalProjectPanel) {
             if (open) {
               chooseAuxiliarySurface(null);
@@ -6729,10 +6712,7 @@ const ChatView = memo(function ChatView({
   const libraryHeaderState = projectPanelEnabled
     ? {
         open: libraryPanelVisible,
-        onOpenChange: (open: boolean) => {
-          libraryReturnHub.current = null;
-          setLibraryFromAuxiliary(open);
-        },
+        onOpenChange: setLibraryFromAuxiliary,
       }
     : null;
   const showComposerLiveChangesHeader = latestTurnLive && activeTurnLiveDiffState.hasChanges;
@@ -7953,10 +7933,6 @@ const ChatView = memo(function ChatView({
           {projectPanelEnabled && !externalProjectPanelManaged ? (
             <ProjectPanel
               key={String(activeProjectId)}
-              onOpenLibrary={() => {
-                libraryReturnHub.current = activeProjectId;
-                setLibraryFromAuxiliary(true);
-              }}
               open={projectPanelVisible}
               variant={environmentOverlayVariant}
               projectId={activeProjectId}
@@ -8027,21 +8003,7 @@ const ChatView = memo(function ChatView({
                 open={libraryPanelVisible}
                 variant={environmentOverlayVariant}
                 projectId={activeProjectId}
-                onClose={() => {
-                  if (externalProjectPanel?.onScratchpadSurfaceChange) {
-                    setLibraryFromAuxiliary(false);
-                  } else if (libraryReturnHub.current === activeProjectId) {
-                    if (externalProjectPanel) {
-                      chooseAuxiliarySurface(null);
-                      externalProjectPanel.onOpenChange(true);
-                    } else {
-                      setProjectFromAuxiliary(true);
-                    }
-                  } else {
-                    setLibraryFromAuxiliary(false);
-                  }
-                  libraryReturnHub.current = null;
-                }}
+                onClose={() => setLibraryFromAuxiliary(false)}
               />
             </Suspense>
           ) : null}

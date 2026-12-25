@@ -2,14 +2,6 @@ import type { HubNotificationSettings, ProjectId } from "@synara/contracts";
 
 import { useAppSettings } from "~/appSettings";
 import { SettingsRow, SettingsSection } from "~/components/settings/SettingsPanelPrimitives";
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import { Switch } from "~/components/ui/switch";
 import { useTranslation } from "~/i18n";
 
@@ -75,29 +67,5 @@ export function GroupNotificationsSection(props: { readonly projectId: ProjectId
         </p>
       ) : null}
     </div>
-  );
-}
-
-export function HubNotificationsDialog(props: {
-  readonly projectId: ProjectId;
-  readonly projectName: string;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
-            {t("workspace:hubNotificationsFor", { hub: props.projectName })}
-          </DialogTitle>
-          <DialogDescription>{t("workspace:hubNotificationsHint")}</DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <GroupNotificationsSection projectId={props.projectId} />
-        </DialogPanel>
-      </DialogPopup>
-    </Dialog>
   );
 }

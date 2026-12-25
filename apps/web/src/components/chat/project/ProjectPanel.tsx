@@ -154,7 +154,6 @@ export interface ProjectPanelProps {
   onOpenThreadSplit: (threadId: ThreadId) => void;
   onOpenPullRequest?: ((url: string) => void) | undefined;
   onOpenAutomation: (automationId: string) => void;
-  onOpenLibrary?: (() => void) | undefined;
   onJumpToNextWaiting?: (() => void) | undefined;
   zoomed?: boolean | undefined;
   canZoom?: boolean | undefined;
@@ -1141,6 +1140,7 @@ function HubContextView({
             projectId={projectId}
             memberThreadIds={libraryThreadIds}
             onClose={onCloseLibrary}
+            fixedHeight
           />
         </Suspense>
       </div>
@@ -1259,6 +1259,9 @@ function ProjectContextFile({
     read: NonNullable<Awaited<ReturnType<typeof agent.readDocument>>>;
   } | null>(null);
   const readDocument = agent.readDocument;
+  const savedRevision =
+    agent.documents.find((document) => document.logicalPath === logicalPath)?.revision ?? 0;
+  const savedElsewhere = revision > 0 && savedRevision > revision;
 
   useEffect(() => {
     revisionRef.current = revision;
@@ -1278,7 +1281,7 @@ function ProjectContextFile({
   };
 
   useEffect(() => {
-    if (!enabled || !projectId) return;
+    if (!enabled || !projectId || (savedElsewhere && savingRef.current)) return;
     const generation = ++generationRef.current;
     pendingReadRef.current = null;
     void (async () => {
@@ -1295,7 +1298,7 @@ function ProjectContextFile({
         setConflict(cause instanceof Error ? cause.message : "Failed to load this file.");
       }
     })();
-  }, [readDocument, enabled, logicalPath, projectId]);
+  }, [readDocument, enabled, logicalPath, projectId, savedElsewhere]);
 
   useEffect(() => {
     return () => {

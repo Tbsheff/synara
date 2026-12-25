@@ -543,7 +543,7 @@ describe("LibraryPanel", () => {
     const preview = page.getByTestId("library-instructions-preview");
     await expect.element(preview).toHaveTextContent(/^Lead with the result\.$/);
     await page.getByRole("button", { name: "Edit instructions" }).click();
-    await expect.element(page.getByRole("dialog")).toHaveTextContent("Settings: memory");
+    await expect.element(page.getByRole("dialog")).toHaveTextContent("Settings: general");
 
     harness.instructions = "Ask before you publish.";
     harness.emit({

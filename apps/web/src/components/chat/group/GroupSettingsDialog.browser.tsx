@@ -95,7 +95,6 @@ vi.mock("~/components/PluginLibrary", () => ({
 import { makeProject } from "~/storeTestFixtures";
 import { useStore } from "~/store";
 
-import { HubNotificationsDialog } from "./GroupNotificationsSection";
 import { GroupSettingsDialog } from "./GroupSettingsDialog";
 
 function overview(overrides: Partial<ProjectAgentOverview> = {}): ProjectAgentOverview {
@@ -220,7 +219,7 @@ beforeEach(() => {
   api.server.updateSettings.mockImplementation(async (patch: ServerSettingsPatch) =>
     saveServerSettings(patch),
   );
-  useStore.setState({ projects: [], sidebarThreadSummaryById: {} });
+  useStore.setState(useStore.getInitialState(), true);
 });
 
 describe("GroupSettingsDialog", () => {
@@ -618,77 +617,35 @@ describe("GroupSettingsDialog", () => {
     );
   });
 
-  it("keeps the hub and closes onboarding when discard is declined", async () => {
+  it("closes onboarding on Cancel without deleting the hub", async () => {
     api.projectAgent.getOverview.mockResolvedValue(
       overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
     );
     const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
-
+    await renderDialog({ mode: "onboarding", onOpenChange });
     await page.getByRole("button", { name: "Cancel" }).click();
-    await expect.element(page.getByRole("button", { name: "Keep hub" })).toBeInTheDocument();
-
-    await page.getByRole("button", { name: "Keep hub" }).click();
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Discard this hub?"));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
     expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("discards a still-empty onboarding hub with requireEmpty", async () => {
-    api.projectAgent.getOverview.mockResolvedValue(
-      overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
-    );
+  it("deletes the hub from Advanced after its name is typed, then closes settings", async () => {
     const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
+    await renderDialog({ initialSection: "advanced", onOpenChange });
+    await page.getByRole("button", { name: "Delete hub…" }).click();
+    const dialog = page.getByRole("alertdialog");
+    const confirm = dialog.getByRole("button", { name: "Delete hub", exact: true });
+    await dialog.getByRole("textbox").fill("beta");
+    await expect.element(confirm).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
 
-    await page.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("button", { name: "Discard hub" }).click();
-
-    await vi.waitFor(() =>
-      expect(api.projectAgent.deleteGroup).toHaveBeenCalledWith(
-        expect.objectContaining({
-          projectId: PROJECT_ID,
-          confirmName: "alpha",
-          requireEmpty: true,
-        }),
-      ),
+    await page.getByRole("button", { name: "Delete hub…" }).click();
+    await dialog.getByRole("textbox").fill(" alpha ");
+    await confirm.click();
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+    expect(api.projectAgent.deleteGroup).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ projectId: PROJECT_ID, confirmName: "alpha" }),
     );
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-  });
-
-  it("never offers discard for a hub that already has threads", async () => {
-    api.projectAgent.getOverview.mockResolvedValue(
-      overview({ configured: false, config: null, coordinatorStatus: "unconfigured" }),
-    );
-    api.projectAgent.listThreadIndex.mockResolvedValue({
-      threads: [{ threadId: "worker-1" }],
-    });
-    const onOpenChange = vi.fn();
-    await renderDialog({ mode: "onboarding", allowDiscard: true, onOpenChange });
-
-    await page.getByRole("button", { name: "Cancel" }).click();
-
-    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(document.body.textContent).not.toContain("Discard this hub?");
-    expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
-  });
-});
-
-describe("HubNotificationsDialog", () => {
-  it("opens the same choices outside the settings dialog", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await render(
-      <QueryClientProvider client={queryClient}>
-        <HubNotificationsDialog
-          projectId={PROJECT_ID}
-          projectName="alpha"
-          open
-          onOpenChange={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-    await expect.element(page.getByText("Notifications for alpha")).toBeInTheDocument();
-    await page.getByRole("switch", { name: "Errors", exact: true }).click();
-    await vi.waitFor(() => expect(settings.hubs[PROJECT_ID]?.notifications.errors).toBe(false));
   });
 });

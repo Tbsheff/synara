@@ -5,8 +5,8 @@ import { useTranslation } from "~/i18n";
 import type { MovableChat } from "~/lib/chatHubMove";
 import { errorText } from "~/lib/hubActions";
 import {
+  addHubFiles,
   HubCreation,
-  hubFileItems,
   hubRepositoryItem,
   mergeHubContext,
   type CreatedHub,
@@ -141,6 +141,12 @@ function NewHubForm({
     if (attempt.result.failures.size === 0) openHub(attempt.result.hub);
   };
 
+  const addFiles = (files: Iterable<File>) => {
+    const added = addHubFiles(context, files);
+    setContext(added.context);
+    setError(added.message);
+  };
+
   const removeItem = (id: string) => {
     setContext((items) => items.filter((item) => item.id !== id));
     setFailures((current) => new Map([...current].filter(([failedId]) => failedId !== id)));
@@ -198,7 +204,10 @@ function NewHubForm({
             failures={failures}
             projects={projects}
             disabled={busy}
-            onAdd={(added) => setContext((items) => mergeHubContext(items, added))}
+            onAddRepository={(repository) =>
+              setContext((items) => mergeHubContext(items, [repository]))
+            }
+            onAddFiles={addFiles}
             onRemove={removeItem}
             removable={(item) => hub === null || failures.has(item.id)}
           />
@@ -259,7 +268,8 @@ function NewHubContextField({
   projects,
   disabled,
   removable,
-  onAdd,
+  onAddRepository,
+  onAddFiles,
   onRemove,
 }: {
   readonly items: readonly HubContextItem[];
@@ -267,7 +277,8 @@ function NewHubContextField({
   readonly projects: React.ComponentProps<typeof GroupLinkProjectDialog>["projects"];
   readonly disabled: boolean;
   readonly removable: (item: HubContextItem) => boolean;
-  readonly onAdd: (items: readonly HubContextItem[]) => void;
+  readonly onAddRepository: (repository: HubContextItem) => void;
+  readonly onAddFiles: (files: Iterable<File>) => void;
   readonly onRemove: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -276,7 +287,7 @@ function NewHubContextField({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const addSelectedFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
-    onAdd(hubFileItems(event.target.files ?? []));
+    onAddFiles(event.target.files ?? []);
     event.target.value = "";
   };
 
@@ -360,7 +371,7 @@ function NewHubContextField({
         onPick={(projectId) => {
           setPickingRepository(false);
           const project = projects.find((candidate) => candidate.id === projectId);
-          if (project) onAdd([hubRepositoryItem(projectId, project.name)]);
+          if (project) onAddRepository(hubRepositoryItem(projectId, project.name));
         }}
       />
     </div>

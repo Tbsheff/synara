@@ -14,7 +14,6 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
 
-import { GroupDiscardHubDialog } from "./GroupDiscardHubDialog";
 import { GroupSettingsNav } from "./GroupSettingsNav";
 import { GroupSettingsSectionContent } from "./GroupSettingsSectionContent";
 import {
@@ -37,7 +36,6 @@ export function GroupSettingsDialog(props: {
   readonly defaultModelSelection: ModelSelection | null;
   readonly initialSection?: GroupSettingsSection | undefined;
   readonly importedInstructions?: string | undefined;
-  readonly allowDiscard?: boolean | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly onSaved?: ((overview: ProjectAgentOverview) => void) | undefined;
 }) {
@@ -94,114 +92,107 @@ export function GroupSettingsDialog(props: {
     props.onOpenChange(false);
   };
 
-  const requestClose = onboarding ? onboardingHub.requestClose : () => void closeEditor();
+  const requestClose = onboarding ? () => props.onOpenChange(false) : () => void closeEditor();
 
   const title = onboarding ? t("settings:setUpYourHub") : props.projectName;
   const sections = onboarding ? GROUP_ONBOARDING_SECTIONS : GROUP_SETTINGS_SECTIONS;
 
   return (
-    <>
-      <Dialog
-        open={props.open}
-        onOpenChange={(open) => {
-          if (!open && onboardingHub.creating) return;
-          if (!open) {
-            requestClose();
-            return;
-          }
-          props.onOpenChange(open);
-        }}
-      >
-        <DialogPopup className="h-[min(80vh,720px)] max-w-4xl">
-          <DialogHeader className="border-b border-[color:var(--color-border-light)] px-5 pb-3">
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>
-              {onboarding
-                ? t("settings:chooseHowTheCoordinatorWorksWithThisHub")
-                : state.savesInFlight > 0
-                  ? t("common:saving")
-                  : t("workspace:hubSettingsSaveAsYouGo")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-            <GroupSettingsNav
-              sections={sections}
-              active={section}
-              unsaved={sectionsWithUnsavedText}
-              onSelect={setSection}
-            />
-            <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4">
-              {state.error && !onboarding ? (
-                <div
-                  role="alert"
-                  className="mb-4 flex items-center justify-between gap-3 text-ui text-destructive"
-                >
-                  <span className="min-w-0">{state.error}</span>
-                  <Button type="button" size="xs" variant="ghost" onClick={editor.clearError}>
-                    {t("workspace:hubSettingsDismissError")}
-                  </Button>
-                </div>
-              ) : null}
-              {values === null ? (
-                <div className="flex h-full items-center justify-center text-muted-foreground">
-                  {agent.error ? (
-                    <p className="text-ui text-destructive" role="alert">
-                      {agent.error}
-                    </p>
-                  ) : (
-                    <Spinner aria-label={t("settings:loadingHubSettings")} className="size-4" />
-                  )}
-                </div>
-              ) : (
-                <GroupSettingsSectionContent
-                  section={section}
-                  onboarding={onboarding}
-                  projectId={props.projectId}
-                  projectName={props.projectName}
-                  workspacePath={props.workspacePath}
-                  defaultModelSelection={props.defaultModelSelection}
-                  agent={agent}
-                  values={values}
-                  textField={control}
-                  instructionsLoading={!onboarding && state.instructions === null}
-                  instructionsError={onboarding ? null : instructionsError}
-                  onChange={changeSettings}
-                  onDeleted={() => props.onOpenChange(false)}
-                />
-              )}
-            </div>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open && onboardingHub.creating) return;
+        if (!open) {
+          requestClose();
+          return;
+        }
+        props.onOpenChange(open);
+      }}
+    >
+      <DialogPopup className="h-[min(80vh,720px)] max-w-4xl">
+        <DialogHeader className="border-b border-[color:var(--color-border-light)] px-5 pb-3">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {onboarding
+              ? t("settings:chooseHowTheCoordinatorWorksWithThisHub")
+              : state.savesInFlight > 0
+                ? t("common:saving")
+                : t("workspace:hubSettingsSaveAsYouGo")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <GroupSettingsNav
+            sections={sections}
+            active={section}
+            unsaved={sectionsWithUnsavedText}
+            onSelect={setSection}
+          />
+          <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4">
+            {state.error && !onboarding ? (
+              <div
+                role="alert"
+                className="mb-4 flex items-center justify-between gap-3 text-ui text-destructive"
+              >
+                <span className="min-w-0">{state.error}</span>
+                <Button type="button" size="xs" variant="ghost" onClick={editor.clearError}>
+                  {t("workspace:hubSettingsDismissError")}
+                </Button>
+              </div>
+            ) : null}
+            {values === null ? (
+              <div className="flex h-full items-center justify-center text-muted-foreground">
+                {agent.error ? (
+                  <p className="text-ui text-destructive" role="alert">
+                    {agent.error}
+                  </p>
+                ) : (
+                  <Spinner aria-label={t("settings:loadingHubSettings")} className="size-4" />
+                )}
+              </div>
+            ) : (
+              <GroupSettingsSectionContent
+                section={section}
+                onboarding={onboarding}
+                projectId={props.projectId}
+                projectName={props.projectName}
+                workspacePath={props.workspacePath}
+                defaultModelSelection={props.defaultModelSelection}
+                agent={agent}
+                values={values}
+                textField={control}
+                instructionsLoading={!onboarding && state.instructions === null}
+                instructionsError={onboarding ? null : instructionsError}
+                onChange={changeSettings}
+                onDeleted={() => props.onOpenChange(false)}
+              />
+            )}
           </div>
-          {onboarding ? (
-            <DialogFooter className="border-t border-[color:var(--color-border-light)] px-5 py-3">
-              {onboardingHub.createError ? (
-                <p className="me-auto self-center text-ui text-destructive" role="alert">
-                  {onboardingHub.createError}
-                </p>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={onboardingHub.creating}
-                onClick={() => requestClose()}
-              >
-                {t("common:form_cancel")}
-              </Button>
-              <Button
-                type="button"
-                disabled={onboardingHub.creating || onboardingHub.draft === null}
-                onClick={() => void onboardingHub.create()}
-              >
-                {t("workspace:createHub")}
-              </Button>
-            </DialogFooter>
-          ) : null}
-        </DialogPopup>
-      </Dialog>
-      <GroupDiscardHubDialog
-        discard={onboardingHub.discard}
-        projectName={props.projectName}
-        onKeep={() => props.onOpenChange(false)}
-      />
-    </>
+        </div>
+        {onboarding ? (
+          <DialogFooter className="border-t border-[color:var(--color-border-light)] px-5 py-3">
+            {onboardingHub.createError ? (
+              <p className="me-auto self-center text-ui text-destructive" role="alert">
+                {onboardingHub.createError}
+              </p>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={onboardingHub.creating}
+              onClick={() => requestClose()}
+            >
+              {t("common:form_cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={onboardingHub.creating || onboardingHub.draft === null}
+              onClick={() => void onboardingHub.create()}
+            >
+              {t("workspace:createHub")}
+            </Button>
+          </DialogFooter>
+        ) : null}
+      </DialogPopup>
+    </Dialog>
   );
 }

@@ -67,6 +67,7 @@ import {
   matesRefusalForHost,
   storageRefusalForHost,
   swarmsRefusalForHost,
+  hubFeatureRefusalForHost,
   hubMessagingRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
@@ -4777,6 +4778,15 @@ describe("getThreadDetailSnapshot tailMessageLimit capability gating", () => {
     });
 
     expect(getThreadDetailSnapshot).toHaveBeenCalledWith(expectedInput);
+  });
+});
+
+describe("hubFeatureRefusalForHost", () => {
+  it("keeps newer hub calls off an older host, where they would fail the whole connection", () => {
+    const method = WS_METHODS.projectAgentLibraryContext;
+    expect(hubFeatureRefusalForHost(method, "0.0.1-older")?.code).toBe("FEATURE_UNAVAILABLE");
+    expect(hubFeatureRefusalForHost(method, APP_VERSION)).toBeNull();
+    expect(hubFeatureRefusalForHost(WS_METHODS.projectAgentLibraryList, undefined)).toBeNull();
   });
 });
 

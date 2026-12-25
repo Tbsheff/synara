@@ -83,6 +83,7 @@ export function LibraryInstructionsCard({ projectId }: { projectId: ProjectId })
       {project ? (
         <MountOnFirstOpen open={open}>
           <GroupSettingsDialog
+            key={projectId}
             open={open}
             mode={configured ? "edit" : "onboarding"}
             projectId={projectId}

@@ -2,7 +2,6 @@ import {
   type HubWorkItem,
   type ModelSelection,
   type ProjectActivity,
-  type ProjectAgentDeleteGroupResult,
   type ProjectAgentOverview,
   type ProjectAgentStreamEvent,
   type ProjectAgentWorkerRouting,
@@ -812,36 +811,6 @@ export function useProjectAgent(input: {
     [groupControl],
   );
 
-  const deleteGroup = useCallback(
-    async (projectId: ProjectId, confirmName: string, options?: { requireEmpty?: boolean }) => {
-      const api = readNativeApi();
-      if (!isCurrent() || !api?.projectAgent) return null;
-      const projectAgent = api.projectAgent;
-      setBusy(true);
-      return settleAttempt(
-        async () => {
-          const result: ProjectAgentDeleteGroupResult = await projectAgent.deleteGroup({
-            requestId: crypto.randomUUID(),
-            projectId,
-            confirmName,
-            ...(options?.requireEmpty === true ? { requireEmpty: true } : {}),
-          });
-          return result;
-        },
-        (cause) => {
-          if (isCurrent() && projectIdRef.current === projectId) {
-            setError(cause instanceof Error ? cause.message : "Hub action failed.");
-          }
-          return null;
-        },
-        () => {
-          if (isCurrent() && projectIdRef.current === projectId) setBusy(false);
-        },
-      );
-    },
-    [isCurrent],
-  );
-
   const startGoal = useCallback(
     async (objective: string) =>
       runMutation(async (projectAgent, projectId) => {
@@ -1130,7 +1099,6 @@ export function useProjectAgent(input: {
     archiveGroup,
     unarchiveGroup,
     restartCoordinator,
-    deleteGroup,
     startGoal,
     pauseGoal,
     resumeGoal,

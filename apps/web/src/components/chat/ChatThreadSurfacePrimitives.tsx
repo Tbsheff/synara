@@ -169,7 +169,6 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
   openHubWorkerThreadId?: ThreadId | null;
   requestedHubPanelTab?: HubRightPaneTabRequest | null;
   externalProjectPanel?: ComponentProps<typeof ChatView>["externalProjectPanel"];
-  requestedLibrarySeq?: number;
   composerPlaceholder?: string;
   composerHeaderSlot?: ComponentProps<typeof ChatView>["composerHeaderSlot"];
   composerStatusTarget?: HTMLElement | null;
@@ -237,9 +236,6 @@ export const DeferredChatView = memo(function DeferredChatView(props: {
         : {})}
       {...(props.externalProjectPanel !== undefined
         ? { externalProjectPanel: props.externalProjectPanel }
-        : {})}
-      {...(props.requestedLibrarySeq !== undefined
-        ? { requestedLibrarySeq: props.requestedLibrarySeq }
         : {})}
       {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
       {...(props.renderPendingApproval

@@ -13,7 +13,6 @@ import {
   selectHubViewStateFromRecord,
   setHubActiveTabInState,
   setHubBucketExpandedInState,
-  setHubOpenFooterSectionInState,
   setHubOpenWorkerInState,
   setHubRightPaneZoomedInState,
   setHubThreadsGroupByInState,
@@ -247,7 +246,6 @@ describe("hubViewStateStore state transitions, MRU back-and-forth, waiting jump,
     stateA = setHubThreadsSortByInState(stateA, "name");
     stateA = setHubThreadsSearchQueryInState(stateA, "oauth");
     stateA = setHubBucketExpandedInState(stateA, "resolved", true);
-    stateA = setHubOpenFooterSectionInState(stateA, "automations");
 
     const record = sanitizeHubViewStateByProjectId({
       [PROJECT_A]: stateA,
@@ -270,7 +268,6 @@ describe("hubViewStateStore state transitions, MRU back-and-forth, waiting jump,
       threadsSortBy: "name",
       threadsSearchQuery: "oauth",
       expandedBuckets: ["resolved"],
-      openFooterSection: "automations",
     });
     expect(selectHubViewStateFromRecord(record, PROJECT_B)).toBe(DEFAULT_HUB_VIEW_STATE);
     expect(PROJECT_B in record).toBe(false);

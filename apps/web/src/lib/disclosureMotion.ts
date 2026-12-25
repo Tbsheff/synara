@@ -117,7 +117,7 @@ export function paneSwitchLayerClassName(
     );
   }
   return cn(
-    "visible z-0 [content-visibility:visible]",
+    "z-0 [content-visibility:visible]",
     PANE_REVEAL_MOTION_CLASS,
     slideOnMount
       ? direction === "forward"

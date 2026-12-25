@@ -9,7 +9,13 @@ import { t } from "~/i18n";
 import { createGroupProject } from "./groupProjects";
 import { requireHostSession, type HostSession } from "./hostSession";
 import { errorText } from "./hubActions";
-import { uploadLibraryFile } from "./libraryUpload";
+import {
+  libraryUploadItems,
+  libraryUploadLimitMessage,
+  splitOversizedLibraryItems,
+  uploadLibraryFile,
+  type LibraryUploadItem,
+} from "./libraryUpload";
 import { newCommandId, newProjectId } from "./utils";
 
 export type HubContextItem = { readonly id: string; readonly label: string } & (
@@ -42,20 +48,34 @@ export const hubRepositoryItem = (projectId: ProjectId, label: string): HubConte
   label,
 });
 
-const isSkippedPathSegment = (segment: string) =>
-  segment.startsWith(".") || segment === "node_modules";
-
-export function hubFileItems(files: Iterable<File>): HubContextItem[] {
-  return Array.from(files, (file) => ({ file, path: file.webkitRelativePath || file.name }))
-    .filter(({ path }) => !path.split("/").slice(1).some(isSkippedPathSegment))
-    .map(({ file, path }) => ({ id: `file:${path}`, kind: "file", label: path, file }));
-}
+const hubFileItem = ({ path, file }: LibraryUploadItem): HubContextItem => ({
+  id: `file:${path}`,
+  kind: "file",
+  label: path,
+  file,
+});
 
 export function mergeHubContext(
   current: readonly HubContextItem[],
   added: readonly HubContextItem[],
 ): HubContextItem[] {
   return [...new Map([...current, ...added].map((item) => [item.id, item])).values()];
+}
+
+export function addHubFiles(
+  current: readonly HubContextItem[],
+  files: Iterable<File>,
+): { readonly context: readonly HubContextItem[]; readonly message: string | null } {
+  const { accepted, oversizedMessage } = splitOversizedLibraryItems(libraryUploadItems(files));
+  const context = mergeHubContext(current, accepted.map(hubFileItem));
+  const limitMessage = libraryUploadLimitMessage(
+    context.flatMap((item) =>
+      item.kind === "file" ? [{ path: item.label, file: item.file }] : [],
+    ),
+  );
+  return limitMessage === null
+    ? { context, message: oversizedMessage }
+    : { context: current, message: limitMessage };
 }
 
 export class HubCreation {

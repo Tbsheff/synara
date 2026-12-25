@@ -37,7 +37,16 @@ export function AsyncUserInputCard({
       })),
     [input.questions],
   );
-  const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>({});
+  const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
+    Object.fromEntries(
+      questions.map((question) => [
+        question.id,
+        {
+          selectedOptionLabels: question.options[0] ? [question.options[0].label] : [],
+        },
+      ]),
+    ),
+  );
   const [open, setOpen] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);

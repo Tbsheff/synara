@@ -2,7 +2,6 @@ import type { ProjectId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import type { GroupPanelSectionId } from "./components/chat/project/groupPanelSections";
 import type { HubThreadGroupBy, HubThreadSortBy } from "./components/chat/project/hubThreads.logic";
 import type { HubRightPaneTab } from "./components/chat/project/hubWorkerPane.logic";
 import {
@@ -14,7 +13,6 @@ import {
   selectHubViewStateFromRecord,
   setHubActiveTabInState,
   setHubBucketExpandedInState,
-  setHubOpenFooterSectionInState,
   setHubOpenWorkerInState,
   setHubRightPaneZoomedInState,
   setHubThreadsGroupByInState,
@@ -41,7 +39,6 @@ interface HubViewStateStore {
   setThreadsSortBy: (projectId: ProjectId, sortBy: HubThreadSortBy) => void;
   setThreadsSearchQuery: (projectId: ProjectId, query: string) => void;
   setBucketExpanded: (projectId: ProjectId, bucketId: string, expanded: boolean) => void;
-  setOpenFooterSection: (projectId: ProjectId, section: GroupPanelSectionId | null) => void;
 }
 
 function commit(
@@ -127,8 +124,6 @@ export const useHubViewStateStore = create<HubViewStateStore>()(
         commit(set, get, projectId, (state) =>
           setHubBucketExpandedInState(state, bucketId, expanded),
         ),
-      setOpenFooterSection: (projectId, section) =>
-        commit(set, get, projectId, (state) => setHubOpenFooterSectionInState(state, section)),
     }),
     {
       name: HUB_VIEW_STATE_STORAGE_KEY,

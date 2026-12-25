@@ -1,25 +1,19 @@
-import {
-  isSkippedLibraryUploadPath,
-  LIBRARY_UPLOAD_MAX_FILES,
-  type LibraryUploadConflict,
-  type ProjectId,
-} from "@synara/contracts";
-import { LIBRARY_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
-import { formatBytes } from "@synara/shared/formatBytes";
+import type { LibraryUploadConflict, ProjectId } from "@synara/contracts";
 import { useEffect, useRef, useState } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
+import {
+  libraryUploadItems,
+  libraryUploadLimitMessage,
+  oversizedLibraryFilesMessage,
+  uploadLibraryFile,
+  type LibraryUploadItem,
+} from "~/lib/libraryUpload";
 import { settleAttempt } from "~/lib/settle";
-import { resolveWsHttpUrl } from "~/lib/wsHttpUrl";
 import { readNativeApi } from "~/nativeApi";
 
 export type LibraryUploadResolution = "replace" | "keep-both";
-
-interface LibraryUploadItem {
-  readonly path: string;
-  readonly file: File;
-}
 
 interface LibraryUploadBatch {
   readonly projectId: ProjectId;
@@ -28,31 +22,7 @@ interface LibraryUploadBatch {
   readonly skippedCount: number;
 }
 
-const MAX_NAMED_FILES = 3;
-
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-
-async function sendLibraryFile(
-  projectId: ProjectId,
-  destination: string,
-  file: File,
-  signal: AbortSignal,
-): Promise<void> {
-  const slash = destination.lastIndexOf("/");
-  const params = new URLSearchParams({ projectId, name: destination.slice(slash + 1) });
-  if (slash !== -1) params.set("relativePath", destination.slice(0, slash));
-  const url = resolveWsHttpUrl(`${LIBRARY_UPLOAD_ROUTE_PATH}?${params.toString()}`, {
-    requireBackend: true,
-  });
-  const response = await fetch(url, { method: "POST", credentials: "include", body: file, signal });
-  if (response.ok) return;
-  const payload = (await response.json().catch(() => null)) as { readonly error?: unknown } | null;
-  throw new Error(
-    typeof payload?.error === "string"
-      ? payload.error
-      : `Library upload failed with status ${response.status}.`,
-  );
-}
 
 export function libraryUploadDestination(
   directory: string | undefined,
@@ -67,7 +37,7 @@ export function useLibraryUpload(input: {
   readonly projectId: ProjectId | null;
   readonly refresh: (projectId: ProjectId) => Promise<void>;
 }) {
-  const { t, formatLocale } = useTranslation();
+  const { t } = useTranslation();
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [pending, setPending] = useState<{
     readonly batch: LibraryUploadBatch;
@@ -100,7 +70,7 @@ export function useLibraryUpload(input: {
       if (isShown()) setProgress({ done, total });
       failure = await settleAttempt(
         async () => {
-          await sendLibraryFile(
+          await uploadLibraryFile(
             batch.projectId,
             libraryUploadDestination(batch.directory, item.path, renamedTopNames),
             item.file,
@@ -142,20 +112,14 @@ export function useLibraryUpload(input: {
     const library = readNativeApi()?.projectAgent.library;
     if (!projectId || !library || files.length === 0 || active) return;
     const isShown = () => projectIdRef.current === projectId;
-    const items = files
-      .map((file) => ({ path: file.webkitRelativePath || file.name, file }))
-      .filter((item) => !isSkippedLibraryUploadPath(item.path));
+    const items = libraryUploadItems(files);
     if (items.length === 0) {
       setMessage(t("workspace:libraryUploadNothing"));
       return;
     }
-    if (items.length > LIBRARY_UPLOAD_MAX_FILES) {
-      setMessage(
-        t("workspace:libraryUploadTooMany", {
-          total: items.length.toLocaleString(formatLocale),
-          limit: LIBRARY_UPLOAD_MAX_FILES.toLocaleString(formatLocale),
-        }),
-      );
+    const limitMessage = libraryUploadLimitMessage(items);
+    if (limitMessage !== null) {
+      setMessage(limitMessage);
       return;
     }
     setMessage(null);
@@ -178,19 +142,7 @@ export function useLibraryUpload(input: {
       return;
     }
     if (plan.oversized.length > 0) {
-      const named = plan.oversized
-        .slice(0, MAX_NAMED_FILES)
-        .map((path) => path.split("/").at(-1))
-        .join(", ");
-      const more = plan.oversized.length - MAX_NAMED_FILES;
-      setMessage(
-        t("workspace:libraryUploadTooLarge", {
-          count: plan.oversized.length,
-          limit: formatBytes(plan.maxFileBytes),
-          names:
-            more > 0 ? t("workspace:libraryUploadTooLargeMore", { names: named, more }) : named,
-        }),
-      );
+      setMessage(oversizedLibraryFilesMessage(plan.oversized, plan.maxFileBytes));
     } else if (plan.accepted.length === 0) {
       setMessage(t("workspace:libraryUploadNothing"));
     }

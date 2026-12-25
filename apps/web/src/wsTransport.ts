@@ -729,6 +729,29 @@ export function hubMessagingRefusalForHost(
   });
 }
 
+const HUB_METHODS_THAT_DISCONNECT_OLDER_HOSTS: ReadonlySet<string> = new Set([
+  WS_METHODS.pullRequestsLanding,
+  WS_METHODS.projectAgentForget,
+  WS_METHODS.projectAgentGetUsage,
+  WS_METHODS.projectAgentLibraryContext,
+  WS_METHODS.projectAgentLibrarySetPinned,
+  WS_METHODS.projectAgentLibraryPlanUpload,
+  WS_METHODS.hubMoveThread,
+]);
+
+export function hubFeatureRefusalForHost(
+  method: string,
+  hostBuild: string | undefined,
+): WsRpcError | null {
+  if (!HUB_METHODS_THAT_DISCONNECT_OLDER_HOSTS.has(method) || hostBuild === APP_VERSION)
+    return null;
+  return new WsRpcError({
+    message: t("workspace:hubFeature_hostUnavailable"),
+    code: "FEATURE_UNAVAILABLE",
+    retryable: false,
+  });
+}
+
 const INBOX_RECAPS_METHOD_PREFIX = "inbox.recaps.";
 const INBOX_RECAPS_HOST_UNAVAILABLE_MESSAGE = "Chat recaps are not available on this host.";
 
@@ -1518,6 +1541,8 @@ export class WsTransport {
           this.compatibility?.serverBuild,
         );
         if (hubMessagingRefusal) throw hubMessagingRefusal;
+        const hubFeatureRefusal = hubFeatureRefusalForHost(method, this.compatibility?.serverBuild);
+        if (hubFeatureRefusal) throw hubFeatureRefusal;
         const inboxRecapsRefusal = inboxRecapsRefusalForHost(
           method,
           this.compatibility?.capabilities,
