@@ -154,6 +154,13 @@ import {
 } from "./mates";
 import { Swarm, SwarmGetInput, SwarmGetResult, SwarmResolveInput, SwarmStopInput } from "./swarm";
 import {
+  HubMessage,
+  HubMessagingListPendingResult,
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
+import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
   ChatRecapsListResult,
@@ -3198,6 +3205,33 @@ export const WsSwarmStopRpc = Rpc.make(WS_METHODS.swarmStop, {
   error: WsRpcError,
 });
 export const WsSwarmRpcGroup = RpcGroup.make(WsSwarmGetRpc, WsSwarmResolveRpc, WsSwarmStopRpc);
+
+export const WsHubMessagingListPendingRpc = Rpc.make(WS_METHODS.hubMessagingListPending, {
+  payload: HubMessagingProjectInput,
+  success: HubMessagingListPendingResult,
+  error: WsRpcError,
+});
+export const WsHubMessagingResolveRpc = Rpc.make(WS_METHODS.hubMessagingResolve, {
+  payload: HubMessagingResolveInput,
+  success: HubMessage,
+  error: WsRpcError,
+});
+export const WsHubMessagingGetSettingsRpc = Rpc.make(WS_METHODS.hubMessagingGetSettings, {
+  payload: HubMessagingProjectInput,
+  success: HubMessagingSettings,
+  error: WsRpcError,
+});
+export const WsHubMessagingUpdateSettingsRpc = Rpc.make(WS_METHODS.hubMessagingUpdateSettings, {
+  payload: HubMessagingSettings,
+  success: HubMessagingSettings,
+  error: WsRpcError,
+});
+export const WsHubMessagingRpcGroup = RpcGroup.make(
+  WsHubMessagingListPendingRpc,
+  WsHubMessagingResolveRpc,
+  WsHubMessagingGetSettingsRpc,
+  WsHubMessagingUpdateSettingsRpc,
+);
 
 export const WsProjectAgentRpcGroup = RpcGroup.make(
   WsProjectAgentGetOverviewRpc,

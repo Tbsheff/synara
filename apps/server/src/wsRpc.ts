@@ -8,6 +8,7 @@ import {
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { SwarmRepository } from "./persistence/Services/SwarmRepository";
 import { makeSwarmRpcHandlers } from "./wsSwarmRpc";
+import { makeHubMessagingRpcHandlers } from "./hubMessaging/hubMessagingRpc";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { inlineVisualActivityId, makeVisualInputs } from "./agentGateway/visualInputs";
 import {
@@ -81,6 +82,7 @@ import {
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMessagingRpcGroup,
   WsRpcError,
   PullRequestsUnavailableError,
   type DeviceEvent,
@@ -395,6 +397,9 @@ const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 // A separate handler layer: one more method in the group above exceeds TypeScript's instantiation limit.
 const AdmittedWsSwarmRpcGroup = WsSwarmRpcGroup.middleware(WsRequestAdmissionMiddleware);
+const AdmittedWsHubMessagingRpcGroup = WsHubMessagingRpcGroup.middleware(
+  WsRequestAdmissionMiddleware,
+);
 
 const CHAT_WORKSPACE_SUBDIRECTORIES = ["work", "outputs"] as const;
 
@@ -4193,10 +4198,14 @@ const makeWsSwarmRpcHandlersLayer = () =>
     }),
   );
 
+const makeWsHubMessagingRpcHandlersLayer = () =>
+  AdmittedWsHubMessagingRpcGroup.toLayer(makeHubMessagingRpcHandlers(toWsRpcError));
+
 export const makeWsRpcLayer = () =>
   Layer.mergeAll(
     makeWsRpcHandlersLayer(),
     makeWsSwarmRpcHandlersLayer(),
+    makeWsHubMessagingRpcHandlersLayer(),
     wsRequestAdmissionMiddlewareLayer,
   );
 
@@ -4214,7 +4223,7 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     yield* Effect.scope,
   );
   return yield* RpcServer.toHttpEffectWebsocket(
-    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup),
+    AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup).merge(AdmittedWsHubMessagingRpcGroup),
     {
       spanPrefix: "ws.rpc",
       spanAttributes: {

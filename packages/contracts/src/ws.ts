@@ -144,6 +144,11 @@ import {
 } from "./mates";
 import { SwarmGetInput, SwarmResolveInput, SwarmStopInput } from "./swarm";
 import {
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
+import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
   ChatRecapsMarkAllReadInput,
@@ -654,6 +659,10 @@ export const WS_METHODS = {
   swarmGet: "swarm.get",
   swarmResolve: "swarm.resolve",
   swarmStop: "swarm.stop",
+  hubMessagingListPending: "hubMessaging.listPending",
+  hubMessagingResolve: "hubMessaging.resolve",
+  hubMessagingGetSettings: "hubMessaging.getSettings",
+  hubMessagingUpdateSettings: "hubMessaging.updateSettings",
 
   inboxRecapsList: "inbox.recaps.list",
   inboxRecapsMarkRead: "inbox.recaps.markRead",
@@ -1056,6 +1065,10 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.swarmGet, SwarmGetInput),
   tagRequestBody(WS_METHODS.swarmResolve, SwarmResolveInput),
   tagRequestBody(WS_METHODS.swarmStop, SwarmStopInput),
+  tagRequestBody(WS_METHODS.hubMessagingListPending, HubMessagingProjectInput),
+  tagRequestBody(WS_METHODS.hubMessagingResolve, HubMessagingResolveInput),
+  tagRequestBody(WS_METHODS.hubMessagingGetSettings, HubMessagingProjectInput),
+  tagRequestBody(WS_METHODS.hubMessagingUpdateSettings, HubMessagingSettings),
   tagRequestBody(WS_METHODS.inboxRecapsList, ChatRecapsListInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkRead, ChatRecapsMarkReadInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkAllRead, ChatRecapsMarkAllReadInput),

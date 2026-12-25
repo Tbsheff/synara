@@ -14,6 +14,7 @@ import { cn } from "~/lib/utils";
 import { CharacterCountTextarea } from "./CharacterCountTextarea";
 import { COORDINATOR_COLOR_OPTIONS, COORDINATOR_ICON_OPTIONS } from "./coordinatorAppearance";
 import { GroupEffortRow, GroupModelRow } from "./GroupModelEffortRow";
+import { HubMessagingSetting } from "./HubMessagingSetting";
 import {
   GROUP_GOAL_MAX_CHARS,
   GROUP_NAME_MAX_CHARS,
@@ -200,6 +201,8 @@ export function GroupGeneralSection(props: {
           />
         </SettingsCard>
       </SettingsSectionShell>
+
+      <HubMessagingSetting projectCwd={props.projectCwd} />
     </div>
   );
 }

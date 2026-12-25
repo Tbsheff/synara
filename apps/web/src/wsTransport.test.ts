@@ -31,6 +31,7 @@ import {
   type WsBootstrapNegotiateResult,
 } from "@synara/contracts";
 
+import { APP_VERSION } from "./branding";
 import {
   shouldKeepServerLifecycleStream,
   getUnexpectedStreamCompletionRetryDelayMs,
@@ -66,6 +67,7 @@ import {
   matesRefusalForHost,
   storageRefusalForHost,
   swarmsRefusalForHost,
+  hubMessagingRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import {
@@ -4775,6 +4777,16 @@ describe("getThreadDetailSnapshot tailMessageLimit capability gating", () => {
     });
 
     expect(getThreadDetailSnapshot).toHaveBeenCalledWith(expectedInput);
+  });
+});
+
+describe("hubMessagingRefusalForHost", () => {
+  it("sends hub messaging calls only to a host on the client's own build", () => {
+    const method = WS_METHODS.hubMessagingListPending;
+    expect(hubMessagingRefusalForHost(method, undefined)?.code).toBe("FEATURE_UNAVAILABLE");
+    expect(hubMessagingRefusalForHost(method, "0.0.1-older")?.code).toBe("FEATURE_UNAVAILABLE");
+    expect(hubMessagingRefusalForHost(method, APP_VERSION)).toBeNull();
+    expect(hubMessagingRefusalForHost(WS_METHODS.serverGetConfig, undefined)).toBeNull();
   });
 });
 

@@ -237,6 +237,13 @@ import type {
   SwarmStopInput,
 } from "./swarm";
 import type {
+  HubMessage,
+  HubMessagingListPendingResult,
+  HubMessagingProjectInput,
+  HubMessagingResolveInput,
+  HubMessagingSettings,
+} from "./hubMessaging";
+import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
   ChatRecapsListResult,
@@ -2047,6 +2054,12 @@ export interface NativeApi {
     get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
     resolve: (input: SwarmResolveInput) => Promise<Swarm>;
     stop: (input: SwarmStopInput) => Promise<Swarm>;
+  };
+  hubMessaging: {
+    listPending: (input: HubMessagingProjectInput) => Promise<HubMessagingListPendingResult>;
+    resolve: (input: HubMessagingResolveInput) => Promise<HubMessage>;
+    getSettings: (input: HubMessagingProjectInput) => Promise<HubMessagingSettings>;
+    updateSettings: (input: HubMessagingSettings) => Promise<HubMessagingSettings>;
   };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;

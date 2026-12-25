@@ -112,6 +112,7 @@ import { SwarmRepository } from "../../persistence/Services/SwarmRepository.ts";
 import { listProviderUsage } from "../../providerUsage/index.ts";
 import { isServerSwarmsEnabled } from "../../swarm/swarmGate.ts";
 import { makeSwarmRuntime } from "../../swarm/swarmRuntime.ts";
+import { startHubMessaging } from "../../hubMessaging/startHubMessaging.ts";
 import { McpConnectors } from "../../mcpConnectors/Services/McpConnectors.ts";
 import { makeAgentGatewayBrowserTools } from "../browserTools.ts";
 import { makeAgentGatewayComputerBrowserTools } from "../computerBrowserTools.ts";
@@ -1447,6 +1448,12 @@ export const makeAgentGateway = Effect.gen(function* () {
               .pipe(Effect.asVoid),
         })
       : [];
+  const hubMessageTools = yield* startHubMessaging({
+    snapshotQuery,
+    orchestrationEngine,
+    projectAgentService,
+    commandReceipts,
+  });
   const projectAgentTools = makeProjectAgentTools({
     projectAgent: projectAgentService,
   });
@@ -1952,6 +1959,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       ...automationTools,
       ...connectorTools,
       ...swarmTools,
+      ...hubMessageTools,
       ...browserTools,
       ...kanbanTools,
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
