@@ -1350,6 +1350,27 @@ export function SingleChatSurface(props: {
     setGroupPanelClosed,
     setHubActiveTab,
   ]);
+  const handleSelectUnifiedHubScheduled = useCallback(() => {
+    if (hubProjectId === null) return;
+    if (unifiedSidebar.activeView === "hub-worker") {
+      handleCloseHubWorkerToTab("scheduled");
+      return;
+    }
+    setGroupPanelClosed(hubProjectId, false);
+    setHubActiveTab(hubProjectId, "scheduled");
+    if (dockState.open) {
+      setDockOpen(props.threadId, false);
+    }
+  }, [
+    dockState.open,
+    handleCloseHubWorkerToTab,
+    hubProjectId,
+    props.threadId,
+    setDockOpen,
+    setGroupPanelClosed,
+    setHubActiveTab,
+    unifiedSidebar.activeView,
+  ]);
   const handleOpenPullRequestUrl = useCallback(
     (url: string) => {
       if (!openPullRequestUrlInDock(props.threadId, url)) {
@@ -1886,6 +1907,8 @@ export function SingleChatSurface(props: {
           waitingCount: hubWaitingWorkerIds.length,
           onSelectThreads: handleSelectUnifiedHubThreads,
           onSelectContext: handleSelectUnifiedHubContext,
+          scheduledActive: hubViewState.activeTab === "scheduled",
+          onSelectScheduled: handleSelectUnifiedHubScheduled,
           onJumpToNextWaiting:
             hubWaitingWorkerIds.length > 0 ? handleJumpToNextWaitingWorker : undefined,
           onCreateThread: handleCreateHubWorkerThread,

@@ -665,7 +665,11 @@ describe("RightDock unified Hub sidebar", () => {
         expect(action.mock.calls.map(([open]) => open)).toEqual([next]);
         await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
       }
-      await page.getByRole("button", { name: "Toggle right sidebar" }).click();
+      const closedPane = page.getByRole("button", {
+        name: "Toggle right sidebar, needs attention",
+      });
+      await expect.element(closedPane).toBeVisible();
+      await closedPane.click();
       expect(toggle).toHaveBeenCalledOnce();
     } finally {
       await screen.unmount();

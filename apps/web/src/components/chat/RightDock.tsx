@@ -21,7 +21,13 @@ import {
   EMPTY_PANE_ID_SET,
   reconcileKeepMountedPaneIds,
 } from "~/lib/dockPaneActivation";
-import { LayoutRightIcon, PanelCollapseIcon, PanelExpandIcon, PlusSignIcon } from "~/lib/icons";
+import {
+  ClockIcon,
+  LayoutRightIcon,
+  PanelCollapseIcon,
+  PanelExpandIcon,
+  PlusSignIcon,
+} from "~/lib/icons";
 import type {
   RightDockPane,
   RightDockPaneKind,
@@ -87,6 +93,8 @@ export interface RightDockHubConfig {
   readonly waitingCount: number;
   readonly onSelectThreads: () => void;
   readonly onSelectContext: () => void;
+  readonly scheduledActive?: boolean | undefined;
+  readonly onSelectScheduled?: (() => void) | undefined;
   readonly onJumpToNextWaiting?: (() => void) | undefined;
   readonly onCreateThread?: (() => void) | undefined;
   readonly renderContent: (context: { readonly isVisible: boolean }) => ReactNode;
@@ -437,6 +445,15 @@ export function RightDock(props: RightDockProps) {
                 <PlusSignIcon className="size-3.5 shrink-0" />
                 <span>{t("chat:sections_newThread")}</span>
               </MenuItem>
+              {hubConfig.onSelectScheduled ? (
+                <MenuItem
+                  data-testid="hub-right-dock-scheduled"
+                  onClick={hubConfig.onSelectScheduled}
+                >
+                  <ClockIcon className="size-3.5 shrink-0" />
+                  <span>{t("workspace:hubScheduledTasks")}</span>
+                </MenuItem>
+              ) : null}
               {props.addMenuKinds.length > 0 ? <MenuSeparator /> : null}
             </>
           ) : null}
@@ -526,6 +543,8 @@ export function RightDock(props: RightDockProps) {
                 toolTabs={tabItems}
                 onSelectThreads={hubConfig.onSelectThreads}
                 onSelectContext={hubConfig.onSelectContext}
+                scheduledActive={hubConfig.scheduledActive}
+                onSelectScheduled={hubConfig.onSelectScheduled}
                 onJumpToNextWaiting={hubConfig.onJumpToNextWaiting}
                 onMoveToolTab={props.onMovePane}
                 trailing={trailingAddControl}

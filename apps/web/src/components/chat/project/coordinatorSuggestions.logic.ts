@@ -12,8 +12,8 @@ export type CoordinatorSuggestionChip = (typeof COORDINATOR_SUGGESTION_CHIPS)[nu
 
 const COORDINATOR_SUGGESTION_SECTIONS: Record<CoordinatorSuggestionChip, GroupSettingsSection> = {
   "Connect repositories": "environment",
-  "Add a goal": "general",
-  "Write instructions": "memory",
+  "Add a goal": "memory",
+  "Write instructions": "general",
 };
 
 export function coordinatorSuggestionSection(label: string): GroupSettingsSection {

@@ -89,7 +89,7 @@ export function LibraryInstructionsCard({ projectId }: { projectId: ProjectId })
             projectName={project.name}
             workspacePath={project.cwd}
             defaultModelSelection={project.defaultModelSelection}
-            initialSection="memory"
+            initialSection="general"
             onOpenChange={setOpen}
           />
         </MountOnFirstOpen>
