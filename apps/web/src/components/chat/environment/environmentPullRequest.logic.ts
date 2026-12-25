@@ -419,7 +419,7 @@ export function findPullRequestAutoFixState(
 export function describePullRequestAutoFix(
   state: PullRequestAutoFixState | null,
 ): PullRequestAutoFixDisplay {
-  if (state === null) {
+  if (state === null || state.pauseReason === "stopped") {
     return {
       checked: false,
       trailing: null,

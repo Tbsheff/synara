@@ -64,6 +64,25 @@ layer("PullRequestAutoFixRepository", (it) => {
       );
     }),
   );
+  it.effect("keeps a stop choice out of active rows and finds it by either pull request URL", () =>
+    Effect.gen(function* () {
+      const repository = yield* PullRequestAutoFixRepository;
+      const canonical = "https://github.com/o/r/pull/50";
+      const alias = "https://github.com/old/r/pull/50";
+      const stopped = state("stopper", canonical, {
+        requestedPullRequestUrl: alias,
+        status: "paused",
+        pauseReason: "stopped",
+      });
+      yield* repository.upsert(stopped);
+      for (const pullRequestUrl of [canonical, alias]) {
+        assert.deepStrictEqual(yield* repository.listByPullRequest({ pullRequestUrl }), [stopped]);
+      }
+      assert.isFalse(
+        (yield* repository.listActive()).some((row) => row.pullRequestUrl === canonical),
+      );
+    }),
+  );
   it.effect(
     "permits only one active owner, releases paused ownership and rejects a conflicting resume",
     () =>
