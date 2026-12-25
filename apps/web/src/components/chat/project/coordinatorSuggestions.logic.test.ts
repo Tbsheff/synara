@@ -1,7 +1,9 @@
+import { ProjectId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   COORDINATOR_SUGGESTION_CHIPS,
+  isFirstHub,
   shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./coordinatorSuggestions.logic";
@@ -69,5 +71,37 @@ describe("visibleCoordinatorSuggestionChips", () => {
         linkedProjectCount: 1,
       }),
     ).toEqual(["Add a goal", "Write instructions"]);
+  });
+});
+
+describe("isFirstHub", () => {
+  const hub = (id: string, configured = true) => ({
+    projectId: ProjectId.makeUnsafe(id),
+    configured,
+  });
+  const check = (overrides: Partial<Parameters<typeof isFirstHub>[0]>) =>
+    isFirstHub({
+      projectId: ProjectId.makeUnsafe("a"),
+      hubs: [hub("a")],
+      loaded: true,
+      mateProjectIds: new Set(),
+      ...overrides,
+    });
+
+  it("counts only configured hubs that are not Mates", () => {
+    expect(check({})).toBe(true);
+    expect(check({ hubs: [hub("a"), hub("b")] })).toBe(false);
+    expect(check({ hubs: [hub("a"), hub("draft", false)] })).toBe(true);
+    expect(
+      check({
+        hubs: [hub("a"), hub("mate")],
+        mateProjectIds: new Set([ProjectId.makeUnsafe("mate")]),
+      }),
+    ).toBe(true);
+  });
+
+  it("stays off until the hub list and the Mates are known", () => {
+    expect(check({ loaded: false })).toBe(false);
+    expect(check({ mateProjectIds: null })).toBe(false);
   });
 });

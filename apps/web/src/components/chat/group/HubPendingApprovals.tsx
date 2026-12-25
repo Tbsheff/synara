@@ -22,6 +22,7 @@ import { ComposerPendingApprovalPanel } from "../ComposerPendingApprovalPanel";
 import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
 import { respondToThreadApproval } from "../respondToThreadApproval";
 import { useTranslation } from "~/i18n";
+import { HubThreadDecisions } from "./HubDecisionCard";
 
 export interface HubPendingApprovalsProps {
   threadIds: readonly ThreadId[];
@@ -32,13 +33,16 @@ export interface HubPendingApprovalsProps {
   onOpenThread: (threadId: ThreadId) => void;
 }
 
-export function useHubPendingApprovalThreadIds({
-  threadIds,
-  hubProjectId,
-  coordinatorThreadId,
-  visibleThreads,
-  openWorkerThreadId,
-}: Omit<HubPendingApprovalsProps, "onOpenThread">): ThreadId[] {
+function useHubPendingThreadIds(
+  {
+    threadIds,
+    hubProjectId,
+    coordinatorThreadId,
+    visibleThreads,
+    openWorkerThreadId,
+  }: Omit<HubPendingApprovalsProps, "onOpenThread">,
+  pending: "hasPendingApprovals" | "hasPendingUserInput",
+): ThreadId[] {
   return useStore(
     useShallow((state) =>
       [
@@ -56,11 +60,16 @@ export function useHubPendingApprovalThreadIds({
           id !== coordinatorThreadId &&
           id !== openWorkerThreadId &&
           !visibleThreads?.has(id) &&
-          (state.sidebarThreadSummaryById[id]?.hasPendingApprovals ??
-            state.threadShellById?.[id]?.hasPendingApprovals),
+          (state.sidebarThreadSummaryById[id]?.[pending] ?? state.threadShellById?.[id]?.[pending]),
       ),
     ),
   );
+}
+
+export function useHubPendingApprovalThreadIds(
+  props: Omit<HubPendingApprovalsProps, "onOpenThread">,
+): ThreadId[] {
+  return useHubPendingThreadIds(props, "hasPendingApprovals");
 }
 
 export function useThreadPendingApprovals(threadId: ThreadId | null): {
@@ -138,16 +147,25 @@ export function useThreadApprovalResponder(thread: Thread | null) {
 export function HubPendingApprovals(props: HubPendingApprovalsProps) {
   const { t } = useTranslation();
   const pendingThreadIds = useHubPendingApprovalThreadIds(props);
-  if (pendingThreadIds.length === 0) return null;
+  const decisionThreadIds = useHubPendingThreadIds(props, "hasPendingUserInput");
+  if (pendingThreadIds.length + decisionThreadIds.length === 0) return null;
   return (
-    <section
-      aria-label={t("workspace:threadApprovals")}
-      className="mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain"
-    >
-      {pendingThreadIds.map((id) => (
-        <HubThreadApprovals key={id} threadId={id} onOpenThread={props.onOpenThread} />
-      ))}
-    </section>
+    <div className="mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain">
+      {pendingThreadIds.length > 0 ? (
+        <section aria-label={t("workspace:threadApprovals")} className="space-y-3">
+          {pendingThreadIds.map((id) => (
+            <HubThreadApprovals key={id} threadId={id} onOpenThread={props.onOpenThread} />
+          ))}
+        </section>
+      ) : null}
+      {decisionThreadIds.length > 0 ? (
+        <section aria-label={t("workspace:hubDecisions")} className="space-y-3">
+          {decisionThreadIds.map((id) => (
+            <HubThreadDecisions key={id} threadId={id} onOpenThread={props.onOpenThread} />
+          ))}
+        </section>
+      ) : null}
+    </div>
   );
 }
 

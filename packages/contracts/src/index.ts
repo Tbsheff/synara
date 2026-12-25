@@ -55,6 +55,7 @@ export * from "./environment";
 export * from "./project";
 export * from "./projectAgent";
 export * from "./projectLibrary";
+export * from "./hubCards";
 export * from "./hubWork";
 export * from "./swarm";
 export * from "./mates";
