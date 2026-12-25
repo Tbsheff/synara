@@ -72,6 +72,7 @@ import { ProjectAgentRepositoryLive } from "./persistence/Layers/ProjectAgentRep
 import { ProjectAgentReactorLive } from "./projectAgent/Layers/ProjectAgentReactor";
 import { ProjectAgentServiceLive } from "./projectAgent/Layers/ProjectAgentService";
 import { MateReactorLive } from "./mates/Layers/MateReactor";
+import { HubAutoResolveReactorLive } from "./hubAutoResolve/HubAutoResolveReactor";
 import { MateServiceLive } from "./mates/Layers/MateService";
 import { MateRepositoryLive } from "./persistence/Layers/MateRepository";
 import { ProjectPullRequestPinsLive } from "./persistence/Layers/ProjectPullRequestPins";
@@ -209,6 +210,7 @@ export function makeServerRuntimeServicesLayer(
     ProviderCommandReactorLive,
     ProjectAgentReactorLive,
     MateReactorLive,
+    HubAutoResolveReactorLive,
     AgentGatewayLive,
     AutomationWatchGatesLive,
   ).pipe(Layer.provideMerge(tier3WithMates));
