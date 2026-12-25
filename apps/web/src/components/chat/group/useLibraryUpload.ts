@@ -84,6 +84,9 @@ export function useLibraryUpload(input: {
     setPending(null);
     setMessage(null);
     setActive(false);
+    return () => {
+      projectIdRef.current = null;
+    };
   }, [input.projectId]);
 
   const send = async (batch: LibraryUploadBatch, renamedTopNames: ReadonlyMap<string, string>) => {
@@ -125,7 +128,10 @@ export function useLibraryUpload(input: {
           : {}),
       });
     }
-    if (!isShown()) return;
+    if (!isShown()) {
+      if (failure !== null) toastManager.add({ type: "error", title: failure });
+      return;
+    }
     if (failure !== null) setMessage(failure);
     setProgress(null);
     setActive(false);

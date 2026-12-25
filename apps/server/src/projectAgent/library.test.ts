@@ -173,6 +173,23 @@ it.layer(TestLayer)("hub library", (it) => {
     }),
   );
 
+  it.effect("commits even when a git hook on this machine would refuse", () =>
+    Effect.gen(function* () {
+      const git = yield* GitCore;
+      const root = path.join(yield* makeTmpDir, "library");
+      yield* ensureLibraryRepo(git, root, testProjectId);
+      const hooks = path.join(root, ".git", "hooks");
+      yield* Effect.promise(async () => {
+        await fs.mkdir(hooks, { recursive: true });
+        await fs.writeFile(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        await fs.writeFile(path.join(root, "script.ts"), "// a comment\n");
+      });
+      yield* commitLibraryChange(git, root, "Add script.ts");
+      const [latest] = yield* libraryHistory(git, root, "script.ts");
+      expect(latest?.message).toBe("Add script.ts");
+    }),
+  );
+
   it.effect("follows renames in file history", () =>
     Effect.gen(function* () {
       const root = yield* makeTmpDir;

@@ -165,6 +165,16 @@ describe("flattenLibraryRows", () => {
     });
     expect(rows.map((row) => row.entry.relativePath)).toEqual(["Images", "Images/shot.png"]);
   });
+
+  it("keeps an unopened directory under a type filter, since it may hold a match", () => {
+    const rows = flattenLibraryRows({
+      ...base,
+      entriesByDir: new Map([["", entriesByDir.get("")!]]),
+      expandedDirectories: new Set<string>(),
+      typeFilter: "images",
+    });
+    expect(rows.map((row) => row.entry.relativePath)).toEqual(["Artifacts"]);
+  });
 });
 
 describe("toggleLibraryDirectory", () => {

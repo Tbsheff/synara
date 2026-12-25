@@ -80,6 +80,7 @@ vi.mock("./GroupSettingsDialog", () => ({
     props.open ? <div role="dialog">Settings: {props.initialSection}</div> : null,
 }));
 
+import { toastManager } from "~/components/ui/toast";
 import { useStore } from "~/store";
 import { LibraryPanel } from "./LibraryPanel";
 
@@ -483,6 +484,27 @@ describe("LibraryPanel", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("Added 0 of 2 files, then stopped: Disk is full.");
+  });
+
+  it("reports an upload that fails after the panel is gone", async () => {
+    showContext();
+    planUpload();
+    const toast = vi.spyOn(toastManager, "add");
+    let reply!: (response: Response) => void;
+    harness.fetchImpl = () => new Promise((resolve) => (reply = resolve));
+    const { container, unmount } = await renderPanel();
+    await expect.element(page.getByText("Drag a file here to pin it")).toBeVisible();
+    pickFiles(container, "files", ["a.md"]);
+    await expect.element(page.getByRole("progressbar")).toBeVisible();
+    await unmount();
+    reply(new Response(JSON.stringify({ error: "Disk is full." }), { status: 500 }));
+    await expect
+      .poll(() => toast.mock.calls.at(-1)?.[0])
+      .toMatchObject({
+        type: "error",
+        title: "Disk is full.",
+      });
+    toast.mockRestore();
   });
 
   it("pins a dragged file, keeps it after a reload and unpins it from its menu", async () => {

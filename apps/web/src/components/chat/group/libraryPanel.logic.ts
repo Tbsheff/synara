@@ -136,8 +136,9 @@ function flattenInto(
       if (descend) {
         flattenInto(childRows, entry.relativePath, depth + 1, input);
       }
+      const unopened = !input.entriesByDir.has(entry.relativePath);
       const visible = filtering
-        ? childRows.length > 0
+        ? childRows.length > 0 || unopened
         : searching
           ? entryMatchesLibraryFilters(entry, input) || childRows.length > 0
           : true;

@@ -19,9 +19,16 @@ const LIBRARY_AUTHOR_ENV = {
   GIT_COMMITTER_EMAIL: "library@synara.local",
 } satisfies NodeJS.ProcessEnv;
 
+const WITHOUT_USER_HOOKS_ENV = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "core.hooksPath",
+  GIT_CONFIG_VALUE_0: "/dev/null",
+} satisfies NodeJS.ProcessEnv;
+
 // Literal pathspecs stop names like `*.md` being globbed; disabled prompts keep a credential-seeking remote from stalling writes.
 const LIBRARY_GIT_ENV = {
   ...LIBRARY_AUTHOR_ENV,
+  ...WITHOUT_USER_HOOKS_ENV,
   GIT_LITERAL_PATHSPECS: "1",
   GIT_TERMINAL_PROMPT: "0",
 } satisfies NodeJS.ProcessEnv;
