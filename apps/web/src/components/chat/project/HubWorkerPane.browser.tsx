@@ -241,13 +241,13 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(onClose).toHaveBeenCalledOnce();
-    onClose.mockClear();
     const scrim = rendered.container.querySelector(
       'button[tabindex="-1"][aria-label="Close thread pane"]',
     );
     expect(scrim).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    onClose.mockClear();
     (scrim as HTMLButtonElement).click();
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -336,7 +336,7 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
-    const threadsTab = page.getByRole("tab", { name: /Overview/ });
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
     await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
     await expect.element(threadsTab).toHaveTextContent("2");
     await threadsTab.click();
@@ -445,7 +445,7 @@ describe("HubWorkerPane", () => {
     expect(onCreateThread).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
 
-    const threadsTab = page.getByRole("tab", { name: /Overview/ });
+    const threadsTab = page.getByRole("tab", { name: /Threads/ });
     await expect.element(threadsTab).toHaveTextContent("2");
 
     await page.getByTestId("hub-worker-resolve").click();

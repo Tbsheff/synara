@@ -28,10 +28,8 @@ import {
   HUB_PINNED_THREADS_TAB_KEY,
   type HubPinnedTabKey,
 } from "./rightSurfaceCoordination.logic";
+import { HubPinnedTabs } from "./project/HubRightPaneTabBar";
 import { findHiddenSurfaceTabIndexes } from "./surfaceContentTabs.logic";
-
-const UNIFIED_TAB_BASE_CLASS =
-  "relative inline-flex h-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:inset-y-0 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm";
 
 const UNIFIED_ACTIVE_INDICATOR_CLASS =
   "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
@@ -213,101 +211,6 @@ function SortableUnifiedToolTabItem({
   );
 }
 
-interface UnifiedPinnedHubTabsProps {
-  readonly activePinnedTabKey: HubPinnedTabKey | null;
-  readonly threadCount: number;
-  readonly waitingCount: number;
-  readonly onSelectThreads: () => void;
-  readonly onSelectContext: () => void;
-  readonly onJumpToNextWaiting?: (() => void) | undefined;
-}
-
-function UnifiedPinnedHubTabs({
-  activePinnedTabKey,
-  threadCount,
-  waitingCount,
-  onSelectThreads,
-  onSelectContext,
-  onJumpToNextWaiting,
-}: UnifiedPinnedHubTabsProps) {
-  const { t } = useTranslation();
-  const threadsActive = activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY;
-  const contextActive = activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY;
-  const hasWaitingBadge = waitingCount > 0;
-  const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
-
-  return (
-    <div data-testid="hub-pinned-tabs" className="flex h-full shrink-0 items-stretch gap-3.5">
-      <div className="flex h-full shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={threadsActive}
-          data-testid="hub-panel-tab-threads"
-          data-surface-tab-active={threadsActive ? "" : undefined}
-          onClick={onSelectThreads}
-          className={cn(
-            UNIFIED_TAB_BASE_CLASS,
-            threadsActive
-              ? "font-medium text-foreground"
-              : "font-normal text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <span>{t("workspace:hubOverview")}</span>
-          {threadCount > 0 ? (
-            <span className="text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]">
-              {threadCount}
-            </span>
-          ) : null}
-          {hasWaitingBadge && !onJumpToNextWaiting ? (
-            <span
-              data-testid="hub-threads-waiting-badge"
-              title={waitingLabel}
-              aria-label={waitingLabel}
-              className="ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
-            >
-              <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-              <span>{waitingCount}</span>
-            </span>
-          ) : null}
-          {threadsActive ? <span aria-hidden className={UNIFIED_ACTIVE_INDICATOR_CLASS} /> : null}
-        </button>
-        {hasWaitingBadge && onJumpToNextWaiting ? (
-          <button
-            type="button"
-            data-testid="hub-threads-waiting-badge"
-            title={`${waitingLabel} — Jump to next waiting`}
-            aria-label={`${waitingLabel}, jump to next waiting`}
-            onClick={onJumpToNextWaiting}
-            className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-            <span>{waitingCount}</span>
-          </button>
-        ) : null}
-      </div>
-
-      <button
-        type="button"
-        role="tab"
-        aria-selected={contextActive}
-        data-testid="hub-panel-tab-context"
-        data-surface-tab-active={contextActive ? "" : undefined}
-        onClick={onSelectContext}
-        className={cn(
-          UNIFIED_TAB_BASE_CLASS,
-          contextActive
-            ? "font-medium text-foreground"
-            : "font-normal text-muted-foreground hover:text-foreground",
-        )}
-      >
-        <span>{t("workspace:hubContext")}</span>
-        {contextActive ? <span aria-hidden className={UNIFIED_ACTIVE_INDICATOR_CLASS} /> : null}
-      </button>
-    </div>
-  );
-}
-
 function UnifiedHiddenToolTabsMenu({
   hiddenToolTabs,
   activeToolTabKey,
@@ -447,8 +350,16 @@ export function UnifiedRightDockTabBar({
         aria-label={ariaLabel}
         className="flex h-full min-w-0 flex-initial items-stretch gap-3.5"
       >
-        <UnifiedPinnedHubTabs
-          activePinnedTabKey={activePinnedTabKey}
+        <HubPinnedTabs
+          activeTab={
+            activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY
+              ? "activity"
+              : activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY
+                ? "context"
+                : null
+          }
+          threadsTestId="hub-panel-tab-threads"
+          contextTestId="hub-panel-tab-context"
           threadCount={threadCount}
           waitingCount={waitingCount}
           onSelectThreads={onSelectThreads}

@@ -174,15 +174,15 @@ describe("5-bucket classification and waiting count", () => {
       ["idle", true],
       ["resolved", false],
     ]);
-    expect(groups[0]?.rows.map((r) => r.thread.id)).toEqual([waiting.id]);
-    expect(groups[1]?.rows.map((r) => r.thread.id).toSorted()).toEqual(
+    expect(groups[0]?.entries.map(({ row }) => row.thread.id)).toEqual([waiting.id]);
+    expect(groups[1]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
       [workingQueued.id, workingRunning.id].toSorted(),
     );
-    expect(groups[2]?.rows.map((r) => r.thread.id).toSorted()).toEqual(
+    expect(groups[2]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
       [reviewPr.id, reviewTurn.id].toSorted(),
     );
-    expect(groups[3]?.rows.map((r) => r.thread.id)).toEqual([idleVisited.id]);
-    expect(groups[4]?.rows.map((r) => r.thread.id).toSorted()).toEqual(
+    expect(groups[3]?.entries.map(({ row }) => row.thread.id)).toEqual([idleVisited.id]);
+    expect(groups[4]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
       [resolvedArchived.id, resolvedMerged.id].toSorted(),
     );
   });
@@ -214,6 +214,28 @@ describe("filterHubThreadRows", () => {
 });
 
 describe("sortHubThreadRows and groupHubThreadRows", () => {
+  it("keeps children with their parent across states, dates and multiple pins", () => {
+    const parent = makeThread("parent");
+    const child = makeThread("child", {
+      parentThreadId: parent.id,
+      hasPendingApprovals: true,
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    });
+    const rows = buildRows({ threads: [child, parent] });
+    for (const groupBy of ["status", "date", "none"] as const) {
+      const options = { groupBy, sortBy: "name" as const, nowMs: Date.parse(child.updatedAt!) };
+      const groups = groupHubThreadRows(rows, options);
+      expect(groups).toHaveLength(1);
+      if (groupBy === "status") expect(groups[0]?.id).toBe("waiting");
+      const pinned = groupHubThreadRows(rows, { ...options, pinnedIds: [child.id, parent.id] });
+      expect(pinned.map((group) => group.id)).toEqual(["pinned"]);
+      expect(pinned[0]?.entries.map(({ row, depth }) => [row.thread.id, depth])).toEqual([
+        [parent.id, 0],
+        [child.id, 1],
+      ]);
+    }
+  });
+
   it("sorts by last_activity, created, and name deterministically", () => {
     const zebra = makeThread("t-z", {
       title: "Zebra task",
@@ -277,7 +299,7 @@ describe("sortHubThreadRows and groupHubThreadRows", () => {
       sortBy: "last_activity",
       nowMs,
     });
-    expect(byDate.map((g) => [g.id, g.label, g.rows.map((r) => r.thread.id)])).toEqual([
+    expect(byDate.map((g) => [g.id, g.label, g.entries.map(({ row }) => row.thread.id)])).toEqual([
       ["today", "Today", [today.id]],
       ["yesterday", "Yesterday", [yesterday.id]],
       ["earlier", "Earlier", [earlier.id]],
@@ -286,6 +308,10 @@ describe("sortHubThreadRows and groupHubThreadRows", () => {
     const flat = groupHubThreadRows(rows, { groupBy: "none", sortBy: "name", nowMs });
     expect(flat).toHaveLength(1);
     expect(flat[0]?.label).toBeNull();
-    expect(flat[0]?.rows.map((r) => r.thread.id)).toEqual([earlier.id, today.id, yesterday.id]);
+    expect(flat[0]?.entries.map(({ row }) => row.thread.id)).toEqual([
+      earlier.id,
+      today.id,
+      yesterday.id,
+    ]);
   });
 });

@@ -69,8 +69,11 @@ export const groupThreadNeedsAttention: (thread: GroupThreadStateThread) => bool
   sharedGroupThreadNeedsAttention;
 export { resolveGroupThreadState };
 
-function hasIncludedAncestor(
-  thread: Pick<SidebarThreadSummary, "sourceThreadId" | "parentThreadId">,
+export function hasIncludedAncestor(
+  thread: {
+    readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly parentThreadId?: ThreadId | null | undefined;
+  },
   includedIds: ReadonlySet<ThreadId>,
 ): boolean {
   return (
