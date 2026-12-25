@@ -1,6 +1,5 @@
-import { canSessionAnswerPendingRequests } from "@synara/shared/groupThreadState";
-import type { AutomationDefinition, ProjectId, ThreadId } from "@synara/contracts";
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import type { AutomationDefinition, ContextMenuItem, ProjectId, ThreadId } from "@synara/contracts";
+import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "~/threadDetailResumeCursors";
@@ -19,18 +18,12 @@ import { Switch } from "~/components/ui/switch";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { PrStateChip } from "~/components/pullRequest/PrStateChip";
-import {
-  PR_STATE_LABEL_KEYS,
-  resolvePrStatePresentation,
-} from "~/components/pullRequest/pullRequestStatePresentation";
 import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
 import {
   ActivityFilterIcon,
-  ChatBubbleIcon,
   CheckIcon,
   Columns2Icon,
   EllipsisIcon,
-  GitHubIcon,
   PinFilledIcon,
   PinIcon,
   RotateCcwIcon,
@@ -44,16 +37,17 @@ import { readNativeApi } from "~/nativeApi";
 import type { useAutomations } from "~/routes/-automations.shared";
 
 import {
-  GROUP_THREAD_SECTIONS,
-  orderGroupThreadRowsWithHierarchy,
-  type GroupPullRequestRow,
+  limitGroupThreadEntries,
+  type GroupThreadHierarchyEntry,
   type GroupThreadRow as GroupThreadRowData,
-  type GroupThreadSectionId,
 } from "./groupOverview.logic";
+import { HubThreadStateGlyph } from "./HubThreadStateGlyph";
 import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
 import {
   filterHubThreadRows,
   groupHubThreadRows,
+  resolveHubThreadStatusBadge,
+  type HubThreadGroup,
   type HubThreadGroupBy,
   type HubThreadSortBy,
 } from "./hubThreads.logic";
@@ -82,63 +76,34 @@ const HUB_ROW_ACTION_BUTTON_CLASS =
   "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
 
 export function GroupThreadsSection({
-  projectId: projectIdProp,
-  sections,
-  rows: rowsProp,
-  sectionIds,
-  emptyMessage,
+  projectId,
+  rows: allRows,
   agent,
   activeThreadId,
+  strip,
   onOpenThread,
   onOpenFullThread,
   onOpenThreadSplit,
+  onOpenPullRequest,
 }: {
-  readonly projectId?: ProjectId | null | undefined;
-  readonly sections?: ReadonlyMap<GroupThreadSectionId, readonly GroupThreadRowData[]> | undefined;
-  readonly rows?: readonly GroupThreadRowData[] | undefined;
-  readonly sectionIds?: readonly GroupThreadSectionId[] | undefined;
-  readonly emptyMessage?: string | undefined;
+  readonly projectId: ProjectId;
+  readonly rows: readonly GroupThreadRowData[];
   readonly agent: ProjectAgent;
   readonly activeThreadId?: ThreadId | null | undefined;
+  readonly strip?: ReactNode;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
+  readonly onOpenPullRequest?: ((url: string) => void) | undefined;
 }) {
-  const projectId = projectIdProp ?? null;
   const { t } = useTranslation();
-  const persistedHubView = useHubViewStateStore(selectHubViewState(projectId));
-  const setPersistedSearchQuery = useHubViewStateStore((state) => state.setThreadsSearchQuery);
-  const setPersistedGroupBy = useHubViewStateStore((state) => state.setThreadsGroupBy);
-  const setPersistedSortBy = useHubViewStateStore((state) => state.setThreadsSortBy);
-  const setPersistedBucketExpanded = useHubViewStateStore((state) => state.setBucketExpanded);
-  const togglePersistedWorkerPinned = useHubViewStateStore((state) => state.toggleWorkerPinned);
-  const [localSearchQuery, setLocalSearchQuery] = useState("");
-  const [localGroupBy, setLocalGroupBy] = useState<HubThreadGroupBy>("status");
-  const [localSortBy, setLocalSortBy] = useState<HubThreadSortBy>("last_activity");
-  const searchQuery = projectId !== null ? persistedHubView.threadsSearchQuery : localSearchQuery;
-  const groupBy = projectId !== null ? persistedHubView.threadsGroupBy : localGroupBy;
-  const sortBy = projectId !== null ? persistedHubView.threadsSortBy : localSortBy;
-  const setSearchQuery = (next: string) => {
-    if (projectId !== null) {
-      setPersistedSearchQuery(projectId, next);
-      return;
-    }
-    setLocalSearchQuery(next);
-  };
-  const setGroupBy = (next: HubThreadGroupBy) => {
-    if (projectId !== null) {
-      setPersistedGroupBy(projectId, next);
-      return;
-    }
-    setLocalGroupBy(next);
-  };
-  const setSortBy = (next: HubThreadSortBy) => {
-    if (projectId !== null) {
-      setPersistedSortBy(projectId, next);
-      return;
-    }
-    setLocalSortBy(next);
-  };
+  const hubView = useHubViewStateStore(selectHubViewState(projectId));
+  const setSearchQuery = useHubViewStateStore((state) => state.setThreadsSearchQuery);
+  const setGroupBy = useHubViewStateStore((state) => state.setThreadsGroupBy);
+  const setSortBy = useHubViewStateStore((state) => state.setThreadsSortBy);
+  const togglePinned = useHubViewStateStore((state) => state.toggleWorkerPinned);
+  const { threadsSearchQuery: searchQuery, pinnedWorkerThreadIds } = hubView;
+  const { threadsGroupBy: groupBy, threadsSortBy: sortBy } = hubView;
   const { prewarmThreadDetail, prewarmThreadDetailForActivation } = useThreadDetailPrewarm();
   const hoverPrewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelHoverPrewarm = () => {
@@ -165,57 +130,31 @@ export function GroupThreadsSection({
     prewarmThreadDetailForActivation(threadId);
   };
 
-  const allRows = useMemo(() => {
-    if (rowsProp) return rowsProp;
-    if (!sections) return [];
-    const combined: GroupThreadRowData[] = [];
-    for (const section of GROUP_THREAD_SECTIONS) {
-      const sectionRows = sections.get(section.id);
-      if (sectionRows) combined.push(...sectionRows);
-    }
-    return combined;
-  }, [rowsProp, sections]);
-
   const filteredRows = useMemo(
     () => filterHubThreadRows(allRows, searchQuery),
     [allRows, searchQuery],
   );
   const pinnedIdSet = useMemo(
-    () => new Set<ThreadId>(projectId !== null ? persistedHubView.pinnedWorkerThreadIds : []),
-    [persistedHubView.pinnedWorkerThreadIds, projectId],
-  );
-  const pinnedRows = useMemo(() => {
-    if (pinnedIdSet.size === 0) {
-      return [];
-    }
-    const byId = new Map(filteredRows.map((row) => [row.thread.id, row] as const));
-    const ordered: GroupThreadRowData[] = [];
-    for (const pinnedId of persistedHubView.pinnedWorkerThreadIds) {
-      const match = byId.get(pinnedId);
-      if (match) ordered.push(match);
-    }
-    return ordered;
-  }, [filteredRows, persistedHubView.pinnedWorkerThreadIds, pinnedIdSet]);
-  const unpinnedFilteredRows = useMemo(
-    () =>
-      pinnedRows.length === 0
-        ? filteredRows
-        : filteredRows.filter((row) => !pinnedIdSet.has(row.thread.id)),
-    [filteredRows, pinnedIdSet, pinnedRows.length],
+    () => new Set<ThreadId>(pinnedWorkerThreadIds),
+    [pinnedWorkerThreadIds],
   );
   const groups = useMemo(
-    () => groupHubThreadRows(unpinnedFilteredRows, { groupBy, sortBy, sectionIds }),
-    [unpinnedFilteredRows, groupBy, sortBy, sectionIds],
+    () => groupHubThreadRows(filteredRows, { groupBy, sortBy, pinnedIds: pinnedWorkerThreadIds }),
+    [filteredRows, groupBy, sortBy, pinnedWorkerThreadIds],
   );
 
   if (allRows.length === 0) {
     return (
-      <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-        <p>{emptyMessage ?? t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
-      </PanelStateMessage>
+      <>
+        {strip}
+        <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
+          <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
+        </PanelStateMessage>
+      </>
     );
   }
 
+  const searching = searchQuery.trim().length > 0;
   const groupByOptions: ReadonlyArray<{ readonly id: HubThreadGroupBy; readonly label: string }> = [
     { id: "status", label: t("workspace:hubGroupByStatus") },
     { id: "date", label: t("workspace:hubGroupByDate") },
@@ -229,8 +168,8 @@ export function GroupThreadsSection({
   const hasCustomView = groupBy !== "status" || sortBy !== "last_activity";
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex h-9 w-full items-center rounded-xl border border-[var(--app-surface-divider)] bg-[var(--app-inset-surface,var(--input))] ps-3 pe-1 transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:border-[var(--color-border-subtle,var(--color-border))] focus-within:border-[var(--ring)] focus-within:bg-[var(--app-content-surface,var(--color-background-surface))] focus-within:ring-2 focus-within:ring-ring/20">
+    <div className="flex flex-col gap-4">
+      <div className="flex h-8.5 w-full items-center rounded-xl bg-[var(--app-inset-surface,var(--input))] ps-3 pe-1 shadow-[inset_0_0_0_1px_var(--app-surface-divider)] transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:shadow-[inset_0_0_0_1px_var(--color-border-subtle,var(--color-border))] focus-within:bg-card focus-within:shadow-[0_0_0_1px_var(--ring)] focus-within:ring-2 focus-within:ring-ring/15">
         <SearchIcon
           className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
           aria-hidden
@@ -238,17 +177,17 @@ export function GroupThreadsSection({
         <input
           type="search"
           value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
+          onChange={(event) => setSearchQuery(projectId, event.target.value)}
           placeholder={t("workspace:hubSearchThreads")}
           aria-label={t("workspace:hubSearchThreads")}
           data-testid="hub-threads-search"
-          className="h-full min-w-0 flex-1 bg-transparent ps-2 pe-1 text-ui-sm text-foreground placeholder:text-[var(--color-text-placeholder)] outline-hidden [&::-webkit-search-cancel-button]:hidden"
+          className="h-full min-w-0 flex-1 bg-transparent ps-2 pe-1 font-sans! text-ui-sm text-foreground placeholder:text-[var(--color-text-placeholder)] outline-hidden [&::-webkit-search-cancel-button]:hidden"
         />
         {searchQuery.length > 0 ? (
           <button
             type="button"
             aria-label={t("workspace:hubClearSearch")}
-            onClick={() => setSearchQuery("")}
+            onClick={() => setSearchQuery(projectId, "")}
             className="relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[color,background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
             <XIcon className="size-3" aria-hidden />
@@ -288,7 +227,7 @@ export function GroupThreadsSection({
                 {groupByOptions.map((option) => (
                   <MenuItem
                     key={option.id}
-                    onClick={() => setGroupBy(option.id)}
+                    onClick={() => setGroupBy(projectId, option.id)}
                     className="flex items-center justify-between gap-2"
                   >
                     <span>{option.label}</span>
@@ -305,7 +244,7 @@ export function GroupThreadsSection({
                 {sortByOptions.map((option) => (
                   <MenuItem
                     key={option.id}
-                    onClick={() => setSortBy(option.id)}
+                    onClick={() => setSortBy(projectId, option.id)}
                     className="flex items-center justify-between gap-2"
                   >
                     <span>{option.label}</span>
@@ -320,7 +259,9 @@ export function GroupThreadsSection({
         </Menu>
       </div>
 
-      {pinnedRows.length === 0 && groups.length === 0 ? (
+      {searching ? null : strip}
+
+      {groups.length === 0 ? (
         <div className="flex flex-col items-start gap-2 px-2.5 py-3">
           <p className="text-ui-sm text-pretty text-muted-foreground">
             {t("workspace:hubNoMatchingThreads")}
@@ -331,524 +272,370 @@ export function GroupThreadsSection({
               size="xs"
               variant="ghost"
               className="transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
-              onClick={() => setSearchQuery("")}
+              onClick={() => setSearchQuery(projectId, "")}
             >
               {t("workspace:hubClearSearch")}
             </Button>
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-col gap-5">
-          {pinnedRows.length > 0 ? (
-            <section key="pinned" data-hub-thread-bucket="pinned" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2 px-2.5">
-                <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="text-ui-xs font-medium tracking-[0.01em] text-muted-foreground">
-                  Pinned
-                </span>
-                <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                  {pinnedRows.length}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1">
-                {pinnedRows.map((row) => (
-                  <GroupThreadRow
-                    key={row.thread.id}
-                    row={row}
-                    depth={0}
-                    showStatusDot
-                    pinned
-                    onTogglePin={
-                      projectId !== null
-                        ? () => togglePersistedWorkerPinned(projectId, row.thread.id)
-                        : undefined
-                    }
-                    agent={agent}
-                    active={activeThreadId === row.thread.id}
-                    onHoverThread={handleHoverThread}
-                    onPointerDownThread={handlePointerDownThread}
-                    onOpenThread={onOpenThread}
-                    onOpenFullThread={onOpenFullThread}
-                    onOpenThreadSplit={onOpenThreadSplit}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {groups.map((group) => {
-            const orderedEntries = orderGroupThreadRowsWithHierarchy(group.rows);
-            const showRowStatusDot = groupBy !== "status";
-            const sectionSpec = group.stateId
-              ? GROUP_THREAD_SECTIONS.find((candidate) => candidate.id === group.stateId)
-              : undefined;
-            const isResolvedBucket = sectionSpec?.id === "resolved";
-            const list = (
-              <div className="flex flex-col gap-1">
-                {orderedEntries.map(({ row, depth }) => (
-                  <GroupThreadRow
-                    key={row.thread.id}
-                    row={row}
-                    depth={depth}
-                    showStatusDot={showRowStatusDot}
-                    pinned={pinnedIdSet.has(row.thread.id)}
-                    onTogglePin={
-                      projectId !== null
-                        ? () => togglePersistedWorkerPinned(projectId, row.thread.id)
-                        : undefined
-                    }
-                    agent={agent}
-                    active={activeThreadId === row.thread.id}
-                    onHoverThread={handleHoverThread}
-                    onPointerDownThread={handlePointerDownThread}
-                    onOpenThread={onOpenThread}
-                    onOpenFullThread={onOpenFullThread}
-                    onOpenThreadSplit={onOpenThreadSplit}
-                  />
-                ))}
-              </div>
-            );
-            if (group.label === null) {
-              return (
-                <section key={group.id} className="flex flex-col">
-                  {list}
-                </section>
-              );
-            }
-            const label = (
-              <span className="flex items-center gap-2">
-                {sectionSpec ? (
-                  isResolvedBucket ? (
-                    <CheckIcon
-                      className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-                      aria-hidden
-                    />
-                  ) : (
-                    <span
-                      className={cn(
-                        "block size-2 shrink-0 rounded-full",
-                        sectionSpec.dotClass,
-                        sectionSpec.pulse && "motion-safe:animate-pulse",
-                      )}
-                      aria-hidden
-                    />
-                  )
-                ) : null}
-                <span
-                  className={cn(
-                    "text-ui-xs tracking-[0.01em]",
-                    isResolvedBucket
-                      ? "font-normal text-[var(--color-text-foreground-tertiary)] group-hover/section:text-muted-foreground"
-                      : "font-medium text-muted-foreground",
-                  )}
-                >
-                  {group.label}
-                </span>
-                <span className="text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                  {group.rows.length}
-                </span>
-              </span>
-            );
-            return group.defaultOpen ? (
-              <section
-                key={group.id}
-                data-hub-thread-bucket={group.id}
-                className="flex flex-col gap-1.5"
-              >
-                <div className="flex items-center px-2.5">{label}</div>
-                {list}
-              </section>
-            ) : (
-              <EnvironmentCollapsibleSection
-                key={group.id}
-                defaultOpen={false}
-                className={
-                  isResolvedBucket
-                    ? "mt-1 border-t border-[var(--app-surface-divider)] pt-3"
-                    : undefined
-                }
-                triggerClassName="min-h-9 rounded-xl px-2.5 py-2 transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.985]"
-                {...(projectId !== null
-                  ? {
-                      open: persistedHubView.expandedBuckets.includes(group.id),
-                      onOpenChange: (nextOpen: boolean) =>
-                        setPersistedBucketExpanded(projectId, group.id, nextOpen),
-                    }
-                  : {})}
-                label={label}
-              >
-                {list}
-              </EnvironmentCollapsibleSection>
-            );
-          })}
+        <div className="flex flex-col gap-4">
+          {groups.map((group) => (
+            <HubThreadGroupSection
+              key={group.id}
+              projectId={projectId}
+              group={group}
+              searching={searching}
+              renderRow={({ row, depth }) => (
+                <GroupThreadRow
+                  key={row.thread.id}
+                  row={row}
+                  depth={depth}
+                  namesState={row.state !== group.stateId}
+                  pinned={pinnedIdSet.has(row.thread.id)}
+                  onTogglePin={() => togglePinned(projectId, row.thread.id)}
+                  agent={agent}
+                  active={activeThreadId === row.thread.id}
+                  onHoverThread={handleHoverThread}
+                  onPointerDownThread={handlePointerDownThread}
+                  onOpenThread={onOpenThread}
+                  onOpenFullThread={onOpenFullThread}
+                  onOpenThreadSplit={onOpenThreadSplit}
+                  onOpenPullRequest={onOpenPullRequest}
+                />
+              )}
+            />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-export function GroupThreadRow({
-  row,
-  depth: depthProp,
-  showStatusDot: showStatusDotProp,
-  pinned: pinnedProp,
-  onTogglePin,
-  agent,
-  active,
-  onHoverThread,
-  onPointerDownThread,
-  onOpenThread,
-  onOpenFullThread,
-  onOpenThreadSplit,
+function HubThreadGroupSection({
+  projectId,
+  group,
+  searching,
+  renderRow,
 }: {
+  readonly projectId: ProjectId;
+  readonly group: HubThreadGroup;
+  readonly searching: boolean;
+  readonly renderRow: (entry: GroupThreadHierarchyEntry) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const expandedBuckets = useHubViewStateStore(selectHubViewState(projectId)).expandedBuckets;
+  const setBucketExpanded = useHubViewStateStore((state) => state.setBucketExpanded);
+  const moreId = `more:${group.id}`;
+  const closedId = `closed:${group.id}`;
+  const showAll = searching || expandedBuckets.includes(moreId);
+  const { visible, hiddenCount } = limitGroupThreadEntries(
+    group.entries,
+    showAll ? group.entries.length : undefined,
+  );
+  const collapsible = !searching && limitGroupThreadEntries(group.entries).hiddenCount > 0;
+  const list = (
+    <div className="flex flex-col gap-1">
+      {visible.map(renderRow)}
+      {collapsible ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          aria-expanded={showAll}
+          data-testid="hub-threads-show-more"
+          className="self-center gap-1 rounded-lg px-2.5 text-ui-sm font-medium"
+          onClick={() => setBucketExpanded(projectId, moreId, !showAll)}
+        >
+          {showAll ? t("workspace:timeline_showLess") : t("workspace:hubShowMore")}
+          {showAll ? null : (
+            <span className="font-normal tabular-nums text-muted-foreground">· {hiddenCount}</span>
+          )}
+        </Button>
+      ) : null}
+    </div>
+  );
+  if (group.labelKey === null) {
+    return <section className="flex flex-col">{list}</section>;
+  }
+  const count = group.stateId
+    ? group.entries.filter(({ row }) => row.state === group.stateId).length
+    : group.entries.length;
+  const stored = group.defaultOpen
+    ? !expandedBuckets.includes(closedId)
+    : expandedBuckets.includes(group.id);
+  return (
+    <section data-hub-thread-bucket={group.id}>
+      <EnvironmentCollapsibleSection
+        open={searching || stored}
+        onOpenChange={(open) =>
+          group.defaultOpen
+            ? setBucketExpanded(projectId, closedId, !open)
+            : setBucketExpanded(projectId, group.id, open)
+        }
+        triggerClassName="min-h-8 rounded-lg px-2.5 py-1.5"
+        label={
+          <span className="flex items-center gap-1.5 text-ui-sm font-normal text-muted-foreground">
+            {group.id === "pinned" ? (
+              <PinFilledIcon className="size-3 shrink-0" aria-hidden />
+            ) : null}
+            <span>{t(group.labelKey)}</span>
+            <span aria-hidden>·</span>
+            <span className="tabular-nums">{count}</span>
+          </span>
+        }
+      >
+        {list}
+      </EnvironmentCollapsibleSection>
+    </section>
+  );
+}
+
+interface GroupThreadRowProps {
   readonly row: GroupThreadRowData;
-  readonly depth?: number | undefined;
-  readonly showStatusDot?: boolean | undefined;
-  readonly pinned?: boolean | undefined;
-  readonly onTogglePin?: (() => void) | undefined;
+  readonly depth: number;
+  readonly namesState: boolean;
+  readonly pinned: boolean;
+  readonly onTogglePin: () => void;
   readonly agent: ProjectAgent;
-  readonly active?: boolean | undefined;
-  readonly onHoverThread?: ((threadId: ThreadId) => void) | undefined;
-  readonly onPointerDownThread?: ((threadId: ThreadId) => void) | undefined;
+  readonly active: boolean;
+  readonly onHoverThread: (threadId: ThreadId) => void;
+  readonly onPointerDownThread: (threadId: ThreadId) => void;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenThreadSplit: (threadId: ThreadId) => void;
-}) {
-  const depth = depthProp ?? 0;
-  const showStatusDot = showStatusDotProp ?? true;
-  const pinned = pinnedProp ?? false;
-  const { t, formatLocale } = useTranslation();
+  readonly onOpenPullRequest?: ((url: string) => void) | undefined;
+}
 
-  const section = GROUP_THREAD_SECTIONS.find((candidate) => candidate.id === row.state);
-  const dotClassName = section?.dotClass ?? "bg-muted-foreground/40";
-  const pulse = section?.pulse === true;
-
-  const markResolved = () => {
-    void resolveHubThread({
-      threadId: row.thread.id,
-      task: row.task,
-      updateTaskStatus: agent.updateTaskStatus,
-      resolveErrorTitle: row.task
-        ? t("workspace:couldNotMarkTheTaskResolved")
-        : t("workspace:couldNotArchiveTheThread"),
-      reopenErrorTitle: row.task
-        ? t("workspace:couldNotReopenTheTask")
-        : t("workspace:couldNotReopenTheThread"),
-    });
+function useGroupThreadRowMenu({
+  row,
+  pinned,
+  onTogglePin,
+  agent,
+  onOpenThread,
+  onOpenFullThread,
+  onOpenThreadSplit,
+}: GroupThreadRowProps) {
+  const { t } = useTranslation();
+  const threadId = row.thread.id;
+  const reopenErrorTitle = t(
+    row.task ? "workspace:couldNotReopenTheTask" : "workspace:couldNotReopenTheThread",
+  );
+  const actions = {
+    pin: onTogglePin,
+    resolve: () =>
+      void resolveHubThread({
+        threadId,
+        task: row.task,
+        updateTaskStatus: agent.updateTaskStatus,
+        resolvedMessage: t("workspace:hubMarkedResolved"),
+        resolveErrorTitle: t(
+          row.task ? "workspace:couldNotMarkTheTaskResolved" : "workspace:couldNotArchiveTheThread",
+        ),
+        reopenErrorTitle,
+      }),
+    reopen: () =>
+      void reopenHubThread({
+        threadId,
+        task: row.task,
+        updateTaskStatus: agent.updateTaskStatus,
+        errorTitle: reopenErrorTitle,
+      }),
+    full: () => (onOpenFullThread ?? onOpenThread)(threadId),
+    split: () => onOpenThreadSplit(threadId),
   };
-
-  const reopen = () => {
-    void reopenHubThread({
-      threadId: row.thread.id,
-      task: row.task,
-      updateTaskStatus: agent.updateTaskStatus,
-      errorTitle: row.task
-        ? t("workspace:couldNotReopenTheTask")
-        : t("workspace:couldNotReopenTheThread"),
-    });
-  };
-
-  const showRowMenu = async (source: HTMLElement, position: { x: number; y: number }) => {
+  type RowMenuItem = ContextMenuItem<keyof typeof actions>;
+  const resolution: RowMenuItem[] =
+    row.state !== "resolved"
+      ? [{ id: "resolve", label: t("workspace:markResolved"), icon: getResolveMenuIcon() }]
+      : row.canReopen
+        ? [{ id: "reopen", label: t("git:reopen"), icon: getReopenMenuIcon() }]
+        : [];
+  return async (source: HTMLElement, position: { x: number; y: number }) => {
     const api = readNativeApi();
     if (!api) return;
-    const clicked = await api.contextMenu.show(
+    const clicked = await api.contextMenu.show<keyof typeof actions>(
       [
-        ...(onTogglePin
-          ? [
-              {
-                id: "pin" as const,
-                label: pinned ? "Unpin worker" : "Pin worker",
-                icon: getPinMenuIcon(),
-              },
-            ]
-          : []),
-        row.state === "resolved"
-          ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
-          : {
-              id: "resolve" as const,
-              label: row.task ? t("workspace:completeHubTask") : t("workspace:archiveHubChat"),
-              icon: getResolveMenuIcon(),
-            },
+        ...resolution,
         {
-          id: "full" as const,
-          label: t("workspace:hubOpenFull"),
-          separatorBefore: true,
+          id: "pin",
+          label: t(pinned ? "workspace:hubUnpinThread" : "workspace:hubPinThread"),
+          icon: getPinMenuIcon(),
         },
-        {
-          id: "split" as const,
-          label: t("workspace:openInSplitView"),
-          icon: getSplitViewMenuIcon(),
-        },
+        { id: "full", label: t("workspace:hubOpenFull"), separatorBefore: true },
+        { id: "split", label: t("workspace:openInSplitView"), icon: getSplitViewMenuIcon() },
       ],
       position,
     );
-    if (!source.isConnected || api !== readNativeApi()) return;
-    if (clicked === "pin") onTogglePin?.();
-    if (clicked === "resolve") markResolved();
-    if (clicked === "reopen") reopen();
-    if (clicked === "full") (onOpenFullThread ?? onOpenThread)(row.thread.id);
-    if (clicked === "split") onOpenThreadSplit(row.thread.id);
+    if (!clicked || !source.isConnected || api !== readNativeApi()) return;
+    actions[clicked]();
   };
+}
 
-  const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
-    event.preventDefault();
-    void showRowMenu(event.currentTarget, { x: event.clientX, y: event.clientY });
-  };
-
+function GroupThreadRow(props: GroupThreadRowProps) {
+  const { row, depth, active, onHoverThread, onPointerDownThread, onOpenThread } = props;
+  const { t } = useTranslation();
+  const showRowMenu = useGroupThreadRowMenu(props);
+  const titleId = useId();
+  const detailId = useId();
+  const threadId = row.thread.id;
   const threadTitle = row.thread.title.trim() || t("workspace:searchPalette_untitledThread");
-  const updatedLabel = formatRelativeTime(
-    row.thread.updatedAt ?? row.thread.createdAt,
-    undefined,
-    formatLocale,
-  );
-  const answerable = canSessionAnswerPendingRequests(row.thread.session);
-  const action =
-    row.state !== "waiting"
-      ? null
-      : answerable && row.thread.hasPendingApprovals
-        ? t("workspace:hubReviewPermission")
-        : answerable && row.thread.hasPendingUserInput
-          ? t("workspace:hubAnswerQuestion")
-          : t("workspace:hubReviewThread");
-  const nextAction =
-    action ??
-    (row.state === "review" && !row.resultLine && !row.pullRequest
-      ? t("workspace:hubReviewThread")
-      : null);
-  const secondaryMeta =
-    nextAction ?? row.resultLine ?? row.thread.branch ?? row.projectName ?? row.taskLine;
-  const secondaryIsBranch = !nextAction && !row.resultLine && row.thread.branch !== null;
-  const hasSecondaryLine = secondaryMeta !== null || row.pullRequest !== null;
-  const nestedClassName =
-    depth >= 2
-      ? "ml-6 border-l border-[var(--app-surface-divider)] pl-2.5"
-      : depth === 1
-        ? "ml-3 border-l border-[var(--app-surface-divider)] pl-2.5"
-        : undefined;
+  const line = row.line?.kind === "key" ? t(row.line.key) : row.line?.text;
+
   return (
     <div
       data-thread-depth={depth}
+      data-active={active ? "true" : undefined}
       className={cn(
-        "group/grouprow relative flex min-h-10 items-start gap-2 rounded-xl px-2.5 py-1 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]",
-        nestedClassName,
-        active &&
-          "bg-[var(--color-background-elevated-secondary)] shadow-[inset_0_0_0_1px_var(--color-border-subtle,var(--color-border))]",
+        "group/grouprow relative flex flex-col rounded-xl px-2.5 py-2 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none",
+        depth > 0 && "ms-5",
+        depth > 1 && "ms-10",
+        active ? "hub-card" : "hover:bg-[var(--color-background-elevated-secondary)]",
       )}
-      onContextMenu={onContextMenu}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void showRowMenu(event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
     >
-      <button
-        type="button"
-        aria-current={active ? "true" : undefined}
-        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
-        title={
-          row.taskLine
-            ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
-            : threadTitle
-        }
-        onPointerEnter={onHoverThread ? () => onHoverThread(row.thread.id) : undefined}
-        onFocus={onHoverThread ? () => onHoverThread(row.thread.id) : undefined}
-        onPointerDown={onPointerDownThread ? () => onPointerDownThread(row.thread.id) : undefined}
-        onClick={() => onOpenThread(row.thread.id)}
-      >
-        {showStatusDot ? (
-          row.state === "resolved" ? (
-            <CheckIcon
-              className="mt-1 size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-              aria-hidden
-            />
-          ) : (
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          aria-current={active ? "true" : undefined}
+          aria-labelledby={titleId}
+          aria-describedby={detailId}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-start outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          title={
+            row.taskLine
+              ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
+              : threadTitle
+          }
+          onPointerEnter={() => onHoverThread(threadId)}
+          onFocus={() => onHoverThread(threadId)}
+          onPointerDown={() => onPointerDownThread(threadId)}
+          onClick={() => onOpenThread(threadId)}
+        >
+          <HubThreadStateGlyph state={row.state} className="mt-px" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span
+              id={titleId}
               className={cn(
-                "mt-[7px] block size-2 shrink-0 rounded-full",
-                dotClassName,
-                pulse && "motion-safe:animate-pulse",
+                GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME,
+                "leading-snug",
+                row.state === "resolved" && "font-normal text-muted-foreground",
               )}
-              aria-hidden
-            />
-          )
-        ) : null}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span
-            className={cn(
-              GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME,
-              "leading-snug text-pretty",
-              row.state === "resolved" && "font-normal text-muted-foreground",
-            )}
-          >
-            {threadTitle}
-          </span>
-          {hasSecondaryLine ? (
-            <span className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-normal">
-              {row.pullRequest ? <PrStateChip pr={row.pullRequest} /> : null}
-              {row.pullRequest && secondaryMeta ? (
-                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]" aria-hidden>
-                  ·
+            >
+              {threadTitle}
+            </span>
+            <span id={detailId} className="flex min-w-0 flex-col">
+              {props.namesState ? (
+                <span className="sr-only">
+                  {t(resolveHubThreadStatusBadge(row.state).labelKey)}
                 </span>
               ) : null}
-              {secondaryMeta ? (
+              {line ? (
                 <span
-                  className={cn(
-                    "min-w-0 truncate text-[var(--color-text-foreground-tertiary)]",
-                    secondaryIsBranch && "font-mono",
-                    row.resultLine &&
-                      !nextAction &&
-                      "line-clamp-2 whitespace-normal wrap-anywhere text-muted-foreground",
-                    nextAction && "font-medium",
-                    nextAction && (action ? "text-status-waiting" : "text-status-review"),
-                  )}
+                  data-hub-thread-line=""
+                  className="line-clamp-2 text-ui-sm leading-snug wrap-anywhere text-muted-foreground"
                 >
-                  {secondaryMeta}
+                  {line}
                 </span>
               ) : null}
             </span>
-          ) : null}
-        </span>
-      </button>
-      <span className="mt-0.5 max-w-14 shrink-0 truncate text-ui-xs font-normal leading-snug tabular-nums text-[var(--color-text-foreground-tertiary)] transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0">
-        {updatedLabel}
-      </span>
-      <span className="pointer-events-none absolute inset-y-0 end-0 inline-flex items-center gap-1 rounded-r-xl bg-gradient-to-l from-[color-mix(in_srgb,var(--foreground)_5%,var(--app-pane-surface-opaque,var(--background)))] via-[color-mix(in_srgb,var(--foreground)_5%,var(--app-pane-surface-opaque,var(--background)))] via-80% to-transparent pe-1.5 ps-8 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:pointer-events-auto group-focus-within/grouprow:opacity-100 group-hover/grouprow:pointer-events-auto group-hover/grouprow:opacity-100">
-        {row.state === "resolved" ? (
-          <IconButton
-            type="button"
-            label={t("git:reopen")}
-            tooltip={t("git:reopen")}
-            data-testid="hub-thread-reopen"
-            className={HUB_ROW_ACTION_BUTTON_CLASS}
-            onClick={reopen}
-          >
-            <RotateCcwIcon className="size-3.5" aria-hidden />
-          </IconButton>
-        ) : (
-          <IconButton
-            type="button"
-            label="Mark as resolved"
-            tooltip="Mark as resolved"
-            data-testid="hub-thread-resolve"
-            className={HUB_ROW_ACTION_BUTTON_CLASS}
-            onClick={markResolved}
-          >
-            <CheckIcon className="size-3.5" aria-hidden />
-          </IconButton>
-        )}
-        {onTogglePin && (row.state !== "resolved" || pinned) ? (
-          <IconButton
-            type="button"
-            aria-pressed={pinned}
-            label={pinned ? "Unpin worker" : "Pin worker"}
-            tooltip={pinned ? "Unpin worker" : "Pin worker"}
-            data-testid="hub-thread-pin"
-            className={HUB_ROW_ACTION_BUTTON_CLASS}
-            onClick={onTogglePin}
-          >
-            {pinned ? (
-              <PinFilledIcon className="size-3.5 text-foreground" aria-hidden />
-            ) : (
-              <PinIcon className="size-3.5" aria-hidden />
-            )}
-          </IconButton>
-        ) : null}
-        <IconButton
-          type="button"
-          label={t("workspace:threadActionsFor", { value0: threadTitle })}
-          tooltip={t("workspace:threadActions")}
-          className={HUB_ROW_ACTION_BUTTON_CLASS}
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            void showRowMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
-          }}
-        >
-          <EllipsisIcon className="size-3.5" />
-        </IconButton>
-      </span>
+          </span>
+        </button>
+        <GroupThreadRowTrailing
+          row={row}
+          menuLabel={t("workspace:threadActionsFor", { value0: threadTitle })}
+          onOpenMenu={(source, position) => void showRowMenu(source, position)}
+        />
+      </div>
+      {row.pullRequest ? (
+        <GroupThreadRowPullRequest
+          pullRequest={row.pullRequest}
+          onOpenPullRequest={props.onOpenPullRequest}
+        />
+      ) : null}
     </div>
   );
 }
 
-export function GroupPullRequestsSection({
-  rows,
-  onOpenThread,
+function GroupThreadRowTrailing({
+  row,
+  menuLabel,
+  onOpenMenu,
+}: {
+  readonly row: GroupThreadRowData;
+  readonly menuLabel: string;
+  readonly onOpenMenu: (source: HTMLElement, position: { x: number; y: number }) => void;
+}) {
+  const { t, formatLocale } = useTranslation();
+  return (
+    <span className="relative flex h-5 min-w-7 shrink-0 items-center justify-end">
+      <span className="transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
+        {row.unread ? (
+          <>
+            <span
+              aria-hidden
+              data-testid="hub-thread-unread"
+              className="block size-2 rounded-full bg-[var(--project-blue)]"
+            />
+            <span className="sr-only">{t("workspace:hubUnread")}</span>
+          </>
+        ) : (
+          <span className="text-ui-xs tabular-nums text-muted-foreground">
+            {formatRelativeTime(
+              row.thread.updatedAt ?? row.thread.createdAt,
+              undefined,
+              formatLocale,
+            )}
+          </span>
+        )}
+      </span>
+      <IconButton
+        type="button"
+        label={menuLabel}
+        tooltip={t("workspace:threadActions")}
+        data-testid="hub-thread-menu"
+        className={cn(
+          HUB_ROW_ACTION_BUTTON_CLASS,
+          "absolute! end-0 opacity-0 group-focus-within/grouprow:opacity-100 group-hover/grouprow:opacity-100 pointer-coarse:opacity-100",
+        )}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          onOpenMenu(event.currentTarget, { x: rect.right, y: rect.bottom });
+        }}
+      >
+        <EllipsisIcon className="size-3.5" />
+      </IconButton>
+    </span>
+  );
+}
+
+function GroupThreadRowPullRequest({
+  pullRequest,
   onOpenPullRequest,
 }: {
-  readonly rows: readonly GroupPullRequestRow[];
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly pullRequest: NonNullable<GroupThreadRowData["pullRequest"]>;
   readonly onOpenPullRequest?: ((url: string) => void) | undefined;
 }) {
-  const { t } = useTranslation();
-
-  if (rows.length === 0) {
-    return (
-      <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-        <p>{t("workspace:noPullRequestsYetPRsOpenedByHubThreads")}</p>
-      </PanelStateMessage>
-    );
-  }
   return (
-    <div className="flex flex-col gap-1">
-      {rows.map((row) => {
-        const presentation = resolvePrStatePresentation(row.pullRequest);
-        return (
-          <div
-            key={row.thread.id}
-            className="flex min-h-10 items-center gap-2 rounded-xl px-2.5 py-2 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]"
-          >
-            <button
-              type="button"
-              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring rounded-lg"
-              onClick={(event) => {
-                if (onOpenPullRequest) {
-                  if (event.metaKey || event.ctrlKey) {
-                    void readNativeApi()?.shell.openExternal(row.pullRequest.url);
-                    return;
-                  }
-                  onOpenPullRequest(row.pullRequest.url);
-                  return;
-                }
-                onOpenThread(row.thread.id);
-              }}
-              onAuxClick={(event) => {
-                if (event.button === 1) {
-                  void readNativeApi()?.shell.openExternal(row.pullRequest.url);
-                }
-              }}
-            >
-              <span className="flex items-center gap-1.5">
-                <PrStateChip pr={row.pullRequest} />
-                <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>{row.pullRequest.title}</span>
-              </span>
-              <span className="flex items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-                <span>{t(PR_STATE_LABEL_KEYS[presentation.label])}</span>
-                {row.projectName ? <span className="truncate">{row.projectName}</span> : null}
-                <span className="truncate">
-                  {t("workspace:in")} {row.thread.title}
-                </span>
-              </span>
-            </button>
-            {onOpenPullRequest ? (
-              <IconButton
-                type="button"
-                label={row.thread.title}
-                tooltip={row.thread.title}
-                className={HUB_ROW_ACTION_BUTTON_CLASS}
-                onClick={() => onOpenThread(row.thread.id)}
-              >
-                <ChatBubbleIcon className="size-3.5" />
-              </IconButton>
-            ) : (
-              <IconButton
-                type="button"
-                label={t("workspace:openOnGitHub2", { value0: row.pullRequest.number })}
-                tooltip={t("workspace:openOnGitHub")}
-                className={HUB_ROW_ACTION_BUTTON_CLASS}
-                onClick={() => {
-                  void readNativeApi()?.shell.openExternal(row.pullRequest.url);
-                }}
-              >
-                <GitHubIcon className="size-3.5" />
-              </IconButton>
-            )}
-          </div>
-        );
-      })}
+    <div className="flex h-6 items-center ps-[26px] pt-1">
+      <span
+        aria-hidden
+        className="pointer-events-none absolute start-[17px] top-8 bottom-[17px] w-3 rounded-es-lg border-s border-b border-[var(--color-border)]"
+      />
+      <PrStateChip
+        pr={pullRequest}
+        className="mx-0"
+        onOpen={(event) => {
+          const external = event.metaKey || event.ctrlKey || event.button === 1;
+          if (onOpenPullRequest && !external) {
+            onOpenPullRequest(pullRequest.url);
+            return;
+          }
+          void readNativeApi()?.shell.openExternal(pullRequest.url);
+        }}
+      />
     </div>
   );
 }
@@ -874,7 +661,7 @@ export function GroupAutomationsSection({
   if (definitions.length === 0) {
     return (
       <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-        <p>{t("workspace:noAutomationsYetAskTheCoordinatorToCheckSomething")}</p>
+        <p>{t("workspace:hubNoScheduledTasks")}</p>
       </PanelStateMessage>
     );
   }

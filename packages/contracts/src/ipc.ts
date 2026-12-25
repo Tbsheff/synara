@@ -306,6 +306,8 @@ import type {
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
+  PullRequestLandingInput,
+  PullRequestLandingResult,
   PullRequestSetPinnedInput,
   PullRequestSetPinnedResult,
 } from "./pullRequests";
@@ -1753,6 +1755,7 @@ export interface NativeApi {
   pullRequests: {
     detail: (input: PullRequestDetailInput) => Promise<PullRequestDetail>;
     diff: (input: PullRequestDetailInput) => Promise<PullRequestDiffResult>;
+    landing: (input: PullRequestLandingInput) => Promise<PullRequestLandingResult>;
     action: (input: PullRequestActionInput) => Promise<PullRequestActionResult>;
     comment: (input: PullRequestCommentInput) => Promise<PullRequestActionResult>;
     editTitle: (input: PullRequestEditTitleInput) => Promise<PullRequestActionResult>;

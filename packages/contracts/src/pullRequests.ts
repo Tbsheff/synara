@@ -242,6 +242,22 @@ export const PullRequestDetail = Schema.Struct({
 });
 export type PullRequestDetail = typeof PullRequestDetail.Type;
 
+export const PULL_REQUEST_LANDING_MAX_ITEMS = 50;
+
+export const PullRequestLandingInput = Schema.Struct({
+  repository: TrimmedNonEmptyString,
+  numbers: Schema.Array(PositiveInt).check(Schema.isMaxLength(PULL_REQUEST_LANDING_MAX_ITEMS)),
+});
+export type PullRequestLandingInput = typeof PullRequestLandingInput.Type;
+
+export const PullRequestLandingReason = Schema.Literals(["merge-queue", "auto-merge"]);
+export type PullRequestLandingReason = typeof PullRequestLandingReason.Type;
+
+export const PullRequestLandingResult = Schema.Struct({
+  landing: Schema.Array(Schema.Struct({ number: PositiveInt, reason: PullRequestLandingReason })),
+});
+export type PullRequestLandingResult = typeof PullRequestLandingResult.Type;
+
 export const PullRequestDiffResult = Schema.Struct({
   patch: Schema.String,
   truncated: Schema.Boolean,

@@ -12,6 +12,7 @@ import type {
   PullRequestComment,
   PullRequestCommit,
   PullRequestLabel,
+  PullRequestLandingReason,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
   PullRequestStack,
@@ -217,6 +218,12 @@ export interface GitHubCliShape {
     readonly repository: string;
     readonly numbers: ReadonlyArray<number>;
   }) => Effect.Effect<ReadonlyMap<number, GitHubRepositoryInboxLookup>, GitHubCliError>;
+
+  readonly getPullRequestLanding: (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly numbers: ReadonlyArray<number>;
+  }) => Effect.Effect<ReadonlyMap<number, PullRequestLandingReason>, GitHubCliError>;
 
   readonly getIssueDetail: (input: {
     readonly cwd: string;

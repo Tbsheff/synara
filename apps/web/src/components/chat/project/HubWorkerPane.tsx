@@ -13,6 +13,7 @@ import { useDesktopTopBarWindowControlsGutterClassName } from "~/hooks/useDeskto
 import {
   resolveThreadPullRequestFallback,
   type ThreadPullRequest,
+  useLandingPullRequests,
 } from "~/hooks/useThreadPullRequests";
 import { useTranslation } from "~/i18n";
 import { HUB_WORKER_PANE_SCOPE_ID } from "~/lib/chatPaneScope";
@@ -75,7 +76,12 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { resolveGroupThreadState, type GroupThreadSectionId } from "./groupOverview.logic";
+import {
+  collectGroupThreadSummaries,
+  resolveGroupThreadState,
+  type GroupThreadSectionId,
+} from "./groupOverview.logic";
+import { HubThreadStateGlyph } from "./HubThreadStateGlyph";
 import { HUB_HEADER_ICON_BUTTON_CLASS, HubRightPaneTabBar } from "./HubRightPaneTabBar";
 import { HubRightPaneShell } from "./HubRightPaneShell";
 import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
@@ -212,7 +218,7 @@ export function HubWorkerPane({
     (state) => state.draftThreadsByThreadId[workerThreadId] !== undefined,
   );
 
-  const resolvedPullRequestsByThreadId = useMemo(() => {
+  const knownPullRequestsByThreadId = useMemo(() => {
     const map = new Map<ThreadId, ThreadPullRequest>();
     for (const thread of sidebarThreads) {
       const live = pullRequestsByThreadId?.get(thread.id);
@@ -232,6 +238,27 @@ export function HubWorkerPane({
     }
     return map;
   }, [pullRequestsByThreadId, sidebarThreads]);
+  const hubPullRequestsByThreadId = useMemo(() => {
+    const hubThreads = collectGroupThreadSummaries({
+      threads: sidebarThreads,
+      groupProjectId: projectId,
+      memberThreadIds,
+      coordinatorThreadId,
+    });
+    return new Map(
+      hubThreads.map((thread) => [thread.id, knownPullRequestsByThreadId.get(thread.id) ?? null]),
+    );
+  }, [
+    coordinatorThreadId,
+    knownPullRequestsByThreadId,
+    memberThreadIds,
+    projectId,
+    sidebarThreads,
+  ]);
+  const resolvedPullRequestsByThreadId = useLandingPullRequests(
+    hubPullRequestsByThreadId,
+    isActive,
+  );
 
   const switchGroups = useMemo(
     () =>
@@ -364,6 +391,7 @@ export function HubWorkerPane({
   const handleResolveWorker = () => {
     void resolveHubThread({
       threadId: workerThreadId,
+      resolvedMessage: t("workspace:hubMarkedResolved"),
       resolveErrorTitle: t("workspace:couldNotArchiveTheThread"),
       reopenErrorTitle: t("workspace:couldNotReopenTheThread"),
     });
@@ -697,22 +725,7 @@ function HubWorkerPaneHeader({
     "transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]",
   );
 
-  const statusDot =
-    statusBadge.id === "resolved" ? (
-      <CheckIcon
-        className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-        aria-hidden
-      />
-    ) : (
-      <span
-        className={cn(
-          "block size-2 shrink-0 rounded-full",
-          statusBadge.dotClass,
-          statusBadge.pulse && "motion-safe:animate-pulse",
-        )}
-        aria-hidden
-      />
-    );
+  const statusDot = <HubThreadStateGlyph state={statusBadge.id} className="size-3.5" />;
 
   const workerActionButtons = (
     <>
@@ -722,8 +735,8 @@ function HubWorkerPaneHeader({
           size="icon-xs"
           variant="chrome"
           data-testid="hub-worker-resolve"
-          label="Mark as resolved"
-          tooltip="Mark as resolved"
+          label={t("workspace:markResolved")}
+          tooltip={t("workspace:markResolved")}
           className={HUB_HEADER_ICON_BUTTON_CLASS}
           onClick={onResolve}
         >
@@ -749,8 +762,8 @@ function HubWorkerPaneHeader({
         variant="chrome"
         aria-pressed={pinned}
         data-testid="hub-worker-pin"
-        label={pinned ? "Unpin worker" : "Pin worker"}
-        tooltip={pinned ? "Unpin worker" : "Pin worker"}
+        label={t(pinned ? "workspace:hubUnpinThread" : "workspace:hubPinThread")}
+        tooltip={t(pinned ? "workspace:hubUnpinThread" : "workspace:hubPinThread")}
         className={HUB_HEADER_ICON_BUTTON_CLASS}
         onClick={onTogglePin}
       >
@@ -881,7 +894,7 @@ function HubWorkerPaneHeader({
                   <div key={group.section.id}>
                     {groupIndex > 0 ? <MenuSeparator /> : null}
                     <MenuGroup>
-                      <MenuGroupLabel>{group.section.label}</MenuGroupLabel>
+                      <MenuGroupLabel>{t(group.section.labelKey)}</MenuGroupLabel>
                       {group.rows.map((row) => {
                         const selected = row.thread.id === workerThreadId;
                         const rowTitle =
@@ -902,14 +915,7 @@ function HubWorkerPaneHeader({
                             onClick={() => onSelectThread(row.thread.id)}
                             className="flex items-center gap-2"
                           >
-                            <span
-                              className={cn(
-                                "block size-2 shrink-0 rounded-full",
-                                group.section.dotClass,
-                                group.section.pulse && "motion-safe:animate-pulse",
-                              )}
-                              aria-hidden
-                            />
+                            <HubThreadStateGlyph state={group.section.id} className="size-3.5" />
                             <span className="min-w-0 flex-1 truncate text-ui" title={rowTitle}>
                               {rowTitle}
                             </span>
@@ -959,11 +965,11 @@ function HubWorkerPaneHeader({
             data-hub-worker-status={statusBadge.id}
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 text-ui-xs font-medium whitespace-nowrap",
-              statusBadge.pillClassName,
+              statusBadge.toneClassName,
             )}
           >
             {statusDot}
-            <span>{statusBadge.label}</span>
+            <span>{t(statusBadge.labelKey)}</span>
           </span>
           {hideTopTabs ? (
             <div className="ms-1 flex shrink-0 items-center gap-0.5">
@@ -1015,21 +1021,7 @@ function HubWorkerPaneHeader({
                   : "text-muted-foreground hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground",
               )}
             >
-              {item.statusBadge.id === "resolved" ? (
-                <CheckIcon
-                  className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
-                  aria-hidden
-                />
-              ) : (
-                <span
-                  className={cn(
-                    "block size-2 shrink-0 rounded-full",
-                    item.statusBadge.dotClass,
-                    item.statusBadge.pulse && "motion-safe:animate-pulse",
-                  )}
-                  aria-hidden
-                />
-              )}
+              <HubThreadStateGlyph state={item.statusBadge.id} className="size-3.5" />
               {item.pinned ? (
                 <PinFilledIcon className="size-2.5 shrink-0 opacity-70" aria-hidden />
               ) : null}

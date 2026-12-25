@@ -3,11 +3,12 @@ import "~/index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectAgentConfig, ProjectId, ProjectTaskId, ThreadId, TurnId } from "@synara/contracts";
 import type {
+  LibraryEntry,
   ProjectAgentOverview,
   ProjectAgentStreamEvent,
   ProjectAgentSummary,
 } from "@synara/contracts";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
@@ -58,9 +59,39 @@ const harness = vi.hoisted(() => {
       })),
       linkProject: vi.fn(),
       unlinkProject: vi.fn(),
+      updateTask: vi.fn(),
+      library: {
+        list: vi.fn(async (_input: { query?: string }) => ({
+          root: "/tmp/group",
+          entries: [] as LibraryEntry[],
+          nextCursor: null as number | null,
+        })),
+        status: vi.fn(async () => ({
+          root: "/tmp/group",
+          remoteConfigured: false,
+          lastPushAt: null,
+          lastPushError: null,
+        })),
+      },
+    },
+    projects: {
+      readFile: vi.fn(async (input: { relativePath: string }) => ({
+        relativePath: input.relativePath,
+        contents: "# Launch plan\n\nShip the parser first.\n",
+        truncated: false,
+        version: "1",
+        encoding: "utf8",
+        lineEnding: "lf",
+      })),
+      onFileChange: vi.fn(() => () => undefined),
+    },
+    pullRequests: {
+      landing: vi.fn(async (_input: { repository: string; numbers: readonly number[] }) => ({
+        landing: [] as { number: number; reason: "merge-queue" | "auto-merge" }[],
+      })),
     },
     automation: {
-      list: vi.fn(async () => ({ definitions: [], runs: [] })),
+      list: vi.fn(async () => ({ definitions: [] as unknown[], runs: [] })),
       onEvent: vi.fn((listener: (event: unknown) => void) => {
         automationListeners.add(listener);
         return () => {
@@ -71,14 +102,17 @@ const harness = vi.hoisted(() => {
     orchestration: { dispatchCommand: vi.fn(async () => ({ sequence: 1 })) },
     server: { getConfig: vi.fn(async () => ({ cwd: "/srv" })) },
     provider: { listModels: vi.fn(async () => ({ models: [], source: "disabled" })) },
-    contextMenu: { show: vi.fn(async () => null) },
-    git: {},
-    shell: {},
+    contextMenu: {
+      show: vi.fn(async (_items: readonly { id: string }[]) => null as string | null),
+    },
+    git: { readWorkingTreeDiff: vi.fn(async () => ({ patch: "", truncated: false })) },
+    shell: { openExternal: vi.fn(async () => undefined) },
   };
   return { api, projectAgentListeners };
 });
 
-vi.mock("~/nativeApi", () => ({
+vi.mock("~/nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => harness.api,
   ensureNativeApi: () => harness.api,
 }));
@@ -87,7 +121,9 @@ vi.mock("~/components/PluginLibrary", () => ({
   PluginLibrary: () => <div data-testid="plugin-library-stub">PluginLibrary stub</div>,
 }));
 
+import { toastManager } from "~/components/ui/toast";
 import { makeProject } from "~/storeTestFixtures";
+import { useHubArtifactSeenStore } from "~/hubArtifactSeenStore";
 import { useHubViewStateStore } from "~/hubViewStateStore";
 import { useStore } from "~/store";
 import { useProjectAgentSummariesStore } from "./useProjectAgentSummaries";
@@ -137,25 +173,28 @@ function emitProjectAgentEvent(event: ProjectAgentStreamEvent) {
   harness.projectAgentListeners.forEach((listener) => listener(event));
 }
 
+function panelProps(): React.ComponentProps<typeof ProjectPanel> {
+  return {
+    open: true,
+    variant: "docked",
+    projectId: PROJECT_ID,
+    projectName: "alpha",
+    workspacePath: "/tmp/group",
+    defaultModelSelection: { provider: "codex", model: "gpt-5-codex" },
+    onOpenCoordinator: vi.fn(),
+    onOpenThread: vi.fn(),
+    onOpenLibrary: vi.fn(),
+    onOpenThreadSplit: vi.fn(),
+    onOpenAutomation: vi.fn(),
+    onClose: vi.fn(),
+  };
+}
+
 function renderPanel(overrides: Partial<React.ComponentProps<typeof ProjectPanel>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ProjectPanel
-        open
-        variant="docked"
-        projectId={PROJECT_ID}
-        projectName="alpha"
-        workspacePath="/tmp/group"
-        defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
-        onOpenCoordinator={vi.fn()}
-        onOpenThread={vi.fn()}
-        onOpenLibrary={vi.fn()}
-        onOpenThreadSplit={vi.fn()}
-        onOpenAutomation={vi.fn()}
-        onClose={vi.fn()}
-        {...overrides}
-      />
+      <ProjectPanel {...panelProps()} {...overrides} />
     </QueryClientProvider>,
   );
 }
@@ -174,6 +213,7 @@ describe("ProjectPanel configured state", () => {
       threadIds: [],
     });
     useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
+    useHubArtifactSeenStore.setState(useHubArtifactSeenStore.getInitialState(), true);
     useProjectAgentSummariesStore.setState({
       summariesByProjectId: new Map(),
       loaded: false,
@@ -203,11 +243,11 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listTasks).toHaveBeenCalled();
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalled();
     });
-    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toBeInTheDocument();
     await expect.element(page.getByRole("tab", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open alpha" })).toBeInTheDocument();
     await expect.element(page.getByText("Set up your hub")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    await page.getByRole("tab", { name: "Context" }).click();
 
     const threadIndexCalls = harness.api.projectAgent.listThreadIndex.mock.calls.length;
     emitProjectAgentEvent({
@@ -322,6 +362,7 @@ describe("ProjectPanel polished sections", () => {
       threadIds: [],
     });
     useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
+    useHubArtifactSeenStore.setState(useHubArtifactSeenStore.getInitialState(), true);
     useProjectAgentSummariesStore.setState({
       summariesByProjectId: new Map(),
       loaded: false,
@@ -352,15 +393,18 @@ describe("ProjectPanel polished sections", () => {
     expect(document.body.textContent).not.toContain("No threads yet");
   });
 
-  it("keeps memory and linked repositories together, separate from threads", async () => {
+  it("shows the Library in Context above memory, repositories and documents", async () => {
     await renderPanel();
     await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Library" })).toBeInTheDocument();
-    await page.getByRole("tab", { name: /^Overview/ }).click();
-    await page.getByRole("button", { name: /^Automations/ }).click();
-    await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
+    const library = page.getByTestId("hub-context-library");
+    await expect.element(library.getByText("Library", { exact: true })).toBeVisible();
+    const memory = page.getByRole("button", { name: "Memory" }).element();
+    expect(library.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      memory.getBoundingClientRect().top,
+    );
+    await expect.element(page.getByRole("button", { name: "Linked repositories" })).toBeVisible();
   });
 
   it("lists every hub thread by state in the Threads section, not an empty state", async () => {
@@ -393,6 +437,33 @@ describe("ProjectPanel polished sections", () => {
     expect(document.body.textContent).not.toContain("No threads in progress or waiting on you.");
     expect(document.body.textContent).not.toContain("Other threads");
     await page.getByRole("tab", { name: "Context" }).click();
+  });
+
+  it("previews a reported result and finds it by search", async () => {
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("result-worker"), {
+      title: "Review the release",
+    });
+    const item = {
+      id: "check",
+      sourceThreadId: COORDINATOR_THREAD_ID,
+      sourceMessageId: null,
+      title: worker.title,
+      workerThreadId: worker.id,
+      state: "completed",
+      resultSummary: "Smoke tests passed",
+      progress: null,
+      queueReason: null,
+      revision: 1,
+      createdAt: minutesAgo(5),
+      updatedAt: minutesAgo(1),
+    } as const;
+    harness.api.projectAgent.getOverview.mockResolvedValue(overview({ hubWorkItems: [item] }));
+    setSidebarSummaries([worker]);
+    const onOpenThread = vi.fn();
+    await renderPanel({ onOpenThread, isCoordinatorThreadActive: true });
+    await page.getByTestId("hub-threads-search").fill("smoke");
+    await page.getByText("Smoke tests passed").click();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(worker.id);
   });
 
   it("always shows Threads by state, with live threads under Working and no activity chart", async () => {
@@ -472,7 +543,7 @@ describe("ProjectPanel polished sections", () => {
     }
   });
 
-  it("shows waiting badge on Threads tab, filters via search, and collapses Resolved with Reopen", async () => {
+  it("shows waiting badge on Threads tab, filters via search, and collapses Resolved", async () => {
     const waiting = makeThreadSummary(ThreadId.makeUnsafe("thread-waiting-1"), {
       title: "Approve migration",
       hasPendingApprovals: true,
@@ -499,21 +570,20 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([waiting, review, resolved]);
     await renderPanel();
 
-    await expect.element(page.getByRole("tab", { name: /^Overview/ })).toHaveTextContent("2");
+    await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
 
     await page.getByRole("button", { name: /Resolved/ }).click();
     await expect.element(page.getByText("Old finished task")).toBeVisible();
-    await expect.element(page.getByTestId("hub-thread-reopen")).toBeInTheDocument();
 
     await page.getByTestId("hub-threads-search").fill("dark mode");
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
     await expect.element(page.getByText("Approve migration")).not.toBeInTheDocument();
   });
 
-  it("marks a thread resolved in one click and decrements the active Threads count", async () => {
+  it("resolves a thread from its row menu and lowers the Threads count", async () => {
     const working = makeThreadSummary(ThreadId.makeUnsafe("thread-resolve-me"), {
       title: "Fix worker completion summaries",
       branch: "synara/fix-worker-completion-summaries",
@@ -530,11 +600,13 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([working, resolved]);
     await renderPanel();
 
-    const threadsTab = page.getByRole("tab", { name: /^Overview/ });
+    const threadsTab = page.getByRole("tab", { name: /^Threads/ });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
 
-    await page.getByTestId("hub-thread-resolve").click();
+    harness.api.contextMenu.show.mockResolvedValueOnce("resolve");
+    await page.getByRole("button", { name: /^Fix worker completion summaries/ }).hover();
+    await page.getByTestId("hub-thread-menu").click();
 
     await vi.waitFor(() => {
       expect(harness.api.orchestration.dispatchCommand).toHaveBeenCalledWith(
@@ -561,13 +633,256 @@ describe("ProjectPanel polished sections", () => {
       onOpenCoordinator,
     });
 
+    await page.getByTestId("hub-panel-add-menu").click();
     await page.getByTestId("hub-panel-new-thread").click();
     expect(onCreateThread).toHaveBeenCalledTimes(1);
     expect(onOpenCoordinator).not.toHaveBeenCalled();
 
     await page.getByRole("tab", { name: "Context" }).click();
+    await page.getByTestId("hub-panel-add-menu").click();
     await page.getByTestId("hub-panel-new-thread").click();
     expect(onCreateThread).toHaveBeenCalledTimes(2);
+  });
+
+  const threadIds = () =>
+    [...document.querySelectorAll('[data-hub-thread-bucket="idle"] button[aria-labelledby]')].map(
+      (button) => button.querySelector("span[id]")?.textContent,
+    );
+
+  it("collapses a long group behind Show more with the hidden count", async () => {
+    const workers = Array.from({ length: 8 }, (_, index) =>
+      makeThreadSummary(ThreadId.makeUnsafe(`thread-long-${index}`), {
+        title: `Task ${index}`,
+        updatedAt: minutesAgo(index + 1),
+      }),
+    );
+    setSidebarSummaries(workers);
+    await renderPanel();
+
+    const showMore = page.getByTestId("hub-threads-show-more");
+    await expect.element(showMore).toHaveTextContent("Show more· 3");
+    await expect.element(showMore).toHaveAttribute("aria-expanded", "false");
+    expect(threadIds()).toEqual(["Task 0", "Task 1", "Task 2", "Task 3", "Task 4"]);
+
+    (showMore.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Task 7")).toBeVisible();
+    expect(threadIds()).toHaveLength(8);
+
+    await showMore.click();
+    await expect.element(page.getByText("Task 7")).not.toBeInTheDocument();
+  });
+
+  it("reopens an archived worker of a linked project, whose task is also closed", async () => {
+    const linkedProjectId = ProjectId.makeUnsafe("linked-project");
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("linked-worker"), {
+      title: "Upgrade the client",
+      projectId: linkedProjectId,
+      archivedAt: minutesAgo(3),
+    });
+    const task = {
+      id: ProjectTaskId.makeUnsafe("linked-task"),
+      projectId: PROJECT_ID,
+      status: "done",
+      revision: 1,
+      assignedThreadId: worker.id,
+    };
+    harness.api.projectAgent.listTasks.mockResolvedValueOnce({ tasks: [task] });
+    harness.api.projectAgent.updateTask.mockResolvedValue({ ...task, status: "ready" });
+    setSidebarSummaries([worker]);
+    await renderPanel();
+
+    await page.getByRole("button", { name: /Resolved/ }).click();
+    harness.api.contextMenu.show.mockResolvedValueOnce("reopen");
+    await page.getByRole("button", { name: /^Upgrade the client/ }).hover();
+    await page.getByTestId("hub-thread-menu").click();
+
+    await vi.waitFor(() => {
+      expect(harness.api.projectAgent.updateTask).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: task.id, status: "ready", archived: false }),
+      );
+      expect(harness.api.orchestration.dispatchCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "thread.unarchive", threadId: worker.id }),
+      );
+    });
+    const offered = harness.api.contextMenu.show.mock.calls[0]![0].map((item) => item.id);
+    expect(offered).toContain("reopen");
+    expect(offered).not.toContain("resolve");
+  });
+
+  it("undoes a resolved task with the revision that resolving saved", async () => {
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("task-worker"), { title: "Write docs" });
+    const task = {
+      id: ProjectTaskId.makeUnsafe("undo-task"),
+      projectId: PROJECT_ID,
+      status: "review",
+      revision: 4,
+      assignedThreadId: worker.id,
+    };
+    harness.api.projectAgent.listTasks.mockResolvedValueOnce({ tasks: [task] });
+    harness.api.projectAgent.updateTask.mockResolvedValue(task);
+    const addToast = vi.spyOn(toastManager, "add");
+    setSidebarSummaries([worker]);
+    await renderPanel();
+
+    harness.api.contextMenu.show.mockResolvedValueOnce("resolve");
+    await page.getByRole("button", { name: /^Write docs/ }).hover();
+    await page.getByTestId("hub-thread-menu").click();
+    await vi.waitFor(() => expect(addToast).toHaveBeenCalledOnce());
+    await addToast.mock.calls[0]![0].data!.archiveUndo!.onUndo();
+
+    expect(harness.api.projectAgent.updateTask.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ status: "done", expectedRevision: 4 }),
+      expect.objectContaining({ status: "ready", expectedRevision: 5 }),
+    ]);
+    addToast.mockRestore();
+  });
+
+  it("nests the pull request under its row and moves the row to Landing when GitHub says so", async () => {
+    const pullRequest = {
+      number: 12,
+      title: "Add retries",
+      url: "https://github.com/acme/demo/pull/12",
+      baseBranch: "main",
+      headBranch: "feat/retries",
+      state: "open" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+    };
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("thread-pr"), {
+      title: "Add retries to the client",
+      branch: "feat/retries",
+      lastKnownPr: pullRequest,
+      latestTurn: { ...runningTurn(), state: "completed", completedAt: minutesAgo(2) },
+      lastVisitedAt: minutesAgo(9),
+    });
+    const landing = deferred<Awaited<ReturnType<typeof harness.api.pullRequests.landing>>>();
+    harness.api.pullRequests.landing.mockReturnValueOnce(landing.promise);
+    setSidebarSummaries([worker]);
+    const onOpenPullRequest = vi.fn();
+    const onOpenThread = vi.fn();
+    await renderPanel({ onOpenPullRequest, onOpenThread });
+
+    const bucket = () =>
+      document.querySelector("[data-hub-thread-bucket]")?.getAttribute("data-hub-thread-bucket");
+    await expect.element(page.getByText("Review the pull request")).toBeVisible();
+    await expect.element(page.getByTestId("hub-thread-unread")).toBeInTheDocument();
+    expect(bucket()).toBe("review");
+
+    landing.resolve({ landing: [{ number: 12, reason: "merge-queue" }] });
+    await expect.element(page.getByText("Queued to merge")).toBeVisible();
+    expect(bucket()).toBe("landing");
+    expect(harness.api.pullRequests.landing).toHaveBeenCalledWith({
+      repository: "acme/demo",
+      numbers: [12],
+    });
+
+    await page.getByRole("button", { name: /#12/ }).click();
+    expect(onOpenPullRequest).toHaveBeenCalledExactlyOnceWith(pullRequest.url);
+    expect(onOpenThread).not.toHaveBeenCalled();
+  });
+
+  it("opens Scheduled tasks as its own view from the + menu and returns to threads", async () => {
+    harness.api.automation.list.mockResolvedValue({
+      definitions: [
+        {
+          id: "nightly",
+          projectId: PROJECT_ID,
+          sourceThreadId: null,
+          targetThreadId: null,
+          name: "Nightly checks",
+          schedule: { type: "manual" },
+          enabled: true,
+          archivedAt: null,
+          nextRunAt: null,
+        },
+      ],
+      runs: [],
+    });
+    setSidebarSummaries([makeThreadSummary(ThreadId.makeUnsafe("thread-1"), { title: "One" })]);
+    const onOpenAutomation = vi.fn();
+    await renderPanel({ onOpenAutomation });
+    await expect.element(page.getByText("One", { exact: true })).toBeVisible();
+
+    await page.getByTestId("hub-panel-add-menu").click();
+    await page.getByTestId("hub-panel-open-scheduled").click();
+    const tab = page.getByRole("tab", { name: "Scheduled tasks" });
+    await expect.element(tab).toHaveAttribute("aria-selected", "true");
+    const view = page.getByRole("tabpanel", { name: "Scheduled tasks" });
+    await view.getByText("Nightly checks").click();
+    expect(onOpenAutomation).toHaveBeenCalledExactlyOnceWith("nightly");
+
+    await page.getByRole("button", { name: "Back to threads" }).click();
+    await expect.element(tab).not.toBeInTheDocument();
+    await expect.element(page.getByText("One", { exact: true })).toBeVisible();
+    harness.api.automation.list.mockResolvedValue({ definitions: [], runs: [] });
+  });
+
+  it("reaches Scheduled tasks from a row when the dock owns the tab bar", async () => {
+    const queryClient = new QueryClient();
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <div className="relative flex h-[600px] w-[420px] flex-col">
+          <ProjectPanel {...panelProps()} variant="pane" hideHeader />
+        </div>
+      </QueryClientProvider>,
+    );
+    await page.getByTestId("hub-panel-scheduled-row").click();
+    await expect.element(page.getByText(/^No scheduled tasks yet/)).toBeVisible();
+    await page.getByRole("button", { name: "Back to threads" }).click();
+    await expect.element(page.getByTestId("hub-panel-scheduled-row")).toBeVisible();
+  });
+
+  const artifact = (name: string, modifiedAt: string): LibraryEntry => ({
+    name,
+    relativePath: `Artifacts/thread-1/${name}`,
+    kind: "file",
+    sizeBytes: 64,
+    modifiedAt,
+  });
+  const listArtifacts = (entries: LibraryEntry[]) =>
+    harness.api.projectAgent.library.list.mockImplementation(async (input) => ({
+      root: "/tmp/group",
+      entries: input.query ? entries : [],
+      nextCursor: null,
+    }));
+
+  it("hides the Artifacts strip while there are no artifacts", async () => {
+    listArtifacts([]);
+    setSidebarSummaries([makeThreadSummary(ThreadId.makeUnsafe("thread-1"), { title: "One" })]);
+    await renderPanel();
+    await vi.waitFor(() => expect(harness.api.projectAgent.library.list).toHaveBeenCalled());
+    await expect.element(page.getByText("One", { exact: true })).toBeVisible();
+    await expect.element(page.getByTestId("hub-artifacts-strip")).not.toBeInTheDocument();
+  });
+
+  it("previews recent artifacts, marks later files New until opened, and returns to threads", async () => {
+    const known = artifact("known.md", minutesAgo(60));
+    listArtifacts([known]);
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("thread-1"), { title: "One" });
+    setSidebarSummaries([worker]);
+    await renderPanel();
+    const strip = page.getByTestId("hub-artifacts-strip");
+    await expect.element(strip.getByText("Ship the parser first.")).toBeInTheDocument();
+    await expect.element(page.getByTestId("hub-artifact-new")).not.toBeInTheDocument();
+
+    listArtifacts([known, artifact("plan.md", minutesAgo(1))]);
+    setSidebarSummaries([
+      {
+        ...worker,
+        latestTurn: { ...runningTurn(), state: "completed", completedAt: minutesAgo(0) },
+      },
+    ]);
+    const fresh = page.getByRole("button", { name: "Open plan.md, new" });
+    await expect.element(fresh).toBeVisible();
+    expect(page.getByTestId("hub-artifact").elements()[0]).toBe(fresh.element());
+
+    await fresh.click();
+    await expect.element(page.getByRole("heading", { name: "Launch plan" })).toBeVisible();
+    await page.getByRole("button", { name: "Back to threads" }).click();
+    await expect.element(page.getByRole("button", { name: "Open plan.md" })).toBeVisible();
+    await expect.element(page.getByTestId("hub-artifact-new")).not.toBeInTheDocument();
+    listArtifacts([]);
   });
 
   function makeDocumentRead(content: string, revision: number) {
@@ -602,7 +917,7 @@ describe("ProjectPanel polished sections", () => {
     const textarea = page.getByRole("textbox", { name: "Instructions" });
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Overview/ }).click();
+    await page.getByRole("tab", { name: /^Threads/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
     await vi.waitFor(() => expect(reads).toBe(2));
 
@@ -683,7 +998,7 @@ describe("ProjectPanel polished sections", () => {
     const textarea = page.getByRole("textbox", { name: "Instructions" });
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Overview/ }).click();
+    await page.getByRole("tab", { name: /^Threads/ }).click();
     await page.getByRole("tab", { name: "Context" }).click();
     await vi.waitFor(() => expect(reads).toBe(2));
 

@@ -1,25 +1,21 @@
-/** "landing" is only a label: no read model exposes PR review/queue state, so approved-but-unmerged can't be told from open. */
-export type GroupThreadSectionId = "waiting" | "working" | "review" | "idle" | "resolved";
-export type GroupThreadStateId = GroupThreadSectionId | "landing";
+export type GroupThreadSectionId =
+  | "review"
+  | "waiting"
+  | "working"
+  | "landing"
+  | "idle"
+  | "resolved";
 
-export const GROUP_THREAD_STATES: readonly GroupThreadSectionId[] = [
-  "waiting",
-  "working",
-  "review",
-  "idle",
-  "resolved",
-];
-
-export const GROUP_THREAD_STATE_LABELS: Record<GroupThreadStateId, string> = {
+export const GROUP_THREAD_STATE_LABELS: Record<GroupThreadSectionId, string> = {
+  review: "Ready for review",
   waiting: "Waiting on you",
   working: "Working",
-  review: "Ready for review",
   landing: "Landing",
   idle: "Idle",
   resolved: "Resolved",
 };
 
-export function groupThreadStateLabel(state: GroupThreadStateId): string {
+export function groupThreadStateLabel(state: GroupThreadSectionId): string {
   return GROUP_THREAD_STATE_LABELS[state];
 }
 
@@ -210,6 +206,26 @@ function hasUnvisitedCompletedTurn(
   return Number.isNaN(visitedMs) || visitedMs < completedMs;
 }
 
+export interface GroupThreadPullRequestView {
+  readonly state: string;
+  readonly isDraft?: boolean | undefined;
+  readonly landing?: string | null | undefined;
+}
+
+function isGroupThreadBusy(thread: GroupThreadStateThread): boolean {
+  if (thread.isQueued === true || isThreadActivelyWorking(thread)) return true;
+  const status = thread.session ? resolveGroupSessionStatus(thread.session) : null;
+  return status === "connecting" || status === "starting";
+}
+
+function resolvePullRequestThreadState(
+  pullRequest: GroupThreadPullRequestView,
+): GroupThreadSectionId | null {
+  if (pullRequest.state !== "open") return "resolved";
+  if (pullRequest.isDraft === true) return null;
+  return pullRequest.landing ? "landing" : "review";
+}
+
 export function resolveGroupThreadState(input: {
   readonly thread: GroupThreadStateThread;
   readonly task: {
@@ -217,41 +233,28 @@ export function resolveGroupThreadState(input: {
     readonly archivedAt?: string | null | undefined;
   } | null;
   readonly indexArchived: boolean;
-  readonly pullRequest: { readonly state: string; readonly isDraft?: boolean | undefined } | null;
+  readonly pullRequest: GroupThreadPullRequestView | null;
 }): GroupThreadSectionId {
-  const { thread, task } = input;
+  const { thread, task, pullRequest } = input;
   if (thread.archivedAt != null || input.indexArchived) return "resolved";
   const session = thread.session ?? null;
-  const taskFinished =
-    task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled";
+  const taskFinished = isGroupTaskFinished(task);
   const needsAttention = taskFinished
-    ? canSessionAnswerPendingRequests(session) === true &&
+    ? canSessionAnswerPendingRequests(session) &&
       (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true)
     : groupThreadNeedsAttention(thread);
   if (needsAttention) return "waiting";
-  if (
-    thread.isQueued === true ||
-    isThreadActivelyWorking(thread) ||
-    (session != null &&
-      (resolveGroupSessionStatus(session) === "connecting" ||
-        resolveGroupSessionStatus(session) === "starting"))
-  ) {
-    return "working";
-  }
+  if (isGroupThreadBusy(thread)) return "working";
   if (taskFinished) return "resolved";
-  const pullRequest = input.pullRequest;
-  if (pullRequest?.state === "open" && pullRequest.isDraft !== true) {
-    return "review";
-  }
-  if (pullRequest !== null && pullRequest.state !== "open") {
-    return "resolved";
-  }
-  if (
-    pullRequest?.isDraft !== true &&
-    (thread.hasActionableProposedPlan === true ||
-      hasUnvisitedCompletedTurn(thread.latestTurn, session, thread.lastVisitedAt))
-  ) {
-    return "review";
-  }
-  return "idle";
+  if (pullRequest !== null) return resolvePullRequestThreadState(pullRequest) ?? "idle";
+  const readyForReview =
+    thread.hasActionableProposedPlan === true ||
+    hasUnvisitedCompletedTurn(thread.latestTurn, session, thread.lastVisitedAt);
+  return readyForReview ? "review" : "idle";
+}
+
+export function isGroupTaskFinished(
+  task: { readonly status: string; readonly archivedAt?: string | null | undefined } | null,
+): boolean {
+  return task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled";
 }

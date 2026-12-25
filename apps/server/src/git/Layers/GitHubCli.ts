@@ -14,6 +14,7 @@ import {
   type PullRequestCommit,
   type PullRequestCommitAuthor,
   type PullRequestLabel,
+  type PullRequestLandingReason,
   type PullRequestMergeCapabilities,
   type PullRequestStack,
 } from "@synara/contracts";
@@ -1006,6 +1007,20 @@ ${selections}
 ${githubInboxFragments(options)}`;
 }
 
+export function buildPullRequestLandingQuery(numbers: ReadonlyArray<number>): string {
+  const selections = numbers
+    .map(
+      (number) =>
+        `    item_${number}: pullRequest(number: ${number}) { state isDraft reviewDecision autoMergeRequest { enabledAt } mergeQueueEntry { state } latestOpinionatedReviews(first: 20) { nodes { state } } }`,
+    )
+    .join("\n");
+  return `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+${selections}
+  }
+}`;
+}
+
 /** The repository must already be validated, since it is interpolated into GitHub search syntax. */
 export function githubInboxInvolvementQueryVariables(
   repository: string,
@@ -1157,6 +1172,38 @@ const RawRepositoryInboxItemsResponseSchema = Schema.Struct({
         rateLimit: Schema.optional(Schema.NullOr(RawGraphQlRateLimitSchema)),
         repository: Schema.optional(
           Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(Schema.Unknown))),
+        ),
+      }),
+    ),
+  ),
+});
+
+const RawPullRequestLandingSchema = Schema.Struct({
+  state: Schema.String,
+  isDraft: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  reviewDecision: Schema.optional(Schema.NullOr(Schema.String)),
+  autoMergeRequest: Schema.optional(Schema.NullOr(Schema.Unknown)),
+  mergeQueueEntry: Schema.optional(
+    Schema.NullOr(Schema.Struct({ state: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  latestOpinionatedReviews: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        nodes: Schema.optional(
+          Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Struct({ state: Schema.String })))),
+        ),
+      }),
+    ),
+  ),
+});
+
+const RawPullRequestLandingResponseSchema = Schema.Struct({
+  errors: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(RawGraphQlPathErrorSchema)))),
+  data: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        repository: Schema.optional(
+          Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(RawPullRequestLandingSchema))),
         ),
       }),
     ),
@@ -1500,6 +1547,49 @@ export function decodeRepositoryInboxItemsJson(
   );
 }
 
+function isPullRequestApproved(
+  raw: Schema.Schema.Type<typeof RawPullRequestLandingSchema>,
+): boolean {
+  if (raw.reviewDecision) return raw.reviewDecision === "APPROVED";
+  const states = graphQlNodes(raw.latestOpinionatedReviews).map((review) => review.state);
+  return states.includes("APPROVED") && !states.includes("CHANGES_REQUESTED");
+}
+
+function resolvePullRequestLanding(
+  raw: Schema.Schema.Type<typeof RawPullRequestLandingSchema>,
+): PullRequestLandingReason | null {
+  if (raw.state !== "OPEN" || raw.isDraft === true) return null;
+  if (raw.mergeQueueEntry && raw.mergeQueueEntry.state !== "UNMERGEABLE") return "merge-queue";
+  return raw.autoMergeRequest != null && isPullRequestApproved(raw) ? "auto-merge" : null;
+}
+
+export function decodePullRequestLandingJson(
+  raw: string,
+  numbers: ReadonlyArray<number>,
+): Effect.Effect<ReadonlyMap<number, PullRequestLandingReason>, GitHubCliError> {
+  return decodeGitHubJson(
+    raw.trim(),
+    RawPullRequestLandingResponseSchema,
+    "getPullRequestLanding",
+    "GitHub CLI returned invalid pull request landing JSON.",
+  ).pipe(
+    Effect.flatMap((response) => {
+      const failure = graphQlErrorFailure(
+        "getPullRequestLanding",
+        (response.errors ?? []).filter((error) => error?.type !== "NOT_FOUND"),
+      );
+      if (failure) return Effect.fail(failure);
+      const landing = new Map<number, PullRequestLandingReason>();
+      for (const number of numbers) {
+        const item = response.data?.repository?.[`item_${number}`];
+        const reason = item ? resolvePullRequestLanding(item) : null;
+        if (reason) landing.set(number, reason);
+      }
+      return Effect.succeed(landing);
+    }),
+  );
+}
+
 const RawIssueDetailSchema = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyString,
@@ -1611,6 +1701,7 @@ function decodeGitHubJson<S extends Schema.Top>(
     | "listRepositoryInbox"
     | "listRepositoryInboxInvolvement"
     | "getRepositoryInboxItems"
+    | "getPullRequestLanding"
     | "getPullRequestDetail"
     | "getIssueDetail"
     | "getRepositoryMergeCapabilities"
@@ -2140,7 +2231,6 @@ const makeGitHubCli = Effect.gen(function* () {
             "-F",
             `name=${name}`,
           ],
-          // A missing number makes gh exit 1 while stdout still carries the per-alias answer.
           allowNonZeroExit: true,
         });
         if (result.code !== 0 && !result.stdout.trim().startsWith("{")) {
@@ -2152,6 +2242,38 @@ const makeGitHubCli = Effect.gen(function* () {
           );
         }
         return yield* decodeRepositoryInboxItemsJson(result.stdout, numbers);
+      }),
+    getPullRequestLanding: (input) =>
+      Effect.gen(function* () {
+        const repository = yield* validateRepository(input.repository, "getPullRequestLanding");
+        const numbers = [...new Set(input.numbers)];
+        if (numbers.length === 0) return new Map<number, PullRequestLandingReason>();
+        const [owner = "", name = ""] = repository.split("/");
+        const result = yield* execute({
+          cwd: input.cwd,
+          args: [
+            "api",
+            "graphql",
+            "--hostname",
+            GITHUB_HOST,
+            "-f",
+            `query=${buildPullRequestLandingQuery(numbers)}`,
+            "-f",
+            `owner=${owner}`,
+            "-f",
+            `name=${name}`,
+          ],
+          allowNonZeroExit: true,
+        });
+        if (result.code !== 0 && !result.stdout.trim().startsWith("{")) {
+          return yield* Effect.fail(
+            normalizeGitHubCliError(
+              "execute",
+              new Error(result.stderr.trim() || `gh api graphql failed (code=${result.code}).`),
+            ),
+          );
+        }
+        return yield* decodePullRequestLandingJson(result.stdout, numbers);
       }),
     getIssueDetail: (input) =>
       validateRepository(input.repository, "getIssueDetail").pipe(

@@ -329,7 +329,7 @@ describe("product chat critical paths", () => {
       await page.getByRole("button", { name: "Scroll to bottom" }).waitFor({ timeout: 5000 });
       const before = await offset();
       await page.getByRole("tab", { name: "Context" }).click();
-      await page.getByRole("tab", { name: /Overview/ }).click();
+      await page.getByRole("tab", { name: /Threads/ }).click();
       await expectPersisted(
         "Reviewed evidence successfully",
         (thread) => thread.id !== overview.config.coordinatorThreadId,
@@ -349,20 +349,20 @@ describe("product chat critical paths", () => {
         "# Fixture findings\n\nCollected by Synara.",
       );
       await page
-        .getByRole("tabpanel", { name: "Overview" })
+        .getByRole("tabpanel", { name: "Threads" })
         .getByText("Reviewed evidence successfully", { exact: true })
         .waitFor({ timeout: 8000 });
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "review.png") });
       expect(Math.abs((await offset()) - before)).toBeLessThan(4);
       await page.setViewportSize({ width: 390, height: 844 });
       await page
-        .getByRole("tabpanel", { name: "Overview" })
+        .getByRole("tabpanel", { name: "Threads" })
         .getByText("Review evidence", { exact: true })
         .first()
         .waitFor({ timeout: 8000 });
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "mobile.png") });
       const openWorker = page
-        .getByRole("tabpanel", { name: "Overview" })
+        .getByRole("tabpanel", { name: "Threads" })
         .getByRole("button", { name: /^Review evidence/ })
         .first();
       await openWorker.click({ timeout: 5000 });
@@ -383,7 +383,7 @@ describe("product chat critical paths", () => {
       await hide.press("Enter", { timeout: 5000 });
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "worker-desktop.png") });
-      await page.getByRole("tab", { name: /Overview/ }).click({ timeout: 5000 });
+      await page.getByRole("tab", { name: /Threads/ }).click({ timeout: 5000 });
       expect(await composer(page).filter({ visible: true }).innerText()).toContain(
         "Retain this draft",
       );
@@ -391,7 +391,7 @@ describe("product chat critical paths", () => {
         projectId,
       });
       expect(current.hubWorkItems).toHaveLength(1);
-      await page.getByRole("button", { name: "Library", exact: true }).click({ timeout: 8000 });
+      await page.getByRole("tab", { name: "Context", exact: true }).click({ timeout: 8000 });
       const delivery = page.getByTitle(relativePath, { exact: true });
       await delivery.waitFor({ timeout: 8000 });
       expect(await delivery.innerText()).toContain("Review evidence");

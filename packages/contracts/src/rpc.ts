@@ -377,6 +377,8 @@ import {
   PullRequestDetail,
   PullRequestDetailInput,
   PullRequestDiffResult,
+  PullRequestLandingInput,
+  PullRequestLandingResult,
   PullRequestSetPinnedInput,
   PullRequestSetPinnedResult,
   PullRequestsUnavailableError,
@@ -1406,6 +1408,12 @@ export const WsPullRequestsDetailRpc = Rpc.make(WS_METHODS.pullRequestsDetail, {
 export const WsPullRequestsDiffRpc = Rpc.make(WS_METHODS.pullRequestsDiff, {
   payload: PullRequestDetailInput,
   success: PullRequestDiffResult,
+  error: PullRequestsRpcError,
+});
+
+export const WsPullRequestsLandingRpc = Rpc.make(WS_METHODS.pullRequestsLanding, {
+  payload: PullRequestLandingInput,
+  success: PullRequestLandingResult,
   error: PullRequestsRpcError,
 });
 
@@ -2757,6 +2765,7 @@ export type WsFeatureRpc =
   | typeof WsGitHubInboxIssueCommentRpc
   | typeof WsPullRequestsDetailRpc
   | typeof WsPullRequestsDiffRpc
+  | typeof WsPullRequestsLandingRpc
   | typeof WsPullRequestsActionRpc
   | typeof WsPullRequestsCommentRpc
   | typeof WsPullRequestsEditTitleRpc
@@ -3007,6 +3016,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsGitHubInboxIssueCommentRpc,
   WsPullRequestsDetailRpc,
   WsPullRequestsDiffRpc,
+  WsPullRequestsLandingRpc,
   WsPullRequestsActionRpc,
   WsPullRequestsCommentRpc,
   WsPullRequestsEditTitleRpc,
