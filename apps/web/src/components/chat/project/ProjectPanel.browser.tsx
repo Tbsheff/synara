@@ -121,6 +121,7 @@ vi.mock("~/components/PluginLibrary", () => ({
   PluginLibrary: () => <div data-testid="plugin-library-stub">PluginLibrary stub</div>,
 }));
 
+import { toastManager } from "~/components/ui/toast";
 import { makeProject } from "~/storeTestFixtures";
 import { useHubArtifactSeenStore } from "~/hubArtifactSeenStore";
 import { useHubViewStateStore } from "~/hubViewStateStore";
@@ -707,6 +708,34 @@ describe("ProjectPanel polished sections", () => {
     const offered = harness.api.contextMenu.show.mock.calls[0]![0].map((item) => item.id);
     expect(offered).toContain("reopen");
     expect(offered).not.toContain("resolve");
+  });
+
+  it("undoes a resolved task with the revision that resolving saved", async () => {
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("task-worker"), { title: "Write docs" });
+    const task = {
+      id: ProjectTaskId.makeUnsafe("undo-task"),
+      projectId: PROJECT_ID,
+      status: "review",
+      revision: 4,
+      assignedThreadId: worker.id,
+    };
+    harness.api.projectAgent.listTasks.mockResolvedValueOnce({ tasks: [task] });
+    harness.api.projectAgent.updateTask.mockResolvedValue(task);
+    const addToast = vi.spyOn(toastManager, "add");
+    setSidebarSummaries([worker]);
+    await renderPanel();
+
+    harness.api.contextMenu.show.mockResolvedValueOnce("resolve");
+    await page.getByRole("button", { name: /^Write docs/ }).hover();
+    await page.getByTestId("hub-thread-menu").click();
+    await vi.waitFor(() => expect(addToast).toHaveBeenCalledOnce());
+    await addToast.mock.calls[0]![0].data!.archiveUndo!.onUndo();
+
+    expect(harness.api.projectAgent.updateTask.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ status: "done", expectedRevision: 4 }),
+      expect.objectContaining({ status: "ready", expectedRevision: 5 }),
+    ]);
+    addToast.mockRestore();
   });
 
   it("nests the pull request under its row and moves the row to Landing when GitHub says so", async () => {
