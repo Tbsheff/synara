@@ -77,6 +77,8 @@ export function decideHubAutoResolve(input: HubAutoResolveInput): HubAutoResolve
   const { thread, task, queuedThreadIds } = input;
   const reason = blockedReason(thread, input);
   if (reason !== null) return { resolve: false, reason };
+  const waitsForOtherTasks = task?.status === "planned" || task?.status === "blocked";
+  if (waitsForOtherTasks) return { resolve: false, reason: "waiting" };
 
   const subagentsArchivedWithThread = input.subagents.filter(
     (subagent) => subagent.archivedAt == null,

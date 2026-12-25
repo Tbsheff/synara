@@ -119,6 +119,8 @@ describe("decideHubAutoResolve", () => {
   it.each<[string, string, Partial<HubAutoResolveInput>]>([
     ["an archived thread", "resolved", { thread: shell({ archivedAt: QUIET_SINCE }) }],
     ["an accepted task", "resolved", { task: task({ status: "done" }) }],
+    ["a blocked task", "waiting", { task: task({ status: "blocked" }) }],
+    ["a planned task", "waiting", { task: task({ status: "planned" }) }],
     ["an archived task", "resolved", { task: task({ archivedAt: QUIET_SINCE }) }],
     [
       "a running session",
