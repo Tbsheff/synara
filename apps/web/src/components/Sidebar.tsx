@@ -4527,6 +4527,7 @@ const SidebarInner = memo(function SidebarInner({
       summaryFor,
       toggleThreadPinned,
       t,
+      setNewHubDialog,
       setSnoozeDialogThreadId,
     ],
   );
