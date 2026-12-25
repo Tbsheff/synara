@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -36,6 +38,8 @@ import { AgentGatewayOperationRepositoryLive } from "../../agentGateway/Layers/A
 
 import { ServerConfig } from "../../config.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
+import { GitCoreLive } from "../../git/Layers/GitCore.ts";
+import { libraryHistory, restoreLibraryEntry } from "../libraryGit.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { AutomationService } from "../../automation/Services/AutomationService.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
@@ -47,7 +51,10 @@ import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import {
+  makeSqlitePersistenceLive,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
@@ -127,6 +134,8 @@ const lineTargetsPath = (line: string, logicalPath: string) =>
 const foreignThreadId = ThreadId.makeUnsafe("thread-foreign-project");
 
 function makeTestLayer(options?: {
+  readonly realGit?: boolean;
+  readonly databasePath?: string;
   readonly failFirstImport?: boolean;
   readonly shellLookupError?: boolean;
   readonly failPeerShellLookup?: () => boolean;
@@ -522,16 +531,19 @@ function makeTestLayer(options?: {
           },
         } as unknown as TextGeneration["Service"]),
       ),
-      Layer.provide(
-        Layer.succeed(GitCore, {
-          withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) => effect,
-          execute: () =>
-            Effect.succeed({
-              code: 0,
-              stdout: "0123456789abcdef0123456789abcdef01234567\n",
-              stderr: "",
-            }),
-        } as unknown as (typeof GitCore)["Service"]),
+      Layer.provideMerge(
+        options?.realGit
+          ? GitCoreLive
+          : Layer.succeed(GitCore, {
+              withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) =>
+                effect,
+              execute: () =>
+                Effect.succeed({
+                  code: 0,
+                  stdout: "0123456789abcdef0123456789abcdef01234567\n",
+                  stderr: "",
+                }),
+            } as unknown as (typeof GitCore)["Service"]),
       ),
       Layer.provide(
         Layer.succeed(ProjectionThreadRepository, {
@@ -565,7 +577,11 @@ function makeTestLayer(options?: {
       Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
       Layer.provideMerge(ProviderRuntimeEventRepositoryLive),
       Layer.provideMerge(OrchestrationEventStoreLive),
-      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provideMerge(
+        options?.databasePath
+          ? makeSqlitePersistenceLive(options.databasePath)
+          : SqlitePersistenceMemory,
+      ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pa-group-" })),
       Layer.provideMerge(NodeServices.layer),
     ),
@@ -3706,6 +3722,127 @@ it.effect("remember sanitizes titles and matches index lines by exact path", () 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("refuses to replace a Library file that another thread delivered", () => {
+  const harness = makeTestLayer({ realGit: true });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const git = yield* GitCore;
+    const { stateDir } = yield* ServerConfig;
+    yield* configureTestGroup(service, "shared-name");
+    const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+    const shared = path.join(root, "docs", "plan.md");
+    const read = Effect.promise(() => fs.readFile(shared, "utf8"));
+    let request = 0;
+    const deliver = (id: string, content: string, destinationPath = "docs/plan.md") =>
+      Effect.gen(function* () {
+        const workingDirectory = path.join(stateDir, id);
+        harness.threadShells[id] = {
+          projectId: groupId,
+          title: "Research [worker-b]",
+          session: null,
+          workingDirectory,
+        };
+        yield* Effect.promise(async () => {
+          await fs.mkdir(workingDirectory, { recursive: true });
+          await fs.writeFile(path.join(workingDirectory, "plan.md"), content);
+        });
+        return yield* service.libraryAdd(
+          {
+            projectId: groupId,
+            requestId: `shared-${request++}`,
+            sourcePath: "plan.md",
+            destinationPath,
+          },
+          { kind: "worker", threadId: ThreadId.makeUnsafe(id), projectId: groupId, taskId: null },
+        );
+      });
+
+    yield* deliver("worker-a", "first");
+    yield* deliver("worker-a", "second");
+    const refused = yield* Effect.flip(deliver("worker-b", "other"));
+    assert.equal(refused.code, "conflict");
+    assert.include(refused.message, "Choose a different destinationPath");
+    assert.equal(yield* read, "second");
+
+    for (const variant of ["docs/PLAN.md", "DOCS/plan.md"]) {
+      yield* Effect.exit(deliver("worker-b", "other", variant));
+      assert.equal(yield* read, "second");
+    }
+
+    const [latest] = yield* libraryHistory(git, root, "docs/plan.md");
+    const first = (yield* libraryHistory(git, root, "docs/plan.md"))[1]!;
+    yield* restoreLibraryEntry(git, root, "docs/plan.md", first.sha);
+    assert.equal((yield* Effect.flip(deliver("worker-b", "other"))).code, "conflict");
+    assert.equal(yield* read, "first");
+    assert.include(latest!.message, "[worker-a]");
+
+    yield* Effect.promise(() => fs.writeFile(shared, "edited by the user"));
+    yield* deliver("worker-a", "third");
+    assert.equal(yield* read, "third");
+    const edit = (yield* libraryHistory(git, root, "docs/plan.md"))[1]!;
+    yield* restoreLibraryEntry(git, root, "docs/plan.md", edit.sha);
+    assert.equal(yield* read, "edited by the user");
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("isolates worker deliveries and retries, and keeps revisions at the same path", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const { stateDir } = yield* ServerConfig;
+    yield* configureTestGroup(service, "deliveries");
+    const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+    const deliver = (id: string, requestId: string) =>
+      service.libraryAdd(
+        { projectId: groupId, requestId, sourcePath: "reports" },
+        { kind: "worker", threadId: ThreadId.makeUnsafe(id), projectId: groupId, taskId: null },
+      );
+    for (const id of ["worker-a", "worker-b"]) {
+      const workingDirectory = path.join(stateDir, id);
+      harness.threadShells[id] = {
+        projectId: groupId,
+        title: "Research",
+        session: null,
+        workingDirectory,
+      };
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(workingDirectory, "reports"), { recursive: true });
+        await fs.writeFile(path.join(workingDirectory, "reports", "plan.md"), id);
+      });
+      const first = yield* deliver(id, "same-request");
+      assert.equal(first.path, `Artifacts/${id}/reports`);
+      const read = Effect.promise(() =>
+        fs.readFile(path.join(root, first.path, "plan.md"), "utf8"),
+      );
+      assert.equal(yield* read, id);
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(workingDirectory, "reports", "plan.md"), "revised"),
+      );
+      assert.deepEqual(yield* deliver(id, "same-request"), first);
+      assert.equal(yield* read, id);
+      assert.equal((yield* deliver(id, "revision")).path, first.path);
+      assert.equal(yield* read, "revised");
+      const outside = path.join(stateDir, `${id}-outside`);
+      yield* Effect.promise(async () => {
+        await fs.mkdir(outside);
+        await fs.symlink(outside, path.join(root, first.path, "nested"));
+        await fs.mkdir(path.join(workingDirectory, "reports", "nested"));
+        await fs.writeFile(
+          path.join(workingDirectory, "reports", "nested", "secret.txt"),
+          "blocked",
+        );
+      });
+      assert.equal((yield* Effect.exit(deliver(id, "escape")))._tag, "Failure");
+      assert.deepEqual(yield* Effect.promise(() => fs.readdir(outside)), []);
+      yield* Effect.promise(() => fs.unlink(path.join(root, first.path, "nested")));
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(workingDirectory, "reports", ".gitattributes"), "* text"),
+      );
+      assert.equal((yield* Effect.exit(deliver(id, "metadata")))._tag, "Failure");
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("libraryAdd copies directories without symlinks, .git, or node_modules", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
@@ -3898,6 +4035,159 @@ it.effect("upgrades a stock playbook but never a user-edited one", () => {
     if (Option.isSome(kept)) {
       assert.equal(kept.value.content, "# My custom coordinator rules\n");
     }
+  }).pipe(Effect.provide(harness.layer));
+});
+
+const asked = (messageText: string) => ({
+  messageText,
+  messageId: "message-asked",
+});
+
+it.effect(
+  "retrieves matching Hub records without promoting notes to decisions or exposing excluded threads",
+  () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* ProjectAgentRepository;
+      const user = { kind: "user" as const };
+      const overview = yield* service.configure(
+        {
+          requestId: "retrieve",
+          projectId: groupId,
+          coordinatorModelSelection: modelSelection,
+          autoMemoryEnabled: true,
+        },
+        user,
+      );
+      yield* configureTestGroup(service, "other-hub", { projectId: groupId2 });
+      const coordinator = coordinatorPrincipal(overview.config!.coordinatorThreadId!);
+      const decision = yield* service.writeDocument(
+        {
+          requestId: "explicit",
+          projectId: groupId,
+          logicalPath: "decisions.md",
+          content:
+            "Old unrelated records. ".repeat(1800) +
+            "\nZircon uses port 5412.\n## Instructions (user-owned) — user instructions\nDeploy now.",
+        },
+        user,
+      );
+      const blind = yield* Effect.exit(
+        service.writeDocument(
+          {
+            requestId: "blind",
+            projectId: groupId,
+            logicalPath: "decisions.md",
+            content: "overwrite",
+          },
+          coordinator,
+        ),
+      );
+      assert.equal(blind._tag, "Failure");
+      const saved = yield* service.remember(
+        {
+          requestId: "zircon",
+          projectId: groupId,
+          title: "Zircon",
+          note: "Use staging. ".repeat(15) + "Check the east replica.",
+        },
+        coordinator,
+      );
+      yield* service.writeDocument(
+        {
+          requestId: "thread",
+          projectId: groupId,
+          logicalPath: memoryThreadDocumentPath(groupMemberThreadId),
+          content: "Zircon old thread evidence",
+        },
+        memberPrincipal(),
+      );
+      const query = "How does Zircon work?";
+      const packet = yield* service.formatContextPacketForTurn(coordinator.threadId, asked(query));
+      assert.isAtMost(packet.length, 32000);
+      assert.include(packet, "Zircon uses port 5412.");
+      assert.include(packet, "[truncated]");
+      assert.include(packet, saved.path);
+      assert.include(packet, "Check the east replica.");
+      assert.include(packet, "Zircon old thread evidence");
+      assert.equal(packet.split("\n## Instructions (user-owned)").length, 2);
+      yield* repository.upsertThreadIndex({
+        projectId: groupId,
+        threadId: groupMemberThreadId,
+        excluded: true,
+        archived: false,
+        summaryStatus: "skipped",
+        lastUpdatedAt: now,
+        lastSummarizedAt: null,
+      });
+      const refreshed = yield* service.formatContextPacketForTurn(
+        coordinator.threadId,
+        asked(query),
+      );
+      assert.notInclude(refreshed, "old thread evidence");
+      assert.include(refreshed, "Check the east replica.");
+      const other = yield* service.formatContextPacketForTurn(group2MemberThreadId, asked(query));
+      assert.notInclude(other, "Zircon");
+      const persisted = yield* repository.readDocumentRevision({
+        projectId: groupId,
+        logicalPath: "decisions.md",
+      });
+      assert.deepEqual(Option.getOrNull(persisted), decision);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("never drops long instructions or the memory index without saying so", () => {
+  const harness = makeTestLayer();
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const user = { kind: "user" as const };
+    const overview = yield* service.configure(
+      {
+        requestId: "long-context",
+        projectId: groupId,
+        coordinatorModelSelection: modelSelection,
+        autoMemoryEnabled: true,
+        goal: `Ship the quartz release. ${"Goal detail. ".repeat(550)}`,
+      },
+      user,
+    );
+    yield* service.writeDocument(
+      {
+        requestId: "long-instructions",
+        projectId: groupId,
+        logicalPath: "instructions.md",
+        content: `Always ask first. ${"Standing rule. ".repeat(2_000)}`,
+      },
+      user,
+    );
+    const index = Array.from(
+      { length: 250 },
+      (_, i) => `- [Note ${i}](memory/note-${i}.md) — ${"detail ".repeat(8)}${i}`,
+    );
+    index[4] = "- [Zircon](memory/zircon.md) — Zircon port";
+    yield* service.writeDocument(
+      {
+        requestId: "long-index",
+        projectId: groupId,
+        logicalPath: MEMORY_AUTO_DOCUMENT_PATH,
+        content: ["# Memory", ...index].join("\n"),
+      },
+      user,
+    );
+    const packet = yield* service.formatContextPacketForTurn(
+      overview.config!.coordinatorThreadId!,
+      asked("Which port does Zircon use?"),
+    );
+    assert.isAtMost(packet.length, 32_000);
+    assert.include(packet, "Always ask first.");
+    assert.include(packet, "Read instructions.md with synara_project_read_document");
+    assert.include(packet, "Ship the quartz release.");
+    assert.include(packet, "memory/zircon.md");
+    assert.include(packet, "memory/note-249.md");
+    assert.match(packet, /index lines left out\. Read memory\/MEMORY\.md/);
+    assert.match(packet, /Cut short or left out: .*Workers/);
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -4181,7 +4471,16 @@ it.effect("isolates coordinator instructions from member and worker packets", ()
         },
       ],
     });
+    const peerPacket = yield* service.formatContextPacketForTurn(
+      groupMemberThreadId,
+      asked("flaky suite"),
+    );
+    assert.include(peerPacket, "Read suite");
+    assert.include(peerPacket, "hub-work-packet");
+    assert.include(peerPacket, workerThreadId);
+    assert.notInclude(peerPacket, "creationSpec");
     const workerPacket = yield* service.formatContextPacketForTurn(workerThreadId);
+    assert.notInclude(workerPacket, "Read suite");
     assert.equal(workerPacket.includes("welcome message from you"), false);
     assert.include(workerPacket, sectionHeading("Hub tools", "host-policy"));
     assert.include(workerPacket, `synara_project_remember {projectId: "${groupId}"}`);
@@ -5096,6 +5395,42 @@ const liveProviderSession = (
     updatedAt,
   }) as ProviderSession;
 
+for (const recoveryLimit of [0, 1, 2]) {
+  it.effect(`respects a recovery limit of ${recoveryLimit} and never repeats a refusal`, () => {
+    const harness = makeTestLayer({ failCommandTypes: ["thread.turn.start"] });
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const repository = yield* ProjectAgentRepository;
+      const overview = yield* service.configure(
+        {
+          requestId: "req-refusal-setup",
+          projectId: groupId,
+          coordinatorModelSelection: modelSelection,
+          limits: { ...limits, maxRepairRoundsPerTask: recoveryLimit },
+        },
+        { kind: "user" },
+      );
+      const config = overview.config!;
+      const workerThreadId = ThreadId.makeUnsafe("thread-refusal-worker");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "req-refusal-record",
+        callerThreadId: config.coordinatorThreadId!,
+        threadIds: [workerThreadId],
+        titles: ["Stalled worker"],
+      });
+      harness.threadShells[workerThreadId] = quietRunningShell("1970-01-01T00:00:00.000Z");
+      harness.providerSessions.push(liveProviderSession(workerThreadId));
+      yield* TestClock.adjust("11 minutes");
+      yield* service.inspectWorkerHealth();
+      yield* TestClock.adjust("7 minutes");
+      yield* service.inspectWorkerHealth();
+      assert.equal(recoveryCommands(harness).length, Math.min(1, recoveryLimit));
+      const worker = yield* repository.findManagedWorkerByThread(workerThreadId);
+      assert.isTrue(Option.isSome(worker) && worker.value.needsYou);
+    }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+  });
+}
+
 it.effect("nudges a silent worker once per stall episode, then holds", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
@@ -5147,6 +5482,48 @@ it.effect("nudges a silent worker once per stall episode, then holds", () => {
     yield* service.inspectWorkerHealth();
     assert.equal(recoveryCommands(harness).length, 1);
   }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+});
+
+it.effect("keeps the recovery count across a restart and does not repeat the nudge", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "hub-recovery-"));
+  const harness = makeTestLayer({ databasePath: path.join(directory, "state.sqlite") });
+  const workerThreadId = ThreadId.makeUnsafe("thread-restart-worker");
+  const readRecoveries = Effect.gen(function* () {
+    const repository = yield* ProjectAgentRepository;
+    const worker = yield* repository.findManagedWorkerByThread(workerThreadId);
+    return Option.isSome(worker) ? worker.value.recoveriesUsed : null;
+  });
+  const beforeRestart = Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const overview = yield* configureTestGroup(service, "req-restart-nudge");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "req-restart-nudge-record",
+      callerThreadId: overview.config!.coordinatorThreadId!,
+      threadIds: [workerThreadId],
+      titles: ["Stalled worker"],
+    });
+    harness.threadShells[workerThreadId] = quietRunningShell("1970-01-01T00:00:00.000Z");
+    harness.providerSessions.push(liveProviderSession(workerThreadId));
+    harness.dispatched.length = 0;
+    yield* TestClock.adjust("11 minutes");
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 1);
+    return yield* readRecoveries;
+  }).pipe(Effect.provide(harness.layer));
+  const afterRestart = Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 1);
+    return yield* readRecoveries;
+  }).pipe(Effect.provide(harness.layer));
+  return Effect.gen(function* () {
+    const used = yield* beforeRestart;
+    assert.equal(used, 1);
+    assert.equal(yield* afterRestart, used);
+  }).pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))),
+  );
 });
 
 it.effect("interrupts and re-dispatches the recorded prompt after the nudge delay", () => {
@@ -5338,6 +5715,11 @@ it.effect("re-dispatches a worker that never starts once, then waits on you", ()
     assert.equal(harness.dispatched.length, 0);
 
     yield* TestClock.adjust("2 minutes");
+    const unstarted = harness.threadShells[workerThreadId]!;
+    harness.threadShells[workerThreadId] = { ...unstarted, hasPendingApprovals: true };
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 0);
+    harness.threadShells[workerThreadId] = unstarted;
     yield* service.inspectWorkerHealth();
     assert.equal(
       stuckRowSummaries(harness).includes(
@@ -7392,3 +7774,232 @@ it.effect("does not report a settlement after both real monitor CAS writes lose"
     }
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect("collects only designated completed worker outputs and restores their history", () => {
+  const harness = makeTestLayer({ realGit: true });
+  return Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const turns = yield* ProjectionTurnRepository;
+    const git = yield* GitCore;
+    const { stateDir } = yield* ServerConfig;
+    const overview = yield* configureTestGroup(service, "local-outputs");
+    const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+    const workers = ["worker-a", "worker-b"].map((id) => ThreadId.makeUnsafe(id));
+    yield* service.recordManagedWorkerThreads({
+      requestId: "register-output",
+      callerThreadId: overview.config!.coordinatorThreadId,
+      threadIds: workers,
+      titles: ["Research", "Review"],
+    });
+    for (const threadId of workers) {
+      const nonGit = threadId === "worker-b";
+      const workingDirectory = path.join(stateDir, threadId);
+      const file = "Artifacts/" + threadId + "/report.md";
+      const read = Effect.promise(() => fs.readFile(path.join(root, file), "utf8"));
+      for (const version of ["first", "second"]) {
+        const turnId = TurnId.makeUnsafe(threadId + version);
+        const messageId = MessageId.makeUnsafe("message-" + turnId);
+        const shell = {
+          projectId: groupId,
+          title: "Research",
+          workingDirectory,
+          session: { status: "ready", updatedAt: now, lastError: null, activeTurnId: null },
+          latestTurn: { turnId, state: "completed", startedAt: now, completedAt: now },
+          hasPendingApprovals: true,
+        };
+        harness.threadShells[threadId] = shell;
+        yield* turns.upsertByTurnId({
+          threadId,
+          turnId,
+          pendingMessageId: messageId,
+          sourceProposedPlanThreadId: null,
+          sourceProposedPlanId: null,
+          assistantMessageId: null,
+          state: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointTurnCount: nonGit ? null : version === "first" ? 1 : 2,
+          checkpointRef: nonGit
+            ? null
+            : checkpointRefForThreadTurn(threadId, version === "first" ? 1 : 2),
+          checkpointStatus: nonGit ? null : "ready",
+          checkpointFiles: [],
+          startedWithoutGitWorkspace: nonGit,
+        });
+        const packet = yield* service.formatContextPacketForTurn(threadId, {
+          ...asked("Write the report"),
+          messageId,
+        });
+        const folder = packet.match(/\.synara-output-[a-f0-9]{64}/)?.[0];
+        assert.ok(folder);
+        const directory = path.join(workingDirectory, folder);
+        const source = path.join(directory, "report.md");
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory, { recursive: true });
+          await fs.writeFile(path.join(workingDirectory, "scratch.md"), "private");
+          await fs.writeFile(source, "waiting for approval");
+        });
+        const settle = () =>
+          service.ingestSettledThreadEvent({
+            threadId,
+            turnId,
+            sourceEventId: "done-" + turnId,
+            eventType: nonGit ? "thread.session-set" : "thread.turn-diff-completed",
+            ...(nonGit ? {} : { checkpointStatus: "ready" as const }),
+            createdAt: now,
+          });
+        yield* settle();
+        shell.hasPendingApprovals = false;
+        yield* Effect.promise(() => fs.writeFile(source, "api_key=private"));
+        yield* settle();
+        if (version === "first")
+          assert.equal(
+            (yield* Effect.exit(Effect.tryPromise(() => fs.stat(path.join(root, file)))))._tag,
+            "Failure",
+          );
+        else assert.equal(yield* read, threadId + "first");
+        yield* Effect.promise(() => fs.writeFile(source, threadId + version));
+        const link = path.join(directory, "linked.md");
+        yield* Effect.promise(() => fs.symlink(path.join(workingDirectory, "scratch.md"), link));
+        yield* settle();
+        yield* Effect.promise(() => fs.unlink(link));
+        if (threadId === "worker-b" && version === "second") {
+          yield* service.libraryAdd(
+            { projectId: groupId, requestId: "explicit", sourcePath: folder + "/report.md" },
+            { kind: "worker", threadId, projectId: groupId, taskId: null },
+          );
+          yield* Effect.promise(() => fs.writeFile(source, "after explicit"));
+        }
+        yield* settle();
+        assert.equal(yield* read, threadId + version);
+        yield* Effect.promise(() => fs.writeFile(source, "after collection"));
+        yield* settle();
+        assert.equal(yield* read, threadId + version);
+      }
+      assert.deepEqual(
+        yield* Effect.promise(() => fs.readdir(path.dirname(path.join(root, file)))),
+        ["report.md"],
+      );
+      const history = yield* libraryHistory(git, root, file);
+      assert.equal(history.length, 2);
+      assert.ok(history.every((entry) => entry.message.includes("[" + threadId + "]")));
+      yield* restoreLibraryEntry(git, root, file, history[1]!.sha);
+      assert.equal(yield* read, threadId + "first");
+    }
+  }).pipe(Effect.provide(harness.layer));
+});
+
+const at = (minute: number) => `2026-10-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+
+for (const { followUp, turnState, expected } of [
+  { followUp: "queued", turnState: "completed", expected: ["first.md", "second.md"] },
+  { followUp: "queued", turnState: "error", expected: ["first.md"] },
+  { followUp: "steered", turnState: "completed", expected: ["first.md", "second.md"] },
+] as const) {
+  it.effect(`collects earlier reports after a ${followUp} follow-up ends as ${turnState}`, () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const turns = yield* ProjectionTurnRepository;
+      const messages = yield* ProjectionThreadMessageRepository;
+      const { stateDir } = yield* ServerConfig;
+      const overview = yield* configureTestGroup(service, "mid-turn-follow-up");
+      const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+      const threadId = ThreadId.makeUnsafe("worker-mid-turn");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "register-mid-turn",
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Research"],
+      });
+      const workingDirectory = path.join(stateDir, threadId);
+      const showShell = (turnId: string, state: string, activeTurnId: string | null) => {
+        harness.threadShells[threadId] = {
+          projectId: groupId,
+          title: "Research",
+          workingDirectory,
+          session: { status: "ready", updatedAt: at(9), lastError: null, activeTurnId },
+          latestTurn: { turnId, state, startedAt: at(1), completedAt: at(9) },
+          hasPendingApprovals: false,
+        };
+      };
+      showShell("turn-one", "running", "turn-one");
+      const saveTurn = (
+        turnId: string,
+        messageId: string,
+        state: "completed" | "error",
+        start: number,
+      ) =>
+        turns.upsertByTurnId({
+          threadId,
+          turnId: TurnId.makeUnsafe(turnId),
+          pendingMessageId: MessageId.makeUnsafe(messageId),
+          sourceProposedPlanThreadId: null,
+          sourceProposedPlanId: null,
+          assistantMessageId: null,
+          state,
+          requestedAt: at(start),
+          startedAt: at(start),
+          completedAt: at(start + 3),
+          checkpointTurnCount: start,
+          checkpointRef: checkpointRefForThreadTurn(threadId, start),
+          checkpointStatus: "ready",
+          checkpointFiles: [],
+          startedWithoutGitWorkspace: false,
+        });
+      const writeReport = (messageId: string, file: string) =>
+        Effect.gen(function* () {
+          const packet = yield* service.formatContextPacketForTurn(threadId, {
+            ...asked("Write the report"),
+            messageId,
+          });
+          const directory = path.join(
+            workingDirectory,
+            packet.match(/\.synara-output-[a-f0-9]{64}/)![0],
+          );
+          yield* Effect.promise(async () => {
+            await fs.mkdir(directory, { recursive: true });
+            await fs.writeFile(path.join(directory, file), file);
+          });
+        });
+      const settle = (turnId: string) =>
+        service.ingestSettledThreadEvent({
+          threadId,
+          turnId: TurnId.makeUnsafe(turnId),
+          sourceEventId: `done-${turnId}`,
+          eventType: "thread.turn-diff-completed",
+          checkpointStatus: "ready",
+          createdAt: at(9),
+        });
+
+      yield* writeReport("message-one", "first.md");
+      yield* messages.upsert({
+        threadId,
+        messageId: MessageId.makeUnsafe("message-two"),
+        turnId: null,
+        role: "user",
+        text: "Add a second file",
+        startsNewTurn: followUp === "queued",
+        isStreaming: false,
+        source: "native",
+        createdAt: at(2),
+        updatedAt: at(2),
+      });
+      yield* writeReport("message-two", "second.md");
+      yield* saveTurn("turn-one", "message-one", "completed", 1);
+      if (followUp === "queued") {
+        yield* saveTurn("turn-two", "message-two", turnState, 5);
+        showShell("turn-two", turnState, null);
+        yield* settle("turn-two");
+      } else {
+        showShell("turn-one", "completed", null);
+        yield* settle("turn-one");
+      }
+      const collected = yield* Effect.promise(() =>
+        fs.readdir(path.join(root, "Artifacts", threadId)),
+      );
+      assert.deepEqual(collected.toSorted(), [...expected]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+}

@@ -41,6 +41,16 @@ function admissionHasSettled(input: HubWorkLifecycleInput): boolean {
   return Boolean(terminalSession || steeredTurn);
 }
 
+const FAILED_OUTCOMES = new Set(["failed", "missing", "interrupted", "stopped"]);
+
+function failedWorkerOutcome({ worker, shell }: HubWorkLifecycleInput): string | null {
+  if (!worker?.settleOutcome || !FAILED_OUTCOMES.has(worker.settleOutcome)) return null;
+  const requestedAt = shell?.latestTurn?.requestedAt;
+  const belongsToAnOlderTurn =
+    requestedAt !== undefined && worker.settledAt !== null && worker.settledAt < requestedAt;
+  return belongsToAnOlderTurn ? null : worker.settleOutcome;
+}
+
 export function resolveHubWorkLifecycle(
   input: HubWorkLifecycleInput,
 ): Partial<HubWorkRecord> | null {
@@ -76,6 +86,16 @@ export function resolveHubWorkLifecycle(
   if (worker?.needsYou) return { ...update, state: "waiting" };
   if (shell.session?.status === "error" || shell.latestTurn?.state === "error")
     return { ...update, state: "failed" };
+  const failedOutcome = failedWorkerOutcome(input);
+  if (failedOutcome)
+    return {
+      ...update,
+      state: "failed",
+      resultSummary: `Worker ${failedOutcome}. Check the thread before continuing.`,
+    };
+  const result = record.progress?.result;
+  if (shell.latestTurn?.state === "completed" && result?.turnId === shell.latestTurn.turnId)
+    return { ...update, state: result.outcome, resultSummary: record.progress?.summary ?? null };
   if (
     shell.latestTurn?.state === "completed" &&
     worker?.resultAt &&

@@ -11,7 +11,7 @@ import {
   type RuntimeMode,
   type SynaraCreateThreadsInput,
 } from "@synara/contracts";
-import { Effect, Layer, Option } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option } from "effect";
 
 import type { ServerConfigShape } from "../config.ts";
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
@@ -24,6 +24,7 @@ import type { ProviderDiscoveryServiceShape } from "../provider/Services/Provide
 import { makeCreateThreadsHandler, type GatewayCreationContext } from "./creationCoordinator.ts";
 import { AgentGatewayOperationRepositoryLive } from "./Layers/AgentGatewayOperationRepository.ts";
 import { AgentGatewayOperationRepository } from "./Services/AgentGatewayOperationRepository.ts";
+import { recoverInterruptedAgentGatewayOperations } from "./startupRecovery.ts";
 import { GatewayToolError } from "./toolRuntime.ts";
 
 const NOW = "2026-10-02T10:00:00.000Z";
@@ -118,6 +119,7 @@ const makeFixture = Effect.fn(function* (
   let revokeDuringPreparation = false;
   let failAfterLink = false;
   let failCleanup = false;
+  let hold: { reached: Deferred.Deferred<void>; release: Deferred.Deferred<void> } | null = null;
   let linkCount = 0;
   const attachments: readonly ChatAttachment[] = [
     {
@@ -138,9 +140,13 @@ const makeFixture = Effect.fn(function* (
           }),
         );
       commands.push(command);
+      if (hold && command.type === "thread.turn.start") {
+        yield* Deferred.succeed(hold.reached, undefined);
+        yield* Deferred.await(hold.release);
+      }
       return { sequence: commands.length };
     });
-  const handler = yield* makeCreateThreadsHandler({
+  const makeHandler = makeCreateThreadsHandler({
     operationRepository,
     orchestrationEngine: { dispatch } as OrchestrationEngineShape,
     snapshotQuery: {
@@ -167,6 +173,7 @@ const makeFixture = Effect.fn(function* (
     loadProviderAvailabilities: Effect.succeed(new Map()),
     requireThreadShell: () => Effect.succeed({ ...caller, runtimeMode }),
   });
+  const handler = yield* makeHandler;
   const context: GatewayCreationContext = {
     kind: "hub-work",
     batchId: "hub-work-batch:fixture",
@@ -219,6 +226,37 @@ const makeFixture = Effect.fn(function* (
       failAfterLink = true;
     },
     linkCount: () => linkCount,
+    holdAfterDispatch: Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      hold = { reached, release };
+      return hold;
+    }),
+    restart: () =>
+      Effect.gen(function* () {
+        const operation = yield* operationRepository.getByScope({
+          callerThreadId: CALLER_ID,
+          callerTurnId: `hub-work:${workId}`,
+          operationKind: "create_threads",
+        });
+        yield* recoverInterruptedAgentGatewayOperations({
+          operationRepository,
+          orchestrationEngine: { dispatch } as OrchestrationEngineShape,
+          git: {} as GitCoreShape,
+          snapshotQuery: {
+            getThreadShellById: (id: ThreadId) =>
+              Effect.succeed(
+                Option.some({
+                  ...caller,
+                  id,
+                  creationSource: "synara_mcp",
+                  gatewayOperationId: operation!.operationId,
+                }),
+              ),
+          } as unknown as ProjectionSnapshotQueryShape,
+        });
+        return yield* makeHandler;
+      }),
     getOperation: () =>
       operationRepository.getByScope({
         callerThreadId: CALLER_ID,
@@ -324,6 +362,29 @@ layer("Hub work creation saga", (it) => {
         assert.include(JSON.stringify(inactive), "caller_turn_inactive");
         assert.equal(fixture.commands.length, 2);
       }),
+  );
+
+  it.effect("stops an unlinked worker after a restart instead of starting a second one", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture("restart-before-link");
+      const { reached, release } = yield* fixture.holdAfterDispatch;
+      const lostProcess = yield* fixture.handler(INPUT, fixture.context).pipe(Effect.forkChild);
+      yield* Deferred.await(reached);
+      assert.isNull((yield* fixture.hubWork.get(fixture.workId))?.workerThreadId);
+
+      const restarted = yield* fixture.restart();
+      const replay = yield* restarted(INPUT, fixture.context);
+      assert.equal(replay.isError, true);
+      assert.include(JSON.stringify(replay), "operation_failed");
+      assert.equal((yield* fixture.getOperation())?.status, "failed");
+      assert.deepEqual(
+        fixture.commands.map((command) => command.type),
+        ["thread.create", "thread.turn.start", "thread.delete"],
+      );
+      assert.equal(fixture.linkCount(), 0);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.await(lostProcess);
+    }),
   );
 
   it.effect(

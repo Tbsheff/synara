@@ -24,6 +24,7 @@ export interface HubWorkRepositoryShape {
   >;
   readonly list: (
     projectId: ProjectId,
+    options?: { readonly recentLimit: number },
   ) => Effect.Effect<readonly HubWorkRecord[], HubWorkRepositoryError>;
   readonly listByScope: (
     projectId: ProjectId,

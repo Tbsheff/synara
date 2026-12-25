@@ -32,6 +32,7 @@ const tests = it.layer(
   ).pipe(Layer.provideMerge(SqlitePersistenceMemory)),
 );
 const now = "2026-10-02T10:00:00.000Z";
+const at = (minute: number) => `2026-10-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
 function harness(name: string) {
   return Effect.gen(function* () {
     const repository = yield* HubWorkRepository;
@@ -127,6 +128,7 @@ function harness(name: string) {
       input,
       messages,
       commandReceipts,
+      projectAgentRepository,
       failNotifications: () => {
         notificationsFail = true;
       },
@@ -155,6 +157,222 @@ function harness(name: string) {
 }
 
 tests("Hub work provenance, ownership and lifecycle", (it) => {
+  it.effect("routes the durable task ID to its assigned worker only", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("route");
+      const foreign = yield* harness("foreign");
+      const id = (yield* h.service.submit(h.input)).items[0]!.id;
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(h.service.resolveFollowupTarget(h.coordinator, id))),
+      );
+      yield* h.service.claimNext(h.projectId);
+      yield* h.service.attachWorker({ workItemId: id, workerThreadId: h.workerId });
+      assert.equal(yield* h.restart().resolveFollowupTarget(h.coordinator, id), h.workerId);
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(h.service.resolveFollowupTarget(h.workerId, id))),
+      );
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(foreign.service.resolveFollowupTarget(foreign.coordinator, id)),
+        ),
+      );
+      yield* h.service.setState({ workItemId: id, state: "idle" });
+      yield* h.service.cancel({ workItemId: id }, { kind: "user" });
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(h.service.resolveFollowupTarget(h.coordinator, id))),
+      );
+    }),
+  );
+  it.effect("releases dependent work only for a matching result after the worker settles", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("outcome");
+      const spec = h.input.tasks[0]!.spec;
+      yield* h.service.submit({
+        ...h.input,
+        tasks: [
+          { spec: { ...spec, taskKey: "build" } },
+          { spec: { ...spec, taskKey: "verify", dependsOn: ["build"] } },
+        ],
+      });
+      const claimed = yield* h.service.claimNext(h.projectId);
+      const workItemId = claimed!.id;
+      yield* h.service.attachWorker({ workItemId, workerThreadId: h.workerId });
+      const turnId = TurnId.makeUnsafe("build-turn");
+      const report = {
+        callerThreadId: h.workerId,
+        workItemId,
+        steps: [],
+        summary: "Built",
+        result: { turnId, outcome: "completed" as const },
+      };
+      yield* h.service.updateProgress({
+        ...report,
+        expectedRevision: 0,
+        result: { ...report.result, turnId: TurnId.makeUnsafe("stale") },
+      });
+      h.setShells([
+        {
+          id: h.workerId,
+          archivedAt: null,
+          session: null,
+          latestTurn: {
+            turnId,
+            state: "completed",
+            requestedAt: claimed!.admittedAt,
+            startedAt: claimed!.admittedAt,
+            completedAt: claimed!.admittedAt,
+          },
+        } as unknown as OrchestrationThreadShell,
+      ]);
+      yield* h.service.reconcile(h.projectId);
+      assert.equal((yield* h.repository.get(workItemId))?.state, "idle");
+      assert.isNull(yield* h.service.claimNext(h.projectId));
+      yield* h.service.updateProgress({ ...report, expectedRevision: 1 });
+      h.setPending([h.workerId]);
+      yield* h.service.reconcile(h.projectId);
+      assert.isNull(yield* h.service.claimNext(h.projectId));
+      h.setPending([]);
+      yield* h.restart().reconcile(h.projectId);
+      assert.equal((yield* h.repository.get(workItemId))?.resultSummary, "Built");
+      assert.equal((yield* h.service.claimNext(h.projectId))?.taskKey, "verify");
+    }),
+  );
+  it.effect("lets a successful follow-up clear an earlier worker failure", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("recovered");
+      const workItemId = (yield* h.service.submit(h.input)).items[0]!.id;
+      yield* h.service.claimNext(h.projectId);
+      yield* h.service.attachWorker({ workItemId, workerThreadId: h.workerId });
+      const showTurn = (turnId: string, minute: number) =>
+        h.setShells([
+          {
+            id: h.workerId,
+            archivedAt: null,
+            session: null,
+            latestTurn: {
+              turnId: TurnId.makeUnsafe(turnId),
+              state: "completed",
+              requestedAt: at(minute),
+              startedAt: at(minute),
+              completedAt: at(minute + 1),
+              assistantMessageId: null,
+            },
+          } as unknown as OrchestrationThreadShell,
+        ]);
+      yield* h.repository.get(workItemId).pipe(
+        Effect.flatMap((record) =>
+          h.repository.save({
+            record: { ...record!, admittedAt: at(1), revision: record!.revision + 1 },
+            expectedRevision: record!.revision,
+          }),
+        ),
+      );
+      yield* h.projectAgentRepository.upsertManagedWorker({
+        projectId: h.projectId,
+        threadId: h.workerId,
+        batchId: "batch",
+        requestId: "batch",
+        title: "Worker",
+        taskId: null,
+        settledAt: at(12),
+        settleOutcome: "failed",
+        waitingSince: null,
+        stuckKind: null,
+        stuckSince: null,
+        taskPrompt: null,
+        recoveryEpisode: null,
+        recoveryStep: 0,
+        nudgeAt: null,
+        recoveriesUsed: 0,
+        needsYou: false,
+        needsYouAt: null,
+        activeTurnOrigin: null,
+        activeTurnCommandId: null,
+        resultSummary: null,
+        resultAt: null,
+        createdAt: at(1),
+        updatedAt: at(12),
+      });
+      showTurn("broken-turn", 10);
+      yield* h.service.reconcile(h.projectId);
+      const failed = yield* h.repository.get(workItemId);
+      assert.equal(failed?.state, "failed");
+      assert.include(failed?.resultSummary, "Worker failed");
+      assert.equal(yield* h.service.resolveFollowupTarget(h.coordinator, workItemId), h.workerId);
+
+      yield* h.service.updateProgress({
+        callerThreadId: h.workerId,
+        workItemId,
+        expectedRevision: 0,
+        steps: [],
+        summary: "Fixed",
+        result: { turnId: TurnId.makeUnsafe("fixed-turn"), outcome: "completed" },
+      });
+      showTurn("fixed-turn", 20);
+      yield* h.service.reconcile(h.projectId);
+      const recovered = yield* h.repository.get(workItemId);
+      assert.equal(recovered?.state, "completed");
+      assert.equal(recovered?.resultSummary, "Fixed");
+    }),
+  );
+  it.effect("holds dependencies across restarts and lets independent work pass", () =>
+    Effect.gen(function* () {
+      const h = yield* harness("chain");
+      const spec = h.input.tasks[0]!.spec;
+      const plan = {
+        ...h.input,
+        tasks: [
+          { spec: { ...spec, taskKey: "build" } },
+          { spec: { ...spec, taskKey: "verify", dependsOn: ["BUILD"] } },
+          { spec: { ...spec, taskKey: "docs" } },
+        ],
+      };
+      const first = yield* h.service.submit(plan);
+      const restarted = h.restart();
+      assert.equal((yield* restarted.submit(plan)).replayed, true);
+      const build = yield* restarted.claimNext(h.projectId);
+      assert.deepEqual(first.items[1]?.dependencyIds, [build!.id]);
+      yield* restarted.setState({ workItemId: build!.id, state: "idle" });
+      const docs = yield* restarted.claimNext(h.projectId);
+      assert.equal(docs?.taskKey, "docs");
+      yield* restarted.setState({ workItemId: docs!.id, state: "completed" });
+      assert.isNull(yield* restarted.claimNext(h.projectId));
+      yield* restarted.setState({ workItemId: build!.id, state: "completed" });
+      assert.equal((yield* restarted.claimNext(h.projectId))?.taskKey, "verify");
+    }),
+  );
+  it.effect("rejects cycles and propagates cancellation and failure without claiming slots", () =>
+    Effect.gen(function* () {
+      for (const state of ["cancelled", "failed"] as const) {
+        const h = yield* harness("chain-" + state);
+        const spec = h.input.tasks[0]!.spec;
+        const tasks = [
+          { spec: { ...spec, taskKey: "build" } },
+          { spec: { ...spec, taskKey: "verify", dependsOn: ["build"] } },
+          { spec: { ...spec, taskKey: "publish", dependsOn: ["verify"] } },
+        ];
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(h.service.submit({ ...h.input, tasks: tasks.toReversed() })),
+          ),
+        );
+        assert.deepEqual(yield* h.repository.list(h.projectId), []);
+        const result = yield* h.service.submit({ ...h.input, tasks });
+        const workItemId = result.items[0]!.id;
+        if (state === "cancelled") yield* h.service.cancel({ workItemId }, { kind: "user" });
+        else yield* h.service.setState({ workItemId, state });
+        assert.isNull(yield* h.service.claimNext(h.projectId));
+        yield* h.restart().reconcile(h.projectId);
+        const records = yield* h.repository.list(h.projectId);
+        assert.deepEqual(
+          records.map((record) => record.state),
+          [state, "failed", "failed"],
+        );
+        assert.include(records[1]!.resultSummary!, state);
+        assert.isTrue(records.every((record) => !record.slotHeld));
+      }
+    }),
+  );
   it.effect(
     "freezes the original per-task messages and rejects changed plans and foreign progress writers",
     () =>

@@ -3612,9 +3612,19 @@ const make = Effect.gen(function* () {
     }
     const hubContextPacket = yield* (
       Option.isSome(projectAgentService)
-        ? projectAgentService.value.formatContextPacketForTurn(input.threadId)
+        ? projectAgentService.value.formatContextPacketForTurn(input.threadId, {
+            messageText: input.messageText,
+            messageId: input.messageId,
+          })
         : Effect.succeed("")
-    ).pipe(Effect.catch(() => Effect.succeed("")));
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("failed to build Hub context for the turn", {
+          threadId: input.threadId,
+          error: error.message,
+        }).pipe(Effect.as("")),
+      ),
+    );
     const mateContextSection = Option.isSome(mateService)
       ? yield* mateService.value.formatContextForTurn({
           threadId: input.threadId,

@@ -39,6 +39,9 @@ export const HubWorkProgressStep = Schema.Struct({
 export type HubWorkProgressStep = typeof HubWorkProgressStep.Type;
 
 export const HubWorkProgress = Schema.Struct({
+  result: Schema.optional(
+    Schema.Struct({ turnId: TurnId, outcome: Schema.Literals(["completed", "failed"]) }),
+  ),
   revision: NonNegativeInt,
   steps: Schema.Array(HubWorkProgressStep).check(Schema.isMaxLength(32)),
   summary: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
@@ -59,6 +62,7 @@ export const HubWorkItem = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   taskKey: Schema.optional(HubWorkTaskKey),
+  dependencyIds: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(20))),
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   delegationTurnId: Schema.optional(TurnId),
 });
@@ -123,6 +127,7 @@ export function hubWorkItem(record: HubWorkRecord): HubWorkItem {
     revision: record.revision,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    ...(record.dependencyIds ? { dependencyIds: record.dependencyIds } : {}),
     ...(record.taskKey !== undefined ? { taskKey: record.taskKey } : {}),
     ...(record.routingReason !== undefined ? { routingReason: record.routingReason } : {}),
     ...(record.delegationTurnId !== undefined ? { delegationTurnId: record.delegationTurnId } : {}),
