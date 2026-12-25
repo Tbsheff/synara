@@ -236,6 +236,7 @@ import type {
   SwarmResolveInput,
   SwarmStopInput,
 } from "./swarm";
+import type { HubMoveThreadInput, HubMoveThreadResult } from "./hubMove";
 import type {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -2047,6 +2048,9 @@ export interface NativeApi {
     get: (input: SwarmGetInput) => Promise<SwarmGetResult>;
     resolve: (input: SwarmResolveInput) => Promise<Swarm>;
     stop: (input: SwarmStopInput) => Promise<Swarm>;
+  };
+  hubMove: {
+    moveThread: (input: HubMoveThreadInput) => Promise<HubMoveThreadResult>;
   };
   inboxRecaps: {
     list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;

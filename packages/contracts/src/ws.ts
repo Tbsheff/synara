@@ -143,6 +143,7 @@ import {
   MatesUpdateSettingsInput,
 } from "./mates";
 import { SwarmGetInput, SwarmResolveInput, SwarmStopInput } from "./swarm";
+import { HubMoveThreadInput } from "./hubMove";
 import {
   ChatRecapStreamEvent,
   ChatRecapsListInput,
@@ -654,6 +655,7 @@ export const WS_METHODS = {
   swarmGet: "swarm.get",
   swarmResolve: "swarm.resolve",
   swarmStop: "swarm.stop",
+  hubMoveThread: "hub.moveThread",
 
   inboxRecapsList: "inbox.recaps.list",
   inboxRecapsMarkRead: "inbox.recaps.markRead",
@@ -1056,6 +1058,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.swarmGet, SwarmGetInput),
   tagRequestBody(WS_METHODS.swarmResolve, SwarmResolveInput),
   tagRequestBody(WS_METHODS.swarmStop, SwarmStopInput),
+  tagRequestBody(WS_METHODS.hubMoveThread, HubMoveThreadInput),
   tagRequestBody(WS_METHODS.inboxRecapsList, ChatRecapsListInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkRead, ChatRecapsMarkReadInput),
   tagRequestBody(WS_METHODS.inboxRecapsMarkAllRead, ChatRecapsMarkAllReadInput),

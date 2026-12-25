@@ -56,6 +56,7 @@ export * from "./project";
 export * from "./projectAgent";
 export * from "./hubWork";
 export * from "./swarm";
+export * from "./hubMove";
 export * from "./mates";
 export * from "./chatRecaps";
 export * from "./projectImport";
