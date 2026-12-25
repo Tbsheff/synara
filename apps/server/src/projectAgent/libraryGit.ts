@@ -154,20 +154,23 @@ export function commitLibraryChange(
   git: GitCoreShape,
   root: string,
   message: string,
+  onlyPath?: string,
 ): Effect.Effect<{ readonly commitSha: string }, GitCommandError> {
   return Effect.gen(function* () {
-    yield* runGit(git, "library.stage", root, ["add", "-A"]);
+    const paths = onlyPath ? ["--", onlyPath] : [];
+    yield* runGit(git, "library.stage", root, ["add", "-A", ...paths]);
     const stagedNames = yield* runGitStdout(git, "library.stagedNames", root, [
       "diff",
       "--cached",
       "--name-only",
+      ...paths,
     ]);
     if (stagedNames.length === 0) {
       return {
         commitSha: yield* runGitStdout(git, "library.head", root, ["rev-parse", "HEAD"]),
       };
     }
-    yield* runGit(git, "library.commit", root, ["commit", "-m", message]);
+    yield* runGit(git, "library.commit", root, ["commit", "-m", message, ...paths]);
     return {
       commitSha: yield* runGitStdout(git, "library.head", root, ["rev-parse", "HEAD"]),
     };

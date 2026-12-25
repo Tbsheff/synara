@@ -78,15 +78,11 @@ import {
 import {
   assertLibraryRootLocation,
   ensureLibraryRepo,
-  isGitDirName,
   listLibraryEntries,
   moveLibraryRoot,
-  normalizeLibraryRelativePath,
   resolveLibraryRoot,
-  resolveLibraryWriteTarget,
 } from "../libraryStore.ts";
 import {
-  commitLibraryChange,
   pushLibraryIfConfigured,
   withLibraryQueue,
   withLibraryQueues,
@@ -167,6 +163,12 @@ import {
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
 import { LibraryError, ProjectAgentServiceError } from "../Errors.ts";
 import { isAllowedGroupCoordinatorCreateTarget } from "../groupCreateAllowlist.ts";
+import {
+  collectsWorkerOutput,
+  libraryDeliveryGuidance,
+  makeLibraryDelivery,
+  workerOutputDirectory,
+} from "../libraryDelivery.ts";
 import { memoryNoteBody, memoryNotesOverlap, normalizeMemoryNote } from "../memoryNotes.ts";
 import { gateProjectAgentServiceForStable, isServerGroupsEnabled } from "../groupsBetaGate.ts";
 import { cleanupGroupWorkspaceRoot } from "../../groupWorkspaceScaffold.ts";
@@ -293,46 +295,6 @@ const sanitizeMemoryTitle = (value: string) =>
     .replace(/[\x00-\x1F\x7F-\x9F]+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim();
-
-// lstat every step and never follow symlinks so a swapped link cannot redirect the copy; bounded so a runaway tree fails.
-const LIBRARY_ADD_MAX_FILES = 10_000;
-const LIBRARY_ADD_MAX_BYTES = 256 * 1024 * 1024;
-
-class LibraryAddTooLargeError extends Error {}
-
-const copyLibrarySourceTree = async (source: string, target: string) => {
-  let fileCount = 0;
-  let totalBytes = 0;
-  const visit = async (src: string, dst: string, filterName: boolean): Promise<void> => {
-    const stat = await fs.lstat(src);
-    if (stat.isSymbolicLink()) return;
-    if (stat.isDirectory()) {
-      const name = path.basename(src);
-      if (filterName && (isGitDirName(name) || name === "node_modules")) return;
-      await fs.mkdir(dst, { recursive: true });
-      for (const entry of await fs.readdir(src)) {
-        await visit(path.join(src, entry), path.join(dst, entry), true);
-      }
-      return;
-    }
-    if (!stat.isFile()) return;
-    fileCount += 1;
-    totalBytes += stat.size;
-    if (fileCount > LIBRARY_ADD_MAX_FILES) {
-      throw new LibraryAddTooLargeError(
-        `A library add is limited to ${LIBRARY_ADD_MAX_FILES} files.`,
-      );
-    }
-    if (totalBytes > LIBRARY_ADD_MAX_BYTES) {
-      throw new LibraryAddTooLargeError(
-        `A library add is limited to ${Math.floor(LIBRARY_ADD_MAX_BYTES / (1024 * 1024))} MB total.`,
-      );
-    }
-    await fs.mkdir(path.dirname(dst), { recursive: true });
-    await fs.copyFile(src, dst);
-  };
-  await visit(source, target, false);
-};
 
 const branded = {
   thread: (id = randomUUID()) => ThreadId.makeUnsafe(id),
@@ -2559,7 +2521,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           fail(`Library source "${sourcePath}" cannot address repository metadata.`, "forbidden"),
         );
       }
-      return { source: resolved.realTarget, threadTitle: shell.value.title };
+      return {
+        source: resolved.realTarget,
+        relative: relative.split(path.sep).join("/"),
+        threadTitle: shell.value.title,
+      };
     });
 
   const listGroupThreadShells = (input: {
@@ -3092,6 +3058,19 @@ export const makeProjectAgentService = Effect.gen(function* () {
         ),
       );
     }
+  });
+
+  const libraryDelivery = makeLibraryDelivery({
+    git,
+    projectionTurns,
+    requireProjectAccess,
+    resolvePrincipal: (threadId) => impl.resolvePrincipalForThread(threadId),
+    resolveSource: resolveLibraryCallerSource,
+    resolveRoot: resolveGroupLibraryRoot,
+    push: pushLibraryInBackground,
+    readReceipt: (requestId, projectId) => replayReceipt(requestId, projectId, (json) => json),
+    storeReceipt,
+    appendActivity,
   });
 
   const impl: ProjectAgentServiceShape = {
@@ -3861,86 +3840,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         );
       }),
 
-    libraryAdd: (input, principal) =>
-      Effect.gen(function* () {
-        yield* requireProjectAccess(principal, input.projectId);
-        const existingReceipt = yield* replayReceipt(
-          input.requestId,
-          input.projectId,
-          (json) => JSON.parse(json) as { path: string; commitSha: string },
-        );
-        if (existingReceipt) return existingReceipt;
-        return yield* withLibraryRootLock(
-          input.projectId,
-          Effect.gen(function* () {
-            const { root, agentConfig, libraryIsManaged } = yield* resolveGroupLibraryRoot(
-              input.projectId,
-            );
-            const { result, threadTitle } = yield* withLibraryQueue(
-              root,
-              Effect.gen(function* () {
-                // Re-resolve inside the lock: checking containment before it lets a swapped symlink redirect the copy.
-                const caller = yield* resolveLibraryCallerSource(principal, input.sourcePath);
-                yield* ensureLibraryRepo(git, root, input.projectId, {
-                  isManaged: libraryIsManaged,
-                }).pipe(Effect.mapError(toServiceError("Failed to prepare the hub library.")));
-                yield* Effect.tryPromise({
-                  try: () => fs.lstat(caller.source),
-                  catch: () =>
-                    fail(`Library source "${input.sourcePath}" was not found.`, "not-found"),
-                });
-                const baseName = path.basename(caller.source);
-                const requested = yield* normalizeLibraryRelativePath(
-                  input.destinationPath ?? baseName,
-                ).pipe(
-                  Effect.mapError(toServiceError("Failed to resolve the library destination.")),
-                );
-                let relativePath = requested;
-                const existingDest = yield* Effect.tryPromise({
-                  try: () => fs.stat(path.resolve(root, ...requested.split("/"))),
-                  catch: () => "missing",
-                }).pipe(Effect.catch(() => Effect.succeed(null)));
-                if (existingDest !== null && existingDest.isDirectory()) {
-                  relativePath = `${requested}/${baseName}`;
-                }
-                const target = yield* resolveLibraryWriteTarget(root, relativePath).pipe(
-                  Effect.mapError(toServiceError("Failed to resolve the library destination.")),
-                );
-                yield* Effect.tryPromise({
-                  try: () => copyLibrarySourceTree(caller.source, target),
-                  catch: (cause) =>
-                    cause instanceof LibraryAddTooLargeError
-                      ? fail(cause.message, "invalid")
-                      : toServiceError("Failed to copy into the hub library.")(cause),
-                });
-                const { commitSha } = yield* commitLibraryChange(
-                  git,
-                  root,
-                  `Add ${relativePath} from ${caller.threadTitle}`,
-                ).pipe(Effect.mapError(toServiceError("Failed to commit the hub library.")));
-                return {
-                  result: { path: relativePath, commitSha },
-                  threadTitle: caller.threadTitle,
-                };
-              }),
-            );
-            yield* pushLibraryInBackground(root, agentConfig);
-            yield* appendActivity({
-              projectId: input.projectId,
-              kind: "document-written",
-              actorKind: principal.kind === "coordinator" ? "coordinator" : "worker",
-              actorThreadId: principal.kind === "user" ? null : principal.threadId,
-              goalId: null,
-              taskId: principal.kind === "worker" ? principal.taskId : null,
-              source: result.path.length <= 504 ? { path: `library/${result.path}` } : null,
-              summary: `Added ${result.path} to the library from ${threadTitle}`,
-              createdAt: isoNow(),
-            });
-            yield* storeReceipt(input.requestId, input.projectId, "libraryAdd", result);
-            return result;
-          }),
-        );
-      }),
+    libraryAdd: (input, principal) => libraryDelivery.deliver(input, principal),
 
     listGroupThreads: (input, principal) =>
       Effect.gen(function* () {
@@ -5406,6 +5306,17 @@ export const makeProjectAgentService = Effect.gen(function* () {
             yield* ensureProjectBotHeartbeat(config.value).pipe(Effect.catch(() => Effect.void));
           }
         }
+        const directory =
+          role === "worker" &&
+          turn !== undefined &&
+          collectsWorkerOutput(Option.getOrNull(config)) &&
+          Option.isSome(
+            yield* repository
+              .findManagedWorkerByThread(threadId)
+              .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+          )
+            ? workerOutputDirectory(threadId, turn.messageId)
+            : undefined;
         const packet = yield* impl.buildContextPacket(principal.projectId, threadId);
         const workItem =
           principal.kind === "worker" && Option.isSome(hubWorkRepository)
@@ -5637,7 +5548,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 {
                   label: sectionLabel("Hub tools", "host-policy"),
                   // A worker's thread lives in a repository project, so synara_context reports that project, not the hub: name the hub id here.
-                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.`,
+                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; Library sources must be inside your own workspace. Use synara_project_library_add for explicit delivery.${libraryDeliveryGuidance(role, directory)}`,
                 },
               ]),
           {
@@ -6535,6 +6446,25 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : yield* insert;
         if (!admitted) return;
         const inserted = admitted;
+        const completedId =
+          nonGitTurn?.turnId ??
+          (eventType === "thread.turn-diff-completed" ? input.turnId : undefined);
+        if (
+          completedId &&
+          collectsWorkerOutput(config.value) &&
+          Option.isSome(worker) &&
+          Option.isSome(shell) &&
+          shell.value.latestTurn?.turnId === completedId &&
+          shell.value.latestTurn.state === "completed" &&
+          !shell.value.hasPendingApprovals &&
+          !shell.value.hasPendingUserInput &&
+          !shell.value.session?.activeTurnId &&
+          shell.value.session?.status !== "error" &&
+          shell.value.session?.status !== "interrupted" &&
+          !shell.value.archivedAt
+        ) {
+          yield* libraryDelivery.collect(projectId, input.threadId, TurnId.makeUnsafe(completedId));
+        }
         if (delivery) {
           yield* impl.processPendingWakes(projectId);
           yield* impl.scheduleDigest(projectId);
