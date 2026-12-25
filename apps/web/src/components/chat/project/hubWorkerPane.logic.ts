@@ -28,7 +28,7 @@ export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 480;
 
 export type HubWorkerFit = "side-by-side" | "overlay" | "full";
 
-export type HubRightPaneTab = "activity" | "context";
+export type HubRightPaneTab = "activity" | "context" | "scheduled";
 
 export interface HubRightPaneTabRequest {
   readonly tab: HubRightPaneTab;

@@ -1,7 +1,11 @@
 import type { ProjectTask, ThreadId } from "@synara/contracts";
 
 import { toastManager } from "~/components/ui/toast";
-import { archiveThreadFromClient, unarchiveThreadFromClient } from "~/lib/threadArchive";
+import {
+  archiveThreadFromClient,
+  isThreadAlreadyUnarchivedError,
+  unarchiveThreadFromClient,
+} from "~/lib/threadArchive";
 import { randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -111,14 +115,16 @@ export async function reopenHubThread(input: {
         toastManager.add({ type: "error", title: input.errorTitle });
         return false;
       }
-      return true;
+      if (!snapshot.previousSidebarArchivedAt && !snapshot.previousShellArchivedAt) return true;
     }
     const api = readNativeApi();
     if (!api) {
       rollbackOptimisticArchivedAt(input.threadId, snapshot);
       return false;
     }
-    await unarchiveThreadFromClient(api.orchestration, input.threadId);
+    await unarchiveThreadFromClient(api.orchestration, input.threadId).catch((cause: unknown) => {
+      if (!isThreadAlreadyUnarchivedError(cause, input.threadId)) throw cause;
+    });
     return true;
   } catch (cause: unknown) {
     rollbackOptimisticArchivedAt(input.threadId, snapshot);
@@ -135,6 +141,7 @@ export async function resolveHubThread(input: {
   readonly threadId: ThreadId;
   readonly task?: ProjectTask | null | undefined;
   readonly updateTaskStatus?: HubThreadResolveTaskUpdater | undefined;
+  readonly resolvedMessage: string;
   readonly resolveErrorTitle: string;
   readonly reopenErrorTitle: string;
 }): Promise<boolean> {
@@ -163,11 +170,11 @@ export async function resolveHubThread(input: {
         allowCrossThreadVisibility: true,
         dismissAfterVisibleMs: HUB_RESOLVE_UNDO_TOAST_DURATION_MS,
         archiveUndo: {
-          message: "Marked as resolved",
+          message: input.resolvedMessage,
           onUndo: () =>
             reopenHubThread({
               threadId: input.threadId,
-              task: input.task,
+              task: input.task && { ...input.task, revision: input.task.revision + 1 },
               updateTaskStatus: input.updateTaskStatus,
               errorTitle: input.reopenErrorTitle,
             }),

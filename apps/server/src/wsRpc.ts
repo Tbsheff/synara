@@ -2730,6 +2730,15 @@ const makeWsRpcHandlersLayer = () =>
           pullRequestsEffect(pullRequests.detail(input), "Failed to load pull request"),
         [WS_METHODS.pullRequestsDiff]: (input) =>
           pullRequestsEffect(pullRequests.diff(input), "Failed to load pull request diff"),
+        [WS_METHODS.pullRequestsLanding]: (input) =>
+          pullRequestsEffect(
+            github.withRead(github.getPullRequestLanding({ cwd: config.cwd, ...input })).pipe(
+              Effect.map((landing) => ({
+                landing: Array.from(landing, ([number, reason]) => ({ number, reason })),
+              })),
+            ),
+            "Failed to load pull request merge status",
+          ),
         [WS_METHODS.pullRequestsAction]: (input) =>
           pullRequestsEffect(
             pullRequests.action(input).pipe(

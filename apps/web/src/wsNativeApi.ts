@@ -763,6 +763,7 @@ export function createWsNativeApi(): NativeApi {
     pullRequests: {
       detail: (input) => executionRequest(WS_METHODS.pullRequestsDetail, input),
       diff: (input) => executionRequest(WS_METHODS.pullRequestsDiff, input),
+      landing: (input) => executionRequest(WS_METHODS.pullRequestsLanding, input),
       action: (input) =>
         executionRequest(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
       comment: (input) => executionRequest(WS_METHODS.pullRequestsComment, input),

@@ -88,24 +88,19 @@ function buildRows(input: {
 }
 
 describe("resolveHubThreadStatusBadge", () => {
-  it("returns distinct labels and semantic token classes for all 5 lifecycle buckets", () => {
-    expect(resolveHubThreadStatusBadge("waiting").label).toBe("Waiting on you");
-    expect(resolveHubThreadStatusBadge("waiting").dotClass).toBe("bg-status-waiting");
-    expect(resolveHubThreadStatusBadge("waiting").pillClassName).toBe("text-status-waiting");
-    expect(resolveHubThreadStatusBadge("working").label).toBe("Working");
-    expect(resolveHubThreadStatusBadge("working").pulse).toBe(true);
-    expect(resolveHubThreadStatusBadge("working").dotClass).toBe("bg-status-working");
-    expect(resolveHubThreadStatusBadge("review").label).toBe("Ready for review");
-    expect(resolveHubThreadStatusBadge("review").dotClass).toBe("bg-status-review");
-    expect(resolveHubThreadStatusBadge("review").pillClassName).toBe("text-status-review");
-    expect(resolveHubThreadStatusBadge("idle").label).toBe("Idle");
-    expect(resolveHubThreadStatusBadge("idle").dotClass).toContain("bg-transparent");
-    expect(resolveHubThreadStatusBadge("resolved").label).toBe("Resolved");
+  it("gives each of the six states its own label", () => {
+    const states = ["review", "waiting", "working", "landing", "idle", "resolved"] as const;
+    const labels = states.map((state) => resolveHubThreadStatusBadge(state).labelKey);
+    expect(new Set(labels).size).toBe(states.length);
+    expect(resolveHubThreadStatusBadge("landing")).toMatchObject({
+      id: "landing",
+      labelKey: "workspace:hubStateLanding",
+    });
   });
 });
 
-describe("5-bucket classification and waiting count", () => {
-  it("classifies waiting, working (running + queued), ready for review (PR + finished turn), idle, and resolved", () => {
+describe("six-group classification and waiting count", () => {
+  it("shows the six groups in display order and counts the threads that are not resolved", () => {
     const waiting = makeThread("t-waiting", { hasPendingApprovals: true });
     const workingRunning = makeThread("t-running", {
       session: {
@@ -140,6 +135,7 @@ describe("5-bucket classification and waiting count", () => {
       },
       lastVisitedAt: "2026-12-15T09:10:00.000Z",
     });
+    const landing = makeThread("t-landing", { projectId: REPO_ID });
     const resolvedMerged = makeThread("t-resolved-pr", { projectId: REPO_ID });
     const resolvedArchived = makeThread("t-resolved-archived", {
       archivedAt: "2026-12-15T08:00:00.000Z",
@@ -153,38 +149,36 @@ describe("5-bucket classification and waiting count", () => {
         reviewPr,
         reviewTurn,
         idleVisited,
+        landing,
         resolvedMerged,
         resolvedArchived,
       ],
       pullRequests: new Map([
         [reviewPr.id, makePr({ number: 31, state: "open" })],
+        [landing.id, makePr({ number: 30, landing: "merge-queue" })],
         [resolvedMerged.id, makePr({ number: 28, state: "merged" })],
       ]),
       queuedThreadIds: new Set([workingQueued.id]),
     });
 
-    expect(countActiveHubThreadRows(rows)).toBe(6);
+    expect(countActiveHubThreadRows(rows)).toBe(7);
     expect(countWaitingHubThreadRows(rows)).toBe(1);
 
     const groups = groupHubThreadRows(rows, { groupBy: "status", sortBy: "last_activity" });
-    expect(groups.map((group) => [group.id, group.defaultOpen])).toEqual([
-      ["waiting", true],
-      ["working", true],
-      ["review", true],
-      ["idle", true],
-      ["resolved", false],
+    expect(
+      groups.map((group) => [
+        group.id,
+        group.defaultOpen,
+        group.entries.map(({ row }) => row.thread.id).toSorted(),
+      ]),
+    ).toEqual([
+      ["review", true, [reviewPr.id, reviewTurn.id].toSorted()],
+      ["waiting", true, [waiting.id]],
+      ["working", true, [workingQueued.id, workingRunning.id].toSorted()],
+      ["landing", true, [landing.id]],
+      ["idle", true, [idleVisited.id]],
+      ["resolved", false, [resolvedArchived.id, resolvedMerged.id].toSorted()],
     ]);
-    expect(groups[0]?.entries.map(({ row }) => row.thread.id)).toEqual([waiting.id]);
-    expect(groups[1]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
-      [workingQueued.id, workingRunning.id].toSorted(),
-    );
-    expect(groups[2]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
-      [reviewPr.id, reviewTurn.id].toSorted(),
-    );
-    expect(groups[3]?.entries.map(({ row }) => row.thread.id)).toEqual([idleVisited.id]);
-    expect(groups[4]?.entries.map(({ row }) => row.thread.id).toSorted()).toEqual(
-      [resolvedArchived.id, resolvedMerged.id].toSorted(),
-    );
   });
 });
 
@@ -299,15 +293,17 @@ describe("sortHubThreadRows and groupHubThreadRows", () => {
       sortBy: "last_activity",
       nowMs,
     });
-    expect(byDate.map((g) => [g.id, g.label, g.entries.map(({ row }) => row.thread.id)])).toEqual([
-      ["today", "Today", [today.id]],
-      ["yesterday", "Yesterday", [yesterday.id]],
-      ["earlier", "Earlier", [earlier.id]],
+    expect(
+      byDate.map((g) => [g.id, g.labelKey, g.entries.map(({ row }) => row.thread.id)]),
+    ).toEqual([
+      ["today", "workspace:today", [today.id]],
+      ["yesterday", "workspace:yesterday", [yesterday.id]],
+      ["earlier", "workspace:earlier", [earlier.id]],
     ]);
 
     const flat = groupHubThreadRows(rows, { groupBy: "none", sortBy: "name", nowMs });
     expect(flat).toHaveLength(1);
-    expect(flat[0]?.label).toBeNull();
+    expect(flat[0]?.labelKey).toBeNull();
     expect(flat[0]?.entries.map(({ row }) => row.thread.id)).toEqual([
       earlier.id,
       today.id,

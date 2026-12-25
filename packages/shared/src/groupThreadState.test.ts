@@ -189,6 +189,41 @@ describe("resolveGroupThreadState", () => {
     ).toBe("review");
   });
 
+  it("orders the six groups: resolved, waiting, working, landing, review, idle", () => {
+    const landing = { state: "open", isDraft: false, landing: "merge-queue" };
+    const review = { state: "open", isDraft: false };
+    const running = { status: "running", orchestrationStatus: "running" };
+    const everything = {
+      hasPendingApprovals: true,
+      hasLiveTailWork: true,
+      session: running,
+    };
+    const state = (
+      thread: GroupThreadStateThread,
+      pullRequest: Parameters<typeof resolveGroupThreadState>[0]["pullRequest"],
+    ) => resolveGroupThreadState({ ...baseInput(thread), pullRequest });
+
+    expect(state({ ...everything, archivedAt: "2026-01-01T00:00:00.000Z" }, landing)).toBe(
+      "resolved",
+    );
+    expect(state(everything, landing)).toBe("waiting");
+    expect(state({ ...everything, hasPendingApprovals: false }, landing)).toBe("working");
+    expect(state({}, landing)).toBe("landing");
+    expect(state({}, review)).toBe("review");
+    expect(state({}, null)).toBe("idle");
+  });
+
+  it("never lands a draft, merged or closed pull request", () => {
+    const state = (pullRequest: { state: string; isDraft?: boolean }) =>
+      resolveGroupThreadState({
+        ...baseInput({}),
+        pullRequest: { ...pullRequest, landing: "auto-merge" },
+      });
+    expect(state({ state: "open", isDraft: true })).toBe("idle");
+    expect(state({ state: "merged" })).toBe("resolved");
+    expect(state({ state: "closed" })).toBe("resolved");
+  });
+
   it("resolves merged or closed pull requests", () => {
     expect(
       resolveGroupThreadState({

@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  applyLandingReasons,
+  collectLandingRequests,
   resolveThreadPullRequestFallback,
   useThreadPullRequests,
   type ThreadPullRequest,
@@ -103,6 +105,62 @@ describe("resolveThreadPullRequestFallback", () => {
         ],
       }),
     ).toMatchObject({ number: 1, state: "open" });
+  });
+});
+
+describe("landing pull requests", () => {
+  const pullRequest = (
+    number: number,
+    overrides: Partial<NonNullable<ThreadPullRequest>> = {},
+  ): NonNullable<ThreadPullRequest> => ({
+    title: "Change",
+    baseBranch: "main",
+    headBranch: "feat/change",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 1,
+    deletions: 1,
+    changedFiles: 1,
+    number,
+    url: `https://github.com/acme/synara/pull/${number}`,
+    ...overrides,
+  });
+
+  it("asks GitHub once per repository, for open pull requests that are not drafts", () => {
+    expect(
+      collectLandingRequests([
+        pullRequest(9),
+        pullRequest(3, { url: "https://github.com/Acme/Synara/pull/3" }),
+        pullRequest(9),
+        pullRequest(4, { isDraft: true }),
+        pullRequest(5, { state: "merged" }),
+        pullRequest(6, { url: "https://gitlab.com/acme/synara/-/merge_requests/6" }),
+        pullRequest(7, { url: "https://github.com/acme/other/pull/7" }),
+        null,
+      ]),
+    ).toEqual([
+      { repository: "acme/synara", numbers: [3, 9] },
+      { repository: "acme/other", numbers: [7] },
+    ]);
+  });
+
+  it("splits a repository with more pull requests than one read allows", () => {
+    const many = Array.from({ length: 51 }, (_, index) => pullRequest(index + 1));
+    expect(collectLandingRequests(many).map((request) => request.numbers.length)).toEqual([50, 1]);
+  });
+
+  it("marks only the pull request GitHub named, in the right repository", () => {
+    const first = ThreadId.makeUnsafe("first");
+    const second = ThreadId.makeUnsafe("second");
+    const pullRequests = new Map<ThreadId, ThreadPullRequest>([
+      [first, pullRequest(9)],
+      [second, pullRequest(9, { url: "https://github.com/acme/other/pull/9" })],
+    ]);
+    const landed = applyLandingReasons(pullRequests, { "acme/synara#9": "merge-queue" });
+    expect(landed.get(first)?.landing).toBe("merge-queue");
+    expect(landed.get(second)?.landing).toBeUndefined();
+    expect(applyLandingReasons(pullRequests, {})).toBe(pullRequests);
   });
 });
 

@@ -54,6 +54,8 @@ export interface UnifiedRightDockTabBarProps {
   readonly toolTabs: readonly UnifiedRightDockToolTab[];
   readonly onSelectThreads: () => void;
   readonly onSelectContext: () => void;
+  readonly scheduledActive?: boolean | undefined;
+  readonly onSelectScheduled?: (() => void) | undefined;
   readonly onJumpToNextWaiting?: (() => void) | undefined;
   readonly onMoveToolTab?: ((key: string, overKey: string) => void) | undefined;
   readonly trailing?: ReactNode;
@@ -265,6 +267,8 @@ export function UnifiedRightDockTabBar({
   toolTabs,
   onSelectThreads,
   onSelectContext,
+  scheduledActive,
+  onSelectScheduled,
   onJumpToNextWaiting,
   onMoveToolTab,
   trailing,
@@ -353,7 +357,9 @@ export function UnifiedRightDockTabBar({
         <HubPinnedTabs
           activeTab={
             activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY
-              ? "activity"
+              ? scheduledActive
+                ? "scheduled"
+                : "activity"
               : activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY
                 ? "context"
                 : null
@@ -364,6 +370,7 @@ export function UnifiedRightDockTabBar({
           waitingCount={waitingCount}
           onSelectThreads={onSelectThreads}
           onSelectContext={onSelectContext}
+          onSelectScheduled={onSelectScheduled}
           onJumpToNextWaiting={onJumpToNextWaiting}
         />
 

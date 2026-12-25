@@ -66,6 +66,94 @@ afterEach(() => {
 });
 
 layer("GitHubCliLive", (it) => {
+  it.effect("reads merge queue and approved auto-merge as landing, and nothing else", () =>
+    Effect.gen(function* () {
+      const pullRequest = (overrides: Record<string, unknown>) => ({
+        state: "OPEN",
+        isDraft: false,
+        reviewDecision: "APPROVED",
+        autoMergeRequest: null,
+        mergeQueueEntry: null,
+        latestOpinionatedReviews: { nodes: [] },
+        ...overrides,
+      });
+      const autoMergeRequest = { enabledAt: "2026-12-15T10:00:00Z" };
+      const reviews = (...states: string[]) => ({ nodes: states.map((state) => ({ state })) });
+      const items = {
+        1: pullRequest({ mergeQueueEntry: { state: "QUEUED" }, reviewDecision: null }),
+        2: pullRequest({ autoMergeRequest }),
+        3: pullRequest({ autoMergeRequest, reviewDecision: "REVIEW_REQUIRED" }),
+        4: pullRequest({}),
+        5: pullRequest({ mergeQueueEntry: { state: "UNMERGEABLE" } }),
+        6: pullRequest({ autoMergeRequest, isDraft: true }),
+        7: pullRequest({ autoMergeRequest, state: "MERGED" }),
+        8: pullRequest({
+          autoMergeRequest,
+          reviewDecision: null,
+          latestOpinionatedReviews: reviews("APPROVED"),
+        }),
+        9: pullRequest({
+          autoMergeRequest,
+          reviewDecision: null,
+          latestOpinionatedReviews: reviews("APPROVED", "CHANGES_REQUESTED"),
+        }),
+        10: null,
+      };
+      mockedRunProcess.mockResolvedValueOnce(
+        processResult(
+          JSON.stringify({
+            data: {
+              repository: Object.fromEntries(
+                Object.entries(items).map(([number, item]) => [`item_${number}`, item]),
+              ),
+            },
+            errors: [
+              {
+                type: "NOT_FOUND",
+                path: ["repository", "item_10"],
+                message: "Could not resolve to a PullRequest with the number of 10.",
+              },
+            ],
+          }),
+          { code: 1, stderr: "gh: Could not resolve to a PullRequest" },
+        ),
+      );
+      const gh = yield* GitHubCli;
+      const landing = yield* gh.getPullRequestLanding({
+        cwd: "/repo",
+        repository: "acme/synara",
+        numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      });
+      assert.deepStrictEqual(Object.fromEntries(landing), {
+        1: "merge-queue",
+        2: "auto-merge",
+        8: "auto-merge",
+      });
+    }),
+  );
+
+  it.effect(
+    "fails the landing read when GitHub refuses it, instead of answering 'not landing'",
+    () =>
+      Effect.gen(function* () {
+        mockedRunProcess.mockResolvedValueOnce(
+          processResult(
+            JSON.stringify({
+              data: { repository: null },
+              errors: [{ type: "FORBIDDEN", path: ["repository"], message: "Resource protected" }],
+            }),
+            { code: 1 },
+          ),
+        );
+        const gh = yield* GitHubCli;
+        const input = { cwd: "/repo", repository: "acme/synara", numbers: [1] };
+        expect((yield* Effect.result(gh.getPullRequestLanding(input)))._tag).toBe("Failure");
+        const injected = { ...input, repository: "acme/synara) { id } evil(x: 1" };
+        expect((yield* Effect.result(gh.getPullRequestLanding(injected)))._tag).toBe("Failure");
+        expect(mockedRunProcess).toHaveBeenCalledTimes(1);
+      }),
+  );
+
   it.effect("parses pull request view output", () =>
     Effect.gen(function* () {
       mockedRunProcess.mockResolvedValueOnce(

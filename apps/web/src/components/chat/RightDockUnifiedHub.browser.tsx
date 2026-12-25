@@ -58,7 +58,8 @@ const nativeApiHarness = vi.hoisted(() => {
   return { api };
 });
 
-vi.mock("~/nativeApi", () => ({
+vi.mock("~/nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => nativeApiHarness.api,
   ensureNativeApi: () => nativeApiHarness.api,
 }));
@@ -801,7 +802,7 @@ describe("RightDock unified Hub sidebar", () => {
         exact: true,
       });
       await expect.element(result).toBeVisible();
-      const footer = page.getByRole("button", { name: "Library" }).element();
+      const footer = page.getByTestId("hub-panel-scheduled-row").element();
       const footerTop = footer.getBoundingClientRect().top;
       const top = search.element().getBoundingClientRect().top;
       toastManager.add({

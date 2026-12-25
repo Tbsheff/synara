@@ -313,6 +313,7 @@ import {
   PullRequestCommentInput,
   PullRequestEditTitleInput,
   PullRequestDetailInput,
+  PullRequestLandingInput,
   PullRequestSetPinnedInput,
 } from "./pullRequests";
 import { PullRequestAutoFixGetInput, PullRequestAutoFixSetInput } from "./pullRequestAutoFix";
@@ -430,6 +431,7 @@ export const WS_METHODS = {
   githubInboxIssueComment: "githubInbox.issueComment",
   pullRequestsDetail: "pullRequests.detail",
   pullRequestsDiff: "pullRequests.diff",
+  pullRequestsLanding: "pullRequests.landing",
   pullRequestsAction: "pullRequests.action",
   pullRequestsComment: "pullRequests.comment",
   pullRequestsEditTitle: "pullRequests.editTitle",
@@ -823,6 +825,7 @@ const WebSocketRequestBody = Schema.Union([
 
   tagRequestBody(WS_METHODS.pullRequestsDetail, PullRequestDetailInput),
   tagRequestBody(WS_METHODS.pullRequestsDiff, PullRequestDetailInput),
+  tagRequestBody(WS_METHODS.pullRequestsLanding, PullRequestLandingInput),
   tagRequestBody(WS_METHODS.pullRequestsAction, PullRequestActionInput),
   tagRequestBody(WS_METHODS.pullRequestsComment, PullRequestCommentInput),
   tagRequestBody(WS_METHODS.pullRequestsEditTitle, PullRequestEditTitleInput),
