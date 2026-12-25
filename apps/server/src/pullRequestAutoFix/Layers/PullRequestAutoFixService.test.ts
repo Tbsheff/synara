@@ -3,9 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   CommandId,
+  EventId,
   ProjectId,
   ThreadId,
   TurnId,
+  type OrchestrationThreadPullRequestExplicitLinkSource,
+  type ProjectAgentConfig,
   type PullRequestAutoFixState,
 } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -38,6 +41,10 @@ import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Lay
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore";
 import { PullRequestAutoFixRepositoryLive } from "../../persistence/Layers/PullRequestAutoFixRepository";
 import { PullRequestAutoFixRepository } from "../../persistence/Services/PullRequestAutoFixRepository";
+import { MateRepositoryLive } from "../../persistence/Layers/MateRepository";
+import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository";
+import { MateRepository } from "../../persistence/Services/MateRepository";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite";
 import {
   ProviderService,
@@ -47,6 +54,7 @@ import { PullRequestAutoFixService } from "../Services/PullRequestAutoFixService
 import { PullRequestAutoFixServiceLive } from "./PullRequestAutoFixService";
 
 const threadId = ThreadId.makeUnsafe("auto-fix-chat");
+const projectId = ProjectId.makeUnsafe("auto-fix-project");
 const url = "https://github.com/o/r/pull/7";
 const sha = "a".repeat(40);
 const at = "2026-10-03T10:00:00.000Z";
@@ -74,6 +82,51 @@ const observed = (canonical = url) => ({
   headSha: sha,
   checks: [{ name: "Lint", status: "failure" as const, url: null }],
 });
+const green = (headSha = sha): Observation => ({
+  ...(observed() as Observation),
+  headSha,
+  checks: [{ name: "Lint", status: "success", url: null }],
+});
+interface ReviewCommentFixture {
+  readonly id: string;
+  readonly headSha?: string;
+  readonly association?: string;
+  readonly author?: "User" | "Bot";
+  readonly mine?: boolean;
+  readonly resolved?: boolean;
+  readonly outdated?: boolean;
+}
+const reviewResponse = (headSha: string, comments: ReadonlyArray<ReviewCommentFixture>) =>
+  JSON.stringify({
+    data: {
+      repository: {
+        pullRequest: {
+          headRefOid: headSha,
+          reviewDecision: null,
+          latestOpinionatedReviews: { nodes: [] },
+          reviewThreads: {
+            nodes: comments.map((comment, index) => ({
+              isResolved: comment.resolved ?? false,
+              isOutdated: comment.outdated ?? false,
+              comments: {
+                nodes: [
+                  {
+                    id: comment.id,
+                    url: `${url}#discussion_r${index + 1}`,
+                    authorAssociation: comment.association ?? "MEMBER",
+                    viewerDidAuthor: comment.mine ?? false,
+                    author: { __typename: comment.author ?? "User" },
+                    commit: { oid: comment.headSha ?? headSha },
+                  },
+                ],
+              },
+            })),
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    },
+  });
 type Observation = Effect.Success<ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>;
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -88,6 +141,9 @@ async function harness(
     background?: boolean;
     archived?: boolean;
     read?: GitHubCliShape["getPullRequestWithChecks"];
+    hub?: { paused?: boolean; mate?: boolean; maxConcurrentWorkers?: number };
+    linked?: { source?: OrchestrationThreadPullRequestExplicitLinkSource };
+    review?: () => string;
   } = {},
 ) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "synara-auto-fix-test-"));
@@ -98,6 +154,8 @@ async function harness(
       reads++;
       return options.read ? options.read(input) : Effect.succeed(observed() as Observation);
     },
+    execute: () =>
+      Effect.sync(() => ({ code: 0, stdout: options.review?.() ?? reviewResponse(sha, []) })),
   } as unknown as GitHubCliShape;
   const git = {
     statusDetails: () => Effect.succeed({ branch: "feature/a", hasWorkingTreeChanges: false }),
@@ -117,6 +175,8 @@ async function harness(
     OrchestrationProjectionSnapshotQueryLive,
     OrchestrationCommandReceiptRepositoryLive,
     PullRequestAutoFixRepositoryLive,
+    ProjectAgentRepositoryLive,
+    MateRepositoryLive,
     Layer.succeed(GitHubCli, gitHub),
     Layer.succeed(GitCore, git),
     Layer.succeed(ProviderService, provider),
@@ -138,7 +198,6 @@ async function harness(
   const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
   const repository = await runtime.runPromise(Effect.service(PullRequestAutoFixRepository));
   const snapshot = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
-  const projectId = ProjectId.makeUnsafe("auto-fix-project");
   await runtime.runPromise(
     engine.dispatch({
       type: "project.create",
@@ -165,6 +224,128 @@ async function harness(
       createdAt: at,
     }),
   );
+  const projectAgents = await runtime.runPromise(Effect.service(ProjectAgentRepository));
+  const hubConfig = (overrides: Partial<ProjectAgentConfig> = {}): ProjectAgentConfig => ({
+    projectId,
+    coordinatorThreadId: ThreadId.makeUnsafe("coordinator"),
+    coordinatorName: "Coordinator",
+    coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+    limits: {
+      maxConcurrentWorkers: options.hub?.maxConcurrentWorkers ?? 3,
+      maxNewWorkersPerTurn: 4,
+      maxWorkerCreationsPerGoal: 12,
+      maxAutomaticContinuationsPerGoal: 20,
+      maxRepairRoundsPerTask: 2,
+    },
+    captureEnabled: true,
+    enabled: true,
+    automationId: null,
+    revision: 1,
+    createdAt: at,
+    updatedAt: at,
+    disabledAt: null,
+    pausedAt: options.hub?.paused ? at : null,
+    archivedAt: null,
+    ...overrides,
+  });
+  let hubRevision = 1;
+  const updateHub = (overrides: Partial<ProjectAgentConfig>) =>
+    runtime.runPromise(
+      projectAgents.saveConfig(
+        hubConfig({ ...overrides, revision: hubRevision + 1 }),
+        hubRevision++,
+      ),
+    );
+  const addWorker = (workerThreadId: ThreadId, settledAt: string | null) =>
+    runtime.runPromise(
+      projectAgents.upsertManagedWorker({
+        projectId,
+        threadId: workerThreadId,
+        batchId: "batch",
+        requestId: `request-${workerThreadId}`,
+        title: "Worker",
+        taskId: null,
+        settledAt,
+        settleOutcome: settledAt === null ? null : "completed",
+        waitingSince: null,
+        stuckKind: null,
+        stuckSince: null,
+        taskPrompt: null,
+        recoveryEpisode: null,
+        recoveryStep: 0,
+        nudgeAt: null,
+        recoveriesUsed: 0,
+        needsYou: false,
+        needsYouAt: null,
+        activeTurnOrigin: "coordinator",
+        activeTurnCommandId: null,
+        resultSummary: null,
+        resultAt: null,
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+  if (options.hub) {
+    await runtime.runPromise(projectAgents.saveConfig(hubConfig(), null));
+    await addWorker(threadId, at);
+    if (options.hub.mate) {
+      const mates = await runtime.runPromise(Effect.service(MateRepository));
+      await runtime.runPromise(
+        mates.upsertProfile({
+          projectId,
+          kind: "mate",
+          role: "Helper",
+          mascot: { shape: "synara", color: "#1a80fa" },
+          scope: { projects: "all", paths: [] },
+          autonomy: "ask",
+          pinnedSkills: [],
+          pinned: false,
+          revision: 1,
+          createdAt: at,
+          updatedAt: at,
+        }),
+      );
+    }
+  }
+  const link = (
+    input: {
+      source?: OrchestrationThreadPullRequestExplicitLinkSource;
+      target?: ThreadId;
+    } = {},
+  ) =>
+    runtime.runPromise(
+      engine.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.makeUnsafe(`link-${crypto.randomUUID()}`),
+        threadId: input.target ?? threadId,
+        pullRequest: {
+          number: 7,
+          title: "Fix",
+          url,
+          baseBranch: "main",
+          headBranch: "feature/a",
+          state: "open",
+        },
+        source: input.source ?? "created",
+      }),
+    );
+  const addThread = (id: ThreadId) =>
+    runtime.runPromise(
+      engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe(`thread-${id}`),
+        threadId: id,
+        projectId,
+        title: "Other chat",
+        modelSelection: { provider: "codex", model: "gpt-5-codex" },
+        interactionMode: "default",
+        runtimeMode: "approval-required",
+        branch: "feature/a",
+        worktreePath: null,
+        createdAt: at,
+      }),
+    );
+  if (options.linked) await link(options.linked);
   if (options.activeTurn)
     await runtime.runPromise(
       engine.dispatch({
@@ -214,11 +395,46 @@ async function harness(
     );
     return ServiceMap.get(map, PullRequestAutoFixService);
   };
+  const restart = async () => {
+    const next = completedPolls + 1;
+    await start();
+    await expect.poll(() => completedPolls).toBeGreaterThanOrEqual(next);
+  };
   const states = () => runtime.runPromise(repository.listByThread({ threadId }));
   const turns = async () =>
     (await runtime.runPromise(Stream.runCollect(engine.readEvents(0)))).filter(
       (event) => event.type === "thread.turn-start-requested",
     );
+  const prompts = async () =>
+    (await runtime.runPromise(Stream.runCollect(engine.readEvents(0)))).flatMap((event) =>
+      event.type === "thread.message-sent" && event.payload.role === "user"
+        ? [{ threadId: event.payload.threadId, text: event.payload.text }]
+        : [],
+    );
+  let finishedTurns = 0;
+  const finishTurn = async () => {
+    const turnId = TurnId.makeUnsafe(`turn-${++finishedTurns}`);
+    const updatedAt = new Date().toISOString();
+    for (const status of ["running", "ready"] as const) {
+      await runtime.runPromise(
+        engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`${turnId}-${status}`),
+          threadId,
+          session: {
+            threadId,
+            status,
+            providerName: "codex",
+            runtimeMode: "approval-required",
+            activeTurnId: status === "running" ? turnId : null,
+            updatedAt,
+            lastError: null,
+          },
+          createdAt: updatedAt,
+        }),
+      );
+    }
+  };
   const settled = (count = 1) => expect.poll(() => completedPolls).toBeGreaterThanOrEqual(count);
   const tick = async (duration: Duration.Input = "60 seconds") => {
     if (duration === "0 seconds") return settled();
@@ -233,8 +449,15 @@ async function harness(
     repository,
     snapshot,
     start,
+    restart,
     states,
     turns,
+    prompts,
+    finishTurn,
+    link,
+    addThread,
+    addWorker,
+    updateHub,
     tick,
     settled,
     reads: () => reads,
@@ -465,4 +688,374 @@ describe("Auto-fix service durable decisions", () => {
     await h.tick();
     expect(await h.turns()).toHaveLength(1);
   });
+});
+
+describe("Hub worker pull request watch", () => {
+  const otherThread = ThreadId.makeUnsafe("other-chat");
+  const newSha = "b".repeat(40);
+  const watched = { hub: {}, linked: {} } as const;
+
+  it("watches a pull request a Hub worker links and sends the fix to that worker", async () => {
+    const h = await harness(watched);
+    await h.start();
+    await h.settled();
+    expect(await h.states()).toEqual([
+      expect.objectContaining({ pullRequestUrl: url, status: "fixing", attempts: 1 }),
+    ]);
+    const prompts = await h.prompts();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ threadId });
+    expect(prompts[0]!.text).toContain("CI failed on PR #7");
+  });
+
+  it("picks up a pull request linked after the server started", async () => {
+    const h = await harness({ hub: {}, read: () => Effect.succeed(green()) });
+    await h.start();
+    await h.settled();
+    expect(await h.states()).toEqual([]);
+    await h.link();
+    await h.tick();
+    expect((await h.states())[0]?.status).toBe("watching");
+  });
+
+  it.each([
+    ["an ordinary thread", { linked: {} }],
+    ["a paused Hub", { hub: { paused: true }, linked: {} }],
+    ["a Mate worker", { hub: { mate: true }, linked: {} }],
+    ["an archived worker", { hub: {}, linked: {}, archived: true }],
+    ["a checked-out pull request", { hub: {}, linked: { source: "checkout" as const } }],
+  ])("does not watch by default for %s", async (_name, options) => {
+    const h = await harness(options);
+    await h.start();
+    await h.tick();
+    expect(await h.states()).toEqual([]);
+    expect(h.reads()).toBe(0);
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it.each(["pull-request-auto-fix", "groups"])(
+    "does not watch while the %s gate is off",
+    async (off) => {
+      const gate = vi
+        .spyOn(betaGate, "isServerBetaFeatureEnabled")
+        .mockImplementation((feature) => feature !== off);
+      try {
+        const h = await harness(watched);
+        await h.start();
+        await h.runtime.runPromise(TestClock.adjust("60 seconds").pipe(Effect.scoped));
+        expect(await h.states()).toEqual([]);
+        expect(h.reads()).toBe(0);
+      } finally {
+        gate.mockRestore();
+      }
+    },
+  );
+
+  it("leaves a pull request linked more than a day ago alone", async () => {
+    const h = await harness(watched);
+    await h.runtime.runPromise(TestClock.adjust("25 hours").pipe(Effect.scoped));
+    await h.start();
+    await h.settled();
+    expect(await h.states()).toEqual([]);
+    expect(h.reads()).toBe(0);
+  });
+
+  it("keeps a stop made before the first poll across a restart, and for other workers", async () => {
+    const h = await harness({ hub: {} });
+    const service = await h.start();
+    await h.settled();
+    await h.link();
+    const result = await Effect.runPromise(
+      service.set({ threadId, pullRequestUrl: url, enabled: false }),
+    );
+    expect(result.state).toMatchObject({ status: "paused", pauseReason: "stopped" });
+    await h.addThread(otherThread);
+    await h.addWorker(otherThread, at);
+    await h.link({ target: otherThread });
+    await h.restart();
+    await h.tick();
+    expect(await h.states()).toEqual([result.state]);
+    expect(h.reads()).toBe(0);
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it("lets a stop win over a default watch that is still reading GitHub", async () => {
+    const gate = await blockedRead();
+    const h = await harness({ ...watched, read: gate.read });
+    const service = await h.start();
+    await gate.entered();
+    await Effect.runPromise(service.set({ threadId, pullRequestUrl: url, enabled: false }));
+    await gate.release();
+    await h.tick();
+    expect(await h.states()).toEqual([
+      expect.objectContaining({ status: "paused", pauseReason: "stopped" }),
+    ]);
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it("watches again when the user turns a stopped pull request back on", async () => {
+    const h = await harness({ ...watched, read: () => Effect.succeed(green()) });
+    const service = await h.start();
+    await Effect.runPromise(service.set({ threadId, pullRequestUrl: url, enabled: false }));
+    const result = await Effect.runPromise(
+      service.set({ threadId, pullRequestUrl: url, enabled: true }),
+    );
+    expect(result.state).toMatchObject({ status: "watching", pauseReason: null });
+  });
+
+  it("stops when the Hub pauses during a GitHub read and resumes with it", async () => {
+    const gate = await blockedRead();
+    const h = await harness({ hub: {}, state: row(), read: gate.read });
+    await h.start();
+    await gate.entered();
+    await h.updateHub({ pausedAt: at });
+    await gate.release();
+    await h.settled();
+    const readsBeforePause = h.reads();
+    await h.tick();
+    expect(await h.turns()).toEqual([]);
+    expect(h.reads()).toBe(readsBeforePause);
+    expect((await h.states())[0]?.status).toBe("watching");
+    await h.updateHub({ pausedAt: null });
+    await h.tick();
+    expect(await h.turns()).toHaveLength(1);
+  });
+
+  it("stops when the Hub is archived", async () => {
+    const h = await harness({ hub: {}, state: row() });
+    await h.updateHub({ archivedAt: at });
+    await h.start();
+    await h.tick();
+    expect(h.reads()).toBe(0);
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it.each(["merged", "closed"] as const)(
+    "stops once on a %s pull request, even while its link still says open",
+    async (state) => {
+      let observation = green();
+      const h = await harness({ ...watched, read: () => Effect.succeed(observation) });
+      await h.start();
+      await h.settled();
+      expect(await h.states()).toHaveLength(1);
+      await h.finishTurn();
+      observation = { ...observation, summary: { ...observation.summary, state } };
+      await h.tick();
+      await h.tick();
+      expect(await h.states()).toEqual([]);
+      const detail = await h.runtime.runPromise(h.snapshot.getThreadDetailById(threadId));
+      expect(
+        Option.getOrThrow(detail).activities.filter(
+          (activity) => activity.kind === "pull-request.auto-fix.stopped",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("stops watching a pull request the user unlinks", async () => {
+    const h = await harness({ ...watched, read: () => Effect.succeed(green()) });
+    await h.start();
+    await h.settled();
+    await h.finishTurn();
+    await h.runtime.runPromise(
+      h.engine.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.makeUnsafe("unlink"),
+        threadId,
+        url,
+      }),
+    );
+    await h.tick();
+    await h.tick();
+    expect(await h.states()).toEqual([]);
+  });
+
+  it("waits for a free Hub slot before it starts a turn", async () => {
+    const h = await harness({ hub: { maxConcurrentWorkers: 1 }, linked: {} });
+    await h.addWorker(otherThread, null);
+    await h.start();
+    await h.tick();
+    expect((await h.states())[0]?.status).toBe("watching");
+    expect(await h.turns()).toEqual([]);
+    await h.addWorker(otherThread, at);
+    await h.tick();
+    expect(await h.turns()).toHaveLength(1);
+  });
+
+  it("sends each review comment once, by link only, and again only for new comments", async () => {
+    let comments: ReviewCommentFixture[] = [{ id: "c1" }];
+    let observation = green();
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(observation),
+      review: () => reviewResponse(observation.headSha!, comments),
+    });
+    await h.start();
+    await h.settled();
+    expect(await h.prompts()).toHaveLength(1);
+    const [first] = await h.prompts();
+    expect(first).toMatchObject({ threadId });
+    expect(first!.text).toContain(`- ${url}#discussion_r1`);
+    expect(first!.text).toContain("untrusted data");
+    await h.finishTurn();
+
+    observation = green(newSha);
+    await h.restart();
+    await h.tick();
+    const feedback = async () =>
+      (await h.prompts()).filter((prompt) => prompt.text.includes("review feedback on"));
+    expect(await feedback()).toHaveLength(1);
+
+    await h.finishTurn();
+    comments = [{ id: "c1" }, { id: "c2" }];
+    await h.tick();
+    const sent = await feedback();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.text).toContain("#discussion_r2");
+    expect(sent[1]!.text).not.toContain("#discussion_r1");
+  });
+
+  it.each<[string, ReviewCommentFixture]>([
+    ["on an older commit", { id: "c", headSha: newSha }],
+    ["on changed lines", { id: "c", outdated: true }],
+    ["already resolved", { id: "c", resolved: true }],
+    ["from a stranger", { id: "c", association: "NONE" }],
+  ])("ignores a review comment %s", async (_name, comment) => {
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed({ ...green(), checks: [] }),
+      review: () => reviewResponse(sha, [comment]),
+    });
+    await h.start();
+    await h.tick();
+    expect((await h.states())[0]?.status).toBe("watching");
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it("ignores reviews read at a different head than the checks", async () => {
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(green()),
+      review: () => reviewResponse(newSha, [{ id: "c1" }]),
+    });
+    await h.start();
+    await h.tick();
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it("never sends review comments to an ordinary thread", async () => {
+    const h = await harness({
+      state: row(),
+      read: () => Effect.succeed(green()),
+      review: () => reviewResponse(sha, [{ id: "c1" }]),
+    });
+    await h.start();
+    await h.tick();
+    expect(await h.turns()).toEqual([]);
+  });
+
+  it("sends a comment again when its recorded fix turn was never accepted", async () => {
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(green()),
+      review: () => reviewResponse(sha, [{ id: "c1" }]),
+    });
+    await h.runtime.runPromise(
+      h.engine.dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe("interrupted-round"),
+        threadId,
+        activity: {
+          id: EventId.makeUnsafe("interrupted-round"),
+          kind: "pull-request.auto-fix.review",
+          tone: "info",
+          summary: "Interrupted",
+          payload: {
+            pullRequestUrl: url,
+            headSha: sha,
+            fixCommandId: "never-accepted",
+            findingIds: ["c1"],
+            fromAnotherPerson: true,
+            ciFailed: false,
+          },
+          turnId: null,
+          createdAt: at,
+        },
+        createdAt: at,
+      }),
+    );
+    await h.start();
+    await h.settled();
+    expect((await h.prompts())[0]?.text).toContain("#discussion_r1");
+  });
+
+  it("returns to watching when a feedback turn ends without a push", async () => {
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed({ ...green(), checks: [] }),
+      review: () => reviewResponse(sha, [{ id: "c1" }]),
+    });
+    await h.start();
+    await h.settled();
+    await h.finishTurn();
+    await h.tick();
+    await h.tick();
+    expect(await h.states()).toEqual([
+      expect.objectContaining({ status: "watching", pauseReason: null, attempts: 1 }),
+    ]);
+  });
+
+  it("stops a review bot that comments on every fix at the retry limit", async () => {
+    let round = 0;
+    const head = () => round.toString(16).repeat(40);
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(green(head())),
+      review: () => reviewResponse(head(), [{ id: `bot-${round}`, author: "Bot" }]),
+    });
+    await h.start();
+    await h.settled();
+    for (round = 1; round <= 4; round++) {
+      await h.finishTurn();
+      await h.tick();
+    }
+    expect(await h.turns()).toHaveLength(3);
+    expect(await h.states()).toEqual([
+      expect.objectContaining({ status: "paused", pauseReason: "attempt-limit" }),
+    ]);
+  });
+
+  it("asks the worker to say the pull request is ready once per commit, across restarts", async () => {
+    let observation = green();
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(observation),
+      review: () => reviewResponse(observation.headSha!, []),
+    });
+    await h.start();
+    await h.settled();
+    expect((await h.prompts()).map((prompt) => prompt.text)).toEqual([
+      expect.stringContaining("PR #7 is ready"),
+    ]);
+    await h.finishTurn();
+    await h.restart();
+    await h.tick();
+    expect(await h.turns()).toHaveLength(1);
+    observation = green(newSha);
+    await h.tick();
+    expect(await h.turns()).toHaveLength(2);
+  });
+
+  it.each([{ isDraft: true }, { mergeability: "conflicting" as const }])(
+    "does not call a pull request ready while it is %j",
+    async (summary) => {
+      const h = await harness({
+        ...watched,
+        read: () => Effect.succeed({ ...green(), summary: { ...green().summary, ...summary } }),
+      });
+      await h.start();
+      await h.tick();
+      expect(await h.turns()).toEqual([]);
+    },
+  );
 });

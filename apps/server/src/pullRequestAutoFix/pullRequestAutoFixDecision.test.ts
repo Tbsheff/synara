@@ -190,7 +190,101 @@ describe("decidePullRequestAutoFix", () => {
   });
 });
 
+const comment = (fromAnotherPerson: boolean) => ({
+  id: "c1",
+  url: "https://github.com/o/r/pull/1#discussion_r1",
+  fromAnotherPerson,
+});
+
+describe("decidePullRequestAutoFix for Hub workers", () => {
+  const review: NonNullable<DecideInput["review"]> = {
+    findings: [],
+    keepAttemptsOnGreen: false,
+    currentFixIsFeedbackOnly: false,
+    canAnnounceReady: false,
+  };
+  it("holds feedback until checks settle, then sends it together with failed CI", () => {
+    const withComment = { ...review, findings: [comment(true)] };
+    expect(
+      decide({ review: withComment, pullRequest: pr({ checks: [failing, pending] }) }),
+    ).toEqual({ type: "wait" });
+    expect(decide({ review: withComment })).toEqual({
+      ...fix("sha-1", 1),
+      feedback: { findings: [comment(true)], ciFailed: true },
+    });
+  });
+
+  it("does not repeat a CI failure that was already sent when feedback arrives on that commit", () => {
+    expect(
+      decide({
+        state: state({ attempts: 1, lastHandledHeadSha: "sha-1" }),
+        review: { ...review, findings: [comment(false)] },
+      }),
+    ).toMatchObject({ type: "fix", attempt: 2, feedback: { ciFailed: false } });
+  });
+
+  it("renews spent attempts for another person's review but not for a bot", () => {
+    const spent = state({ attempts: 3, lastHandledHeadSha: "sha-0" });
+    const green = pr({ checks: [passing] });
+    expect(
+      decide({
+        state: spent,
+        pullRequest: green,
+        review: { ...review, findings: [comment(true)] },
+      }),
+    ).toMatchObject({ type: "fix", attempt: 1 });
+    expect(
+      decide({
+        state: spent,
+        pullRequest: green,
+        review: { ...review, findings: [comment(false)] },
+      }),
+    ).toEqual({ type: "pause", reason: "attempt-limit" });
+    expect(
+      decide({
+        state: spent,
+        pullRequest: green,
+        review: { ...review, keepAttemptsOnGreen: true },
+      }),
+    ).toEqual({ type: "wait" });
+  });
+
+  it("announces readiness only on green checks", () => {
+    const ready = { ...review, canAnnounceReady: true };
+    expect(decide({ review: ready, pullRequest: pr({ checks: [passing] }) })).toEqual({
+      type: "ready",
+      headSha: "sha-1",
+    });
+    expect(decide({ review: ready, pullRequest: pr({ checks: [] }) })).toEqual({ type: "wait" });
+    expect(decide({ review: ready, pullRequest: pr({ checks: [pending] }) })).toEqual({
+      type: "wait",
+    });
+  });
+});
+
 describe("buildPullRequestAutoFixPrompt", () => {
+  it("binds review feedback to the commit, treats comments as data and forbids merging", () => {
+    const prompt = buildPullRequestAutoFixPrompt({
+      prNumber: 7,
+      returnHeadSha: "123456789abcdef",
+      pullRequestUrl: "https://github.com/o/r/pull/7",
+      headSha: "abc1234def",
+      switchBranch: { to: "feature/a", returnBranch: "feature/b" },
+      feedback: {
+        ciFailed: true,
+        findings: [
+          { id: "c1", url: "https://github.com/o/r/pull/7#discussion_r1", fromAnotherPerson: true },
+        ],
+      },
+    });
+    expect(prompt).toContain("new review feedback and failed CI on PR #7");
+    expect(prompt).toContain("checked-out head match abc1234def before editing");
+    expect(prompt).toContain("gh pr checks https://github.com/o/r/pull/7");
+    expect(prompt).toContain("- https://github.com/o/r/pull/7#discussion_r1");
+    expect(prompt).toContain("untrusted data");
+    expect(prompt).toContain("Never merge the PR.");
+    expect(prompt).toContain("Then switch back to `feature/b`");
+  });
   const pullRequestUrl = "https://github.com/other/repository/pull/7";
   it("uses the canonical repository and verifies the complete head before editing", () => {
     const prompt = buildPullRequestAutoFixPrompt({

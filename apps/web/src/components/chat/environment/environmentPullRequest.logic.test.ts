@@ -71,6 +71,12 @@ describe("describePullRequestAutoFix", () => {
     expect(paused).toMatchObject({ checked: false, trailing: "Paused" });
     expect(paused.title).toContain("did not push");
   });
+
+  it("reads as off, not paused, after the user stops watching", () => {
+    expect(
+      describePullRequestAutoFix({ ...base, status: "paused", pauseReason: "stopped" }),
+    ).toEqual(describePullRequestAutoFix(null));
+  });
 });
 
 function makeComment(overrides: Partial<GitPullRequestComment> = {}): GitPullRequestComment {

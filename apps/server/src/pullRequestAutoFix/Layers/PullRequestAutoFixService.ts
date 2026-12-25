@@ -1,15 +1,22 @@
 import {
   CommandId,
+  DEFAULT_PROJECT_AGENT_LIMITS,
   EventId,
   MessageId,
   PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS,
+  type OrchestrationThreadPullRequestLinkSource,
   type OrchestrationThreadShell,
+  type ProjectId,
   type PullRequestAutoFixPauseReason,
   type PullRequestAutoFixState,
   type ThreadId,
 } from "@synara/contracts";
 import { PULL_REQUEST_AUTO_FIX_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { normalizeGitHubPullRequestUrl } from "@synara/shared/githubRepository";
+import {
+  isPullRequestDismissed,
+  visiblePullRequestLinks,
+} from "@synara/shared/threadPullRequestLinks";
 import { Cause, Clock, Duration, Effect, Layer, Option, Schedule } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { OrchestrationCommandReceiptRepository } from "../../persistence/Services/OrchestrationCommandReceipts";
@@ -18,16 +25,29 @@ import { ProviderService } from "../../provider/Services/ProviderService";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
-import { GitHubCli } from "../../git/Services/GitHubCli.ts";
+import { GitHubCli, type GitHubCliShape } from "../../git/Services/GitHubCli.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { PullRequestAutoFixRepository } from "../../persistence/Services/PullRequestAutoFixRepository.ts";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
+import {
+  PullRequestAutoFixRepository,
+  type PullRequestAutoFixReviewRound,
+} from "../../persistence/Services/PullRequestAutoFixRepository.ts";
+import { isServerGroupsEnabled } from "../../projectAgent/groupsBetaGate.ts";
 import {
   buildPullRequestAutoFixPrompt,
+  buildPullRequestReadyPrompt,
   decidePullRequestAutoFix,
   isThreadBusyForAutoFix,
   type PullRequestAutoFixDecision,
+  type PullRequestAutoFixObservation,
+  type HubWorkerReviewContext,
 } from "../pullRequestAutoFixDecision.ts";
+import {
+  readPullRequestReviewFindings,
+  type PullRequestReviewObservation,
+} from "../pullRequestReviewFindings.ts";
 import {
   PullRequestAutoFixError,
   PullRequestAutoFixService,
@@ -37,8 +57,13 @@ import {
 /** Matches the Environment panel's own PR poll, so auto-fix adds no extra GitHub cadence. */
 const PULL_REQUEST_AUTO_FIX_POLL_INTERVAL = Duration.seconds(60);
 const PULL_REQUEST_AUTO_FIX_THREAD_CONCURRENCY = 4;
+const MAX_FINDINGS_PER_FIX = 20;
+const HUB_WATCH_MAX_LINK_AGE_MS = Duration.toMillis(Duration.hours(24));
+const WORKER_RECORD_REOPEN_GRACE_MS = Duration.toMillis(Duration.minutes(2));
+const OWN_PULL_REQUEST_LINK_SOURCES: ReadonlySet<OrchestrationThreadPullRequestLinkSource> =
+  new Set(["created", "agent", "user"]);
 
-const PAUSE_SUMMARIES: Record<PullRequestAutoFixPauseReason, string> = {
+const PAUSE_SUMMARIES: Record<Exclude<PullRequestAutoFixPauseReason, "stopped">, string> = {
   "attempt-limit": `checks still fail after ${PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS} fix attempts`,
   "no-push": "the fix turn ended without pushing a commit",
   "dispatch-interrupted": "the fix request was interrupted; turn Auto-fix on again to resume",
@@ -57,9 +82,35 @@ const fixCommandId = (state: PullRequestAutoFixState) =>
     `pull-request-auto-fix:${state.threadId}:${state.pullRequestUrl}:${state.lastHandledHeadSha}:${state.attempts}:${state.updatedAt}`,
   );
 
+const readyCommandId = (state: PullRequestAutoFixState, headSha: string) =>
+  CommandId.makeUnsafe(
+    `pull-request-auto-fix:${state.threadId}:${state.pullRequestUrl}:ready:${headSha}`,
+  );
+
+type ObservedPullRequest = Effect.Success<ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>;
+
+const toObservation = (
+  state: PullRequestAutoFixState,
+  observed: ObservedPullRequest | null,
+): PullRequestAutoFixObservation => ({
+  state: observed?.summary.state ?? "open",
+  url: observed?.summary.url ?? state.pullRequestUrl,
+  headBranch: observed?.summary.headRefName ?? null,
+  headSha: observed?.headSha ?? null,
+  checks: observed?.checks ?? [],
+});
+
+interface HubWorkerContext {
+  readonly projectId: ProjectId;
+  readonly active: boolean;
+  readonly maxConcurrentWorkers: number;
+}
+
 const make = Effect.gen(function* () {
   const repository = yield* PullRequestAutoFixRepository;
   const receipts = yield* OrchestrationCommandReceiptRepository;
+  const projectAgents = yield* ProjectAgentRepository;
+  const mates = yield* MateRepository;
   const provider = yield* ProviderService;
   const mutations = yield* Semaphore.make(1);
   let lastRevision = 0;
@@ -91,6 +142,83 @@ const make = Effect.gen(function* () {
     return project ? (resolveThreadWorkspaceCwd({ thread, projects: [project] }) ?? null) : null;
   });
 
+  const resolveHubWorker = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const worker = Option.getOrUndefined(yield* projectAgents.findManagedWorkerByThread(threadId));
+    if (!worker || (yield* mates.getProfile(worker.projectId)) !== null) return null;
+    const config = Option.getOrUndefined(yield* projectAgents.getConfig(worker.projectId));
+    if (!config) return null;
+    return {
+      projectId: worker.projectId,
+      active:
+        isServerGroupsEnabled() &&
+        config.enabled &&
+        config.pausedAt == null &&
+        config.archivedAt == null,
+      maxConcurrentWorkers: Math.min(
+        config.limits.maxConcurrentWorkers,
+        DEFAULT_PROJECT_AGENT_LIMITS.maxConcurrentWorkers,
+      ),
+    } satisfies HubWorkerContext;
+  });
+
+  const recentHubTurns = new Map<ThreadId, number>();
+  const hubHasFreeSlot = Effect.fnUntraced(function* (hub: HubWorkerContext, threadId: ThreadId) {
+    const now = yield* Clock.currentTimeMillis;
+    for (const [id, startedAt] of recentHubTurns) {
+      if (now - startedAt > WORKER_RECORD_REOPEN_GRACE_MS) recentHubTurns.delete(id);
+    }
+    const workers = yield* projectAgents.listManagedWorkers(hub.projectId);
+    const running = workers.filter(
+      (worker) =>
+        worker.threadId !== threadId &&
+        (worker.settledAt === null || recentHubTurns.has(worker.threadId)),
+    ).length;
+    return running < hub.maxConcurrentWorkers;
+  });
+
+  const readAcceptedReviewRounds = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const rounds = yield* repository.listReviewRounds({ threadId });
+    return yield* Effect.filter(rounds, (round) =>
+      receipts
+        .getByCommandId({ commandId: round.fixCommandId })
+        .pipe(
+          Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+        ),
+    );
+  });
+
+  const buildReviewContext = Effect.fnUntraced(function* (input: {
+    readonly state: PullRequestAutoFixState;
+    readonly observed: ObservedPullRequest | null;
+    readonly review: PullRequestReviewObservation | null;
+  }) {
+    const { state, observed } = input;
+    const headSha = observed?.headSha ?? null;
+    const openForReview =
+      observed !== null &&
+      observed.summary.isDraft !== true &&
+      observed.summary.mergeability !== "conflicting";
+    const rounds = yield* readAcceptedReviewRounds(state.threadId);
+    const handled = new Set(rounds.flatMap((round) => round.findingIds));
+    const lastRound = rounds.findLast((round) => round.pullRequestUrl === state.pullRequestUrl);
+    const review = headSha !== null && input.review?.headSha === headSha ? input.review : null;
+    const findings = (review?.findings ?? [])
+      .filter((finding) => !handled.has(finding.id))
+      .slice(0, MAX_FINDINGS_PER_FIX);
+    const announced =
+      headSha !== null &&
+      Option.isSome(yield* receipts.getByCommandId({ commandId: readyCommandId(state, headSha) }));
+    return {
+      findings,
+      keepAttemptsOnGreen: lastRound !== undefined && !lastRound.fromAnotherPerson,
+      currentFixIsFeedbackOnly:
+        state.status === "fixing" &&
+        lastRound?.fixCommandId === fixCommandId(state) &&
+        !lastRound.ciFailed,
+      canAnnounceReady: openForReview && review !== null && !review.changesRequested && !announced,
+    } satisfies HubWorkerReviewContext;
+  });
+
   const get: PullRequestAutoFixServiceShape["get"] = (input) =>
     requireEnabled.pipe(
       Effect.andThen(repository.listByThread({ threadId: input.threadId })),
@@ -108,20 +236,41 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const revision = ++intentRevision;
             intents.set(intentKey(input.threadId, requestedUrl), revision);
-            const states = yield* repository.listByThread({ threadId: input.threadId });
-            for (const state of states) {
-              if (
+            const states = (yield* repository.listByThread({ threadId: input.threadId })).filter(
+              (state) =>
                 state.pullRequestUrl === requestedUrl ||
-                state.requestedPullRequestUrl === requestedUrl
-              ) {
+                state.requestedPullRequestUrl === requestedUrl,
+            );
+            const watchesByDefault = (yield* resolveHubWorker(input.threadId)) !== null;
+            if (watchesByDefault) {
+              const stop = (pullRequestUrl: string, requested = requestedUrl) => ({
+                threadId: input.threadId,
+                pullRequestUrl,
+                requestedPullRequestUrl: requested,
+                status: "paused" as const,
+                pauseReason: "stopped" as const,
+                attempts: 0,
+                lastHandledHeadSha: null,
+                updatedAt: nextUpdatedAt(),
+              });
+              const stopped = states.length
+                ? states.map((state) => stop(state.pullRequestUrl, state.requestedPullRequestUrl))
+                : [stop(requestedUrl)];
+              for (const state of stopped) {
                 intents.set(intentKey(input.threadId, state.pullRequestUrl), revision);
-                if (state.requestedPullRequestUrl)
-                  intents.set(intentKey(input.threadId, state.requestedPullRequestUrl), revision);
-                yield* repository.delete({
-                  threadId: input.threadId,
-                  pullRequestUrl: state.pullRequestUrl,
-                });
+                intents.set(intentKey(input.threadId, state.requestedPullRequestUrl), revision);
+                yield* repository.upsert(state);
               }
+              return { state: stopped[0]! };
+            }
+            for (const state of states) {
+              intents.set(intentKey(input.threadId, state.pullRequestUrl), revision);
+              if (state.requestedPullRequestUrl)
+                intents.set(intentKey(input.threadId, state.requestedPullRequestUrl), revision);
+              yield* repository.delete({
+                threadId: input.threadId,
+                pullRequestUrl: state.pullRequestUrl,
+              });
             }
             return { state: null };
           }),
@@ -203,7 +352,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const appendActivity = (threadId: ThreadId, kind: string, summary: string) => {
+  const appendActivity = (
+    threadId: ThreadId,
+    kind: string,
+    summary: string,
+    payload: Partial<PullRequestAutoFixReviewRound> = {},
+  ) => {
     const createdAt = new Date().toISOString();
     return orchestrationEngine.dispatch({
       type: "thread.activity.append",
@@ -215,13 +369,44 @@ const make = Effect.gen(function* () {
         kind: `pull-request.auto-fix.${kind}`,
         tone: "info",
         summary,
-        payload: {},
+        payload,
         turnId: null,
         createdAt,
       },
       createdAt,
     });
   };
+
+  const startWorkerTurn = (input: {
+    readonly thread: OrchestrationThreadShell;
+    readonly commandId: CommandId;
+    readonly text: string;
+    readonly createdAt: string;
+  }) =>
+    orchestrationEngine
+      .dispatch({
+        type: "thread.turn.start",
+        commandId: input.commandId,
+        threadId: input.thread.id,
+        message: {
+          messageId: MessageId.makeUnsafe(autoFixId(input.thread.id, "message")),
+          role: "user",
+          text: input.text,
+          attachments: [],
+        },
+        dispatchMode: "queue",
+        dispatchOrigin: "automation",
+        runtimeMode: input.thread.runtimeMode,
+        interactionMode: input.thread.interactionMode,
+        createdAt: input.createdAt,
+      })
+      .pipe(
+        Effect.tap(() =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((now) => recentHubTurns.set(input.thread.id, now)),
+          ),
+        ),
+      );
 
   const startFixTurn = Effect.fnUntraced(function* (input: {
     readonly state: PullRequestAutoFixState;
@@ -241,46 +426,55 @@ const make = Effect.gen(function* () {
       updatedAt: now,
     };
     yield* repository.upsert(fixing);
-    yield* orchestrationEngine
-      .dispatch({
-        type: "thread.turn.start",
+    yield* Effect.gen(function* () {
+      const { feedback } = decision;
+      if (feedback) {
+        const count = feedback.findings.length;
+        const round: PullRequestAutoFixReviewRound = {
+          pullRequestUrl: state.pullRequestUrl,
+          headSha: decision.headSha,
+          fixCommandId: fixCommandId(fixing),
+          findingIds: feedback.findings.map((finding) => finding.id),
+          fromAnotherPerson: feedback.findings.some((finding) => finding.fromAnotherPerson),
+          ciFailed: feedback.ciFailed,
+        };
+        yield* appendActivity(
+          state.threadId,
+          "review",
+          `Auto-fix is checking ${count} review ${count === 1 ? "comment" : "comments"} on ${pullRequestLabel(state.pullRequestUrl)}`,
+          round,
+        );
+      }
+      yield* startWorkerTurn({
+        thread: input.thread,
         commandId: fixCommandId(fixing),
-        threadId: state.threadId,
-        message: {
-          messageId: MessageId.makeUnsafe(autoFixId(state.threadId, "message")),
-          role: "user",
-          text: buildPullRequestAutoFixPrompt({
-            prNumber: input.prNumber,
-            pullRequestUrl: state.pullRequestUrl,
-            returnHeadSha: input.returnHeadSha,
-            headSha: decision.headSha,
-            switchBranch: decision.switchBranch,
-          }),
-          attachments: [],
-        },
-        dispatchMode: "queue",
-        dispatchOrigin: "automation",
-        runtimeMode: input.thread.runtimeMode,
-        interactionMode: input.thread.interactionMode,
+        text: buildPullRequestAutoFixPrompt({
+          prNumber: input.prNumber,
+          pullRequestUrl: state.pullRequestUrl,
+          returnHeadSha: input.returnHeadSha,
+          headSha: decision.headSha,
+          switchBranch: decision.switchBranch,
+          feedback,
+        }),
         createdAt: now,
-      })
-      .pipe(
-        Effect.tapError(() =>
-          Effect.gen(function* () {
-            yield* repository.upsert({
-              ...fixing,
-              status: "paused",
-              pauseReason: "dispatch-interrupted",
-              updatedAt: nextUpdatedAt(),
-            });
-            yield* appendActivity(
-              state.threadId,
-              "paused",
-              `Auto-fix CI paused: ${PAUSE_SUMMARIES["dispatch-interrupted"]}`,
-            );
-          }),
-        ),
-      );
+      });
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          yield* repository.upsert({
+            ...fixing,
+            status: "paused",
+            pauseReason: "dispatch-interrupted",
+            updatedAt: nextUpdatedAt(),
+          });
+          yield* appendActivity(
+            state.threadId,
+            "paused",
+            `Auto-fix CI paused: ${PAUSE_SUMMARIES["dispatch-interrupted"]}`,
+          );
+        }),
+      ),
+    );
   });
 
   const readCheckout = (cwd: string) =>
@@ -296,9 +490,111 @@ const make = Effect.gen(function* () {
       return { branch: details.branch, clean: !details.hasWorkingTreeChanges, headSha };
     }).pipe(Effect.orElseSucceed(() => null));
 
+  const readReview = (state: PullRequestAutoFixState, cwd: string) =>
+    gitHubCli
+      .withRead(
+        readPullRequestReviewFindings(gitHubCli, { cwd, pullRequestUrl: state.pullRequestUrl }),
+      )
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("auto-fix review read failed", {
+            threadId: state.threadId,
+            pullRequestUrl: state.pullRequestUrl,
+            error: error.message,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+
+  const isBusy = Effect.fnUntraced(function* (thread: OrchestrationThreadShell) {
+    return isThreadBusyForAutoFix(thread) || (yield* hasBackgroundWork(thread.id));
+  });
+
+  const readThreadIfIdleIn = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string | null) {
+    const thread = Option.getOrNull(yield* snapshotQuery.getThreadShellById(threadId));
+    if (thread && (yield* isBusy(thread))) return null;
+    const currentCwd = thread ? yield* resolveThreadCwd(thread) : null;
+    return currentCwd === cwd ? { thread } : null;
+  });
+
+  const isUnlinked = (state: PullRequestAutoFixState, thread: OrchestrationThreadShell | null) =>
+    [state.pullRequestUrl, state.requestedPullRequestUrl].some(
+      (url) => url !== undefined && isPullRequestDismissed(thread?.pullRequests, url),
+    );
+
+  const applyDecision = Effect.fnUntraced(function* (input: {
+    readonly state: PullRequestAutoFixState;
+    readonly decision: PullRequestAutoFixDecision;
+    readonly observed: ObservedPullRequest | null;
+    readonly thread: OrchestrationThreadShell | null;
+    readonly checkoutHeadSha: string | null;
+  }) {
+    const { state, decision, observed, thread, checkoutHeadSha } = input;
+    switch (decision.type) {
+      case "wait":
+        return false;
+      case "disable":
+        yield* repository.delete({
+          threadId: state.threadId,
+          pullRequestUrl: state.pullRequestUrl,
+        });
+        if (decision.reason === "pull-request-closed") {
+          yield* appendActivity(
+            state.threadId,
+            "stopped",
+            `Auto-fix CI turned off: ${pullRequestLabel(state.pullRequestUrl)} was closed`,
+          );
+        }
+        return false;
+      case "pause":
+        yield* repository.upsert({
+          ...state,
+          status: "paused",
+          pauseReason: decision.reason,
+          updatedAt: nextUpdatedAt(),
+        });
+        yield* appendActivity(
+          state.threadId,
+          "paused",
+          `Auto-fix CI paused on ${pullRequestLabel(state.pullRequestUrl)}: ${PAUSE_SUMMARIES[decision.reason]}`,
+        );
+        return false;
+      case "update":
+        yield* repository.upsert({
+          ...state,
+          status: decision.status,
+          attempts: decision.attempts,
+          updatedAt: nextUpdatedAt(),
+        });
+        return false;
+      case "ready":
+        if (!observed || !thread) return false;
+        yield* startWorkerTurn({
+          thread,
+          commandId: readyCommandId(state, decision.headSha),
+          text: buildPullRequestReadyPrompt({
+            prNumber: observed.summary.number,
+            headSha: decision.headSha,
+          }),
+          createdAt: nextUpdatedAt(),
+        });
+        return true;
+      case "fix":
+        if (!observed || !thread || !checkoutHeadSha) return false;
+        yield* startFixTurn({
+          state,
+          thread,
+          decision,
+          prNumber: observed.summary.number,
+          returnHeadSha: checkoutHeadSha,
+        });
+        return true;
+    }
+  });
+
   const pollPullRequest = Effect.fnUntraced(function* (input: {
     readonly state: PullRequestAutoFixState;
     readonly cwd: string | null;
+    readonly isHubWorker: boolean;
   }) {
     const { state, cwd } = input;
     const observed = cwd
@@ -306,6 +602,11 @@ const make = Effect.gen(function* () {
           gitHubCli.getPullRequestWithChecks({ cwd, reference: state.pullRequestUrl }),
         )
       : null;
+    const pullRequest = toObservation(state, observed);
+    const review =
+      cwd && input.isHubWorker && pullRequest.state === "open"
+        ? yield* readReview(state, cwd)
+        : null;
 
     return yield* mutations.withPermits(1)(
       Effect.gen(function* () {
@@ -314,91 +615,38 @@ const make = Effect.gen(function* () {
         );
         if (!current || current.updatedAt !== state.updatedAt || current.status === "paused")
           return false;
-        let freshThread = Option.getOrNull(yield* snapshotQuery.getThreadShellById(state.threadId));
-        if (
-          freshThread &&
-          (isThreadBusyForAutoFix(freshThread) || (yield* hasBackgroundWork(state.threadId)))
-        )
-          return false;
-        const freshCwd = freshThread ? yield* resolveThreadCwd(freshThread) : null;
-        if (freshCwd !== cwd) return false;
-        const freshCheckout = freshCwd ? yield* readCheckout(freshCwd) : null;
+        if (!(yield* readThreadIfIdleIn(state.threadId, cwd))) return false;
+        const checkout = cwd ? yield* readCheckout(cwd) : null;
         // Git process I/O can outlive a new turn, mode change or workspace switch.
-        freshThread = Option.getOrNull(yield* snapshotQuery.getThreadShellById(state.threadId));
-        if (
-          freshThread &&
-          (isThreadBusyForAutoFix(freshThread) || (yield* hasBackgroundWork(state.threadId)))
-        )
+        const fresh = yield* readThreadIfIdleIn(state.threadId, cwd);
+        if (!fresh) return false;
+        const { thread } = fresh;
+        const hub = yield* resolveHubWorker(state.threadId);
+        if (hub && !hub.active) return false;
+        if (hub && isUnlinked(state, thread)) {
+          yield* repository.delete({
+            threadId: state.threadId,
+            pullRequestUrl: state.pullRequestUrl,
+          });
           return false;
-        if ((freshThread ? yield* resolveThreadCwd(freshThread) : null) !== freshCwd) return false;
+        }
         const decision = decidePullRequestAutoFix({
           now: yield* Clock.currentTimeMillis,
           state,
-          thread: freshThread,
-          checkout: freshCheckout,
-          pullRequest: observed
-            ? {
-                state: observed.summary.state ?? "open",
-                url: observed.summary.url,
-                headBranch: observed.summary.headRefName,
-                headSha: observed.headSha,
-                checks: observed.checks,
-              }
-            : {
-                state: "open",
-                url: state.pullRequestUrl,
-                headBranch: null,
-                headSha: null,
-                checks: [],
-              },
+          thread,
+          checkout,
+          pullRequest,
+          review: hub ? yield* buildReviewContext({ state, observed, review }) : undefined,
         });
-
-        const key = { threadId: state.threadId, pullRequestUrl: state.pullRequestUrl };
-        switch (decision.type) {
-          case "wait":
-            return false;
-          case "disable":
-            yield* repository.delete(key);
-            if (decision.reason === "pull-request-closed") {
-              yield* appendActivity(
-                state.threadId,
-                "stopped",
-                `Auto-fix CI turned off: ${pullRequestLabel(state.pullRequestUrl)} was closed`,
-              );
-            }
-            return false;
-          case "pause":
-            yield* repository.upsert({
-              ...state,
-              status: "paused",
-              pauseReason: decision.reason,
-              updatedAt: nextUpdatedAt(),
-            });
-            yield* appendActivity(
-              state.threadId,
-              "paused",
-              `Auto-fix CI paused on ${pullRequestLabel(state.pullRequestUrl)}: ${PAUSE_SUMMARIES[decision.reason]}`,
-            );
-            return false;
-          case "update":
-            yield* repository.upsert({
-              ...state,
-              status: decision.status,
-              attempts: decision.attempts,
-              updatedAt: nextUpdatedAt(),
-            });
-            return false;
-          case "fix":
-            if (!observed || !freshThread || !freshCheckout) return false;
-            yield* startFixTurn({
-              state,
-              thread: freshThread,
-              decision,
-              prNumber: observed.summary.number,
-              returnHeadSha: freshCheckout.headSha,
-            });
-            return true;
-        }
+        const startsTurn = decision.type === "fix" || decision.type === "ready";
+        if (hub && startsTurn && !(yield* hubHasFreeSlot(hub, state.threadId))) return false;
+        return yield* applyDecision({
+          state,
+          decision,
+          observed,
+          thread,
+          checkoutHeadSha: checkout?.headSha ?? null,
+        });
       }),
     );
   });
@@ -408,17 +656,14 @@ const make = Effect.gen(function* () {
     states: ReadonlyArray<PullRequestAutoFixState>,
   ) {
     const thread = Option.getOrNull(yield* snapshotQuery.getThreadShellById(threadId));
-    if (
-      thread &&
-      thread.archivedAt == null &&
-      (isThreadBusyForAutoFix(thread) || (yield* hasBackgroundWork(threadId)))
-    )
-      return;
+    if (thread && thread.archivedAt == null && (yield* isBusy(thread))) return;
     const cwd = thread ? yield* resolveThreadCwd(thread) : null;
     if (thread && !cwd) return;
+    const hub = yield* resolveHubWorker(threadId);
+    if (hub && !hub.active) return;
 
     for (const state of states) {
-      const started = yield* pollPullRequest({ state, cwd }).pipe(
+      const started = yield* pollPullRequest({ state, cwd, isHubWorker: hub !== null }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("auto-fix CI poll failed", {
             threadId,
@@ -431,7 +676,83 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const pollAll = repository.listActive().pipe(
+  const watchHubPullRequest = Effect.fnUntraced(function* (threadId: ThreadId, linkUrl: string) {
+    const requestedUrl = normalizeGitHubPullRequestUrl(linkUrl);
+    if (!requestedUrl) return;
+    const isOwnedStoppedOrExhausted = (pullRequestUrl: string) =>
+      repository
+        .listByPullRequest({ pullRequestUrl })
+        .pipe(Effect.map((states) => states.length > 0));
+    if (yield* isOwnedStoppedOrExhausted(requestedUrl)) return;
+    const thread = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(threadId));
+    const cwd = thread ? yield* resolveThreadCwd(thread) : null;
+    if (!cwd) return;
+    const { summary } = yield* gitHubCli.withRead(
+      gitHubCli.getPullRequestWithChecks({ cwd, reference: requestedUrl }),
+    );
+    const canonicalUrl = normalizeGitHubPullRequestUrl(summary.url);
+    if ((summary.state ?? "open") !== "open" || !canonicalUrl) return;
+    yield* mutations.withPermits(1)(
+      Effect.gen(function* () {
+        if (
+          (yield* isOwnedStoppedOrExhausted(requestedUrl)) ||
+          (yield* isOwnedStoppedOrExhausted(canonicalUrl))
+        )
+          return;
+        const current = Option.getOrUndefined(yield* snapshotQuery.getThreadShellById(threadId));
+        if (
+          !current ||
+          current.archivedAt != null ||
+          isPullRequestDismissed(current.pullRequests, requestedUrl) ||
+          !(yield* resolveHubWorker(threadId))?.active
+        )
+          return;
+        yield* repository.upsert({
+          threadId,
+          pullRequestUrl: canonicalUrl,
+          requestedPullRequestUrl: requestedUrl,
+          status: "watching",
+          pauseReason: null,
+          attempts: 0,
+          lastHandledHeadSha: null,
+          updatedAt: nextUpdatedAt(),
+        });
+      }),
+    );
+  });
+
+  const watchNewHubPullRequests = Effect.gen(function* () {
+    if (!isServerGroupsEnabled()) return;
+    const now = yield* Clock.currentTimeMillis;
+    const { threads } = yield* orchestrationEngine.getReadModel();
+    for (const thread of threads) {
+      if (thread.archivedAt != null || thread.deletedAt != null) continue;
+      const links = visiblePullRequestLinks(thread.pullRequests).filter(
+        (link) =>
+          link.pullRequest.state === "open" &&
+          OWN_PULL_REQUEST_LINK_SOURCES.has(link.source) &&
+          now - Date.parse(link.linkedAt) <= HUB_WATCH_MAX_LINK_AGE_MS,
+      );
+      if (links.length === 0 || !(yield* resolveHubWorker(thread.id))?.active) continue;
+      for (const link of links) {
+        yield* watchHubPullRequest(thread.id, link.pullRequest.url).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("auto-fix could not start watching a Hub pull request", {
+              threadId: thread.id,
+              pullRequestUrl: link.pullRequest.url,
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        );
+      }
+    }
+  });
+
+  const pollAll = watchNewHubPullRequests.pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("auto-fix Hub scan failed", { cause: Cause.pretty(cause) }),
+    ),
+    Effect.andThen(repository.listActive()),
     Effect.flatMap((states) => {
       const byThread = new Map<ThreadId, PullRequestAutoFixState[]>();
       for (const state of states) {

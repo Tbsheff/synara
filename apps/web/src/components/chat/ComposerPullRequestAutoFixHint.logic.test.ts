@@ -34,21 +34,25 @@ describe("shouldShowPullRequestAutoFixHint", () => {
     }
   });
 
-  it("stays hidden while the state loads and once auto-fix is on", () => {
+  it("stays hidden while the state loads, once auto-fix is on, and after the user stops it", () => {
     expect(shouldShowPullRequestAutoFixHint({ ...visible, autoFixState: undefined })).toBe(false);
-    expect(
-      shouldShowPullRequestAutoFixHint({
-        ...visible,
-        autoFixState: {
-          threadId: ThreadId.makeUnsafe("thread"),
-          pullRequestUrl: "https://github.com/o/r/pull/1",
-          status: "watching",
-          pauseReason: null,
-          attempts: 0,
-          lastHandledHeadSha: null,
-          updatedAt: "2026-10-03T10:00:00.000Z",
-        },
-      }),
-    ).toBe(false);
+    for (const current of [
+      { status: "watching", pauseReason: null },
+      { status: "paused", pauseReason: "stopped" },
+    ] as const) {
+      expect(
+        shouldShowPullRequestAutoFixHint({
+          ...visible,
+          autoFixState: {
+            threadId: ThreadId.makeUnsafe("thread"),
+            pullRequestUrl: "https://github.com/o/r/pull/1",
+            attempts: 0,
+            lastHandledHeadSha: null,
+            updatedAt: "2026-10-03T10:00:00.000Z",
+            ...current,
+          },
+        }),
+      ).toBe(false);
+    }
   });
 });
