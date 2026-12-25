@@ -32,6 +32,7 @@ const tests = it.layer(
   ).pipe(Layer.provideMerge(SqlitePersistenceMemory)),
 );
 const now = "2026-10-02T10:00:00.000Z";
+const at = (minute: number) => `2026-10-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
 function harness(name: string) {
   return Effect.gen(function* () {
     const repository = yield* HubWorkRepository;
@@ -242,7 +243,6 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const workItemId = (yield* h.service.submit(h.input)).items[0]!.id;
       yield* h.service.claimNext(h.projectId);
       yield* h.service.attachWorker({ workItemId, workerThreadId: h.workerId });
-      const at = (minute: number) => `2026-10-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
       const showTurn = (turnId: string, minute: number) =>
         h.setShells([
           {

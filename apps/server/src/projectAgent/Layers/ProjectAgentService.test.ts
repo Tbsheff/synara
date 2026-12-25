@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -49,7 +51,10 @@ import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.
 import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import {
+  makeSqlitePersistenceLive,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
@@ -130,6 +135,7 @@ const foreignThreadId = ThreadId.makeUnsafe("thread-foreign-project");
 
 function makeTestLayer(options?: {
   readonly realGit?: boolean;
+  readonly databasePath?: string;
   readonly failFirstImport?: boolean;
   readonly shellLookupError?: boolean;
   readonly failPeerShellLookup?: () => boolean;
@@ -571,7 +577,11 @@ function makeTestLayer(options?: {
       Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
       Layer.provideMerge(ProviderRuntimeEventRepositoryLive),
       Layer.provideMerge(OrchestrationEventStoreLive),
-      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provideMerge(
+        options?.databasePath
+          ? makeSqlitePersistenceLive(options.databasePath)
+          : SqlitePersistenceMemory,
+      ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pa-group-" })),
       Layer.provideMerge(NodeServices.layer),
     ),
@@ -5474,6 +5484,48 @@ it.effect("nudges a silent worker once per stall episode, then holds", () => {
   }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
 });
 
+it.effect("keeps the recovery count across a restart and does not repeat the nudge", () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "hub-recovery-"));
+  const harness = makeTestLayer({ databasePath: path.join(directory, "state.sqlite") });
+  const workerThreadId = ThreadId.makeUnsafe("thread-restart-worker");
+  const readRecoveries = Effect.gen(function* () {
+    const repository = yield* ProjectAgentRepository;
+    const worker = yield* repository.findManagedWorkerByThread(workerThreadId);
+    return Option.isSome(worker) ? worker.value.recoveriesUsed : null;
+  });
+  const beforeRestart = Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    const overview = yield* configureTestGroup(service, "req-restart-nudge");
+    yield* service.recordManagedWorkerThreads({
+      requestId: "req-restart-nudge-record",
+      callerThreadId: overview.config!.coordinatorThreadId!,
+      threadIds: [workerThreadId],
+      titles: ["Stalled worker"],
+    });
+    harness.threadShells[workerThreadId] = quietRunningShell("1970-01-01T00:00:00.000Z");
+    harness.providerSessions.push(liveProviderSession(workerThreadId));
+    harness.dispatched.length = 0;
+    yield* TestClock.adjust("11 minutes");
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 1);
+    return yield* readRecoveries;
+  }).pipe(Effect.provide(harness.layer));
+  const afterRestart = Effect.gen(function* () {
+    const service = yield* ProjectAgentService;
+    yield* service.inspectWorkerHealth();
+    assert.equal(recoveryCommands(harness).length, 1);
+    return yield* readRecoveries;
+  }).pipe(Effect.provide(harness.layer));
+  return Effect.gen(function* () {
+    const used = yield* beforeRestart;
+    assert.equal(used, 1);
+    assert.equal(yield* afterRestart, used);
+  }).pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
 it.effect("interrupts and re-dispatches the recorded prompt after the nudge delay", () => {
   const harness = makeTestLayer();
   return Effect.gen(function* () {
@@ -7837,3 +7889,117 @@ it.effect("collects only designated completed worker outputs and restores their 
     }
   }).pipe(Effect.provide(harness.layer));
 });
+
+const at = (minute: number) => `2026-10-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+
+for (const { followUp, turnState, expected } of [
+  { followUp: "queued", turnState: "completed", expected: ["first.md", "second.md"] },
+  { followUp: "queued", turnState: "error", expected: ["first.md"] },
+  { followUp: "steered", turnState: "completed", expected: ["first.md", "second.md"] },
+] as const) {
+  it.effect(`collects earlier reports after a ${followUp} follow-up ends as ${turnState}`, () => {
+    const harness = makeTestLayer();
+    return Effect.gen(function* () {
+      const service = yield* ProjectAgentService;
+      const turns = yield* ProjectionTurnRepository;
+      const messages = yield* ProjectionThreadMessageRepository;
+      const { stateDir } = yield* ServerConfig;
+      const overview = yield* configureTestGroup(service, "mid-turn-follow-up");
+      const root = yield* resolveLibraryRoot({ stateDir, projectId: groupId });
+      const threadId = ThreadId.makeUnsafe("worker-mid-turn");
+      yield* service.recordManagedWorkerThreads({
+        requestId: "register-mid-turn",
+        callerThreadId: overview.config!.coordinatorThreadId,
+        threadIds: [threadId],
+        titles: ["Research"],
+      });
+      const workingDirectory = path.join(stateDir, threadId);
+      const showShell = (turnId: string, state: string, activeTurnId: string | null) => {
+        harness.threadShells[threadId] = {
+          projectId: groupId,
+          title: "Research",
+          workingDirectory,
+          session: { status: "ready", updatedAt: at(9), lastError: null, activeTurnId },
+          latestTurn: { turnId, state, startedAt: at(1), completedAt: at(9) },
+          hasPendingApprovals: false,
+        };
+      };
+      showShell("turn-one", "running", "turn-one");
+      const saveTurn = (
+        turnId: string,
+        messageId: string,
+        state: "completed" | "error",
+        start: number,
+      ) =>
+        turns.upsertByTurnId({
+          threadId,
+          turnId: TurnId.makeUnsafe(turnId),
+          pendingMessageId: MessageId.makeUnsafe(messageId),
+          sourceProposedPlanThreadId: null,
+          sourceProposedPlanId: null,
+          assistantMessageId: null,
+          state,
+          requestedAt: at(start),
+          startedAt: at(start),
+          completedAt: at(start + 3),
+          checkpointTurnCount: start,
+          checkpointRef: checkpointRefForThreadTurn(threadId, start),
+          checkpointStatus: "ready",
+          checkpointFiles: [],
+          startedWithoutGitWorkspace: false,
+        });
+      const writeReport = (messageId: string, file: string) =>
+        Effect.gen(function* () {
+          const packet = yield* service.formatContextPacketForTurn(threadId, {
+            ...asked("Write the report"),
+            messageId,
+          });
+          const directory = path.join(
+            workingDirectory,
+            packet.match(/\.synara-output-[a-f0-9]{64}/)![0],
+          );
+          yield* Effect.promise(async () => {
+            await fs.mkdir(directory, { recursive: true });
+            await fs.writeFile(path.join(directory, file), file);
+          });
+        });
+      const settle = (turnId: string) =>
+        service.ingestSettledThreadEvent({
+          threadId,
+          turnId: TurnId.makeUnsafe(turnId),
+          sourceEventId: `done-${turnId}`,
+          eventType: "thread.turn-diff-completed",
+          checkpointStatus: "ready",
+          createdAt: at(9),
+        });
+
+      yield* writeReport("message-one", "first.md");
+      yield* messages.upsert({
+        threadId,
+        messageId: MessageId.makeUnsafe("message-two"),
+        turnId: null,
+        role: "user",
+        text: "Add a second file",
+        startsNewTurn: followUp === "queued",
+        isStreaming: false,
+        source: "native",
+        createdAt: at(2),
+        updatedAt: at(2),
+      });
+      yield* writeReport("message-two", "second.md");
+      yield* saveTurn("turn-one", "message-one", "completed", 1);
+      if (followUp === "queued") {
+        yield* saveTurn("turn-two", "message-two", turnState, 5);
+        showShell("turn-two", turnState, null);
+        yield* settle("turn-two");
+      } else {
+        showShell("turn-one", "completed", null);
+        yield* settle("turn-one");
+      }
+      const collected = yield* Effect.promise(() =>
+        fs.readdir(path.join(root, "Artifacts", threadId)),
+      );
+      assert.deepEqual(collected.toSorted(), [...expected]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+}

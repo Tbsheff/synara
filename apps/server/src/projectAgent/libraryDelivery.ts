@@ -9,10 +9,17 @@ import type {
   ThreadId,
   TurnId,
 } from "@synara/contracts";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 
 import type { GitCoreShape } from "../git/Services/GitCore.ts";
-import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns.ts";
+import type {
+  ProjectionThreadMessage,
+  ProjectionThreadMessageRepositoryShape,
+} from "../persistence/Services/ProjectionThreadMessages.ts";
+import type {
+  ProjectionTurn,
+  ProjectionTurnRepositoryShape,
+} from "../persistence/Services/ProjectionTurns.ts";
 import { isSensitiveKey } from "../sensitiveKeys.ts";
 import { ProjectAgentServiceError } from "./Errors.ts";
 import type { HubContextPacketRole } from "./hubContextPacket.ts";
@@ -92,6 +99,39 @@ function assertSafeOutput(bytes: Buffer) {
   );
   if (namesASecret || text.includes("\0") || SECRET_TEXT.test(text))
     throw fail("A worker file looks like it holds a secret, so it was not collected.", "invalid");
+}
+
+const isDuringTurn = (turn: ProjectionTurn, createdAt: string) =>
+  turn.requestedAt <= createdAt && turn.completedAt !== null && createdAt <= turn.completedAt;
+
+function completedTurnMessageIds(
+  turns: readonly ProjectionTurn[],
+  messages: readonly ProjectionThreadMessage[],
+  unsettledTurnId: TurnId | null,
+): readonly string[] {
+  const completed = turns.filter(
+    (turn) => turn.state === "completed" && turn.turnId !== null && turn.turnId !== unsettledTurnId,
+  );
+  const starters = completed.flatMap((turn) =>
+    turn.pendingMessageId === null
+      ? []
+      : [{ messageId: turn.pendingMessageId, at: turn.requestedAt }],
+  );
+  const steered = messages
+    .filter(
+      (message) =>
+        message.role === "user" &&
+        message.startsNewTurn === false &&
+        completed.some((turn) =>
+          message.turnId === null
+            ? isDuringTurn(turn, message.createdAt)
+            : message.turnId === turn.turnId,
+        ),
+    )
+    .map((message) => ({ messageId: message.messageId, at: message.createdAt }));
+  return [...starters, ...steered]
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .map(({ messageId }) => messageId);
 }
 
 async function listOutputNames(directory: string): Promise<readonly string[]> {
@@ -307,10 +347,8 @@ function resolveDestination(
 
 export function makeLibraryDelivery(dependencies: {
   readonly git: GitCoreShape;
-  readonly projectionTurns: Pick<
-    ProjectionTurnRepositoryShape,
-    "getByTurnId" | "getPendingTurnStartByThreadId"
-  >;
+  readonly projectionTurns: Pick<ProjectionTurnRepositoryShape, "listByThreadId">;
+  readonly projectionMessages: Pick<ProjectionThreadMessageRepositoryShape, "listByThreadId">;
   readonly requireProjectAccess: (
     principal: ProjectAgentPrincipal,
     projectId: ProjectId,
@@ -318,6 +356,9 @@ export function makeLibraryDelivery(dependencies: {
   readonly resolvePrincipal: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectAgentPrincipal, ProjectAgentServiceError>;
+  readonly resolveWorkspace: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly workspaceRoot: string }, ProjectAgentServiceError>;
   readonly resolveSource: (
     principal: ProjectAgentPrincipal,
     sourcePath: string,
@@ -345,7 +386,7 @@ export function makeLibraryDelivery(dependencies: {
     activity: Omit<ProjectActivity, "id" | "sequence">,
   ) => Effect.Effect<unknown, ProjectAgentServiceError>;
 }) {
-  const { git, projectionTurns } = dependencies;
+  const { git, projectionTurns, projectionMessages } = dependencies;
 
   const resolveAndCommitUnderLock = (
     input: DeliveryInput,
@@ -427,33 +468,46 @@ export function makeLibraryDelivery(dependencies: {
       );
     });
 
-  const findOutputDirectory = (threadId: ThreadId, turnId: TurnId) =>
+  const findUncollectedDirectories = (projectId: ProjectId, threadId: ThreadId) =>
     Effect.gen(function* () {
-      const turn = yield* projectionTurns.getByTurnId({ threadId, turnId });
-      if (Option.isNone(turn) || turn.value.state !== "completed" || !turn.value.pendingMessageId)
-        return null;
-      const next = yield* projectionTurns.getPendingTurnStartByThreadId({ threadId });
-      return Option.isSome(next)
-        ? null
-        : workerOutputDirectory(threadId, turn.value.pendingMessageId);
-    }).pipe(Effect.mapError(wrap("Failed to load the completed worker turn.")));
+      const { workspaceRoot } = yield* dependencies.resolveWorkspace(threadId);
+      const names = yield* Effect.tryPromise({
+        try: () => fs.readdir(workspaceRoot),
+        catch: wrap("Failed to look for worker files."),
+      });
+      return yield* Effect.filter(
+        names.filter((name) => OUTPUT_DIRECTORY.test(name)),
+        (name) =>
+          dependencies
+            .readReceipt(outputReceipt(threadId, name), projectId)
+            .pipe(Effect.map((receipt) => receipt === null)),
+      );
+    });
 
-  const collect = (projectId: ProjectId, threadId: ThreadId, turnId: TurnId) =>
+  const findReadyDirectories = (
+    projectId: ProjectId,
+    threadId: ThreadId,
+    unsettledTurnId: TurnId | null,
+  ) =>
     Effect.gen(function* () {
-      const directory = yield* findOutputDirectory(threadId, turnId);
-      if (directory === null) return;
-      const principal = yield* dependencies.resolvePrincipal(threadId);
-      if (principal.kind !== "worker" || principal.projectId !== projectId) return;
-      const receipt = outputReceipt(threadId, directory);
-      if ((yield* dependencies.readReceipt(receipt, projectId)) !== null) return;
-      const caller = yield* dependencies
-        .resolveSource(principal, directory)
-        .pipe(
-          Effect.catch((error) =>
-            error.code === "not-found" ? Effect.succeed(null) : Effect.fail(error),
-          ),
-        );
-      if (caller === null) return;
+      const uncollected = new Set(yield* findUncollectedDirectories(projectId, threadId));
+      if (uncollected.size === 0) return [];
+      const [turns, messages] = yield* Effect.all([
+        projectionTurns.listByThreadId({ threadId }),
+        projectionMessages.listByThreadId({ threadId }),
+      ]).pipe(Effect.mapError(wrap("Failed to load completed worker turns.")));
+      return completedTurnMessageIds(turns, messages, unsettledTurnId)
+        .map((messageId) => workerOutputDirectory(threadId, messageId))
+        .filter((directory) => uncollected.has(directory));
+    });
+
+  const collectDirectory = (
+    projectId: ProjectId,
+    principal: ProjectAgentPrincipal & { readonly kind: "worker" },
+    directory: string,
+  ) =>
+    Effect.gen(function* () {
+      const caller = yield* dependencies.resolveSource(principal, directory);
       if (caller.relative !== directory)
         return yield* fail("Cannot collect linked output.", "forbidden");
       const names = yield* Effect.tryPromise({
@@ -463,34 +517,70 @@ export function makeLibraryDelivery(dependencies: {
       for (const name of names) {
         const sourcePath = `${directory}/${name}`;
         yield* deliver(
-          { projectId, requestId: outputReceipt(threadId, sourcePath), sourcePath },
+          { projectId, requestId: outputReceipt(principal.threadId, sourcePath), sourcePath },
           principal,
           true,
         );
       }
-      yield* dependencies.storeReceipt(receipt, projectId, "outputsCollected", { turnId });
+      yield* dependencies.storeReceipt(
+        outputReceipt(principal.threadId, directory),
+        projectId,
+        "outputsCollected",
+        { directory },
+      );
+    });
+
+  const reportFailure = (
+    projectId: ProjectId,
+    threadId: ThreadId,
+    error: ProjectAgentServiceError,
+  ) =>
+    dependencies
+      .appendActivity({
+        projectId,
+        kind: "error",
+        actorKind: "system",
+        actorThreadId: threadId,
+        goalId: null,
+        taskId: null,
+        source: null,
+        summary: `Could not collect all worker files. ${error.message} Check the output folder and retry Library delivery.`,
+        createdAt: new Date().toISOString(),
+      })
+      .pipe(Effect.catch(() => Effect.void));
+
+  const collect = (projectId: ProjectId, threadId: ThreadId, unsettledTurnId: TurnId | null) =>
+    Effect.gen(function* () {
+      const principal = yield* dependencies.resolvePrincipal(threadId);
+      if (principal.kind !== "worker" || principal.projectId !== projectId) return;
+      const directories = yield* findReadyDirectories(projectId, threadId, unsettledTurnId);
+      for (const directory of directories) {
+        const mayRetry = directory === directories.at(-1);
+        yield* collectDirectory(projectId, principal, directory).pipe(
+          Effect.catch((error) =>
+            reportFailure(projectId, threadId, error).pipe(
+              Effect.andThen(
+                mayRetry
+                  ? Effect.void
+                  : dependencies.storeReceipt(
+                      outputReceipt(threadId, directory),
+                      projectId,
+                      "outputsRefused",
+                      { directory },
+                    ),
+              ),
+            ),
+          ),
+        );
+      }
     });
 
   return {
     deliver: (input: DeliveryInput, principal: ProjectAgentPrincipal) =>
       deliver(input, principal, false),
-    collect: (projectId: ProjectId, threadId: ThreadId, turnId: TurnId) =>
-      collect(projectId, threadId, turnId).pipe(
-        Effect.catch((error) =>
-          dependencies
-            .appendActivity({
-              projectId,
-              kind: "error",
-              actorKind: "system",
-              actorThreadId: threadId,
-              goalId: null,
-              taskId: null,
-              source: null,
-              summary: `Could not collect all worker files. ${error.message} Check the output folder and retry Library delivery.`,
-              createdAt: new Date().toISOString(),
-            })
-            .pipe(Effect.catch(() => Effect.void)),
-        ),
+    collect: (projectId: ProjectId, threadId: ThreadId, unsettledTurnId: TurnId | null) =>
+      collect(projectId, threadId, unsettledTurnId).pipe(
+        Effect.catch((error) => reportFailure(projectId, threadId, error)),
         Effect.asVoid,
       ),
   };

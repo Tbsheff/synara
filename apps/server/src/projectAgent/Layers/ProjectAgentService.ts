@@ -2470,24 +2470,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           fail("The library add tool runs from a hub thread or the coordinator.", "forbidden"),
         );
       }
-      const shell = yield* snapshotQuery
-        .getThreadShellById(principal.threadId)
-        .pipe(Effect.mapError(toServiceError("Failed to load calling thread.")));
-      if (Option.isNone(shell)) {
-        return yield* Effect.fail(fail("Calling thread was not found.", "not-found"));
-      }
-      const project = yield* snapshotQuery
-        .getProjectShellById(shell.value.projectId)
-        .pipe(Effect.mapError(toServiceError("Failed to load calling project.")));
-      const workspaceRoot = resolveThreadWorkspaceCwd({
-        projectCwd: Option.isSome(project) ? project.value.workspaceRoot : null,
-        envMode: shell.value.envMode,
-        worktreePath: shell.value.worktreePath,
-        workingDirectory: shell.value.workingDirectory,
-      });
-      if (workspaceRoot === null) {
-        return yield* Effect.fail(fail("The calling thread has no workspace yet.", "invalid"));
-      }
+      const { workspaceRoot, threadTitle } = yield* resolveCallerWorkspace(principal.threadId);
       const candidate = path.isAbsolute(sourcePath)
         ? path.normalize(sourcePath)
         : path.resolve(workspaceRoot, sourcePath);
@@ -2524,8 +2507,31 @@ export const makeProjectAgentService = Effect.gen(function* () {
       return {
         source: resolved.realTarget,
         relative: relative.split(path.sep).join("/"),
-        threadTitle: shell.value.title,
+        threadTitle,
       };
+    });
+
+  const resolveCallerWorkspace = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const shell = yield* snapshotQuery
+        .getThreadShellById(threadId)
+        .pipe(Effect.mapError(toServiceError("Failed to load calling thread.")));
+      if (Option.isNone(shell)) {
+        return yield* Effect.fail(fail("Calling thread was not found.", "not-found"));
+      }
+      const project = yield* snapshotQuery
+        .getProjectShellById(shell.value.projectId)
+        .pipe(Effect.mapError(toServiceError("Failed to load calling project.")));
+      const workspaceRoot = resolveThreadWorkspaceCwd({
+        projectCwd: Option.isSome(project) ? project.value.workspaceRoot : null,
+        envMode: shell.value.envMode,
+        worktreePath: shell.value.worktreePath,
+        workingDirectory: shell.value.workingDirectory,
+      });
+      if (workspaceRoot === null) {
+        return yield* Effect.fail(fail("The calling thread has no workspace yet.", "invalid"));
+      }
+      return { workspaceRoot, threadTitle: shell.value.title };
     });
 
   const listGroupThreadShells = (input: {
@@ -3063,8 +3069,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const libraryDelivery = makeLibraryDelivery({
     git,
     projectionTurns,
+    projectionMessages,
     requireProjectAccess,
     resolvePrincipal: (threadId) => impl.resolvePrincipalForThread(threadId),
+    resolveWorkspace: resolveCallerWorkspace,
     resolveSource: resolveLibraryCallerSource,
     resolveRoot: resolveGroupLibraryRoot,
     push: pushLibraryInBackground,
@@ -6446,24 +6454,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : yield* insert;
         if (!admitted) return;
         const inserted = admitted;
-        const completedId =
-          nonGitTurn?.turnId ??
-          (eventType === "thread.turn-diff-completed" ? input.turnId : undefined);
         if (
-          completedId &&
           collectsWorkerOutput(config.value) &&
           Option.isSome(worker) &&
           Option.isSome(shell) &&
-          shell.value.latestTurn?.turnId === completedId &&
-          shell.value.latestTurn.state === "completed" &&
           !shell.value.hasPendingApprovals &&
           !shell.value.hasPendingUserInput &&
-          !shell.value.session?.activeTurnId &&
-          shell.value.session?.status !== "error" &&
-          shell.value.session?.status !== "interrupted" &&
           !shell.value.archivedAt
         ) {
-          yield* libraryDelivery.collect(projectId, input.threadId, TurnId.makeUnsafe(completedId));
+          const { session, latestTurn } = shell.value;
+          const stoppedTurnId =
+            session?.status === "error" || session?.status === "interrupted"
+              ? (latestTurn?.turnId ?? null)
+              : null;
+          yield* libraryDelivery.collect(
+            projectId,
+            input.threadId,
+            session?.activeTurnId ?? stoppedTurnId,
+          );
         }
         if (delivery) {
           yield* impl.processPendingWakes(projectId);
