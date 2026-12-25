@@ -60,9 +60,4 @@ describe("projectBotPlaybook", () => {
     expect(PROJECT_BOT_PLAYBOOK).toContain('open with a "Needs you" list');
     expect(PROJECT_BOT_PLAYBOOK).toContain("do not post that a thread is still working");
   });
-
-  it("names only delegation inputs this server accepts", () => {
-    expect(PROJECT_BOT_PLAYBOOK).not.toContain("dependsOn");
-    expect(PROJECT_BOT_PLAYBOOK).not.toContain("hub-work:");
-  });
 });

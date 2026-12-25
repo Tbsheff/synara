@@ -51,6 +51,11 @@ export type PullRequestAutoFixDecision =
       };
     };
 
+export const PULL_REQUEST_AUTO_FIX_ID_PREFIX = "pull-request-auto-fix:";
+
+export const isPullRequestAutoFixMessage = (messageId: string | null | undefined): boolean =>
+  messageId?.startsWith(PULL_REQUEST_AUTO_FIX_ID_PREFIX) === true;
+
 type ThreadActivity = Pick<
   OrchestrationThreadShell,
   | "archivedAt"
@@ -59,6 +64,7 @@ type ThreadActivity = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "interactionMode"
+  | "usageLimitRecovery"
 >;
 
 export interface PullRequestAutoFixCheckout {
@@ -69,6 +75,7 @@ export interface PullRequestAutoFixCheckout {
 export function isThreadBusyForAutoFix(thread: ThreadActivity): boolean {
   return (
     threadHasInFlightTurn(thread) ||
+    thread.usageLimitRecovery != null ||
     thread.hasPendingApprovals === true ||
     thread.hasPendingUserInput === true
   );

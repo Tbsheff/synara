@@ -75,6 +75,7 @@ async function createSystem() {
     engine,
     snapshots,
     turns,
+    queuedTurns: { listPendingThreadIds: Effect.succeed([]) },
     repository,
     mates,
     paths,
@@ -325,6 +326,48 @@ describe("moveThreadToHub", () => {
     await expect(move()).rejects.toThrow("still running");
     expect(await copies()).toEqual([]);
     expect((await thread(SOURCE))?.archivedAt).toBeNull();
+  });
+
+  it("refuses a chat with a queued message, because archiving would drop it", async () => {
+    await expect(
+      move({ queuedTurns: { listPendingThreadIds: Effect.succeed([SOURCE]) } }),
+    ).rejects.toThrow("work waiting to continue");
+    expect(await copies()).toEqual([]);
+    expect((await thread(SOURCE))?.archivedAt).toBeNull();
+  });
+
+  it("keeps every linked pull request and who linked it", async () => {
+    for (const [number, source] of [
+      [1, "created"],
+      [2, "checkout"],
+    ] as const) {
+      await system.dispatch({
+        type: "thread.pull-request.link",
+        commandId: commandId(),
+        threadId: SOURCE,
+        source,
+        pullRequest: {
+          number,
+          title: `Change ${number}`,
+          url: `https://github.com/example/app/pull/${number}`,
+          baseBranch: "main",
+          headBranch: `change-${number}`,
+          state: "open",
+        },
+      });
+    }
+
+    const { workerThreadId } = await move();
+
+    expect(
+      (await thread(workerThreadId))?.pullRequests?.map((link) => [
+        link.pullRequest.number,
+        link.source,
+      ]),
+    ).toEqual([
+      [1, "created"],
+      [2, "checkout"],
+    ]);
   });
 
   it("refuses a chat that already belongs to a hub", async () => {

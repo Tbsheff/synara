@@ -40,6 +40,7 @@ import {
   buildPullRequestReadyPrompt,
   decidePullRequestAutoFix,
   isThreadBusyForAutoFix,
+  PULL_REQUEST_AUTO_FIX_ID_PREFIX,
   type PullRequestAutoFixDecision,
   type PullRequestAutoFixObservation,
   type HubWorkerReviewContext,
@@ -70,7 +71,7 @@ const PAUSE_SUMMARIES: Record<Exclude<PullRequestAutoFixPauseReason, "stopped">,
 };
 
 const autoFixId = (threadId: ThreadId, label: string) =>
-  `pull-request-auto-fix:${threadId}:${label}:${crypto.randomUUID()}`;
+  `${PULL_REQUEST_AUTO_FIX_ID_PREFIX}${threadId}:${label}:${crypto.randomUUID()}`;
 
 const pullRequestLabel = (url: string) => {
   const number = /\/pull\/(\d+)/.exec(url)?.[1];

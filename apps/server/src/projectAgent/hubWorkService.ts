@@ -123,6 +123,11 @@ export interface HubWorkService {
   ) => Effect.Effect<readonly HubWorkItem[], ProjectAgentServiceError>;
 }
 
+const workerCanNoLongerComplete = (item: HubWorkRecord) =>
+  item.state === "cancelled" ||
+  (item.state === "failed" &&
+    (item.workerThreadId === null || item.progress?.result?.outcome === "failed"));
+
 const fail = (message: string, code: ProjectAgentServiceError["code"] = "forbidden") =>
   new ProjectAgentServiceError({ message, code });
 const serviceError = (cause: unknown) =>
@@ -624,9 +629,7 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
           const byId = new Map(records.map((item) => [item.id, item]));
           for (const record of queued) {
             const prerequisites = record.dependencyIds?.map((id) => byId.get(id)) ?? [];
-            const blocked = prerequisites.find(
-              (item) => item?.state === "failed" || item?.state === "cancelled",
-            );
+            const blocked = prerequisites.find((item) => item && workerCanNoLongerComplete(item));
             if (blocked || prerequisites.includes(undefined)) {
               const failed = yield* save(record, {
                 state: "failed",
@@ -649,11 +652,13 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
                 ? "Resume this hub before starting work"
                 : record.targetProjectId !== projectId && !linkedIds.has(record.targetProjectId)
                   ? "Link this repository before starting"
-                  : waiting?.state === "idle"
-                    ? `Ask "${waiting.title}" to report its outcome with synara_hub_update_progress`
-                    : waiting
-                      ? `Waiting for "${waiting.title}" (${waiting.state})`
-                      : "Waiting for an available worker slot";
+                  : waiting?.state === "failed"
+                    ? `"${waiting.title}" stopped before it reported an outcome. Retry it or cancel this task`
+                    : waiting?.state === "idle"
+                      ? `Ask "${waiting.title}" to report its outcome with synara_hub_update_progress`
+                      : waiting
+                        ? `Waiting for "${waiting.title}" (${waiting.state})`
+                        : "Waiting for an available worker slot";
             if (record.queueReason !== queueReason)
               yield* save(record, { queueReason }).pipe(
                 Effect.catchIf(

@@ -76,7 +76,7 @@ function isThreadBusy(thread: RetentionThread): boolean {
   return false;
 }
 
-function listRetentionProtectedThreadIds(
+export function listRetentionProtectedThreadIds(
   automationRepository: AutomationRepositoryShape,
 ): Effect.Effect<ReadonlySet<ThreadId>, unknown> {
   return automationRepository.list({ includeArchived: false }).pipe(

@@ -3897,7 +3897,11 @@ it.effect("isolates worker deliveries and retries, and keeps revisions at the sa
       yield* Effect.promise(() =>
         fs.writeFile(path.join(workingDirectory, "reports", ".gitattributes"), "* text"),
       );
-      assert.equal((yield* Effect.exit(deliver(id, "metadata")))._tag, "Failure");
+      assert.equal((yield* deliver(id, "metadata")).path, first.path);
+      assert.notInclude(
+        yield* Effect.promise(() => fs.readdir(path.join(root, first.path))),
+        ".gitattributes",
+      );
     }
   }).pipe(Effect.provide(harness.layer));
 });

@@ -80,7 +80,7 @@ const IGNORED_ENTRY_NAMES = new Set([
 export const isGitDirName = (name: string) => name.toLowerCase() === GIT_DIR_SEGMENT;
 
 // Reserved everywhere: an upload or rename onto .gitignore would rewrite repo policy, and .GITIGNORE hits it on case-insensitive filesystems.
-const isReservedEntryName = (name: string) =>
+export const isReservedEntryName = (name: string) =>
   [...IGNORED_ENTRY_NAMES].some((reserved) => reserved.toLowerCase() === name.toLowerCase());
 
 const hasGitMetadataSegment = (target: string) =>

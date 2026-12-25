@@ -24,6 +24,7 @@ import { ServerConfig } from "../config.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { makeSqlitePersistenceLive } from "../persistence/Layers/Sqlite.ts";
+import { AutomationRepository } from "../persistence/Services/AutomationRepository.ts";
 import { HubWorkRepository } from "../persistence/Services/HubWorkRepository.ts";
 import { MateRepository } from "../persistence/Services/MateRepository.ts";
 import { ProjectAgentRepository } from "../persistence/Services/ProjectAgentRepository.ts";
@@ -281,6 +282,13 @@ describe("hub auto-resolve pass", () => {
     await pass();
     expect(await isArchived()).toBe(true);
     expect(await isArchived(coordinatorId)).toBe(false);
+  });
+
+  it("keeps a pinned worker open", async () => {
+    await dispatch({ type: "thread.meta.update", threadId: workerId, isPinned: true });
+    advance(HUB_AUTO_RESOLVE_AFTER_MS);
+    await pass();
+    expect(await isArchived()).toBe(false);
   });
 
   it("sends one archive command across repeated passes and a server restart", async () => {
@@ -574,6 +582,7 @@ describe("HubAutoResolveReactorLive", () => {
       Layer.succeed(OrchestrationEngineService, {} as OrchestrationEngineService["Service"]),
       Layer.succeed(ProjectionSnapshotQuery, {} as ProjectionSnapshotQuery["Service"]),
       Layer.succeed(ProjectAgentService, {} as ProjectAgentService["Service"]),
+      Layer.succeed(AutomationRepository, {} as AutomationRepository["Service"]),
       Layer.succeed(HubWorkRepository, {} as HubWorkRepository["Service"]),
       Layer.succeed(ProjectionTurnRepository, {} as ProjectionTurnRepository["Service"]),
       Layer.succeed(QueuedTurnPromotionRepository, {} as QueuedTurnPromotionRepository["Service"]),

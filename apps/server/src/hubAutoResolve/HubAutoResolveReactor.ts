@@ -11,6 +11,7 @@ import { Cause, Clock, Duration, Effect, Layer, Option, Schedule } from "effect"
 
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { AutomationRepository } from "../persistence/Services/AutomationRepository.ts";
 import { HubWorkRepository } from "../persistence/Services/HubWorkRepository.ts";
 import { MateRepository } from "../persistence/Services/MateRepository.ts";
 import { ProjectAgentRepository } from "../persistence/Services/ProjectAgentRepository.ts";
@@ -18,6 +19,7 @@ import { ProjectionTurnRepository } from "../persistence/Services/ProjectionTurn
 import { QueuedTurnPromotionRepository } from "../persistence/Services/QueuedTurnPromotions.ts";
 import { isServerGroupsEnabled } from "../projectAgent/groupsBetaGate.ts";
 import { ProjectAgentService } from "../projectAgent/Services/ProjectAgentService.ts";
+import { listRetentionProtectedThreadIds } from "../threadRetention.ts";
 import { decideHubAutoResolve, HUB_AUTO_RESOLVE_AFTER_MS } from "./hubAutoResolveDecision.ts";
 
 export const HUB_AUTO_RESOLVE_INTERVAL = Duration.hours(1);
@@ -38,6 +40,7 @@ export const makeHubAutoResolvePass = Effect.gen(function* () {
   const projectAgent = yield* ProjectAgentService;
   const repository = yield* ProjectAgentRepository;
   const hubWork = yield* HubWorkRepository;
+  const automations = yield* AutomationRepository;
   const mates = yield* MateRepository;
   const turns = yield* ProjectionTurnRepository;
   const queuedTurns = yield* QueuedTurnPromotionRepository;
@@ -77,8 +80,16 @@ export const makeHubAutoResolvePass = Effect.gen(function* () {
       const work = yield* hubWork.list(projectId);
       const taskByThreadId = new Map(tasks.map((task) => [task.assignedThreadId, task] as const));
       const workerByThreadId = new Map(workers.map((worker) => [worker.threadId, worker] as const));
+      const neededByQueuedWork = new Set(
+        work.flatMap((record) => (record.state === "queued" ? (record.dependencyIds ?? []) : [])),
+      );
       const liveWorkThreadIds = work
-        .filter((record) => record.slotHeld || LIVE_WORK_STATES.has(record.state))
+        .filter(
+          (record) =>
+            record.slotHeld ||
+            LIVE_WORK_STATES.has(record.state) ||
+            neededByQueuedWork.has(record.id),
+        )
         .flatMap((record) => (record.workerThreadId ? [record.workerThreadId] : []));
 
       const resolveThread = (threadId: ThreadId) =>
@@ -119,6 +130,7 @@ export const makeHubAutoResolvePass = Effect.gen(function* () {
             workerByThreadId.has(thread.id)) &&
           !excludedThreadIds.has(thread.id) &&
           thread.archivedAt == null &&
+          thread.isPinned !== true &&
           thread.parentThreadId == null &&
           !isSidechatThread(thread) &&
           Date.parse(thread.updatedAt) <= cutoffMs,
@@ -151,6 +163,7 @@ export const makeHubAutoResolvePass = Effect.gen(function* () {
       projects.filter((project) => project.kind === "group").map((project) => project.id),
     );
     const excludedThreadIds = new Set<ThreadId>([
+      ...(yield* listRetentionProtectedThreadIds(automations)),
       ...configs.map((config) => config.coordinatorThreadId),
       ...threads.filter((thread) => mateProjectIds.has(thread.projectId)).map(({ id }) => id),
     ]);

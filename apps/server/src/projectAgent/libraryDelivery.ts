@@ -28,6 +28,7 @@ import { libraryDeliveryOwner, saveLibraryEdits } from "./libraryOwnership.ts";
 import {
   ensureLibraryRepo,
   isGitDirName,
+  isReservedEntryName,
   normalizeLibraryRelativePath,
   resolveLibraryWriteTarget,
 } from "./libraryStore.ts";
@@ -157,7 +158,7 @@ async function inspectSource(
   let totalBytes = 0;
   const visitDirectory = async (src: string, dst: string) => {
     for (const entry of await fs.readdir(src)) {
-      if (isGitDirName(entry) || entry === "node_modules") continue;
+      if (isGitDirName(entry) || isReservedEntryName(entry) || entry === "node_modules") continue;
       if (entry.includes("\\") || entry.trim() !== entry) throw new Error("Invalid file name");
       await visit(path.join(src, entry), `${dst}/${entry}`);
     }

@@ -237,6 +237,82 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       assert.equal((yield* h.service.claimNext(h.projectId))?.taskKey, "verify");
     }),
   );
+  it.effect(
+    "releases dependents after a crash, an auto-fix turn and an archive of the finished task",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness("prerequisite");
+        const spec = h.input.tasks[0]!.spec;
+        yield* h.service.submit({
+          ...h.input,
+          tasks: [
+            { spec: { ...spec, taskKey: "build" } },
+            { spec: { ...spec, taskKey: "verify", dependsOn: ["build"] } },
+          ],
+        });
+        const build = (yield* h.service.claimNext(h.projectId))!;
+        yield* h.service.attachWorker({ workItemId: build.id, workerThreadId: h.workerId });
+        const stateOf = (taskKey: string) =>
+          h.repository
+            .list(h.projectId)
+            .pipe(Effect.map((all) => all.find((item) => item.taskKey === taskKey)?.state));
+        const show = (state: "error" | "completed", minute: number, extra: object = {}) => {
+          const requestedAt = new Date(
+            Date.parse(build.admittedAt!) + minute * 60_000,
+          ).toISOString();
+          h.setShells([
+            {
+              id: h.workerId,
+              archivedAt: null,
+              session: null,
+              latestTurn: {
+                turnId: TurnId.makeUnsafe(`turn-${minute}`),
+                state,
+                requestedAt,
+                startedAt: requestedAt,
+                completedAt: requestedAt,
+                ...extra,
+              },
+            } as unknown as OrchestrationThreadShell,
+          ]);
+          return h.service
+            .reconcile(h.projectId)
+            .pipe(Effect.andThen(h.service.reconcile(h.projectId)));
+        };
+
+        yield* show("error", 1);
+        assert.equal(yield* stateOf("build"), "failed");
+        assert.equal(yield* stateOf("verify"), "queued");
+
+        yield* h.service.updateProgress({
+          callerThreadId: h.workerId,
+          workItemId: build.id,
+          expectedRevision: 0,
+          steps: [],
+          summary: "Built",
+          result: { turnId: TurnId.makeUnsafe("turn-2"), outcome: "completed" },
+        });
+        yield* show("completed", 2);
+        assert.equal(yield* stateOf("build"), "completed");
+
+        yield* show("completed", 3, {
+          pendingMessageId: `pull-request-auto-fix:${h.workerId}:message:1`,
+        });
+        assert.equal(yield* stateOf("build"), "completed");
+
+        h.setShells([
+          {
+            id: h.workerId,
+            archivedAt: now,
+            session: null,
+            latestTurn: null,
+          } as unknown as OrchestrationThreadShell,
+        ]);
+        yield* h.service.reconcile(h.projectId);
+        assert.equal(yield* stateOf("build"), "completed");
+        assert.equal((yield* h.service.claimNext(h.projectId))?.taskKey, "verify");
+      }),
+  );
   it.effect("lets a successful follow-up clear an earlier worker failure", () =>
     Effect.gen(function* () {
       const h = yield* harness("recovered");

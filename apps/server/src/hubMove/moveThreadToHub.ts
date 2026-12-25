@@ -24,6 +24,7 @@ import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/Pro
 import type { MateRepositoryShape } from "../persistence/Services/MateRepository";
 import type { ProjectAgentRepositoryShape } from "../persistence/Services/ProjectAgentRepository";
 import type { ProjectionTurnRepositoryShape } from "../persistence/Services/ProjectionTurns";
+import type { QueuedTurnPromotionRepositoryShape } from "../persistence/Services/QueuedTurnPromotions";
 import { ProjectAgentServiceError } from "../projectAgent/Errors";
 import type { ProjectAgentServiceShape } from "../projectAgent/Services/ProjectAgentService";
 
@@ -38,6 +39,7 @@ export interface HubMoveDependencies {
     "getCommandReadModel" | "getProjectShellById" | "getThreadDetailForExportById"
   >;
   readonly turns: Pick<ProjectionTurnRepositoryShape, "getPendingTurnStartByThreadId">;
+  readonly queuedTurns: Pick<QueuedTurnPromotionRepositoryShape, "listPendingThreadIds">;
   readonly projectAgent: Pick<
     ProjectAgentServiceShape,
     "linkProject" | "resolvePrincipalForThread"
@@ -119,6 +121,14 @@ export function makeMoveThreadToHub(deps: HubMoveDependencies) {
         Option.isSome(pendingStart)
       ) {
         return yield* refuse("This chat is still running. Stop it or let it finish, then move it.");
+      }
+      const queuedThreadIds = yield* deps.queuedTurns.listPendingThreadIds.pipe(
+        orFail("Could not check whether the chat has queued messages."),
+      );
+      if (thread.usageLimitRecovery != null || queuedThreadIds.includes(thread.id)) {
+        return yield* refuse(
+          "This chat has work waiting to continue. Let it finish or cancel it, then move it.",
+        );
       }
     });
 
@@ -344,6 +354,22 @@ export function makeMoveThreadToHub(deps: HubMoveDependencies) {
       if (!exists) yield* createCopy(source, workerThreadId);
       const copy = yield* loadThread(workerThreadId);
       if (!copy) return yield* refuse("The copy of this chat was not saved.", "invalid");
+      for (const { pullRequest, source: linkSource, dismissedAt } of source.pullRequests ?? []) {
+        const alreadyCopied = copy.pullRequests?.some(
+          (link) => link.pullRequest.url === pullRequest.url,
+        );
+        if (dismissedAt != null || alreadyCopied) continue;
+        yield* engine
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: newCommandId(),
+            threadId: workerThreadId,
+            pullRequest,
+            source:
+              linkSource === "discovered" || linkSource === "legacy" ? "checkout" : linkSource,
+          })
+          .pipe(orFail("Could not copy the chat's pull requests."));
+      }
       if (copy.title !== source.title) {
         yield* engine
           .dispatch({
