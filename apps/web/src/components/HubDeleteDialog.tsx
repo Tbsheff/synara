@@ -1,0 +1,133 @@
+import type { ProjectId } from "@synara/contracts";
+import { useState } from "react";
+
+import { useTranslation } from "~/i18n";
+import { errorText } from "~/lib/hubActions";
+import { readNativeApi } from "~/nativeApi";
+import { useStore } from "~/store";
+import { buildGroupDeletedNotice } from "./chat/group/groupLifecycle.logic";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { toastManager } from "./ui/toast";
+
+interface DeletableHub {
+  readonly id: ProjectId;
+  readonly name: string;
+}
+
+export function HubDeleteDialog({
+  hub,
+  onClose,
+}: {
+  readonly hub: DeletableHub | null;
+  readonly onClose: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <AlertDialog
+      open={hub !== null}
+      onOpenChange={(open) => {
+        if (!open && !deleting) onClose();
+      }}
+    >
+      <AlertDialogPopup>
+        {hub ? (
+          <HubDeleteForm
+            key={hub.id}
+            hub={hub}
+            deleting={deleting}
+            onDeletingChange={setDeleting}
+            onClose={onClose}
+          />
+        ) : null}
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}
+
+function HubDeleteForm({
+  hub,
+  deleting,
+  onDeletingChange,
+  onClose,
+}: {
+  readonly hub: DeletableHub;
+  readonly deleting: boolean;
+  readonly onDeletingChange: (deleting: boolean) => void;
+  readonly onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [confirmName, setConfirmName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const nameMatches = confirmName === hub.name;
+
+  const deleteHub = async () => {
+    const api = readNativeApi()?.projectAgent;
+    if (!api || !nameMatches || deleting) return;
+    onDeletingChange(true);
+    setError(null);
+    const attempt = await api
+      .deleteGroup({ requestId: crypto.randomUUID(), projectId: hub.id, confirmName })
+      .then(
+        (result) => ({ result, cause: null }),
+        (cause: unknown) => ({ result: null, cause }),
+      );
+    onDeletingChange(false);
+    if (!attempt.result) {
+      setError(errorText(attempt.cause));
+      return;
+    }
+    useStore.getState().removeDeletedProjectFromClientState(hub.id);
+    const notice = buildGroupDeletedNotice(attempt.result);
+    toastManager.add({
+      type: notice ? "info" : "success",
+      title: t("workspace:hubDeleted"),
+      ...(notice ? { description: notice.description, data: { copyItems: notice.copyItems } } : {}),
+    });
+    onClose();
+  };
+
+  return (
+    <form
+      className="contents"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void deleteHub();
+      }}
+    >
+      <AlertDialogHeader>
+        <AlertDialogTitle>{t("workspace:deleteHubNamed", { name: hub.name })}</AlertDialogTitle>
+        <AlertDialogDescription>
+          {t("workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe")}
+        </AlertDialogDescription>
+        <Input
+          autoFocus
+          value={confirmName}
+          disabled={deleting}
+          placeholder={t("workspace:typeToConfirm", { value0: hub.name })}
+          aria-label={t("workspace:typeTheHubNameToConfirmDeletion")}
+          onChange={(event) => setConfirmName(event.target.value)}
+        />
+        <p role="alert" className="text-ui-sm text-destructive empty:hidden">
+          {error}
+        </p>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <Button size="sm" type="button" variant="outline" disabled={deleting} onClick={onClose}>
+          {t("common:form_cancel")}
+        </Button>
+        <Button size="sm" type="submit" variant="destructive" disabled={!nameMatches || deleting}>
+          {deleting ? t("workspace:deleting") : t("workspace:deleteHub")}
+        </Button>
+      </AlertDialogFooter>
+    </form>
+  );
+}

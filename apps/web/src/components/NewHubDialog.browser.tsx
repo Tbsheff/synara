@@ -1,0 +1,182 @@
+import "../index.css";
+
+import { ProjectId, ThreadId } from "@synara/contracts";
+import { beforeEach, expect, it, vi } from "vitest";
+import { render } from "vitest-browser-react";
+import { page } from "vitest/browser";
+
+const harness = vi.hoisted(() => ({
+  configure: vi.fn(),
+  linkProject: vi.fn(),
+  dispatchCommand: vi.fn(),
+  getShellSnapshot: vi.fn(),
+}));
+
+const api = {
+  projectAgent: { configure: harness.configure, linkProject: harness.linkProject },
+  orchestration: {
+    dispatchCommand: harness.dispatchCommand,
+    getShellSnapshot: harness.getShellSnapshot,
+  },
+};
+
+vi.mock("../nativeApi", () => ({
+  readNativeApi: () => api,
+  ensureNativeApi: () => api,
+  readNativeApiServerCapability: () => false,
+  onNativeApiServerCapabilitiesChange: () => () => {},
+}));
+
+import { useStore } from "../store";
+import type { Project } from "../types";
+import { useWorkspacePathsStore } from "../workspacePathsStore";
+import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
+import { NewHubDialog } from "./NewHubDialog";
+
+const REPOSITORY_ID = ProjectId.makeUnsafe("web-shop");
+const COORDINATOR_ID = ThreadId.makeUnsafe("coordinator");
+
+const overview = (projectId: string, linkedProjectIds: string[]) => ({
+  projectId,
+  config: { projectId, coordinatorThreadId: COORDINATOR_ID, coordinatorName: "Atlas", revision: 1 },
+  linkedProjectIds,
+  coordinatorStatus: "idle",
+});
+
+let uploads: { name: string | null; folder: string | null; body: string }[];
+let failingUploads: Set<string>;
+
+beforeEach(() => {
+  uploads = [];
+  failingUploads = new Set();
+  useStore.setState(useStore.getInitialState(), true);
+  useProjectAgentSummariesStore.setState(useProjectAgentSummariesStore.getInitialState(), true);
+  useWorkspacePathsStore.setState({ groupsWorkspaceRoot: "/Users/tester/Groups" });
+  useStore.setState({
+    projects: [
+      { id: REPOSITORY_ID, kind: "project", name: "web-shop", cwd: "/repos/web-shop", scripts: [] },
+    ] as unknown as Project[],
+    syncServerShellSnapshot: () => {},
+  });
+  harness.configure.mockReset();
+  harness.linkProject.mockReset();
+  harness.dispatchCommand.mockReset();
+  harness.getShellSnapshot.mockReset();
+  harness.configure.mockImplementation(async ({ projectId }) => overview(projectId, []));
+  harness.linkProject.mockImplementation(async ({ projectId, linkedProjectId }) =>
+    overview(projectId, [linkedProjectId]),
+  );
+  harness.dispatchCommand.mockResolvedValue({ sequence: 1 });
+  harness.getShellSnapshot.mockImplementation(async () => ({
+    projects: [{ id: harness.dispatchCommand.mock.calls[0]![0].projectId, kind: "group" }],
+    threads: [],
+  }));
+  vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(String(input), window.location.href);
+    const name = url.searchParams.get("name")!;
+    uploads.push({
+      name,
+      folder: url.searchParams.get("relativePath"),
+      body: await (init!.body as File).text(),
+    });
+    return failingUploads.has(name)
+      ? Response.json({ error: "The disk is full." }, { status: 507 })
+      : Response.json({});
+  });
+  return () => {
+    vi.restoreAllMocks();
+    useStore.setState(useStore.getInitialState(), true);
+    useWorkspacePathsStore.setState(useWorkspacePathsStore.getInitialState(), true);
+  };
+});
+
+function chooseFiles(label: "Add files" | "Add folder", files: readonly File[]) {
+  const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const transfer = new DataTransfer();
+  for (const file of files) transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function folderFile(path: string, text: string) {
+  const file = new File([text], path.slice(path.lastIndexOf("/") + 1));
+  Object.defineProperty(file, "webkitRelativePath", { value: path });
+  return file;
+}
+
+async function openFilledDialog() {
+  const onCreated = vi.fn();
+  const onOpenChange = vi.fn();
+  await render(
+    <NewHubDialog
+      open
+      modelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+      onOpenChange={onOpenChange}
+      onCreated={onCreated}
+    />,
+  );
+  await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
+  await page.getByRole("button", { name: "Add context" }).click();
+  await page.getByRole("menuitem", { name: "Add repository" }).click();
+  await page.getByRole("button", { name: "web-shop /repos/web-shop" }).click();
+  await expect.element(page.getByRole("button", { name: "Remove web-shop" })).toBeVisible();
+  return { onCreated, onOpenChange };
+}
+
+it("creates a hub with a repository, files and a folder", async () => {
+  const { onCreated, onOpenChange } = await openFilledDialog();
+  await page.getByRole("textbox", { name: /What do you want to work on/ }).fill("Ship it");
+  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add folder"]')!;
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [
+      folderFile("brief/docs/brand.md", "blue"),
+      folderFile("brief/.env", "secret"),
+      folderFile("brief/node_modules/x/index.js", "x"),
+    ],
+  });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect.element(page.getByText("brief/docs/brand.md")).toBeVisible();
+
+  await page.getByRole("button", { name: "Create hub" }).click();
+
+  await vi.waitFor(() =>
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ coordinatorThreadId: COORDINATOR_ID }),
+    ),
+  );
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(harness.configure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ goal: "Ship it" }),
+  );
+  expect(harness.linkProject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ linkedProjectId: REPOSITORY_ID }),
+  );
+  expect(uploads).toEqual([
+    { name: "goals.txt", folder: null, body: "goals" },
+    { name: "brand.md", folder: "brief/docs", body: "blue" },
+  ]);
+});
+
+it("keeps the hub when an upload fails and retries only that file", async () => {
+  failingUploads.add("goals.txt");
+  const { onCreated, onOpenChange } = await openFilledDialog();
+  chooseFiles("Add files", [new File(["goals"], "goals.txt"), new File(["plan"], "plan.txt")]);
+  await page.getByRole("button", { name: "Create hub" }).click();
+
+  await expect.element(page.getByText("The disk is full.")).toBeVisible();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("1 item was not added.");
+  await expect.element(page.getByRole("button", { name: "Open hub" })).toBeEnabled();
+  expect(onCreated).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+
+  failingUploads.clear();
+  await page.getByRole("button", { name: "Retry" }).click();
+
+  await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(uploads.map(({ name }) => name)).toEqual(["goals.txt", "plan.txt", "goals.txt"]);
+  expect(harness.dispatchCommand).toHaveBeenCalledOnce();
+  expect(harness.configure).toHaveBeenCalledOnce();
+  expect(harness.linkProject).toHaveBeenCalledOnce();
+});
