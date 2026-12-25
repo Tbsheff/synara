@@ -9,7 +9,7 @@ import {
   type OrchestrationThreadShell,
 } from "@synara/contracts";
 import { threadHasInFlightTurn } from "@synara/shared/groupThreadState";
-import { Clock, Effect, Option } from "effect";
+import { Clock, Effect, Option, Semaphore } from "effect";
 
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery";
@@ -51,6 +51,7 @@ export function makeHubMessageRuntime(deps: {
 }) {
   const { repository, directory, snapshotQuery, orchestrationEngine } = deps;
   const retryAt = new Map<string, number>();
+  const deliveryLock = Semaphore.makeUnsafe(1);
 
   const commandIdFor = (message: HubMessageRecord) =>
     CommandId.makeUnsafe(`hub-message:${message.id}:${message.attempt}`);
@@ -196,11 +197,13 @@ export function makeHubMessageRuntime(deps: {
     });
 
   const settleAndAnnounce = (messageId: string) =>
-    deliver(messageId).pipe(
-      Effect.tap((message) =>
-        message && message.status !== "approved" ? announce(message) : Effect.void,
-      ),
-    );
+    deliveryLock
+      .withPermit(deliver(messageId))
+      .pipe(
+        Effect.tap((message) =>
+          message && message.status !== "approved" ? announce(message) : Effect.void,
+        ),
+      );
 
   const forgetDeletedHubs = Effect.gen(function* () {
     const known = yield* repository.knownProjectIds();

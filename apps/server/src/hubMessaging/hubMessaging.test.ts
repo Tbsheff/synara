@@ -31,6 +31,7 @@ interface FakeHub {
   isMate?: boolean;
   isAwaitingApproval?: boolean;
   isBusy?: boolean;
+  staysBusyAfterMessage?: boolean;
   lastHumanMessageAt?: string;
 }
 
@@ -91,7 +92,7 @@ const makeHarness = Effect.gen(function* () {
       ),
     getThreadShellById: (threadId: ThreadId) => {
       const hub = Object.keys(hubs).find((id) => coordinatorOf(id) === threadId);
-      return Effect.succeed(
+      return Effect.sync(() =>
         hub && !hubs[hub]!.isDeleted
           ? Option.some({
               id: threadId,
@@ -105,7 +106,7 @@ const makeHarness = Effect.gen(function* () {
               latestHumanMessageAt: hubs[hub]!.lastHumanMessageAt ?? START,
             })
           : Option.none(),
-      );
+      ).pipe(Effect.tap(() => Effect.yieldNow));
     },
   };
   const directory = makeHubDirectory({
@@ -133,6 +134,11 @@ const makeHarness = Effect.gen(function* () {
         dispatch: ((command: OrchestrationCommand) =>
           Effect.suspend(() => {
             accepted.set(command.commandId, command);
+            const hub =
+              command.type === "thread.turn.start"
+                ? hubs[command.threadId.replace("-coordinator", "")]
+                : undefined;
+            if (hub?.staysBusyAfterMessage) hub.isBusy = true;
             if (!crashAfterDispatch || command.type !== "thread.turn.start") {
               return Effect.succeed({ sequence: accepted.size });
             }
@@ -504,6 +510,31 @@ it.effect("a message waits outside a busy chat, so pause and switch-off still st
       yield* allow(later.messageId, "allow-once");
       hubs.docs!.isBusy = false;
       yield* runtime.pass;
+      assert.lengthOf(received("docs"), 1);
+    }),
+  ),
+);
+
+it.effect("waiting messages go out one per turn, even when two deliveries race", () =>
+  withHubs(({ tell, hubs, allow, runtime, repository, received }) =>
+    Effect.gen(function* () {
+      hubs.docs!.isBusy = true;
+      hubs.docs!.staysBusyAfterMessage = true;
+      const first = yield* tell("api", "docs", "First");
+      const second = yield* tell("api", "docs", "Second");
+      yield* allow(first.messageId, "allow-once");
+      yield* allow(second.messageId, "allow-once");
+
+      hubs.docs!.isBusy = false;
+      yield* Effect.all([runtime.deliver(first.messageId), runtime.deliver(second.messageId)], {
+        concurrency: "unbounded",
+      });
+      yield* runtime.pass;
+      assert.lengthOf(received("docs"), 1);
+
+      hubs.docs!.pausedAt = START;
+      yield* runtime.pass;
+      assert.equal((yield* repository.get(second.messageId))?.failure, "paused");
       assert.lengthOf(received("docs"), 1);
     }),
   ),
