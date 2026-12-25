@@ -60,6 +60,7 @@ import {
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsSwarmRpcGroup,
+  WsHubMoveRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
   type AutomationStreamEvent,
@@ -305,7 +306,8 @@ const makeRpcClient = RpcClient.make(
     .merge(WsProjectAgentRpcGroup)
     .merge(WsMatesRpcGroup)
     .merge(WsInboxRecapsRpcGroup)
-    .merge(WsSwarmRpcGroup),
+    .merge(WsSwarmRpcGroup)
+    .merge(WsHubMoveRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;

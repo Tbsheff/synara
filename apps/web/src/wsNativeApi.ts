@@ -1124,6 +1124,9 @@ export function createWsNativeApi(): NativeApi {
       resolve: (input) => executionRequest(WS_METHODS.swarmResolve, input),
       stop: (input) => executionRequest(WS_METHODS.swarmStop, input),
     },
+    hubMove: {
+      moveThread: (input) => executionRequest(WS_METHODS.hubMoveThread, input),
+    },
     mates: {
       list: () => executionRequest(WS_METHODS.matesList, {}),
       ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),
