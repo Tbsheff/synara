@@ -201,6 +201,7 @@ describe("decidePullRequestAutoFix for Hub workers", () => {
     findings: [],
     keepAttemptsOnGreen: false,
     currentFixIsFeedbackOnly: false,
+    currentFixFollowsSentCi: false,
     canAnnounceReady: false,
   };
   it("holds feedback until checks settle, then sends it together with failed CI", () => {
@@ -210,7 +211,7 @@ describe("decidePullRequestAutoFix for Hub workers", () => {
     ).toEqual({ type: "wait" });
     expect(decide({ review: withComment })).toEqual({
       ...fix("sha-1", 1),
-      feedback: { findings: [comment(true)], ciFailed: true },
+      feedback: { findings: [comment(true)], ciFailed: true, ciSentForHead: true },
     });
   });
 

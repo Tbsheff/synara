@@ -977,6 +977,7 @@ describe("Hub worker pull request watch", () => {
             findingIds: ["c1"],
             fromAnotherPerson: true,
             ciFailed: false,
+            ciSentForHead: false,
           },
           turnId: null,
           createdAt: at,
@@ -1003,6 +1004,49 @@ describe("Hub worker pull request watch", () => {
     expect(await h.states()).toEqual([
       expect.objectContaining({ status: "watching", pauseReason: null, attempts: 1 }),
     ]);
+  });
+
+  it("still sends a CI failure that arrives after a comment was declined on the same commit", async () => {
+    let observation = green();
+    const h = await harness({
+      ...watched,
+      read: () => Effect.succeed(observation),
+      review: () => reviewResponse(sha, [{ id: "c1" }]),
+    });
+    await h.start();
+    await h.settled();
+    await h.finishTurn();
+    observation = { ...observation, checks: [{ name: "Lint", status: "pending", url: null }] };
+    await h.tick();
+    await h.tick();
+    expect((await h.states())[0]?.status).toBe("watching");
+    observation = observed() as Observation;
+    await h.tick();
+    const ciFixes = async () =>
+      (await h.prompts()).filter((prompt) => prompt.text.includes("CI failed on PR #7"));
+    expect(await ciFixes()).toHaveLength(1);
+    await h.tick();
+    expect(await ciFixes()).toHaveLength(1);
+  });
+
+  it("does not repeat a sent CI failure after a later comment on that commit is declined", async () => {
+    let comments: ReviewCommentFixture[] = [];
+    const h = await harness({ ...watched, review: () => reviewResponse(sha, comments) });
+    await h.start();
+    await h.settled();
+    await h.finishTurn();
+    comments = [{ id: "c1" }];
+    await h.tick();
+    await h.tick();
+    expect(await h.turns()).toHaveLength(2);
+    await h.finishTurn();
+    await h.tick();
+    await h.tick();
+    await h.tick();
+    const texts = (await h.prompts()).map((prompt) => prompt.text);
+    expect(texts).toHaveLength(2);
+    expect(texts[1]).not.toContain("failed CI");
+    expect((await h.states())[0]?.status).toBe("watching");
   });
 
   it("stops a review bot that comments on every fix at the retry limit", async () => {

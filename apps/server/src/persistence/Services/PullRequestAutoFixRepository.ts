@@ -29,6 +29,7 @@ export const PullRequestAutoFixReviewRound = Schema.Struct({
   findingIds: Schema.Array(TrimmedNonEmptyString),
   fromAnotherPerson: Schema.Boolean,
   ciFailed: Schema.Boolean,
+  ciSentForHead: Schema.Boolean,
 });
 export type PullRequestAutoFixReviewRound = typeof PullRequestAutoFixReviewRound.Type;
 

@@ -215,6 +215,7 @@ const make = Effect.gen(function* () {
         state.status === "fixing" &&
         lastRound?.fixCommandId === fixCommandId(state) &&
         !lastRound.ciFailed,
+      currentFixFollowsSentCi: lastRound?.ciSentForHead ?? false,
       canAnnounceReady: openForReview && review !== null && !review.changesRequested && !announced,
     } satisfies HubWorkerReviewContext;
   });
@@ -437,6 +438,7 @@ const make = Effect.gen(function* () {
           findingIds: feedback.findings.map((finding) => finding.id),
           fromAnotherPerson: feedback.findings.some((finding) => finding.fromAnotherPerson),
           ciFailed: feedback.ciFailed,
+          ciSentForHead: feedback.ciSentForHead,
         };
         yield* appendActivity(
           state.threadId,
@@ -563,6 +565,7 @@ const make = Effect.gen(function* () {
           ...state,
           status: decision.status,
           attempts: decision.attempts,
+          ...(decision.forgetHandledHead ? { lastHandledHeadSha: null } : {}),
           updatedAt: nextUpdatedAt(),
         });
         return false;

@@ -21,6 +21,7 @@ export interface HubWorkerReviewContext {
   readonly findings: ReadonlyArray<PullRequestReviewFinding>;
   readonly keepAttemptsOnGreen: boolean;
   readonly currentFixIsFeedbackOnly: boolean;
+  readonly currentFixFollowsSentCi: boolean;
   readonly canAnnounceReady: boolean;
 }
 
@@ -36,6 +37,7 @@ export type PullRequestAutoFixDecision =
       readonly type: "update";
       readonly status: "watching";
       readonly attempts: number;
+      readonly forgetHandledHead?: true;
     }
   | {
       readonly type: "fix";
@@ -45,6 +47,7 @@ export type PullRequestAutoFixDecision =
       readonly feedback?: {
         readonly findings: ReadonlyArray<PullRequestReviewFinding>;
         readonly ciFailed: boolean;
+        readonly ciSentForHead: boolean;
       };
     };
 
@@ -94,6 +97,7 @@ interface Situation {
   readonly review: HubWorkerReviewContext | undefined;
   readonly headSha: string;
   readonly pushedSinceLastFix: boolean;
+  readonly ciSentForHead: boolean;
   readonly checks: "none" | "pending" | "passed" | "failed";
   readonly findings: ReadonlyArray<PullRequestReviewFinding>;
   readonly fixTurnSettled: boolean;
@@ -137,7 +141,9 @@ function decideUnlessNewWork(situation: Situation): PullRequestAutoFixDecision |
   if (fixing && !pushedSinceLastFix && (hasFeedback || review?.currentFixIsFeedbackOnly)) {
     if (!fixTurnSettled) return { type: "wait" };
     const endedWithoutPushAfterDecliningFeedback = !hasFeedback;
-    if (endedWithoutPushAfterDecliningFeedback) return keepWatching;
+    if (endedWithoutPushAfterDecliningFeedback) {
+      return situation.ciSentForHead ? keepWatching : { ...keepWatching, forgetHandledHead: true };
+    }
   }
   if (hasFeedback) return null;
   if (checks === "passed") return decideOnPassedChecks(situation);
@@ -164,13 +170,14 @@ function decideFix(input: DecideInput, situation: Situation): PullRequestAutoFix
   }
   const onBranch = checkout.branch === headBranch;
   if (!onBranch && !checkout.clean) return { type: "wait" };
-  const ciFailed = situation.checks === "failed" && situation.pushedSinceLastFix;
+  const ciFailed = situation.checks === "failed" && !situation.ciSentForHead;
+  const ciSentForHead = ciFailed || situation.ciSentForHead;
   return {
     type: "fix",
     headSha,
     attempt: askedByAnotherPerson ? 1 : state.attempts + 1,
     switchBranch: onBranch ? null : { to: headBranch, returnBranch: checkout.branch },
-    ...(findings.length > 0 ? { feedback: { findings, ciFailed } } : {}),
+    ...(findings.length > 0 ? { feedback: { findings, ciFailed, ciSentForHead } } : {}),
   };
 }
 
@@ -186,12 +193,16 @@ export function decidePullRequestAutoFix(input: DecideInput): PullRequestAutoFix
     return { type: "wait" };
   }
   const checks = summarizeChecks(pullRequest.checks);
+  const pushedSinceLastFix = pullRequest.headSha !== state.lastHandledHeadSha;
+  const headWasHandledForFeedbackOnly =
+    review?.currentFixIsFeedbackOnly === true && !review.currentFixFollowsSentCi;
   const situation: Situation = {
     state,
     thread,
     review,
     headSha: pullRequest.headSha,
-    pushedSinceLastFix: pullRequest.headSha !== state.lastHandledHeadSha,
+    pushedSinceLastFix,
+    ciSentForHead: !pushedSinceLastFix && !headWasHandledForFeedbackOnly,
     checks,
     findings: checks === "pending" ? [] : (review?.findings ?? []),
     fixTurnSettled: hasFixTurnOutlastedHeadPropagation(thread, state.updatedAt, input.now),
