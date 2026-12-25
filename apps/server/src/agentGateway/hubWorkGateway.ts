@@ -437,6 +437,12 @@ export function makeHubWorkGateway(dependencies: {
           properties: {
             workItemId: { type: "string" },
             expectedRevision: { type: "integer", minimum: 0 },
+            outcome: {
+              type: "string",
+              enum: ["completed", "failed"],
+              description:
+                "Report the final task outcome only after checking the work. Dependent tasks wait for a completed result and a successful turn.",
+            },
             summary: { type: "string", maxLength: 2000 },
             steps: {
               type: "array",
@@ -461,6 +467,9 @@ export function makeHubWorkGateway(dependencies: {
       handler: (args, context) =>
         Effect.gen(function* () {
           const progress = yield* Schema.decodeUnknownEffect(HubWorkProgress)({
+            ...(args.outcome !== undefined
+              ? { result: { turnId: context.callerTurnId, outcome: args.outcome } }
+              : {}),
             revision: args.expectedRevision,
             steps: args.steps,
             ...(args.summary !== undefined ? { summary: args.summary } : {}),
@@ -470,6 +479,7 @@ export function makeHubWorkGateway(dependencies: {
             workItemId: readStringArg(args, "workItemId", { required: true })!,
             expectedRevision: progress.revision,
             steps: progress.steps,
+            ...(progress.result ? { result: progress.result } : {}),
             ...(progress.summary !== undefined ? { summary: progress.summary } : {}),
           });
           return mcpToolResultJson(hubWorkItem(result));

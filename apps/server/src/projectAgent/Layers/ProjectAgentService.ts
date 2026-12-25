@@ -1088,6 +1088,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
     });
 
   const inspectManagedWorkerHealth = (input: {
+    readonly recoveryLimit: number;
     readonly worker: ProjectManagedWorker;
     readonly shell: Option.Option<OrchestrationThreadShell>;
     readonly liveWorkerThreadIds: ReadonlySet<string> | null;
@@ -1098,6 +1099,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const nowIso = new Date(nowMs).toISOString();
       const serviceError = toServiceError("Failed to update managed worker health state.");
       let rowStamp = worker.updatedAt;
+      let updated = worker;
       // Health writes CAS on rowStamp; on a miss re-read once and merge only ladder-owned fields so concurrent writes survive.
       const persistWorkerUpdate = (next: ProjectManagedWorker) =>
         Effect.gen(function* () {
@@ -1111,7 +1113,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
           const fresh = yield* repository
             .findManagedWorkerByThread(worker.threadId)
             .pipe(Effect.mapError(serviceError));
-          if (Option.isNone(fresh)) return false;
+          if (
+            Option.isNone(fresh) ||
+            fresh.value.activeTurnCommandId !== worker.activeTurnCommandId ||
+            fresh.value.settleOutcome !== worker.settleOutcome ||
+            fresh.value.recoveriesUsed !== updated.recoveriesUsed ||
+            fresh.value.needsYou !== updated.needsYou
+          )
+            return false;
           const merged: ProjectManagedWorker = {
             ...fresh.value,
             stuckKind: next.stuckKind,
@@ -1137,22 +1146,24 @@ export const makeProjectAgentService = Effect.gen(function* () {
           }
           return false;
         });
-      let updated = worker;
-      // Claim the step before dispatching so the async recordWorkerTurnRequest rewrite cannot drop it; a failed dispatch rolls back.
       const claimLadderStep = (
         patch: Partial<ProjectManagedWorker>,
         dispatch: Effect.Effect<boolean, ProjectAgentServiceError>,
       ) =>
         Effect.gen(function* () {
+          if (Option.isSome(hubWorkRepository)) {
+            const task = yield* hubWorkRepository.value
+              .findByWorker(worker.threadId)
+              .pipe(Effect.mapError(serviceError));
+            if (task && (!task.slotHeld || task.state !== "working")) return false;
+          }
           const claimed: ProjectManagedWorker = { ...updated, ...patch, updatedAt: nowIso };
-          const previous = updated;
           if (!(yield* persistWorkerUpdate(claimed))) return false;
-          const dispatched = yield* dispatch;
-          if (!dispatched) {
-            yield* persistWorkerUpdate(previous);
+          updated = claimed;
+          if (!(yield* dispatch)) {
+            yield* latchNeedsYou(`dispatch:${claimed.recoveriesUsed}`);
             return false;
           }
-          updated = claimed;
           return true;
         });
       const ingestHealthEvent = (
@@ -1231,6 +1242,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         return;
       }
       const shell = input.shell.value;
+      if (shell.archivedAt !== null) return;
       const sessionStatus = shell.session?.status ?? null;
       const completedTurn = yield* completedNonGitTurn(shell);
       if (completedTurn) {
@@ -1378,6 +1390,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
 
       const turnStarted =
         shell.session?.activeTurnId != null || shell.latestTurn?.startedAt != null;
+      if (
+        !turnStarted &&
+        (updated.needsYou || shell.hasPendingApprovals || shell.hasPendingUserInput)
+      )
+        return;
       if (!turnStarted && nowMs - Date.parse(worker.createdAt) > WORKER_NEVER_STARTED_MS) {
         // An accepted user Retry may still be starting on an old worker.
         if (updated.activeTurnOrigin === "user") return;
@@ -1396,7 +1413,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             );
           }
         }
-        if (updated.recoveriesUsed >= WORKER_RECOVERY_MAX_ATTEMPTS) {
+        if (updated.recoveriesUsed >= input.recoveryLimit) {
           yield* latchNeedsYou(`never-started:${worker.createdAt}`);
         } else if (
           updated.nudgeAt === null ||
@@ -1492,8 +1509,12 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 "worker.tool-overtime",
               );
               if (updated.nudgeAt !== oldestTool.startedAt) {
+                if (updated.recoveriesUsed >= input.recoveryLimit) {
+                  yield* latchNeedsYou(`tool-overtime:${oldestTool.startedAt}`);
+                  return;
+                }
                 yield* claimLadderStep(
-                  { nudgeAt: oldestTool.startedAt },
+                  { nudgeAt: oldestTool.startedAt, recoveriesUsed: updated.recoveriesUsed + 1 },
                   dispatchRecovery(nudgeCommand("tool-overtime-nudge")),
                 );
               }
@@ -1547,7 +1568,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
               }
               if (updated.recoveryEpisode === lastActivity) {
                 if (updated.recoveryStep === 0) {
-                  if (updated.recoveriesUsed >= WORKER_RECOVERY_MAX_ATTEMPTS) {
+                  if (updated.recoveriesUsed >= input.recoveryLimit) {
                     yield* latchNeedsYou(`silent:${lastActivity}`);
                   } else {
                     // The nudge counts against the cap so a provider that merely echoes it cannot loop forever.
@@ -1571,7 +1592,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                   updated.nudgeAt !== null &&
                   nowMs - Date.parse(updated.nudgeAt) > WORKER_RECOVERY_REDELIVER_DELAY_MS
                 ) {
-                  if (updated.recoveriesUsed >= WORKER_RECOVERY_MAX_ATTEMPTS) {
+                  if (updated.recoveriesUsed >= input.recoveryLimit) {
                     yield* latchNeedsYou(`silent:${lastActivity}`);
                   } else {
                     const command = redispatchCommand("redispatch");
@@ -1621,7 +1642,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                     updatedAt: nowIso,
                   };
                   if (yield* persistWorkerUpdate(claimed)) updated = claimed;
-                  if (updated.recoveriesUsed >= WORKER_RECOVERY_MAX_ATTEMPTS) {
+                  if (updated.recoveriesUsed >= input.recoveryLimit) {
                     yield* latchNeedsYou(`silent:${lastActivity}`);
                   }
                 }
@@ -7031,7 +7052,15 @@ export const makeProjectAgentService = Effect.gen(function* () {
             const worker = workerByThread.get(threadId);
             if (worker !== undefined) {
               if (pendingLiveWorkerRetries.has(threadId)) continue;
-              yield* inspectManagedWorkerHealth({ worker, shell, liveWorkerThreadIds }).pipe(
+              yield* inspectManagedWorkerHealth({
+                worker,
+                shell,
+                liveWorkerThreadIds,
+                recoveryLimit: Math.min(
+                  config.limits.maxRepairRoundsPerTask,
+                  WORKER_RECOVERY_MAX_ATTEMPTS,
+                ),
+              }).pipe(
                 Effect.catch((error) =>
                   Effect.logWarning("failed to inspect Hub worker", {
                     projectId: config.projectId,

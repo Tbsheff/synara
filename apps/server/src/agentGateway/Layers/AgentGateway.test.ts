@@ -105,6 +105,8 @@ import { SwarmRepository } from "../../persistence/Services/SwarmRepository.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
+import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ManagedAttachmentRepositoryLive } from "../../persistence/Layers/ManagedAttachments.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationEventDeliveryRepository } from "../../persistence/Services/OrchestrationEventDeliveries.ts";
@@ -446,6 +448,10 @@ function makeHarnessLayer(
     readonly slowThreadDetailId?: ThreadIdType;
     readonly projectionTurns?: ProjectionTurnRepositoryShape;
     readonly hubCoordinator?: boolean;
+    readonly hubRepositories?: {
+      readonly work: (typeof HubWorkRepository)["Service"];
+      readonly projectAgent: (typeof ProjectAgentRepository)["Service"];
+    };
     readonly dispatch?: (typeof OrchestrationEngineService)["Service"]["dispatch"];
     readonly commandReceipts?: (typeof OrchestrationCommandReceiptRepository)["Service"];
     readonly swarms?: (typeof SwarmRepository)["Service"];
@@ -1522,8 +1528,12 @@ function makeHarnessLayer(
     Layer.provide(
       options.hubCoordinator
         ? Layer.mergeAll(
-            HubWorkRepositoryLive,
-            ProjectAgentRepositoryLive,
+            options.hubRepositories
+              ? Layer.succeed(HubWorkRepository, options.hubRepositories.work)
+              : HubWorkRepositoryLive,
+            options.hubRepositories
+              ? Layer.succeed(ProjectAgentRepository, options.hubRepositories.projectAgent)
+              : ProjectAgentRepositoryLive,
             ManagedAttachmentRepositoryLive,
           ).pipe(Layer.provide(SqlitePersistenceMemory))
         : Layer.empty,
@@ -5686,6 +5696,129 @@ describe("AgentGateway", () => {
       }).pipe(Effect.provide(engineLayer));
     },
   );
+
+  it.effect("sends a follow-up to the worker that owns the Hub work ID", () => {
+    const sourceId = MessageId.makeUnsafe("human-follow-up");
+    const parent = makeThreadShell("thread-parent");
+    const source = {
+      id: sourceId,
+      role: "user" as const,
+      text: "Also cover the empty state",
+      attachments: [],
+      turnId: null,
+      streaming: false,
+      source: "native" as const,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    return Effect.gen(function* () {
+      const work = yield* HubWorkRepository;
+      const projectAgent = yield* ProjectAgentRepository;
+      yield* projectAgent.saveConfig(
+        {
+          projectId: PROJECT_ID,
+          coordinatorThreadId: parent.id,
+          coordinatorName: "Hub",
+          coordinatorModelSelection: { provider: "codex", model: "gpt-5.5" },
+          limits: {
+            maxConcurrentWorkers: 1,
+            maxNewWorkersPerTurn: 8,
+            maxWorkerCreationsPerGoal: 40,
+            maxAutomaticContinuationsPerGoal: 20,
+            maxRepairRoundsPerTask: 2,
+          },
+          captureEnabled: true,
+          enabled: true,
+          automationId: null,
+          revision: 1,
+          createdAt: NOW,
+          updatedAt: NOW,
+          disabledAt: null,
+          pausedAt: null,
+          archivedAt: null,
+        },
+        null,
+      );
+      const item = (id: string, workerThreadId: string | null) => ({
+        id,
+        projectId: PROJECT_ID,
+        targetProjectId: PROJECT_ID,
+        sourceThreadId: parent.id,
+        sourceMessageId: null,
+        title: id,
+        workerThreadId: workerThreadId ? ThreadId.makeUnsafe(workerThreadId) : null,
+        state: workerThreadId ? ("completed" as const) : ("queued" as const),
+        queueReason: null,
+        resultSummary: null,
+        progress: null,
+        requestId: "request",
+        scopeKey: "scope",
+        fingerprint: "plan",
+        taskIndex: workerThreadId ? 0 : 1,
+        creationSpec: {
+          prompt: id,
+          target: { provider: "codex" as const, model: "gpt-5.5" },
+        },
+        sourceMessages: [],
+        slotHeld: false,
+        admittedAt: null,
+        admissionCommandId: null,
+        admissionMessageId: null,
+        admissionPreviousState: null,
+        admissionPreviousSlotHeld: false,
+        revision: 0,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      yield* work.submit({
+        projectId: PROJECT_ID,
+        requestId: "request",
+        scopeKey: "scope",
+        fingerprint: "plan",
+        records: [item("hub-work:done", "thread-child"), item("hub-work:queued", null)],
+      });
+      const { gatewayLayer, makeHarness } = makeHarnessLayer(
+        [parent, makeThreadShell("thread-child"), makeThreadShell("thread-other")],
+        [],
+        {
+          hubCoordinator: true,
+          hubRepositories: { work, projectAgent },
+          threadDetails: new Map([
+            [parent.id, { ...makeThreadDetail(parent), messages: [source] }],
+          ]),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        const send = (threadId: string) =>
+          harness.callTool({
+            token: "token-parent",
+            name: "synara_send_message",
+            args: { threadId, message: "Cover the empty state", contextMessageIds: [sourceId] },
+          });
+        const sent = yield* send("hub-work:done");
+        assert.isFalse(isToolError(sent.result), toolErrorText(sent.result));
+        assert.equal(toolResultJson(sent.result).threadId, "thread-child");
+        assert.deepEqual(
+          harness.dispatched.map((command) =>
+            command.type === "thread.turn.start" ? command.threadId : command.type,
+          ),
+          ["thread-child"],
+        );
+        const queued = yield* send("hub-work:queued");
+        assert.include(toolErrorText(queued.result), "Do not duplicate it");
+        const unknown = yield* send("hub-work:unknown");
+        assert.include(toolErrorText(unknown.result), "Task not found in this Hub");
+        assert.lengthOf(harness.dispatched, 1);
+      }).pipe(Effect.provide(gatewayLayer));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HubWorkRepositoryLive, ProjectAgentRepositoryLive).pipe(
+          Layer.provide(SqlitePersistenceMemory),
+        ),
+      ),
+    );
+  });
 
   it.effect("steers a running natively-steerable thread when no mode is given", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer([
