@@ -13,7 +13,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { IconButton } from "~/components/ui/icon-button";
 import { useTranslation } from "~/i18n";
-import { XIcon } from "~/lib/icons";
+import { CircleAlertIcon, XIcon } from "~/lib/icons";
 
 import type { LibraryUploadResolution, useLibraryUpload } from "./useLibraryUpload";
 
@@ -24,37 +24,50 @@ export function LibraryUploadStatus({ upload }: { upload: ReturnType<typeof useL
   return (
     <>
       {progress || checking ? (
-        <div className="flex items-center gap-2 px-3 pb-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <p className="truncate text-ui-sm tabular-nums text-muted-foreground" role="status">
+        <div
+          data-tone="quiet"
+          className="hub-card mx-3 mb-2 flex flex-col gap-1.5 rounded-xl px-3 py-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className="min-w-0 truncate text-ui-xs font-medium tabular-nums text-foreground"
+              role="status"
+            >
               {progress
                 ? t("workspace:libraryUploading", { done: progress.done, total: progress.total })
                 : t("workspace:libraryUploadChecking")}
             </p>
             {progress ? (
-              <UsageProgressTrack
-                label={t("workspace:libraryUploading", {
-                  done: progress.done,
-                  total: progress.total,
-                })}
-                remainingPercent={(progress.done / progress.total) * 100}
-                className="h-1"
-                fillClassName="bg-primary motion-reduce:transition-none"
-                markerClassName=""
-              />
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="-mr-1.5 h-5 px-1.5"
+                onClick={upload.stop}
+              >
+                {t("workspace:libraryUploadStop")}
+              </Button>
             ) : null}
           </div>
           {progress ? (
-            <Button type="button" size="xs" variant="ghost" onClick={upload.stop}>
-              {t("workspace:libraryUploadStop")}
-            </Button>
+            <UsageProgressTrack
+              label={t("workspace:libraryUploading", {
+                done: progress.done,
+                total: progress.total,
+              })}
+              remainingPercent={(progress.done / progress.total) * 100}
+              className="h-1.5"
+              fillClassName="bg-primary motion-reduce:transition-none"
+              markerClassName=""
+            />
           ) : null}
         </div>
       ) : null}
       {upload.message ? (
-        <div className="flex items-start gap-1 px-3 pb-2">
+        <div className="mx-3 mb-2 flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-destructive">
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <p
-            className="min-w-0 flex-1 text-pretty text-ui-sm text-destructive wrap-anywhere"
+            className="min-w-0 flex-1 text-pretty text-ui-xs leading-snug wrap-anywhere"
             role="alert"
           >
             {upload.message}
@@ -62,6 +75,7 @@ export function LibraryUploadStatus({ upload }: { upload: ReturnType<typeof useL
           <IconButton
             type="button"
             label={t("workspace:libraryUploadDismiss")}
+            className="-mt-0.5 -mr-1.5 size-5 shrink-0 text-destructive/80 hover:text-destructive sm:size-5"
             onClick={upload.dismissMessage}
           >
             <XIcon className="size-3" />

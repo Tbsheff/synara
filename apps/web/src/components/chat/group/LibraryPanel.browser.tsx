@@ -571,4 +571,27 @@ describe("LibraryPanel", () => {
       .toBeVisible();
     expect(page.getByText("Artifacts", { exact: true }).query()).toBeNull();
   });
+
+  it("clears a no-match search and exits history on Escape without browse controls", async () => {
+    harness.rootEntries = [fileEntry("plan.md")];
+    const { container } = await renderPanel();
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Search library" }).click();
+    const search = container.querySelector("input:not([type=file])")!;
+    await page.elementLocator(search).fill("missing-item");
+    await expect.element(page.getByText("No files match.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).nth(1).click();
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Filter and view" }).click();
+    await page.getByRole("menuitem", { name: "Library history" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Back to library from history" }))
+      .toBeVisible();
+    expect(page.getByRole("button", { name: "Search library" }).query()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+  });
 });

@@ -3,8 +3,8 @@ import type { LibraryCommit } from "@synara/contracts";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { Button } from "~/components/ui/button";
 import { useTranslation } from "~/i18n";
-import { ArrowLeftIcon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
+import { cn } from "~/lib/utils";
 
 function deletedPathFromCommitMessage(message: string): string | null {
   return message.startsWith("Delete ") ? message.slice("Delete ".length) : null;
@@ -14,33 +14,17 @@ export function LibraryHistoryView({
   path,
   commits,
   busy,
-  onBack,
   onRestore,
 }: {
   readonly path: string | null;
   readonly commits: readonly LibraryCommit[] | null;
   readonly busy: boolean;
-  readonly onBack: () => void;
   readonly onRestore: (path: string, sha: string) => void;
 }) {
   const { t, formatLocale } = useTranslation();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center px-2 pb-1">
-        <button
-          type="button"
-          aria-label={t("workspace:backToLibraryFromHistory")}
-          title={t("workspace:backToLibrary")}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-ui-sm text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          onClick={onBack}
-        >
-          <ArrowLeftIcon className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate" title={path ?? t("chat:library")}>
-            {path === null ? t("workspace:history") : t("workspace:history2", { value0: path })}
-          </span>
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
         {commits === null ? (
           <PanelStateMessage density="compact" fill="flex">
             <p>{t("workspace:loadingHistory")}</p>
@@ -59,22 +43,36 @@ export function LibraryHistoryView({
               return (
                 <li
                   key={commit.sha}
-                  className="flex items-center gap-1.5 rounded-md px-2 py-1 text-ui"
+                  className="flex items-center gap-2.5 rounded-lg px-2 py-2 text-ui transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)]"
                 >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      index === 0 ? "bg-foreground/70" : "bg-muted-foreground/40",
+                    )}
+                  />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-foreground" title={commit.message}>
+                    <p
+                      className="truncate text-ui-sm font-medium leading-snug text-foreground"
+                      title={commit.message}
+                    >
                       {commit.message}
                     </p>
-                    <p className="text-ui-xs text-muted-foreground">
-                      {commit.sha.slice(0, 7)} ·{" "}
-                      {formatRelativeTime(commit.at, undefined, formatLocale)}
+                    <p className="mt-0.5 flex items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                      <span className="font-mono">{commit.sha.slice(0, 7)}</span>
+                      <span aria-hidden>·</span>
+                      <time dateTime={commit.at} className="tabular-nums">
+                        {formatRelativeTime(commit.at, undefined, formatLocale)}
+                      </time>
                     </p>
                   </div>
                   {restorePath !== null && restoreSha !== undefined ? (
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="outline"
+                      className="shrink-0"
                       disabled={busy}
                       onClick={() => onRestore(restorePath, restoreSha)}
                     >
