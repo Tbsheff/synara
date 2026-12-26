@@ -174,8 +174,12 @@ function LibraryHeaderSearchBar(props: {
           value={props.query}
           onChange={(event) => props.onQueryChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) {
+              return;
+            }
+            event.preventDefault();
             event.stopPropagation();
+            event.nativeEvent.stopPropagation();
             props.onClose();
           }}
           maxLength={256}

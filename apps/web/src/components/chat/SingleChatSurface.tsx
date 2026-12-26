@@ -1198,6 +1198,9 @@ export function SingleChatSurface(props: {
         replace: true,
         search: (previous) => ({ ...previous, hubWorker: undefined }),
       });
+      if (hubProjectId !== null) {
+        requestComposerFocus(props.threadId);
+      }
     },
     [
       hubProjectId,

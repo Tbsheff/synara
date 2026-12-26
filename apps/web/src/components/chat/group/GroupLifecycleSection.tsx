@@ -29,12 +29,12 @@ export function GroupLifecycleSection(props: {
   const archived = config.archivedAt != null;
   const busy = agent.busy;
 
-  const run = async (work: () => Promise<unknown>) => {
+  const run = async (work: () => Promise<unknown>, errorTitle: string) => {
     const result = await work();
     if (result === null || result === false) {
       toastManager.add({
         type: "error",
-        title: t("workspace:hubSettingsCouldNotSave"),
+        title: errorTitle,
         description: agent.readError() ?? t("common:proposedPlan_unknownError"),
       });
     }
@@ -58,10 +58,12 @@ export function GroupLifecycleSection(props: {
                 size="sm"
                 disabled={busy || archived}
                 onClick={() =>
-                  void run(() =>
-                    paused
-                      ? agent.resumeGroup(config.projectId)
-                      : agent.pauseGroup(config.projectId),
+                  void run(
+                    () =>
+                      paused
+                        ? agent.resumeGroup(config.projectId)
+                        : agent.pauseGroup(config.projectId),
+                    t(paused ? "workspace:hubResumeFailed" : "workspace:hubPauseFailed"),
                   )
                 }
               >
@@ -78,7 +80,12 @@ export function GroupLifecycleSection(props: {
                 variant="outline"
                 size="sm"
                 disabled={busy || paused || archived}
-                onClick={() => void run(() => agent.restartCoordinator(config.projectId))}
+                onClick={() =>
+                  void run(
+                    () => agent.restartCoordinator(config.projectId),
+                    t("workspace:hubRestartCoordinatorFailed"),
+                  )
+                }
               >
                 {t("common:restart")}
               </Button>
@@ -93,7 +100,12 @@ export function GroupLifecycleSection(props: {
                 variant="outline"
                 size="sm"
                 disabled={busy || archived}
-                onClick={() => void run(() => agent.archiveGroup(config.projectId))}
+                onClick={() =>
+                  void run(
+                    () => agent.archiveGroup(config.projectId),
+                    t("workspace:hubArchiveFailed"),
+                  )
+                }
               >
                 {t("workspace:detail_archive")}
               </Button>

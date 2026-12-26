@@ -37,7 +37,7 @@ const UNIFIED_ACTIVE_INDICATOR_CLASS =
   "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
 
 const TOOL_TAB_CLOSE_BUTTON_CLASS =
-  "relative inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
+  "relative inline-flex size-4 @[360px]/docktabs:size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 export interface UnifiedRightDockToolTab {
   readonly key: string;
@@ -75,7 +75,7 @@ function UnifiedToolTabIcon({
   readonly isDragging: boolean;
 }) {
   return (
-    <span className="relative hidden size-3.5 shrink-0 items-center justify-center @[340px]/docktabs:flex">
+    <span className="relative hidden size-3.5 shrink-0 items-center justify-center @[360px]/docktabs:flex">
       <span
         className={cn(
           "flex items-center justify-center transition-opacity duration-150",
@@ -141,7 +141,7 @@ function UnifiedToolTabItem({
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(
-        "group/dock-tab relative flex h-full max-w-full shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]",
+        "group/dock-tab relative flex h-full max-w-full shrink-0 items-center gap-0 @[360px]/docktabs:gap-0.5 [-webkit-app-region:no-drag]",
         isDragging && "z-10",
       )}
       {...middleClickCloseHandlers(tab.onClose)}
@@ -157,7 +157,7 @@ function UnifiedToolTabItem({
           tab.onSelect?.();
         }}
         className={cn(
-          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] before:pointer-events-none before:absolute before:-inset-x-1 before:inset-y-1.5 before:rounded-md before:content-[''] focus-visible:outline-hidden focus-visible:before:ring-1 focus-visible:before:ring-ring",
+          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink cursor-pointer items-center gap-1.5 whitespace-nowrap px-0 text-ui-sm @[360px]/docktabs:px-0.5 @[360px]/docktabs:text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] before:pointer-events-none before:absolute before:-inset-x-1 before:inset-y-1.5 before:rounded-md before:content-[''] focus-visible:outline-hidden focus-visible:before:ring-1 focus-visible:before:ring-ring",
           active
             ? "font-medium text-foreground"
             : "font-normal text-muted-foreground hover:text-foreground",
@@ -250,7 +250,7 @@ function UnifiedHiddenToolTabsMenu({
               value1: hiddenToolTabs.length === 1 ? t("computer:tab") : t("chat:tabs"),
             })}
             title={t("chat:showHiddenTabs")}
-            className="!h-7 shrink-0 self-center gap-0.5 rounded-lg squircle px-1.5 text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none hover:text-foreground motion-safe:active:not-disabled:scale-[0.96]"
+            className="!h-7 shrink-0 self-center gap-0.5 rounded-lg squircle px-1 @[360px]/docktabs:px-1.5 text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none hover:text-foreground motion-safe:active:not-disabled:scale-[0.96]"
           />
         }
       >
@@ -464,7 +464,7 @@ export function UnifiedRightDockTabBar({
     toolTabCount > 0 ? (
       <SurfaceTabStrip
         activeKey={activeToolTabKey}
-        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-2.5 [--scroll-fade-size:1rem]"
+        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-2.5 [--scroll-fade-s-size:0px] [--scroll-fade-e-size:0px] @[360px]/docktabs:[--scroll-fade-e-size:0.75rem]"
       >
         {toolTabNodes}
       </SurfaceTabStrip>
@@ -474,15 +474,16 @@ export function UnifiedRightDockTabBar({
     <nav
       ref={navRef}
       aria-label={t("chat:openPanels")}
-      className="@container/docktabs flex h-full min-w-0 flex-1 items-stretch gap-1 @[340px]/docktabs:gap-1.5"
+      className="@container/docktabs flex h-full min-w-0 flex-1 items-stretch gap-0.5 @[360px]/docktabs:gap-1.5"
     >
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className="flex h-full min-w-0 flex-initial items-stretch gap-1.5 @[340px]/docktabs:gap-2.5"
+        className="flex h-full min-w-0 flex-initial items-stretch gap-1 @[360px]/docktabs:gap-2.5"
       >
         <HubPinnedTabs
           activeTab={activePinnedTab}
+          compactNarrow={toolTabCount > 0}
           threadsTestId="hub-panel-tab-threads"
           contextTestId="hub-panel-tab-context"
           threadCount={threadCount}
@@ -530,7 +531,7 @@ export function UnifiedRightDockTabBar({
         activeToolTabKey={activeToolTabKey}
       />
       {trailing ? (
-        <div className="flex shrink-0 items-center self-center @[340px]/docktabs:ms-0.5">
+        <div className="flex shrink-0 items-center self-center @[360px]/docktabs:ms-0.5">
           {trailing}
         </div>
       ) : null}

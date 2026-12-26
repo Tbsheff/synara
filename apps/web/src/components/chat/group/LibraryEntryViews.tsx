@@ -104,8 +104,10 @@ function EntryRenameInput(props: LibraryEntryViewProps) {
         onKeyDown={(event) => {
           const imeOwnsEnter = event.nativeEvent.isComposing;
           if (event.key === "Enter" && !imeOwnsEnter) props.onRenameCommit();
-          if (event.key === "Escape") {
+          if (event.key === "Escape" && !event.defaultPrevented && !imeOwnsEnter) {
+            event.preventDefault();
             event.stopPropagation();
+            event.nativeEvent.stopPropagation();
             props.onRenameCancel();
           }
         }}

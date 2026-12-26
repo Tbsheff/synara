@@ -40,11 +40,14 @@ const GLYPH_SHAPES: Record<GroupThreadSectionId, React.ReactNode> = {
 
 export function HubThreadStateGlyph({
   state,
+  errored,
   className,
 }: {
   readonly state: GroupThreadSectionId;
+  readonly errored?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
+  const showError = errored === true && state === "waiting";
   return (
     <svg
       viewBox="0 0 16 16"
@@ -55,9 +58,10 @@ export function HubThreadStateGlyph({
       strokeLinejoin="round"
       aria-hidden
       data-hub-thread-state={state}
+      data-hub-thread-errored={showError ? "true" : undefined}
       className={cn(
         "size-4 shrink-0",
-        resolveHubThreadStatusBadge(state).toneClassName,
+        showError ? "text-status-failure" : resolveHubThreadStatusBadge(state).toneClassName,
         state === "working" && "motion-safe:animate-spin",
         className,
       )}

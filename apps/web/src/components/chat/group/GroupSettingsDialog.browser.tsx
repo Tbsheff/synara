@@ -65,6 +65,8 @@ const api = vi.hoisted(() => {
       unlinkProject: vi.fn(),
       pauseGroup: vi.fn(),
       resumeGroup: vi.fn(),
+      restartCoordinator: vi.fn(),
+      archiveGroup: vi.fn(),
       deleteGroup: vi.fn(async () => ({
         deletedProjectId: "project-group-1",
         libraryLeftOnDiskPath: null,
@@ -93,6 +95,7 @@ vi.mock("~/components/PluginLibrary", () => ({
 }));
 
 import { makeProject } from "~/storeTestFixtures";
+import { toastManager } from "~/components/ui/toast";
 import { useStore } from "~/store";
 
 import { GroupSettingsDialog } from "./GroupSettingsDialog";
@@ -686,5 +689,34 @@ describe("GroupSettingsDialog", () => {
     await deleteButton.click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await expect.element(deleteButton).toHaveFocus();
+  });
+
+  it("names the failing lifecycle action in error toasts instead of a generic save title", async () => {
+    const toastAdd = vi.spyOn(toastManager, "add");
+    api.projectAgent.pauseGroup.mockRejectedValueOnce(new Error("pause failed"));
+    api.projectAgent.restartCoordinator.mockRejectedValueOnce(new Error("restart failed"));
+    api.projectAgent.archiveGroup.mockRejectedValueOnce(new Error("archive failed"));
+    await renderDialog({ initialSection: "advanced" });
+
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not pause the hub" }),
+      ),
+    );
+
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not restart the coordinator" }),
+      ),
+    );
+
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not archive the hub" }),
+      ),
+    );
   });
 });

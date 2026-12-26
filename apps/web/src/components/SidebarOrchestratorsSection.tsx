@@ -54,6 +54,7 @@ function openMateContextMenu(input: {
     readonly open: string;
     readonly edit: string;
     readonly stop: string;
+    readonly manage: string;
   };
   readonly onOpen: () => void;
   readonly onEdit?: (() => void) | undefined;
@@ -79,7 +80,7 @@ function openMateContextMenu(input: {
       ? [
           {
             id: "manage" as const,
-            label: "Manage mates",
+            label: input.labels.manage,
             separatorBefore: true,
           },
         ]
@@ -211,6 +212,7 @@ export function SidebarOrchestratorsSection({
         open: t("mates:open"),
         edit: t("matesEditor:edit"),
         stop: t("mates:stop"),
+        manage: t("workspace:manageMates"),
       },
       onOpen: () => openRow(row),
       onEdit: onEditMate ? () => onEditMate(row.id) : undefined,
@@ -243,14 +245,14 @@ export function SidebarOrchestratorsSection({
             SIDEBAR_SECTION_LABEL_CLASS_NAME,
           )}
         >
-          <span className="truncate">Orchestrators</span>
+          <span className="truncate">{t("workspace:sidebarOrchestrators")}</span>
         </div>
         <SidebarSectionToolbar placement="overlay" forceVisible={createMenuOpen}>
           {onManageMates ? (
             <SidebarIconButton
               icon={SettingsIcon}
-              label="Manage mates"
-              tooltip="Manage mates"
+              label={t("workspace:manageMates")}
+              tooltip={t("workspace:manageMates")}
               tooltipSide="bottom"
               className={cn(
                 rows.length > 0 &&
@@ -265,8 +267,8 @@ export function SidebarOrchestratorsSection({
               <SidebarIconButton
                 render={<MenuTrigger />}
                 icon={AddPlusIcon}
-                label="New orchestrator"
-                tooltip="New orchestrator"
+                label={t("workspace:newOrchestrator")}
+                tooltip={t("workspace:newOrchestrator")}
                 tooltipSide="bottom"
                 className="text-muted-foreground hover:text-foreground"
               />

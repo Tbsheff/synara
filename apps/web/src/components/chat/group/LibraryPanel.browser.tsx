@@ -594,4 +594,30 @@ describe("LibraryPanel", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
   });
+
+  it("handles one Escape at a time when a menu is open or an outer listener watches Escape", async () => {
+    harness.rootEntries = [fileEntry("plan.md")];
+    const outerEscape = vi.fn();
+    const onOuterKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) outerEscape();
+    };
+    window.addEventListener("keydown", onOuterKeyDown);
+    try {
+      await renderPanel();
+      await page.getByRole("button", { name: "Filter and view" }).click();
+      await page.getByRole("menuitem", { name: "Library history" }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Back to library from history" }))
+        .toBeVisible();
+
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+      expect(outerEscape).not.toHaveBeenCalled();
+
+      await userEvent.keyboard("{Escape}");
+      expect(outerEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", onOuterKeyDown);
+    }
+  });
 });

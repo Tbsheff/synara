@@ -1,6 +1,6 @@
 import "../index.css";
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -213,5 +213,25 @@ describe("Hub cards in the coordinator chat", () => {
     );
     await expect.element(page.getByText("Repair sign-in.")).toBeVisible();
     await expect.element(recommend).not.toBeInTheDocument();
+  });
+
+  it("returns focus to the coordinator composer when closing the worker pane from the outer Threads tab", async () => {
+    const server = createHubServer({
+      messages: [hubMessage("welcome", "assistant", "Worker started.")],
+      worker: workerQuestionThread(),
+    });
+    await openHubChat(server, [1500, 900]);
+    await decisions().getByRole("button", { name: "Repair the sign-in redirect" }).click();
+    await expect.element(page.getByRole("button", { name: "Back to threads" })).toBeVisible();
+
+    await page.getByTestId("hub-panel-tab-threads").click();
+    await expect
+      .element(page.getByRole("button", { name: "Back to threads" }))
+      .not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      const active = document.activeElement;
+      expect(active?.closest('[data-testid="composer-editor"]')).not.toBeNull();
+      expect(active?.closest("[data-right-dock-content]")).toBeNull();
+    });
   });
 });

@@ -105,7 +105,7 @@ function GroupSettingsSaveStatus(props: {
   }
   if (props.recentlySaved && !props.hasError) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+      <span className="inline-flex items-center gap-1.5 text-status-success">
         <CheckIcon className="size-3.5" aria-hidden />
         {t("workspace:saved")}
       </span>
@@ -144,9 +144,9 @@ function GroupSettingsDialogHeader(props: {
         )}
         <DialogTitle className="min-w-0 truncate">{props.title}</DialogTitle>
         {props.paused ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-ui-xs font-medium text-amber-600 dark:text-amber-400">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-status-waiting/30 bg-status-waiting/10 px-1.5 py-0.5 text-ui-xs font-medium text-status-waiting">
             <PauseIcon className="size-3" aria-hidden />
-            {t("workspace:thisHubIsPaused")}
+            {t("workspace:hubPaused")}
           </span>
         ) : null}
       </div>

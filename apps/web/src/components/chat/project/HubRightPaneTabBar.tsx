@@ -57,11 +57,60 @@ export interface HubPinnedTabsProps extends Omit<
   HubRightPaneTabBarProps,
   "ariaLabel" | "newThreadTestId" | "onNewThread"
 > {
+  readonly compactNarrow?: boolean | undefined;
   readonly getTabKeyboardProps?: ((tab: HubRightPaneTab) => HubTabKeyboardItemProps) | undefined;
+}
+
+function HubThreadsWaitingBadge({
+  waitingCount,
+  waitingLabel,
+  compactNarrow,
+  onJumpToNextWaiting,
+}: {
+  readonly waitingCount: number;
+  readonly waitingLabel: string;
+  readonly compactNarrow: boolean;
+  readonly onJumpToNextWaiting?: (() => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  const paddingClass = compactNarrow ? "px-1 @[360px]/docktabs:px-1.5" : "px-1.5";
+  if (onJumpToNextWaiting) {
+    return (
+      <button
+        type="button"
+        data-testid="hub-threads-waiting-badge"
+        title={t("workspace:hubJumpToNextWaiting", { value0: waitingLabel })}
+        aria-label={t("workspace:hubJumpToNextWaiting", { value0: waitingLabel })}
+        onClick={onJumpToNextWaiting}
+        className={cn(
+          "relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+          paddingClass,
+        )}
+      >
+        <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
+        <span>{waitingCount}</span>
+      </button>
+    );
+  }
+  return (
+    <span
+      data-testid="hub-threads-waiting-badge"
+      title={waitingLabel}
+      aria-label={waitingLabel}
+      className={cn(
+        "ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-full bg-status-waiting/12 text-ui-xs font-medium leading-none text-status-waiting tabular-nums",
+        paddingClass,
+      )}
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
+      <span>{waitingCount}</span>
+    </span>
+  );
 }
 
 export function HubPinnedTabs({
   activeTab,
+  compactNarrow: compactNarrowProp,
   threadCount,
   waitingCount: waitingCountProp,
   threadsTabId,
@@ -79,6 +128,7 @@ export function HubPinnedTabs({
   getTabKeyboardProps,
 }: HubPinnedTabsProps) {
   const waitingCount = waitingCountProp ?? 0;
+  const compactNarrow = compactNarrowProp === true;
   const { t } = useTranslation();
   const showScheduledTab = activeTab === "scheduled" && onSelectScheduled !== undefined;
   const values = showScheduledTab ? HUB_RIGHT_PANE_TABS_WITH_SCHEDULED : HUB_RIGHT_PANE_TABS;
@@ -126,13 +176,22 @@ export function HubPinnedTabs({
   const tabItemProps = getTabKeyboardProps ?? standaloneTabItemProps;
   const hasWaitingBadge = waitingCount > 0;
   const waitingLabel = t("workspace:hubWaitingCount", { count: waitingCount });
+  const compactTabTextClass = compactNarrow ? "text-ui-sm @[360px]/docktabs:text-ui" : undefined;
 
   return (
     <div
       data-testid="hub-pinned-tabs"
-      className="flex h-full shrink-0 items-stretch gap-3 @[380px]/hubheader:gap-4"
+      className={cn(
+        "flex h-full shrink-0 items-stretch @[380px]/hubheader:gap-4",
+        compactNarrow ? "gap-2 @[360px]/docktabs:gap-3" : "gap-3",
+      )}
     >
-      <div className="flex h-full shrink-0 items-center gap-1.5">
+      <div
+        className={cn(
+          "flex h-full shrink-0 items-center",
+          compactNarrow ? "gap-1 @[360px]/docktabs:gap-1.5" : "gap-1.5",
+        )}
+      >
         <button
           id={threadsTabId}
           type="button"
@@ -145,6 +204,7 @@ export function HubPinnedTabs({
           {...tabItemProps("activity")}
           className={cn(
             HUB_TAB_BUTTON_BASE_CLASS,
+            compactTabTextClass,
             activeTab === "activity"
               ? "font-medium text-foreground"
               : "font-normal text-muted-foreground hover:text-foreground",
@@ -152,37 +212,33 @@ export function HubPinnedTabs({
         >
           <span>{t("chat:views_threads")}</span>
           {threadCount > 0 ? (
-            <span className="text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]">
+            <span
+              className={cn(
+                "text-ui-xs font-normal leading-none tabular-nums text-[var(--color-text-foreground-tertiary)]",
+                compactNarrow && "hidden @[360px]/docktabs:inline",
+              )}
+            >
               {threadCount}
             </span>
           ) : null}
           {hasWaitingBadge && !onJumpToNextWaiting ? (
-            <span
-              data-testid="hub-threads-waiting-badge"
-              title={waitingLabel}
-              aria-label={waitingLabel}
-              className="ms-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
-            >
-              <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-              <span>{waitingCount}</span>
-            </span>
+            <HubThreadsWaitingBadge
+              waitingCount={waitingCount}
+              waitingLabel={waitingLabel}
+              compactNarrow={compactNarrow}
+            />
           ) : null}
           {activeTab === "activity" ? (
             <span aria-hidden className={HUB_TAB_ACTIVE_INDICATOR_CLASS} />
           ) : null}
         </button>
         {hasWaitingBadge && onJumpToNextWaiting ? (
-          <button
-            type="button"
-            data-testid="hub-threads-waiting-badge"
-            title={t("workspace:hubJumpToNextWaiting", { value0: waitingLabel })}
-            aria-label={t("workspace:hubJumpToNextWaiting", { value0: waitingLabel })}
-            onClick={onJumpToNextWaiting}
-            className="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-status-waiting/20 motion-safe:active:scale-[0.96] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" aria-hidden />
-            <span>{waitingCount}</span>
-          </button>
+          <HubThreadsWaitingBadge
+            waitingCount={waitingCount}
+            waitingLabel={waitingLabel}
+            compactNarrow={compactNarrow}
+            onJumpToNextWaiting={onJumpToNextWaiting}
+          />
         ) : null}
       </div>
       <button
@@ -197,6 +253,7 @@ export function HubPinnedTabs({
         {...tabItemProps("context")}
         className={cn(
           HUB_TAB_BUTTON_BASE_CLASS,
+          compactTabTextClass,
           activeTab === "context"
             ? "font-medium text-foreground"
             : "font-normal text-muted-foreground hover:text-foreground",

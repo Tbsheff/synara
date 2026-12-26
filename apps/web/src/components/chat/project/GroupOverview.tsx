@@ -71,7 +71,7 @@ const getPinMenuIcon = () => (cachedPinMenuIcon ??= renderStaticMarkup(<PinIcon 
 const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-medium text-foreground";
 
 const GROUP_PANEL_EMPTY_STATE_CLASS_NAME =
-  "justify-start px-3.5 py-3 text-left text-ui-sm leading-relaxed text-pretty";
+  "justify-start px-2.5 py-2 text-left text-ui-sm leading-relaxed text-pretty";
 
 const HUB_ROW_ACTION_BUTTON_CLASS =
   "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
@@ -148,15 +148,13 @@ export function GroupThreadsSection({
     return (
       <div className="flex flex-col gap-4">
         {strip}
-        <div data-tone="quiet" className="hub-card rounded-xl">
-          <PanelStateMessage
-            density="compact"
-            fill="flex"
-            className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
-          >
-            <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
-          </PanelStateMessage>
-        </div>
+        <PanelStateMessage
+          density="compact"
+          fill="flex"
+          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+        >
+          <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
+        </PanelStateMessage>
       </div>
     );
   }
@@ -186,9 +184,14 @@ export function GroupThreadsSection({
           value={searchQuery}
           onChange={(event) => setSearchQuery(projectId, event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && searchQuery.length > 0) {
+            if (
+              event.key === "Escape" &&
+              !event.nativeEvent.isComposing &&
+              searchQuery.length > 0
+            ) {
               event.preventDefault();
               event.stopPropagation();
+              event.nativeEvent.stopPropagation();
               setSearchQuery(projectId, "");
             }
           }}
@@ -276,10 +279,7 @@ export function GroupThreadsSection({
       {searching ? null : strip}
 
       {groups.length === 0 ? (
-        <div
-          data-tone="quiet"
-          className="hub-card flex flex-col items-start gap-2.5 rounded-xl px-3.5 py-3"
-        >
+        <div className="flex flex-col items-start gap-2.5 px-2.5 py-2">
           <p className="text-ui-sm text-pretty text-muted-foreground">
             {t("workspace:hubNoMatchingThreads")}
           </p>
@@ -522,6 +522,7 @@ function GroupThreadRow(props: GroupThreadRowProps) {
       <div className="flex items-start gap-2">
         <button
           type="button"
+          data-hub-thread-row=""
           aria-current={active ? "true" : undefined}
           aria-labelledby={titleId}
           aria-describedby={detailId}
@@ -536,7 +537,11 @@ function GroupThreadRow(props: GroupThreadRowProps) {
           onPointerDown={() => onPointerDownThread(threadId)}
           onClick={() => onOpenThread(threadId)}
         >
-          <HubThreadStateGlyph state={row.state} className="mt-px" />
+          <HubThreadStateGlyph
+            state={row.state}
+            errored={row.lineTone === "error"}
+            className="mt-px"
+          />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span
               id={titleId}
@@ -687,28 +692,24 @@ export function GroupAutomationsSection({
 
   if (automations.isLoading && definitions.length === 0) {
     return (
-      <div data-tone="quiet" className="hub-card rounded-xl">
-        <PanelStateMessage
-          density="compact"
-          fill="flex"
-          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
-        >
-          <p>{t("workspace:loadingAutomations")}</p>
-        </PanelStateMessage>
-      </div>
+      <PanelStateMessage
+        density="compact"
+        fill="flex"
+        className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+      >
+        <p>{t("workspace:loadingAutomations")}</p>
+      </PanelStateMessage>
     );
   }
   if (definitions.length === 0) {
     return (
-      <div data-tone="quiet" className="hub-card rounded-xl">
-        <PanelStateMessage
-          density="compact"
-          fill="flex"
-          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
-        >
-          <p>{t("workspace:hubNoScheduledTasks")}</p>
-        </PanelStateMessage>
-      </div>
+      <PanelStateMessage
+        density="compact"
+        fill="flex"
+        className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+      >
+        <p>{t("workspace:hubNoScheduledTasks")}</p>
+      </PanelStateMessage>
     );
   }
   return (

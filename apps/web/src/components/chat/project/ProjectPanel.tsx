@@ -39,6 +39,7 @@ import {
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 import { paneSwitchLayerClassName } from "~/lib/disclosureMotion";
+import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
 import { cn } from "~/lib/utils";
 import { settleAttempt } from "~/lib/settle";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
@@ -613,11 +614,11 @@ export function ProjectPanel({
       {hubPaused ? (
         <div
           role="status"
-          className="mx-3.5 mt-2 flex items-start justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2 text-ui-xs leading-snug text-muted-foreground shadow-[inset_0_0_0_1px_var(--app-surface-divider)]"
+          className="mx-3.5 mt-2 flex items-start justify-between gap-2 rounded-xl bg-status-waiting/8 px-3 py-2 text-ui-xs leading-snug text-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_28%,transparent)]"
         >
           <span className="flex min-w-0 items-start gap-2 py-0.5 text-pretty">
             <span
-              className="mt-[5px] size-1.5 shrink-0 rounded-full bg-[var(--color-text-foreground-tertiary)]"
+              className="mt-[5px] size-1.5 shrink-0 rounded-full bg-status-waiting"
               aria-hidden
             />
             <span>{t("workspace:hubPausedHint")}</span>
@@ -681,9 +682,10 @@ export function ProjectPanel({
             labelledBy={hideHeader ? undefined : scheduledTabId}
             label={t("workspace:hubScheduledTasks")}
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.defaultPrevented) return;
-              if (isEditableEventTarget(event.target)) return;
+              if (!shouldHandleLayerEscape(event)) return;
               event.preventDefault();
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
               setTab("activity");
             }}
           >
@@ -708,9 +710,10 @@ export function ProjectPanel({
             label={openArtifact.name}
             className="flex flex-col gap-2 overflow-hidden"
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.defaultPrevented) return;
-              if (isEditableEventTarget(event.target)) return;
+              if (!shouldHandleLayerEscape(event)) return;
               event.preventDefault();
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
               setOpenArtifact(null);
             }}
           >
@@ -1086,14 +1089,31 @@ function HubPanelRowChevron() {
   );
 }
 
-function isEditableEventTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
+function isEventInsideEditableField(event: React.KeyboardEvent<HTMLDivElement>): boolean {
+  if (isEditableEventTarget(event.nativeEvent)) return true;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  return Boolean(target?.closest('[role="textbox"], [role="combobox"], [role="searchbox"]'));
+}
+
+function shouldHandleLayerEscape(event: React.KeyboardEvent<HTMLDivElement>): boolean {
+  if (
+    event.key !== "Escape" ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.repeat ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return false;
+  }
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target || !event.currentTarget.contains(target)) return false;
+  if (isEventInsideEditableField(event) || hasOpenDismissibleOverlay(event.currentTarget)) {
+    return false;
+  }
+  return true;
 }
 
 const THREAD_ROW_NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
@@ -1109,10 +1129,10 @@ function focusAdjacentThreadRow(
   event: React.KeyboardEvent<HTMLDivElement>,
   target: HTMLElement,
 ): void {
-  const currentRow = target.closest<HTMLButtonElement>("button[aria-labelledby]");
+  const currentRow = target.closest<HTMLButtonElement>("button[data-hub-thread-row]");
   if (!currentRow) return;
   const rows = [
-    ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[aria-labelledby]"),
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-hub-thread-row]"),
   ].filter((button) => button.offsetParent !== null);
   const index = rows.indexOf(currentRow);
   if (index === -1 || rows.length <= 1) return;
@@ -1131,8 +1151,10 @@ function handleThreadsLayerKeyDown(
     readonly clearSearch: () => void;
   },
 ) {
+  if (event.nativeEvent.isComposing) return;
   const target = event.target instanceof HTMLElement ? event.target : null;
-  if (!target || target.closest('[role="menu"], [role="dialog"]')) return;
+  if (!target || !event.currentTarget.contains(target)) return;
+  if (hasOpenDismissibleOverlay(event.currentTarget)) return;
 
   if (
     event.key === "Escape" &&
@@ -1142,17 +1164,15 @@ function handleThreadsLayerKeyDown(
   ) {
     event.preventDefault();
     event.stopPropagation();
+    event.nativeEvent.stopPropagation();
     context.clearSearch();
     return;
   }
 
-  if (
-    event.key === "/" &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !isEditableEventTarget(target)
-  ) {
+  if (isEventInsideEditableField(event)) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+  if (event.key === "/") {
     const searchInput = event.currentTarget.querySelector<HTMLInputElement>(
       '[data-testid="hub-threads-search"]',
     );
@@ -1163,7 +1183,7 @@ function handleThreadsLayerKeyDown(
     return;
   }
 
-  if (THREAD_ROW_NAV_KEYS.has(event.key)) {
+  if (!event.shiftKey && THREAD_ROW_NAV_KEYS.has(event.key)) {
     focusAdjacentThreadRow(event, target);
   }
 }

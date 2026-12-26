@@ -5,7 +5,15 @@ import type {
   ProjectAgentLibraryStatusResult,
   ProjectId,
 } from "@synara/contracts";
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   AlertDialog,
@@ -28,6 +36,8 @@ import {
   CloudSyncIcon,
 } from "~/lib/icons";
 import { contextMenuGroup } from "~/lib/contextMenuGroup";
+import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -203,25 +213,46 @@ function LibraryEmptyState({
   );
 }
 
-function useSubviewEscape(enabled: boolean, onBack: () => void) {
+function useSubviewEscape(
+  enabled: boolean,
+  panelRef: RefObject<HTMLDivElement | null>,
+  onBack: () => void,
+) {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      const target = event.target as HTMLElement | null;
       if (
-        target?.closest(
-          "input, textarea, [contenteditable='true'], [role='dialog'], [role='alertdialog'], [role='menu']",
-        )
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
       ) {
         return;
       }
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (isEditableEventTarget(event) || isTerminalFocused()) return;
+      if (hasOpenDismissibleOverlay(panel)) return;
+      const active = document.activeElement;
+      const dockHost = panel.closest("[data-right-dock-content]");
+      const activeInsideLibraryOrDock =
+        active === null ||
+        active === document.body ||
+        active === document.documentElement ||
+        panel.contains(active) ||
+        (dockHost !== null && dockHost.contains(active));
+      if (!activeInsideLibraryOrDock) return;
+      event.preventDefault();
       event.stopPropagation();
       onBack();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, onBack]);
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [enabled, onBack, panelRef]);
 }
 
 export function LibraryPanel({
@@ -255,6 +286,7 @@ export function LibraryPanel({
     null,
   );
   const [renameDraft, setRenameDraft] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const uploadDirectoryRef = useRef<string | undefined>(undefined);
@@ -546,11 +578,12 @@ export function LibraryPanel({
   }, []);
   useSubviewEscape(
     open && inSubview && deleteTarget === null && upload.conflicts === null,
+    panelRef,
     exitSubview,
   );
 
   const content = (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col">
       <LibraryPanelHeader
         back={headerBack}
         typeFilter={typeFilter}

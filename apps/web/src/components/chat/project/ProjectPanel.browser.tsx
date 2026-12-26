@@ -1082,7 +1082,22 @@ describe("ProjectPanel polished sections", () => {
     expect(document.activeElement).toBe(search.element());
     await search.fill("audit");
     await expect.element(search).toHaveValue("audit");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(search).toHaveValue("");
+    await userEvent.keyboard("/");
+    await expect.element(search).toHaveValue("audit/");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(search.element());
+
+    const outerEscape = vi.fn();
+    const onOuterKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) outerEscape();
+    };
+    window.addEventListener("keydown", onOuterKeyDown);
+    try {
+      await userEvent.keyboard("{Escape}");
+      await expect.element(search).toHaveValue("");
+      expect(outerEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onOuterKeyDown);
+    }
   });
 });

@@ -97,7 +97,7 @@ export function HubWorkItemRow({
     </>
   );
   return (
-    <div className="w-full max-w-[36rem] min-w-0" data-hub-work-row={item.id}>
+    <div className="w-full min-w-0" data-hub-work-row={item.id}>
       {workerThreadId && onOpenThread ? (
         <button
           type="button"
@@ -173,7 +173,7 @@ export function HubWorkItemRows({
       : []),
   ];
   return (
-    <div className="w-full max-w-[36rem] min-w-0">
+    <div className="w-full min-w-0">
       <button
         type="button"
         aria-expanded={open}
