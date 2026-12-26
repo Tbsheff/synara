@@ -651,6 +651,9 @@ describe("RightDock unified Hub sidebar", () => {
       await expect.element(activity).toHaveTextContent("1");
       await activity.click();
       await expect.element(page.getByRole("menuitemcheckbox", { name: /Inbox/ })).toBeVisible();
+      await expect
+        .element(page.getByTestId("hub-header-menu-attention-count"))
+        .toHaveTextContent("1");
       await userEvent.keyboard("{Escape}");
       await expect.element(activity).toHaveFocus();
       await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
@@ -1012,6 +1015,66 @@ describe("RightDock unified Hub sidebar", () => {
         .getBoundingClientRect();
       expect(rowRect.width).toBeGreaterThan(0);
       expect(rowRect.height).toBeGreaterThan(0);
+
+      const overflowTrigger = page.getByTestId("hub-dock-overflow-tabs-trigger");
+      await expect.element(overflowTrigger).toBeVisible();
+      await expect.element(overflowTrigger).toHaveTextContent(/^\+?\d+$/);
+      await overflowTrigger.click();
+      const closeHiddenPr = page
+        .getByRole("menu")
+        .getByRole("button", { name: "Close PR #42 Native Review Panel", exact: true });
+      await expect.element(closeHiddenPr).toBeVisible();
+      await closeHiddenPr.click();
+      expect(
+        selectRightDockState(COORDINATOR_ID)(useRightDockStore.getState()).panes.some(
+          (pane) => pane.id === "pr-42",
+        ),
+      ).toBe(false);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("navigates across pinned and tool tabs with ArrowRight, ArrowLeft, Home, End, and roving tabIndex", async () => {
+    await page.viewport(1280, 800);
+    const screen = await renderWithProviders(<UnifiedHubRightSidebarHarness shellWidth={1120} />);
+    try {
+      await page.getByRole("button", { name: "Open PR 42", exact: true }).click();
+      await page.getByRole("button", { name: "Open Artifact", exact: true }).click();
+
+      const threadsTab = page.getByTestId("hub-panel-tab-threads");
+      const contextTab = page.getByTestId("hub-panel-tab-context");
+      const prTab = page.getByRole("tab", { name: "PR #42" });
+      const specTab = page.getByRole("tab", { name: "Spec" });
+
+      await expect.element(specTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(specTab).toHaveAttribute("tabindex", "0");
+      await expect.element(threadsTab).toHaveAttribute("tabindex", "-1");
+      await expect.element(contextTab).toHaveAttribute("tabindex", "-1");
+      await expect.element(prTab).toHaveAttribute("tabindex", "-1");
+
+      await specTab.click();
+      await userEvent.keyboard("{Home}");
+      await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(threadsTab).toHaveFocus();
+      await expect.element(threadsTab).toHaveAttribute("tabindex", "0");
+      await expect.element(specTab).toHaveAttribute("tabindex", "-1");
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(contextTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(contextTab).toHaveFocus();
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(prTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(prTab).toHaveFocus();
+
+      await userEvent.keyboard("{End}");
+      await expect.element(specTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(specTab).toHaveFocus();
+
+      await userEvent.keyboard("{ArrowLeft}");
+      await expect.element(prTab).toHaveAttribute("aria-selected", "true");
+      await expect.element(prTab).toHaveFocus();
     } finally {
       await screen.unmount();
     }
