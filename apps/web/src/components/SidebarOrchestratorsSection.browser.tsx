@@ -341,7 +341,7 @@ describe("SidebarOrchestratorsSection", () => {
     for (const tile of [synMateTile, leoTile, hubTile, combinedTile]) {
       const rect = tile.getBoundingClientRect();
       expect(rect.width).toBeGreaterThanOrEqual(64);
-      expect(rect.height).toBeGreaterThanOrEqual(28);
+      expect(rect.height).toBeGreaterThanOrEqual(72);
     }
     expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
 
@@ -351,16 +351,16 @@ describe("SidebarOrchestratorsSection", () => {
     expect(page.getByTestId(`sidebar-orchestrator-count-${LEO_ID}`).element().textContent).toBe(
       "1",
     );
-    await expect
-      .element(page.getByTestId(`sidebar-orchestrator-count-${HUB_ID}`))
-      .not.toBeInTheDocument();
+    expect(page.getByTestId(`sidebar-orchestrator-count-${HUB_ID}`).element().textContent).toBe(
+      "2",
+    );
     expect(
       page.getByTestId(`sidebar-orchestrator-count-${HUB_COMBINED_ID}`).element().textContent,
-    ).toBe("2");
+    ).toBe("3");
 
     expect(
       page
-        .getByTestId(`sidebar-orchestrator-count-${LEO_ID}`)
+        .getByTestId(`sidebar-orchestrator-status-${LEO_ID}`)
         .element()
         .getAttribute("data-status"),
     ).toBe("needsYou");
