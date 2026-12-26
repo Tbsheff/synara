@@ -9,11 +9,14 @@ import {
   HUB_WORKER_PANE_MIN_WIDTH_PX,
   HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX,
   isHubWorkerThread,
+  isHubWorkerThreadErrored,
   nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
   resolveHubRightPaneNavAction,
+  resolveHubWorkerComposerPlaceholderKey,
   resolveHubWorkerEscapeAction,
   resolveHubWorkerFit,
+  resolveHubWorkerHeaderStatus,
   resolveHubWorkerLinkedThreadAction,
   resolveHubWorkerSwitchGroups,
   shouldCloseHubWorkerOnEscape,
@@ -423,5 +426,55 @@ describe("unified Hub right-pane tab navigation", () => {
     expect(resolveHubRightPaneNavAction({ mode: "worker", trigger: "new-thread" })).toEqual({
       kind: "close-worker-and-focus-coordinator",
     });
+  });
+});
+
+describe("worker pane header status and composer placeholder", () => {
+  it("reports failed state with lastError when a worker session errors and loading before hydration", () => {
+    const errored = makeSidebarThread({
+      id: WORKER_A,
+      session: {
+        provider: "codex",
+        status: "error",
+        orchestrationStatus: "error",
+        lastError: "OAuth token expired",
+        createdAt: "2026-12-14T10:00:00.000Z",
+        updatedAt: "2026-12-14T11:00:00.000Z",
+      },
+    });
+    expect(isHubWorkerThreadErrored(errored)).toBe(true);
+    expect(
+      resolveHubWorkerHeaderStatus({
+        activeState: "waiting",
+        thread: errored,
+        hasShellTitle: false,
+        hasDraftWorker: false,
+      }),
+    ).toEqual({
+      kind: "failed",
+      labelKey: "chat:runStatus_failed",
+      toneClassName: "text-status-failure",
+      detail: "OAuth token expired",
+    });
+
+    expect(
+      resolveHubWorkerHeaderStatus({
+        activeState: "idle",
+        thread: null,
+        hasShellTitle: false,
+        hasDraftWorker: false,
+      }),
+    ).toEqual({
+      kind: "loading",
+      labelKey: "chat:spinner_loading",
+      toneClassName: "text-muted-foreground",
+      detail: null,
+    });
+
+    expect(resolveHubWorkerComposerPlaceholderKey("working")).toBe("chat:placeholder_followUp");
+    expect(resolveHubWorkerComposerPlaceholderKey("resolved")).toBe(
+      "workspace:hubReplyToReopenThread",
+    );
+    expect(resolveHubWorkerComposerPlaceholderKey("failed")).toBe("workspace:hubReplyInThread");
   });
 });

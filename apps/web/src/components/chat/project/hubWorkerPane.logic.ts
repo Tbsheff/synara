@@ -6,6 +6,7 @@ import type {
   ThreadId,
   ThreadSidechatContext,
 } from "@synara/contracts";
+import { isLatestTurnSettled } from "@synara/shared/groupThreadState";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
@@ -17,8 +18,10 @@ import {
   GROUP_THREAD_SECTIONS,
   partitionGroupThreadRows,
   type GroupThreadRow,
+  type GroupThreadSectionId,
   type GroupThreadSectionSpec,
 } from "./groupOverview.logic";
+import { resolveHubThreadStatusBadge } from "./hubThreads.logic";
 
 export const HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX = 860;
 export const HUB_WORKER_FULL_WIDTH_PX = 540;
@@ -307,6 +310,75 @@ export function resolveHubWorkerEscapeAction(input: {
     return "none";
   }
   return "close";
+}
+
+export type HubWorkerHeaderStatusKind = GroupThreadSectionId | "failed" | "loading";
+
+export interface HubWorkerHeaderStatusSpec {
+  readonly kind: HubWorkerHeaderStatusKind;
+  readonly labelKey: string;
+  readonly toneClassName: string;
+  readonly detail: string | null;
+}
+
+export function isHubWorkerThreadErrored(
+  thread: Pick<SidebarThreadSummary, "session" | "latestTurn"> | null | undefined,
+): boolean {
+  if (!thread) {
+    return false;
+  }
+  const sessionStatus = thread.session?.orchestrationStatus ?? thread.session?.status ?? null;
+  if (sessionStatus === "error") {
+    return true;
+  }
+  return (
+    thread.latestTurn?.state === "error" &&
+    isLatestTurnSettled(thread.latestTurn, thread.session ?? null)
+  );
+}
+
+export function resolveHubWorkerHeaderStatus(input: {
+  readonly activeState: GroupThreadSectionId;
+  readonly thread: Pick<SidebarThreadSummary, "session" | "latestTurn"> | null | undefined;
+  readonly hasShellTitle: boolean;
+  readonly hasDraftWorker: boolean;
+}): HubWorkerHeaderStatusSpec {
+  if (!input.thread && !input.hasShellTitle && !input.hasDraftWorker) {
+    return {
+      kind: "loading",
+      labelKey: "chat:spinner_loading",
+      toneClassName: "text-muted-foreground",
+      detail: null,
+    };
+  }
+  if (input.activeState !== "resolved" && isHubWorkerThreadErrored(input.thread)) {
+    const lastError = input.thread?.session?.lastError?.trim() || null;
+    return {
+      kind: "failed",
+      labelKey: "chat:runStatus_failed",
+      toneClassName: "text-status-failure",
+      detail: lastError,
+    };
+  }
+  const badge = resolveHubThreadStatusBadge(input.activeState);
+  return {
+    kind: badge.id,
+    labelKey: badge.labelKey,
+    toneClassName: badge.toneClassName,
+    detail: null,
+  };
+}
+
+export function resolveHubWorkerComposerPlaceholderKey(
+  statusKind: HubWorkerHeaderStatusKind,
+): string {
+  if (statusKind === "resolved") {
+    return "workspace:hubReplyToReopenThread";
+  }
+  if (statusKind === "working") {
+    return "chat:placeholder_followUp";
+  }
+  return "workspace:hubReplyInThread";
 }
 
 export function shouldCloseHubWorkerOnEscape(input: {
