@@ -112,19 +112,29 @@ function HubDeleteForm({
       }}
     >
       <AlertDialogHeader>
-        <AlertDialogTitle>{t("workspace:deleteHubNamed", { name: hub.name })}</AlertDialogTitle>
-        <AlertDialogDescription>
+        <AlertDialogTitle className="text-balance">
+          {t("workspace:deleteHubNamed", { name: hub.name })}
+        </AlertDialogTitle>
+        <AlertDialogDescription className="text-pretty">
           {t("workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe")}
         </AlertDialogDescription>
-        <Input
-          autoFocus
-          value={confirmName}
-          disabled={deleting}
-          placeholder={t("workspace:typeToConfirm", { value0: hub.name })}
-          aria-label={t("workspace:typeTheHubNameToConfirmDeletion")}
-          onChange={(event) => setConfirmName(event.target.value)}
-        />
-        <p role="alert" className="text-ui-sm text-destructive empty:hidden">
+        <div className="mt-3 grid gap-1.5 text-left">
+          <span className="select-text text-ui-sm font-medium text-foreground">
+            {t("workspace:typeToConfirm", { value0: hub.name })}
+          </span>
+          <Input
+            autoFocus
+            value={confirmName}
+            disabled={deleting}
+            placeholder={hub.name}
+            aria-label={t("workspace:typeTheHubNameToConfirmDeletion")}
+            onChange={(event) => setConfirmName(event.target.value)}
+          />
+        </div>
+        <p
+          role="alert"
+          className="mt-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-left text-ui-sm text-destructive empty:hidden"
+        >
           {error}
         </p>
       </AlertDialogHeader>

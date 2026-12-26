@@ -155,8 +155,8 @@ function NewHubForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{t("workspace:newHub")}</DialogTitle>
-        <DialogDescription>
+        <DialogTitle className="text-balance">{t("workspace:newHub")}</DialogTitle>
+        <DialogDescription className="text-pretty">
           {sourceChat
             ? t("workspace:newHubFromChatDescription", { chat: sourceChat.title })
             : t("workspace:newHubDescription")}
@@ -165,7 +165,13 @@ function NewHubForm({
       <DialogPanel>
         <form
           id={formId}
-          className="grid gap-4 pt-2"
+          className="grid gap-3 pt-1.5"
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              void submit();
+            }
+          }}
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -211,9 +217,9 @@ function NewHubForm({
             onRemove={removeItem}
             removable={(item) => hub === null || failures.has(item.id)}
           />
-          <div className="grid gap-2 border-t border-border/60 pt-3">
+          <div className="grid gap-2 border-t border-border/60 pt-2.5">
             <label className="grid gap-1.5">
-              <span className="text-ui-sm text-muted-foreground">
+              <span className={FIELD_LABEL_CLASS_NAME}>
                 {t("workspace:optionalHubInstructions")}
               </span>
               <Textarea
@@ -226,12 +232,20 @@ function NewHubForm({
                 onChange={(event) => setInstructions(event.target.value)}
               />
             </label>
-            <p className="text-ui-sm text-muted-foreground">
-              {t("workspace:coordinatorModel")} ·{" "}
-              {modelSelection?.model ?? t("workspace:missingHubModel")}
+            <p className="flex items-center gap-1.5 text-ui-xs text-muted-foreground">
+              {!modelSelection ? (
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
+              ) : null}
+              <span className={modelSelection ? undefined : "text-foreground"}>
+                {t("workspace:coordinatorModel")} ·{" "}
+                {modelSelection?.model ?? t("workspace:missingHubModel")}
+              </span>
             </p>
           </div>
-          <p role="alert" className="text-ui-sm text-destructive empty:hidden">
+          <p
+            role="alert"
+            className="rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-1.5 text-ui-sm text-destructive empty:hidden"
+          >
             {error ??
               (failures.size > 0
                 ? t("workspace:hubContextNotAdded", { count: failures.size })
@@ -283,6 +297,7 @@ function NewHubContextField({
 }) {
   const { t } = useTranslation();
   const labelId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [pickingRepository, setPickingRepository] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -300,12 +315,13 @@ function NewHubContextField({
             {t("workspace:hubFieldOptional")}
           </span>
         </span>
-        <Menu>
+        <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <IconButton
             render={<MenuTrigger />}
             type="button"
             size="icon-xs"
             variant="ghost"
+            className="text-foreground/75 hover:text-foreground"
             label={t("workspace:hubAddContext")}
             tooltip={t("workspace:hubAddContext")}
             disabled={disabled}
@@ -329,9 +345,15 @@ function NewHubContextField({
         </Menu>
       </div>
       {items.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-3 py-3 text-ui-sm text-muted-foreground">
-          {t("workspace:hubContextHint")}
-        </p>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setMenuOpen(true)}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-start text-ui-sm text-muted-foreground transition-colors duration-150 hover:border-border-subtle hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] disabled:cursor-default disabled:opacity-60"
+        >
+          <PlusIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 text-pretty">{t("workspace:hubContextHint")}</span>
+        </button>
       ) : (
         <ul className="max-h-40 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border">
           {items.map((item) => (
