@@ -110,7 +110,7 @@ export function ArcTimeline({
                 onClick={() => onSelectIndex(index)}
                 className={cn(
                   styles.body,
-                  "w-full cursor-pointer rounded-md px-1.5 py-0.5 text-left transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
+                  "-my-0.5 w-full cursor-pointer rounded-md px-1.5 py-0.5 text-left transition-colors duration-100 hover:bg-[var(--visual-surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
                 )}
               >
                 {body}

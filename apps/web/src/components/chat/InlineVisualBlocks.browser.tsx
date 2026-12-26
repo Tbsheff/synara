@@ -7,6 +7,7 @@ import { userEvent } from "vitest/browser";
 import { afterEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
+import ChatMarkdown from "../ChatMarkdown";
 import { InlineVisualBlocks } from "./InlineVisualBlocks";
 
 const THREAD_ID = ThreadId.makeUnsafe("thread-visual-blocks");
@@ -1752,3 +1753,342 @@ it.each(["file:///private/denied.png", "data:image/png;base64,invalid"])(
     expect(screen.getByRole("slider").elements()).toHaveLength(0);
   },
 );
+
+it("keeps timeline grid columns, rail alignment, and row spacing inside chat markdown", async () => {
+  const markdown = [
+    "```synara-ui",
+    JSON.stringify({
+      blocks: [
+        {
+          type: "timeline",
+          title: "Today, Dec 26",
+          items: [
+            {
+              title: "No internet for about 64 minutes",
+              timestamp: "9:04–10:08 AM",
+              detail: "The eero still answered",
+              status: "failed",
+            },
+            {
+              title: "Almost no loss",
+              timestamp: "10:09 AM–3:12 PM",
+              detail: "One short blip at 12:06, on the Wi-Fi side",
+              status: "done",
+            },
+            {
+              title: "Wi-Fi delay went up",
+              timestamp: "From 3:13 PM",
+              detail: "Usually 6 ms, now often 13–26 ms, with jumps near 100 ms",
+              status: "current",
+            },
+            {
+              title: "14% of packets lost",
+              timestamp: "3:22 PM",
+              detail: "The eero lost none, so the fault is past the Wi-Fi",
+              status: "failed",
+            },
+            {
+              title: "0 of 550 packets lost",
+              timestamp: "3:27 PM",
+              detail: "Speed: 454 Mbps down, 35 Mbps up",
+              status: "done",
+            },
+          ],
+        },
+      ],
+    }),
+    "```",
+    "",
+    "**What it means:** There may be two problems.",
+  ].join("\n");
+
+  const client = new QueryClient();
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <div style={{ width: 640, "--app-font-size-chat": "14px" } as CSSProperties}>
+        <ChatMarkdown cwd={undefined} text={markdown} />
+      </div>
+    </QueryClientProvider>,
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+
+  await expect.element(screen.getByText("0 of 550 packets lost")).toBeVisible();
+  const list = document.querySelector<HTMLOListElement>(".chat-markdown .inline-visual-blocks ol");
+  expect(list).not.toBeNull();
+  expect(getComputedStyle(list!).listStyleType).toBe("none");
+  expect(getComputedStyle(list!).paddingLeft).toBe("0px");
+
+  const items = [...list!.querySelectorAll<HTMLLIElement>(":scope > li")];
+  expect(items).toHaveLength(5);
+
+  const dotRects: DOMRect[] = [];
+  const rowBottoms: number[] = [];
+  const rowTops: number[] = [];
+
+  for (const [index, item] of items.entries()) {
+    const itemStyle = getComputedStyle(item);
+    expect(itemStyle.display).toBe("grid");
+    expect(itemStyle.position).toBe("relative");
+    expect(parseFloat(itemStyle.marginTop)).toBe(0);
+    expect(parseFloat(itemStyle.paddingBottom)).toBe(index < items.length - 1 ? 16 : 0);
+
+    const [rail, dotWrap, body] = [...item.children] as [HTMLElement, HTMLElement, HTMLElement];
+    const dotRect = dotWrap.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const titleEl = body.querySelector("span")!;
+    const titleRect = textRect(titleEl);
+    dotRects.push(dotRect);
+    rowTops.push(bodyRect.top);
+    rowBottoms.push(bodyRect.bottom);
+
+    expect(bodyRect.left).toBeGreaterThanOrEqual(dotRect.right + 8);
+    const dotCenterY = dotRect.top + dotRect.height / 2;
+    expect(dotCenterY).toBeGreaterThanOrEqual(titleRect.top - 2);
+    expect(dotCenterY).toBeLessThanOrEqual(titleRect.bottom + 2);
+
+    if (index < items.length - 1) {
+      const railRect = rail.getBoundingClientRect();
+      expect(getComputedStyle(rail).display).not.toBe("none");
+      expect(railRect.right).toBeLessThan(bodyRect.left);
+      expect(railRect.top).toBeGreaterThanOrEqual(dotRect.top + dotRect.height / 2);
+      expect(railRect.top).toBeGreaterThanOrEqual(dotRect.top);
+      expect(railRect.left + railRect.width / 2).toBeCloseTo(dotRect.left + dotRect.width / 2, 0);
+    } else {
+      expect(getComputedStyle(rail).display).toBe("none");
+    }
+  }
+
+  for (let index = 0; index < items.length - 1; index += 1) {
+    expect(rowTops[index + 1]! - rowBottoms[index]!).toBeGreaterThanOrEqual(12);
+    const railRect = (items[index]!.children[0] as HTMLElement).getBoundingClientRect();
+    expect(railRect.top).toBeGreaterThanOrEqual(dotRects[0]!.top);
+    expect(railRect.bottom).toBeLessThanOrEqual(dotRects[index + 1]!.bottom);
+  }
+});
+
+it("handles narrow width, long titles, single item, no-detail rows, all statuses, and stepBind inside chat markdown", async () => {
+  const markdown = [
+    "```synara-ui",
+    JSON.stringify({
+      state: { step: 0 },
+      blocks: [
+        {
+          type: "timeline",
+          title: "Narrow statuses",
+          items: [
+            {
+              title: "Gateway handshake timed out after three retries on the backup uplink",
+              timestamp: "9:04–10:08 AM",
+              status: "failed",
+            },
+            { title: "Switched back to primary fiber", timestamp: "10:09 AM", status: "done" },
+            {
+              title: "Watching Wi-Fi delay",
+              timestamp: "From 3:13 PM",
+              detail: "Holding steady",
+              status: "current",
+            },
+            { title: "Run overnight soak", timestamp: "11:00 PM", status: "pending" },
+          ],
+        },
+        {
+          type: "timeline",
+          title: "Single item",
+          items: [{ title: "Only milestone", timestamp: "4:00 PM", status: "done" }],
+        },
+        {
+          type: "timeline",
+          title: "Interactive trace",
+          stepBind: "step",
+          items: [
+            { title: "Inspect CSS cascade", timestamp: "Step 1" },
+            { title: "Verify in Chrome", timestamp: "Step 2" },
+          ],
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+
+  const client = new QueryClient();
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <div style={{ width: 360, "--app-font-size-chat": "14px" } as CSSProperties}>
+        <ChatMarkdown cwd={undefined} text={markdown} />
+      </div>
+    </QueryClientProvider>,
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+
+  await expect.element(screen.getByText("Verify in Chrome")).toBeVisible();
+  const lists = [
+    ...document.querySelectorAll<HTMLOListElement>(".chat-markdown .inline-visual-blocks ol"),
+  ];
+  expect(lists).toHaveLength(3);
+
+  const [narrowList, singleList, stepList] = lists as [
+    HTMLOListElement,
+    HTMLOListElement,
+    HTMLOListElement,
+  ];
+  const containerRight = narrowList.getBoundingClientRect().right;
+  for (const item of narrowList.querySelectorAll<HTMLLIElement>(":scope > li")) {
+    const [, dotWrap, body] = [...item.children] as [HTMLElement, HTMLElement, HTMLElement];
+    const dotRect = dotWrap.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    expect(bodyRect.left).toBeGreaterThanOrEqual(dotRect.right + 8);
+    expect(bodyRect.right).toBeLessThanOrEqual(containerRight + 1);
+    const titleSpan = body.querySelector("span")!;
+    const firstLineRange = document.createRange();
+    firstLineRange.setStart(titleSpan.firstChild!, 0);
+    firstLineRange.setEnd(titleSpan.firstChild!, Math.min(8, titleSpan.textContent?.length ?? 0));
+    const firstLineRect = firstLineRange.getBoundingClientRect();
+    const dotCenterY = dotRect.top + dotRect.height / 2;
+    expect(dotCenterY).toBeGreaterThanOrEqual(firstLineRect.top - 2);
+    expect(dotCenterY).toBeLessThanOrEqual(firstLineRect.bottom + 2);
+  }
+
+  const singleItem = singleList.querySelector<HTMLLIElement>(":scope > li")!;
+  expect(getComputedStyle(singleItem).paddingBottom).toBe("0px");
+  expect(getComputedStyle(singleItem.children[0] as HTMLElement).display).toBe("none");
+
+  const stepButton = screen.getByRole("button", { name: /Verify in Chrome/ });
+  const stepItem = stepList.querySelectorAll<HTMLLIElement>(":scope > li")[1]!;
+  const [, stepDot, stepBtnEl] = [...stepItem.children] as [HTMLElement, HTMLElement, HTMLElement];
+  const stepDotCenter =
+    stepDot.getBoundingClientRect().top + stepDot.getBoundingClientRect().height / 2;
+  const stepTitleRect = textRect(stepBtnEl.querySelector("span")!);
+  expect(stepDotCenter).toBeGreaterThanOrEqual(stepTitleRect.top - 2);
+  expect(stepDotCenter).toBeLessThanOrEqual(stepTitleRect.bottom + 2);
+
+  await stepButton.click();
+  expect(stepItem.getAttribute("aria-current")).toBe("step");
+});
+
+it("preserves CSS module styles and Tailwind or nested markdown visuals inside chat markdown", async () => {
+  const markdown = [
+    "```synara-ui",
+    JSON.stringify({
+      blocks: [
+        {
+          type: "tree-table",
+          title: "Packages",
+          columns: [{ label: "Package" }, { label: "Size KB", format: "number" }],
+          rows: [
+            {
+              id: "web",
+              cells: ["apps/web", 620],
+              expanded: true,
+              children: [{ id: "arc", cells: ["chat/arc", 48] }],
+            },
+          ],
+        },
+        {
+          type: "callout",
+          tone: "warning",
+          title: "Notice",
+          text: "Keep muted alert copy.",
+        },
+        {
+          type: "gauge",
+          label: "Health",
+          value: 82,
+          unit: "%",
+          detail: "Centered gauge detail",
+        },
+        {
+          type: "table",
+          title: "Flat metrics",
+          columns: [{ label: "Check" }, { label: "Ms", format: "number" }],
+          rows: [
+            ["Build", 420],
+            ["Test", 180],
+          ],
+        },
+        {
+          type: "list",
+          style: "bullets",
+          items: [{ title: "First visual bullet" }, { title: "Second visual bullet" }],
+        },
+        {
+          type: "markdown",
+          text: "Prose intro.\n\n- Nested prose bullet\n- Second prose bullet\n\n| Col | Val |\n| --- | --- |\n| A | 1 |",
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+
+  const client = new QueryClient();
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <div
+        className="text-foreground"
+        style={
+          {
+            width: 640,
+            "--app-font-size-chat": "14px",
+            "--app-font-size-ui-xs": "11.5px",
+          } as CSSProperties
+        }
+      >
+        <ChatMarkdown cwd={undefined} text={markdown} />
+      </div>
+    </QueryClientProvider>,
+  );
+  cleanup = async () => {
+    await screen.unmount();
+    client.clear();
+  };
+
+  await expect.element(screen.getByText("Nested prose bullet")).toBeVisible();
+
+  const treeTable = document.querySelector<HTMLTableElement>('table[role="treegrid"]')!;
+  expect(treeTable.getBoundingClientRect().width).toBeGreaterThan(500);
+  const treeHeaders = [...treeTable.querySelectorAll<HTMLTableCellElement>("thead th")];
+  expect(getComputedStyle(treeHeaders[0]!).textAlign).toBe("left");
+  expect(getComputedStyle(treeHeaders[1]!).textAlign).toBe("right");
+  expect(parseFloat(getComputedStyle(treeHeaders[1]!).paddingInlineStart)).toBe(16);
+  const treeCells = [
+    ...treeTable.querySelectorAll<HTMLTableCellElement>("tbody tr:first-child td"),
+  ];
+  expect(parseFloat(getComputedStyle(treeCells[0]!).paddingTop)).toBe(8);
+  expect(parseFloat(getComputedStyle(treeCells[1]!).paddingInlineStart)).toBe(16);
+  expect(getComputedStyle(treeCells[0]!).borderBottomWidth).toBe("0px");
+
+  const calloutBody = screen.getByText("Keep muted alert copy.").element();
+  const calloutTitle = screen.getByText("Notice").element();
+  expect(calloutBody.tagName).toBe("P");
+  expect(parseFloat(getComputedStyle(calloutBody).marginTop)).toBe(0);
+  expect(getComputedStyle(calloutBody).color).not.toBe(getComputedStyle(calloutTitle).color);
+
+  const gaugeDetail = screen.getByText("Centered gauge detail").element();
+  expect(gaugeDetail.tagName).toBe("P");
+  expect(parseFloat(getComputedStyle(gaugeDetail).marginTop)).toBe(0);
+  expect(getComputedStyle(gaugeDetail).textAlign).toBe("center");
+
+  const flatTable = document.querySelector<HTMLTableElement>('table[role="table"]')!;
+  const flatCell = flatTable.querySelector<HTMLTableCellElement>("tbody tr:first-child td")!;
+  expect(parseFloat(getComputedStyle(flatCell).paddingTop)).toBe(10);
+  expect(getComputedStyle(flatCell).borderBottomWidth).toBe("0px");
+
+  const visualList = screen.getByText("First visual bullet").element().closest("ul")!;
+  expect(getComputedStyle(visualList).listStyleType).toBe("none");
+  expect(parseFloat(getComputedStyle(visualList).paddingLeft)).toBe(0);
+  const secondVisualLi = visualList.querySelectorAll("li")[1]!;
+  expect(parseFloat(getComputedStyle(secondVisualLi).marginTop)).toBe(0);
+
+  const nestedUl = document.querySelector<HTMLUListElement>(".inline-visual-markdown ul")!;
+  expect(getComputedStyle(nestedUl).listStyleType).toBe("disc");
+  expect(parseFloat(getComputedStyle(nestedUl).paddingLeft)).toBeGreaterThanOrEqual(16);
+  const nestedTd = document.querySelector<HTMLTableCellElement>(
+    ".inline-visual-markdown tbody td",
+  )!;
+  expect(parseFloat(getComputedStyle(nestedTd).paddingTop)).toBeGreaterThan(0);
+});
