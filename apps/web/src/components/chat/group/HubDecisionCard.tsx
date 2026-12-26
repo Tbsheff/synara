@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
 import { settleAfter } from "~/lib/settle";
+import { cn } from "~/lib/utils";
 import {
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
@@ -22,7 +23,9 @@ import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptio
 import type { Thread } from "../../../types";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { LiveStatusSpinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
+import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "../composerPickerStyles";
 import { respondToThreadUserInput } from "../respondToThreadUserInput";
 import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
 import { usePendingUserInputDrafts } from "../usePendingUserInputDrafts";
@@ -57,9 +60,15 @@ export function HubThreadDecisions({
   const request = requests[0];
   if (!request) {
     return (
-      <div className="space-y-1.5">
+      <div
+        role="status"
+        className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "space-y-1.5 overflow-hidden px-4 py-3")}
+      >
         <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
-        <p className="text-ui-sm text-muted-foreground">{t("workspace:hubLoadingQuestion")}</p>
+        <p className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+          <LiveStatusSpinner className="size-3.5 shrink-0" />
+          <span>{t("workspace:hubLoadingQuestion")}</span>
+        </p>
       </div>
     );
   }
@@ -177,6 +186,7 @@ function HubDecisionCard({
         <div className="mt-2 flex items-center gap-2">
           {allowsText ? (
             <Input
+              size="sm"
               className="min-w-0 flex-1"
               aria-label={t("chat:answer2", { value0: activeQuestion.question })}
               dir="auto"
@@ -203,10 +213,11 @@ function HubDecisionCard({
           <Button
             type="button"
             size="sm"
-            className="ms-auto shrink-0"
+            className="ms-auto shrink-0 transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
             disabled={submitting || !progress.canAdvance}
             onClick={() => void advance()}
           >
+            {submitting ? <LiveStatusSpinner className="size-3.5 shrink-0" /> : null}
             {submitting
               ? t("chat:submitting")
               : progress.isLastQuestion

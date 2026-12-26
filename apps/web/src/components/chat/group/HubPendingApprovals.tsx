@@ -17,10 +17,13 @@ import { useStore } from "../../../store";
 import { createThreadSelector } from "../../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptionRetention";
 import type { Thread } from "../../../types";
+import { LiveStatusSpinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
 import { ComposerPendingApprovalPanel } from "../ComposerPendingApprovalPanel";
+import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "../composerPickerStyles";
 import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
 import { respondToThreadApproval } from "../respondToThreadApproval";
+import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import { HubThreadDecisions } from "./HubDecisionCard";
 
@@ -150,7 +153,7 @@ export function HubPendingApprovals(props: HubPendingApprovalsProps) {
   const decisionThreadIds = useHubPendingThreadIds(props, "hasPendingUserInput");
   if (pendingThreadIds.length + decisionThreadIds.length === 0) return null;
   return (
-    <div className="mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain">
+    <div className="-mx-1 mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain px-1 py-0.5">
       {pendingThreadIds.length > 0 ? (
         <section aria-label={t("workspace:threadApprovals")} className="space-y-3">
           {pendingThreadIds.map((id) => (
@@ -180,18 +183,36 @@ function HubThreadApprovals({
   const { thread, approvals } = useThreadPendingApprovals(threadId);
   if (!thread || !approvals) return null;
   return (
-    <div className="space-y-1.5">
-      <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
+    <div className="space-y-1">
       {approvals.length === 0 ? (
-        <p className="text-ui-sm text-muted-foreground">{t("workspace:loadingApproval")}</p>
+        <div
+          role="status"
+          className={cn(
+            COMPOSER_INPUT_SURFACE_CLASS_NAME,
+            "space-y-1.5 overflow-hidden px-3.5 py-3",
+          )}
+        >
+          <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
+          <p className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+            <LiveStatusSpinner className="size-3.5 shrink-0" />
+            <span>{t("workspace:loadingApproval")}</span>
+          </p>
+        </div>
       ) : (
-        approvals.map((approval) => (
-          <HubApprovalCard
-            key={pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration)}
-            thread={thread}
-            approval={approval}
+        <>
+          <ThreadAttributionHeader
+            className="px-1"
+            title={thread.title}
+            onOpen={() => onOpenThread(threadId)}
           />
-        ))
+          {approvals.map((approval) => (
+            <HubApprovalCard
+              key={pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration)}
+              thread={thread}
+              approval={approval}
+            />
+          ))}
+        </>
       )}
     </div>
   );
