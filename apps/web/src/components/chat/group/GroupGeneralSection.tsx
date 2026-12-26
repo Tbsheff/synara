@@ -2,12 +2,17 @@ import { DEFAULT_PROJECT_AGENT_LIMITS, type ModelSelection } from "@synara/contr
 import type { ReactNode } from "react";
 
 import { Input } from "~/components/ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SettingsRow } from "~/components/settings/SettingsPanelPrimitives";
 import { SettingsSelectControl } from "~/components/settings/SettingControls";
 import { SelectItem } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 
-import { COORDINATOR_COLOR_OPTIONS, COORDINATOR_ICON_OPTIONS } from "./coordinatorAppearance";
+import {
+  COORDINATOR_COLOR_OPTIONS,
+  COORDINATOR_ICON_OPTIONS,
+  resolveCoordinatorAppearance,
+} from "./coordinatorAppearance";
 import { GroupEffortRow, GroupModelRow } from "./GroupModelEffortRow";
 import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
 import { HubMessagingSetting } from "./HubMessagingSetting";
@@ -38,9 +43,12 @@ export function GroupGeneralSection(props: {
   const { t } = useTranslation();
 
   const { draft, onChange } = props;
-  const selectedColorClassName =
-    COORDINATOR_COLOR_OPTIONS.find((option) => option.key === draft.coordinatorColor)
-      ?.iconClassName ?? "";
+  const currentAppearance = resolveCoordinatorAppearance({
+    coordinatorIcon: draft.coordinatorIcon || null,
+    coordinatorColor: draft.coordinatorColor || null,
+  });
+  const CurrentIcon = currentAppearance.Icon;
+  const selectedColorClassName = currentAppearance.iconClassName;
   const isDefaultAppearance = draft.coordinatorIcon === "" && draft.coordinatorColor === "";
   return (
     <div className="space-y-7">
@@ -49,13 +57,102 @@ export function GroupGeneralSection(props: {
           <p className="mb-1.5 text-ui-sm font-medium text-foreground">
             {t("common:scripts_name")}
           </p>
-          <Input
-            value={props.name.value}
-            maxLength={GROUP_NAME_MAX_CHARS}
-            onChange={(event) => props.name.onChange(event.target.value)}
-            placeholder={t("workspace:hubName")}
-            aria-label={t("workspace:hubName")}
-          />
+          <div className="flex items-center gap-2">
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={t("workspace:hubIcon")}
+                    title={t("workspace:icon")}
+                    className="grid size-9 sm:size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-border bg-background transition-[background-color,border-color,transform] duration-150 ease-out hover:bg-foreground/[0.04] active:scale-[0.96] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/32 dark:hover:bg-foreground/[0.06]"
+                  />
+                }
+              >
+                <CurrentIcon
+                  className={cn("size-4", selectedColorClassName || "text-foreground")}
+                  aria-hidden
+                />
+              </PopoverTrigger>
+              <PopoverPopup align="start" side="bottom" className="w-[17rem]">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ui-xs font-medium text-muted-foreground">
+                      {t("workspace:icon")}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isDefaultAppearance}
+                      aria-label={t("workspace:useTheDefaultHubIcon")}
+                      className={cn(
+                        "cursor-pointer rounded-sm text-ui-xs text-muted-foreground transition-colors hover:text-foreground",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                        "disabled:pointer-events-none disabled:opacity-40",
+                      )}
+                      onClick={() => onChange({ coordinatorIcon: "", coordinatorColor: "" })}
+                    >
+                      {t("workspace:useDefault")}
+                    </button>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1"
+                    role="group"
+                    aria-label={t("workspace:hubIcon")}
+                  >
+                    {COORDINATOR_ICON_OPTIONS.map(({ key, label, Icon }) => {
+                      const selected = draft.coordinatorIcon === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          title={label}
+                          aria-label={t("workspace:hubIcon2", { value0: label })}
+                          aria-pressed={selected}
+                          className={appearanceOptionClassName(selected)}
+                          onClick={() => onChange({ coordinatorIcon: selected ? "" : key })}
+                        >
+                          <Icon className={cn("size-4", selectedColorClassName)} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1 border-t border-[var(--app-surface-divider)] pt-2.5"
+                    role="group"
+                    aria-label={t("workspace:hubIconColor")}
+                  >
+                    {COORDINATOR_COLOR_OPTIONS.map((option) => {
+                      const selected = draft.coordinatorColor === option.key;
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          title={option.label}
+                          aria-label={t("workspace:hubIconColor2", { value0: option.label })}
+                          aria-pressed={selected}
+                          className={appearanceOptionClassName(selected)}
+                          onClick={() => onChange({ coordinatorColor: selected ? "" : option.key })}
+                        >
+                          <span
+                            className={cn("size-3 rounded-full", option.swatchClassName)}
+                            aria-hidden
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </PopoverPopup>
+            </Popover>
+            <Input
+              className="flex-1"
+              value={props.name.value}
+              maxLength={GROUP_NAME_MAX_CHARS}
+              onChange={(event) => props.name.onChange(event.target.value)}
+              placeholder={t("workspace:hubName")}
+              aria-label={t("workspace:hubName")}
+            />
+          </div>
         </GroupTextFieldFrame>
       </section>
 
@@ -134,71 +231,6 @@ export function GroupGeneralSection(props: {
       </section>
 
       {props.notifications}
-
-      <section className="space-y-2 border-t border-[var(--app-surface-divider)] pt-5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ui-xs font-medium text-muted-foreground">{t("workspace:icon")}</h2>
-          <button
-            type="button"
-            disabled={isDefaultAppearance}
-            aria-label={t("workspace:useTheDefaultHubIcon")}
-            className={cn(
-              "cursor-pointer rounded-sm text-ui-xs text-muted-foreground transition-colors hover:text-foreground",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-              "disabled:pointer-events-none disabled:opacity-40",
-            )}
-            onClick={() => onChange({ coordinatorIcon: "", coordinatorColor: "" })}
-          >
-            {t("workspace:useDefault")}
-          </button>
-        </div>
-        <div className="space-y-2 pt-1">
-          <div
-            className="flex flex-wrap items-center gap-1"
-            role="group"
-            aria-label={t("workspace:hubIcon")}
-          >
-            {COORDINATOR_ICON_OPTIONS.map(({ key, label, Icon }) => {
-              const selected = draft.coordinatorIcon === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  title={label}
-                  aria-label={t("workspace:hubIcon2", { value0: label })}
-                  aria-pressed={selected}
-                  className={appearanceOptionClassName(selected)}
-                  onClick={() => onChange({ coordinatorIcon: selected ? "" : key })}
-                >
-                  <Icon className={cn("size-4", selectedColorClassName)} />
-                </button>
-              );
-            })}
-          </div>
-          <div
-            className="flex flex-wrap items-center gap-1"
-            role="group"
-            aria-label={t("workspace:hubIconColor")}
-          >
-            {COORDINATOR_COLOR_OPTIONS.map((option) => {
-              const selected = draft.coordinatorColor === option.key;
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  title={option.label}
-                  aria-label={t("workspace:hubIconColor2", { value0: option.label })}
-                  aria-pressed={selected}
-                  className={appearanceOptionClassName(selected)}
-                  onClick={() => onChange({ coordinatorColor: selected ? "" : option.key })}
-                >
-                  <span className={cn("size-3 rounded-full", option.swatchClassName)} aria-hidden />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
 
       <HubMessagingSetting projectCwd={props.projectCwd} onSaved={props.onSettingSaved} />
     </div>

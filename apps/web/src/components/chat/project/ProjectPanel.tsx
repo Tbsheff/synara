@@ -918,8 +918,13 @@ export function ProjectPanel({
                               aria-label={t("workspace:queuedWork")}
                               className="flex flex-col gap-1"
                             >
-                              <h3 className="px-2 py-1 text-ui-xs font-medium text-muted-foreground">
-                                {t("workspace:hubWorkState_queued")}
+                              <h3 className="flex min-h-7 items-center justify-between gap-2 px-2 py-1 text-ui-xs font-medium text-muted-foreground">
+                                <span className="truncate">
+                                  {t("workspace:hubWorkState_queued")}
+                                </span>
+                                <span className="shrink-0 font-normal tabular-nums text-muted-foreground/75">
+                                  {queuedWorkItems.length}
+                                </span>
                               </h3>
                               <HubWorkItemCards
                                 items={queuedWorkItems}

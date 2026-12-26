@@ -24,8 +24,11 @@ export function HubArtifactsStrip({
       data-testid="hub-artifacts-strip"
       className="flex min-w-0 flex-col gap-1"
     >
-      <h3 className="px-2 py-1 text-ui-xs font-medium text-muted-foreground">
-        {t("workspace:hubArtifacts")}
+      <h3 className="flex min-h-7 items-center justify-between gap-2 px-2 py-1 text-ui-xs font-medium text-muted-foreground">
+        <span className="truncate">{t("workspace:hubArtifacts")}</span>
+        <span className="shrink-0 font-normal tabular-nums text-muted-foreground/75">
+          {artifacts.length}
+        </span>
       </h3>
       <ul className="flex min-w-0 flex-col gap-0.5">
         {artifacts.map((artifact) => {

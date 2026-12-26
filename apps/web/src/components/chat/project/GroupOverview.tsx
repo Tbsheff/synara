@@ -5,6 +5,8 @@ import { useThreadDetailPrewarm } from "~/threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "~/threadDetailResumeCursors";
 
 import { Button } from "~/components/ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
+import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
 import {
   Menu,
@@ -14,15 +16,16 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
-import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import {
   ActivityFilterIcon,
   CheckIcon,
   Columns2Icon,
   EllipsisIcon,
+  GitPullRequestIcon,
   PinFilledIcon,
   PinIcon,
   RotateCcwIcon,
@@ -392,42 +395,48 @@ function HubThreadGroupSection({
   const isPrimaryBucket = group.id === "waiting";
   return (
     <section data-hub-thread-bucket={group.id}>
-      <EnvironmentCollapsibleSection
+      <Collapsible
         open={isOpen}
         onOpenChange={(open) =>
           group.defaultOpen
             ? setBucketExpanded(projectId, closedId, !open)
             : setBucketExpanded(projectId, group.id, open)
         }
-        triggerClassName={cn(
-          "min-h-7 rounded-lg px-2 py-1",
-          isOpen &&
-            "[&_svg:last-child]:opacity-0 hover:[&_svg:last-child]:opacity-100 focus-visible:[&_svg:last-child]:opacity-100",
-        )}
-        label={
-          <span className="flex items-center gap-2">
+        className="flex flex-col"
+      >
+        <CollapsibleTrigger
+          className={cn(
+            "group/section flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-left outline-hidden transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-1 focus-visible:ring-ring",
+            isPrimaryBucket ? "min-h-9 py-1" : "min-h-7 py-1",
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
             {group.id === "pinned" ? (
               <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
             ) : null}
             <span
               className={cn(
+                "truncate",
                 isPrimaryBucket
-                  ? "text-ui-sm font-medium text-foreground"
+                  ? "text-ui-xl font-medium tracking-[-0.02em] leading-tight text-foreground"
                   : "text-ui-xs font-medium text-muted-foreground",
               )}
             >
               {t(group.labelKey)}
             </span>
-            {!isOpen ? (
-              <span className="text-ui-xs font-normal tabular-nums text-muted-foreground/75">
-                {count}
-              </span>
-            ) : null}
+            <DisclosureChevron
+              open={isOpen}
+              className="size-3 shrink-0 text-muted-foreground/55 transition-colors duration-150 group-hover/section:text-muted-foreground"
+            />
           </span>
-        }
-      >
-        {list}
-      </EnvironmentCollapsibleSection>
+          <span className="shrink-0 text-ui-xs font-normal tabular-nums text-muted-foreground/75">
+            {count}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div className="flex flex-col pt-1">{list}</div>
+        </CollapsiblePanel>
+      </Collapsible>
     </section>
   );
 }
@@ -647,7 +656,10 @@ function GroupThreadRowTrailing({
   const { t, formatLocale } = useTranslation();
   return (
     <span className="relative flex h-5 min-w-7 shrink-0 items-center justify-end">
-      <span className="flex items-center transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
+      <span className="flex items-center gap-1.5 transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
+        {row.state === "working" ? (
+          <LiveStatusSpinner className="size-3 shrink-0 text-muted-foreground" />
+        ) : null}
         <span className="text-ui-xs tabular-nums text-muted-foreground/75">
           {formatRelativeTime(
             row.thread.updatedAt ?? row.thread.createdAt,
@@ -689,7 +701,7 @@ function GroupThreadRowPullRequest({
       <button
         type="button"
         title={pullRequest.title}
-        className="cursor-pointer rounded-xs text-ui-xs font-medium tabular-nums text-muted-foreground underline-offset-2 transition-colors duration-150 hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+        className="group/pr -ms-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs font-medium tabular-nums text-muted-foreground transition-[background-color,color] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
         onClick={(event) => {
           const external = event.metaKey || event.ctrlKey || event.button === 1;
           if (onOpenPullRequest && !external) {
@@ -699,7 +711,11 @@ function GroupThreadRowPullRequest({
           void readNativeApi()?.shell.openExternal(pullRequest.url);
         }}
       >
-        {t("workspace:hubPullRequestNumber", { number: pullRequest.number })}
+        <GitPullRequestIcon
+          className="size-3 shrink-0 text-muted-foreground/80 transition-colors duration-150 group-hover/pr:text-foreground"
+          aria-hidden
+        />
+        <span>{t("workspace:hubPullRequestNumber", { number: pullRequest.number })}</span>
       </button>
     </div>
   );

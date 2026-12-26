@@ -306,10 +306,10 @@ function HubApprovalRow({
         !parsed.fileName &&
         (parsed.command ?? parsed.fallback) ? (
           <pre
-            className="overflow-hidden border-s-2 border-[var(--app-surface-divider)] ps-2.5 py-0.5 font-mono text-ui-sm leading-snug text-foreground/90"
+            className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words border-s-2 border-[var(--app-surface-divider)] ps-2.5 py-0.5 font-mono text-ui-sm leading-snug text-foreground/90 [overflow-wrap:anywhere]"
             title={parsed.command ?? parsed.fallback ?? undefined}
           >
-            <code className="block truncate">{parsed.command ?? parsed.fallback}</code>
+            <code className="block">{parsed.command ?? parsed.fallback}</code>
           </pre>
         ) : (
           <ApprovalDetail
@@ -339,7 +339,7 @@ function HubApprovalRow({
               className={cn(
                 "rounded-md transition-[background-color,color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96]",
                 isPrimary &&
-                  "bg-foreground/[0.09] font-medium text-foreground hover:bg-foreground/[0.15]",
+                  "bg-foreground px-2.5 font-medium text-background hover:bg-foreground/90 hover:text-background",
                 isDestructive &&
                   "text-status-failure hover:bg-status-failure/8 hover:text-status-failure",
                 !isPrimary && !isDestructive && "text-muted-foreground hover:text-foreground",

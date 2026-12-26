@@ -345,25 +345,33 @@ function HubDecisionCard({
               }}
             />
           ) : null}
-          {progress.customAnswer.trim().length > 0 ||
-          activeQuestion.multiSelect ||
-          activeQuestion.options.length === 0 ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="secondary"
-              className="ms-auto shrink-0 rounded-lg transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
-              disabled={submitting || !progress.canAdvance}
-              onClick={() => void advance()}
-            >
-              {submitting ? <LiveStatusSpinner className="size-3 shrink-0" /> : null}
-              {submitting
-                ? t("chat:submitting")
-                : progress.isLastQuestion
-                  ? t("workspace:hubAnswerDecision")
-                  : t("onboarding:common_next")}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className={cn(
+              "ms-auto shrink-0 rounded-md transition-[background-color,color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40",
+              progress.customAnswer.trim().length > 0 ||
+                ((activeQuestion.multiSelect || activeQuestion.options.length === 0) &&
+                  progress.canAdvance)
+                ? "bg-foreground/[0.09] font-medium text-foreground hover:bg-foreground/[0.15]"
+                : "bg-foreground/[0.04] text-muted-foreground",
+            )}
+            disabled={
+              submitting ||
+              (activeQuestion.options.length > 0 && !activeQuestion.multiSelect
+                ? progress.customAnswer.trim().length === 0
+                : !progress.canAdvance)
+            }
+            onClick={() => void advance()}
+          >
+            {submitting ? <LiveStatusSpinner className="size-3 shrink-0" /> : null}
+            {submitting
+              ? t("chat:submitting")
+              : progress.isLastQuestion
+                ? t("workspace:hubAnswerDecision")
+                : t("onboarding:common_next")}
+          </Button>
         </div>
       ) : null}
     </div>

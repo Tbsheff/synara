@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 import { HUB_WORK_STATE_PRESENTATION } from "./HubWorkItemCard";
@@ -27,13 +28,15 @@ const LIVE_STATES: ReadonlySet<HubWorkItem["state"]> = new Set([
 export function HubWorkState({ state }: { readonly state: HubWorkItem["state"] }) {
   const { t } = useTranslation();
   const presentation = HUB_WORK_STATE_PRESENTATION[state];
+  const running = state === "working" || state === "starting";
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center whitespace-nowrap text-ui-xs tabular-nums",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs tabular-nums",
         STATE_TEXT_CLASS_NAME[state] ?? "font-normal text-muted-foreground",
       )}
     >
+      {running ? <LiveStatusSpinner className="size-3 shrink-0 text-muted-foreground" /> : null}
       {t(presentation.labelKey)}
     </span>
   );

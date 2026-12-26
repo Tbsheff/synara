@@ -394,8 +394,10 @@ describe("GroupSettingsDialog", () => {
       () => new Promise((_resolve, reject) => (fail = reject)),
     );
     await renderDialog({ onOpenChange });
+    await page.getByRole("button", { name: "Hub icon", exact: true }).click();
     await page.getByRole("button", { name: "Hub icon Brain" }).click();
     await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
+    await userEvent.keyboard("{Escape}");
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).not.toHaveBeenCalled();
 
@@ -416,9 +418,11 @@ describe("GroupSettingsDialog", () => {
       .element(page.getByRole("combobox", { name: "Parallel threads" }))
       .toHaveTextContent("8");
 
+    await page.getByRole("button", { name: "Hub icon", exact: true }).click();
     await page.getByRole("button", { name: "Hub icon Brain" }).click();
     await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
     expect(lastConfigure().limits?.maxConcurrentWorkers).toBe(16);
+    await userEvent.keyboard("{Escape}");
 
     await page.getByRole("combobox", { name: "Parallel threads" }).click();
     await page.getByRole("option", { name: "8", exact: true }).click();
@@ -427,6 +431,7 @@ describe("GroupSettingsDialog", () => {
 
   it("saves and clears the coordinator icon and color", async () => {
     await renderDialog();
+    await page.getByRole("button", { name: "Hub icon", exact: true }).click();
     const brain = page.getByRole("button", { name: "Hub icon Brain" });
     await brain.click();
     await expect.element(brain).toHaveAttribute("aria-pressed", "true");

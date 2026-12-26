@@ -33,6 +33,7 @@ import {
 } from "./SidebarOrchestratorsSection.logic";
 import { SidebarSectionToolbar } from "./SidebarSectionToolbar";
 import { Menu, MenuItem, MenuTrigger } from "./ui/menu";
+import { LiveStatusSpinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
@@ -348,7 +349,7 @@ function resolveOrchestratorRowStatus(
   unread: boolean,
 ): OrchestratorRowStatus {
   if (row.needsYou) return "needsYou";
-  if (row.working) return "working";
+  if (row.working || row.runningThreadCount > 0) return "working";
   if (unread) return "unread";
   return null;
 }
@@ -515,9 +516,10 @@ function OrchestratorRow({
           <span
             data-testid={`sidebar-orchestrator-status-${row.id}`}
             data-status={status}
-            className="sr-only"
+            className="flex shrink-0 items-center text-muted-foreground"
           >
-            {t("workspace:status_working")}
+            <LiveStatusSpinner className="size-3 shrink-0" />
+            <span className="sr-only">{t("workspace:status_working")}</span>
           </span>
         ) : null}
       </TooltipTrigger>
