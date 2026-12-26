@@ -11,6 +11,7 @@ import { SettingsSelectControl } from "~/components/settings/SettingControls";
 import { SelectItem } from "~/components/ui/select";
 import { dialogFieldLabelClassName } from "~/components/ui/dialog";
 import { cn } from "~/lib/utils";
+import { SETTINGS_CARD_ROW_CLASS_NAME } from "~/settingsPanelStyles";
 
 import { COORDINATOR_COLOR_OPTIONS, COORDINATOR_ICON_OPTIONS } from "./coordinatorAppearance";
 import { GroupEffortRow, GroupModelRow } from "./GroupModelEffortRow";
@@ -21,7 +22,7 @@ import { useTranslation } from "~/i18n";
 
 function appearanceOptionClassName(selected: boolean): string {
   return cn(
-    "grid size-8 place-items-center rounded-lg border transition-colors motion-reduce:transition-none",
+    "grid size-[30px] place-items-center rounded-lg border transition-[background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] motion-reduce:transition-none",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
     selected
       ? "border-foreground/40 bg-[var(--color-background-elevated-secondary)]"
@@ -38,6 +39,7 @@ export function GroupGeneralSection(props: {
   readonly autoContinue?: ReactNode;
   readonly notifications?: ReactNode;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
+  readonly onSettingSaved?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -45,11 +47,12 @@ export function GroupGeneralSection(props: {
   const selectedColorClassName =
     COORDINATOR_COLOR_OPTIONS.find((option) => option.key === draft.coordinatorColor)
       ?.iconClassName ?? "";
+  const isDefaultAppearance = draft.coordinatorIcon === "" && draft.coordinatorColor === "";
   return (
     <div className="space-y-6">
       <SettingsSectionShell title="workspace:hub">
         <SettingsCard>
-          <GroupTextFieldFrame control={props.name} className="px-4 py-3">
+          <GroupTextFieldFrame control={props.name} className={SETTINGS_CARD_ROW_CLASS_NAME}>
             <p className={cn(dialogFieldLabelClassName, "mb-1.5")}>{t("common:scripts_name")}</p>
             <Input
               value={props.name.value}
@@ -59,15 +62,17 @@ export function GroupGeneralSection(props: {
               aria-label={t("workspace:hubName")}
             />
           </GroupTextFieldFrame>
-          <div className="space-y-1.5 px-4 py-3">
+          <div className={cn("space-y-1.5", SETTINGS_CARD_ROW_CLASS_NAME)}>
             <div className="flex items-center justify-between gap-2">
               <p className={cn(dialogFieldLabelClassName)}>{t("workspace:icon")}</p>
               <button
                 type="button"
+                disabled={isDefaultAppearance}
                 aria-label={t("workspace:useTheDefaultHubIcon")}
                 className={cn(
                   "cursor-pointer rounded-sm text-ui-sm text-muted-foreground transition-colors hover:text-foreground",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "disabled:pointer-events-none disabled:opacity-40",
                 )}
                 onClick={() => onChange({ coordinatorIcon: "", coordinatorColor: "" })}
               >
@@ -114,7 +119,7 @@ export function GroupGeneralSection(props: {
                     onClick={() => onChange({ coordinatorColor: selected ? "" : option.key })}
                   >
                     <span
-                      className={cn("size-4 rounded-full", option.swatchClassName)}
+                      className={cn("size-3.5 rounded-full", option.swatchClassName)}
                       aria-hidden
                     />
                   </button>
@@ -196,7 +201,7 @@ export function GroupGeneralSection(props: {
       </SettingsSectionShell>
 
       {props.notifications}
-      <HubMessagingSetting projectCwd={props.projectCwd} />
+      <HubMessagingSetting projectCwd={props.projectCwd} onSaved={props.onSettingSaved} />
     </div>
   );
 }

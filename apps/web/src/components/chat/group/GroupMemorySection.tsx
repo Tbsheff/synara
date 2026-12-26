@@ -4,7 +4,7 @@ import {
   MEMORY_DOCUMENT_PREFIX,
   MEMORY_THREAD_DOCUMENT_PREFIX,
 } from "@synara/shared/projectAgent";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
@@ -36,7 +36,7 @@ import {
 import { IconButton } from "~/components/ui/icon-button";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
-import { ArrowUpIcon } from "~/lib/icons";
+import { ArrowUpIcon, CircleAlertIcon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { settleAttempt } from "~/lib/settle";
 import { readNativeApi } from "~/nativeApi";
@@ -171,8 +171,9 @@ function DeleteMemoryNoteDialog(props: {
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error ? (
-          <p className="px-5 text-ui-sm text-destructive" role="alert">
-            {error}
+          <p className="flex items-start gap-1.5 px-5 text-ui-sm text-destructive" role="alert">
+            <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>{error}</span>
           </p>
         ) : null}
         <AlertDialogFooter>
@@ -199,7 +200,11 @@ function MemoryFileRow(props: {
   return (
     <SettingsListRow
       title={name}
-      description={formatRelativeTime(props.document.updatedAt, undefined, formatLocale)}
+      description={
+        <span className="tabular-nums">
+          {formatRelativeTime(props.document.updatedAt, undefined, formatLocale)}
+        </span>
+      }
       actions={
         <>
           <Button
@@ -233,6 +238,7 @@ export function GroupMemorySection(props: {
   readonly agent: ReturnType<typeof useProjectAgent>;
   readonly goal: HubTextFieldControl;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
+  readonly onSettingSaved?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -243,6 +249,32 @@ export function GroupMemorySection(props: {
   const [noteBusy, setNoteBusy] = useState(false);
   const [deletingDocument, setDeletingDocument] = useState<ProjectDocumentHead | null>(null);
   const [deletedVersions, setDeletedVersions] = useState<ReadonlySet<string>>(new Set());
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  const captureFocusOrigin = () => {
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  };
+
+  const restoreFocusOrigin = () => {
+    const origin = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (origin) {
+      requestAnimationFrame(() => {
+        if (origin.isConnected) origin.focus();
+      });
+    }
+  };
+
+  const openDocument = (logicalPath: string) => {
+    captureFocusOrigin();
+    setViewingPath(logicalPath);
+  };
+
+  const requestDeleteDocument = (document: ProjectDocumentHead) => {
+    captureFocusOrigin();
+    setDeletingDocument(document);
+  };
 
   const documents = props.agent.documents.filter(
     (document) => !deletedVersions.has(documentVersionKey(document)),
@@ -269,6 +301,7 @@ export function GroupMemorySection(props: {
       })
       .then(() => {
         setNoteDraft("");
+        props.onSettingSaved?.();
       })
       .catch((cause: unknown) => {
         setNoteError(cause instanceof Error ? cause.message : t("workspace:couldNotSaveTheNote"));
@@ -312,7 +345,7 @@ export function GroupMemorySection(props: {
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => setViewingPath(MEMORY_AUTO_DOCUMENT_PATH)}
+                onClick={() => openDocument(MEMORY_AUTO_DOCUMENT_PATH)}
               >
                 {t("common:diff_view")}
               </Button>
@@ -331,8 +364,8 @@ export function GroupMemorySection(props: {
                 key={document.logicalPath}
                 document={document}
                 prefix={MEMORY_DOCUMENT_PREFIX}
-                onView={setViewingPath}
-                onDelete={setDeletingDocument}
+                onView={openDocument}
+                onDelete={requestDeleteDocument}
               />
             ))}
           </SettingsCard>
@@ -349,8 +382,8 @@ export function GroupMemorySection(props: {
                     key={document.logicalPath}
                     document={document}
                     prefix={MEMORY_THREAD_DOCUMENT_PREFIX}
-                    onView={setViewingPath}
-                    onDelete={setDeletingDocument}
+                    onView={openDocument}
+                    onDelete={requestDeleteDocument}
                   />
                 ))}
               </SettingsCard>
@@ -382,12 +415,16 @@ export function GroupMemorySection(props: {
               <ArrowUpIcon className="size-4" />
             </IconButton>
           </div>
-          <p className="mt-1 text-ui-sm text-muted-foreground">
+          <p className="mt-1.5 px-1 text-ui-sm text-muted-foreground text-pretty">
             {t("workspace:notesApplyImmediately")}
           </p>
           {noteError ? (
-            <p className="mt-1 text-ui-sm text-destructive" role="alert">
-              {noteError}
+            <p
+              className="mt-1 flex items-start gap-1.5 px-1 text-ui-sm text-destructive"
+              role="alert"
+            >
+              <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{noteError}</span>
             </p>
           ) : null}
         </div>
@@ -396,14 +433,21 @@ export function GroupMemorySection(props: {
       <MemoryDocumentDialog
         logicalPath={viewingPath}
         agent={props.agent}
-        onClose={() => setViewingPath(null)}
+        onClose={() => {
+          setViewingPath(null);
+          restoreFocusOrigin();
+        }}
       />
       <DeleteMemoryNoteDialog
         projectId={props.projectId}
         document={deletingDocument}
-        onClose={() => setDeletingDocument(null)}
+        onClose={() => {
+          setDeletingDocument(null);
+          restoreFocusOrigin();
+        }}
         onDeleted={(document) => {
           setDeletedVersions((current) => new Set([...current, documentVersionKey(document)]));
+          props.onSettingSaved?.();
           void props.agent.load();
         }}
       />

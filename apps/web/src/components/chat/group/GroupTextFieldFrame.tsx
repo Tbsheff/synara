@@ -2,7 +2,9 @@ import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
+import { CircleAlertIcon } from "~/lib/icons";
 
 export interface HubTextAutosave {
   readonly edited: boolean;
@@ -27,12 +29,10 @@ function focusLeft(event: FocusEvent<HTMLElement>): boolean {
   return !movedInside && !onlyTheWindowLostFocus;
 }
 
-function submitsSingleLineField(event: KeyboardEvent<HTMLElement>): boolean {
-  return (
-    event.key === "Enter" &&
-    !event.nativeEvent.isComposing &&
-    event.target instanceof HTMLInputElement
-  );
+function submitsTextField(event: KeyboardEvent<HTMLElement>): boolean {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return false;
+  if (event.target instanceof HTMLInputElement) return true;
+  return event.target instanceof HTMLTextAreaElement && (event.metaKey || event.ctrlKey);
 }
 
 export function GroupTextFieldFrame(props: {
@@ -44,6 +44,7 @@ export function GroupTextFieldFrame(props: {
   const autosave = props.control.autosave;
   if (!autosave) return <div className={props.className}>{props.children}</div>;
   const { edited, saving, conflict, error } = autosave;
+  const alertMessage = conflict ? t("workspace:hubTextChangedElsewhere") : error;
   return (
     <div
       className={props.className}
@@ -51,21 +52,21 @@ export function GroupTextFieldFrame(props: {
         if (edited && !saving && focusLeft(event)) autosave.saveOnLeave();
       }}
       onKeyDown={(event) => {
-        if (!edited || !submitsSingleLineField(event)) return;
+        if (!edited || !submitsTextField(event)) return;
         event.preventDefault();
         autosave.save();
       }}
     >
       {props.children}
       <DisclosureRegion open={edited}>
-        <div className="space-y-1.5 pt-2">
-          {conflict ? (
-            <p className="text-ui-sm text-destructive" role="alert">
-              {t("workspace:hubTextChangedElsewhere")}
-            </p>
-          ) : error ? (
-            <p className="text-ui-sm text-destructive" role="alert">
-              {error}
+        <div className="space-y-2 pt-2">
+          {alertMessage ? (
+            <p
+              className="flex items-start gap-1.5 text-ui-sm text-destructive text-pretty"
+              role="alert"
+            >
+              <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{alertMessage}</span>
             </p>
           ) : null}
           <div
@@ -73,6 +74,7 @@ export function GroupTextFieldFrame(props: {
             onPointerDown={(event) => event.preventDefault()}
           >
             <Button type="button" size="xs" disabled={saving} onClick={autosave.save}>
+              {saving ? <Spinner className="size-3" aria-hidden /> : null}
               {saving ? t("common:saving") : t("workspace:scripts_saveChanges")}
             </Button>
             <Button
