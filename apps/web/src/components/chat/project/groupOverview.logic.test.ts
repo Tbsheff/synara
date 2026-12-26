@@ -408,18 +408,24 @@ describe("thread row line, unread mark and reopen", () => {
 
   it("says what a waiting thread needs before what it last said", () => {
     const replied = { latestReplyPreview: "Old reply" };
-    expect(buildRow(makeThread({ ...replied, hasPendingApprovals: true })).line).toEqual({
+    const approval = buildRow(makeThread({ ...replied, hasPendingApprovals: true }));
+    expect(approval.line).toEqual({
       kind: "key",
       key: "workspace:hubReviewPermission",
     });
-    expect(buildRow(makeThread({ ...replied, hasPendingUserInput: true })).line).toEqual({
+    expect(approval.lineTone).toBe("action");
+    const question = buildRow(makeThread({ ...replied, hasPendingUserInput: true }));
+    expect(question.line).toEqual({
       kind: "key",
       key: "workspace:hubAnswerQuestion",
     });
+    expect(question.lineTone).toBe("action");
     const failed = buildRow(
       makeThread({ ...replied, latestTurn: { ...completedTurn, state: "error" } }),
     );
     expect(failed.line).toEqual({ kind: "key", key: "workspace:hubThreadFailed" });
+    expect(failed.lineTone).toBe("error");
+    expect(buildRow(makeThread(replied)).lineTone).toBe("default");
   });
 
   it("says why a landing thread needs nothing", () => {

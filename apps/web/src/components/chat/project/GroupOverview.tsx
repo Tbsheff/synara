@@ -70,7 +70,8 @@ const getPinMenuIcon = () => (cachedPinMenuIcon ??= renderStaticMarkup(<PinIcon 
 
 const GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME = "min-w-0 truncate text-ui font-medium text-foreground";
 
-const GROUP_PANEL_EMPTY_STATE_CLASS_NAME = "justify-start px-2.5 py-2 text-left text-pretty";
+const GROUP_PANEL_EMPTY_STATE_CLASS_NAME =
+  "justify-start px-3.5 py-3 text-left text-ui-sm leading-relaxed text-pretty";
 
 const HUB_ROW_ACTION_BUTTON_CLASS =
   "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-1.5 after:-inset-x-0.5 after:content-['']";
@@ -145,12 +146,18 @@ export function GroupThreadsSection({
 
   if (allRows.length === 0) {
     return (
-      <>
+      <div className="flex flex-col gap-4">
         {strip}
-        <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-          <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
-        </PanelStateMessage>
-      </>
+        <div data-tone="quiet" className="hub-card rounded-xl">
+          <PanelStateMessage
+            density="compact"
+            fill="flex"
+            className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+          >
+            <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
+          </PanelStateMessage>
+        </div>
+      </div>
     );
   }
 
@@ -178,6 +185,13 @@ export function GroupThreadsSection({
           type="search"
           value={searchQuery}
           onChange={(event) => setSearchQuery(projectId, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && searchQuery.length > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+              setSearchQuery(projectId, "");
+            }
+          }}
           placeholder={t("workspace:hubSearchThreads")}
           aria-label={t("workspace:hubSearchThreads")}
           data-testid="hub-threads-search"
@@ -215,7 +229,7 @@ export function GroupThreadsSection({
             <ActivityFilterIcon className="size-3.5" aria-hidden />
             {hasCustomView ? (
               <span
-                className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground"
+                className="absolute top-0.5 end-0.5 size-1.5 rounded-full bg-[var(--project-blue)] ring-2 ring-[var(--color-background-elevated-secondary)]"
                 aria-hidden
               />
             ) : null}
@@ -262,7 +276,10 @@ export function GroupThreadsSection({
       {searching ? null : strip}
 
       {groups.length === 0 ? (
-        <div className="flex flex-col items-start gap-2 px-2.5 py-3">
+        <div
+          data-tone="quiet"
+          className="hub-card flex flex-col items-start gap-2.5 rounded-xl px-3.5 py-3"
+        >
           <p className="text-ui-sm text-pretty text-muted-foreground">
             {t("workspace:hubNoMatchingThreads")}
           </p>
@@ -270,8 +287,8 @@ export function GroupThreadsSection({
             <Button
               type="button"
               size="xs"
-              variant="ghost"
-              className="transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
+              variant="secondary"
+              className="rounded-lg transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
               onClick={() => setSearchQuery(projectId, "")}
             >
               {t("workspace:hubClearSearch")}
@@ -364,6 +381,7 @@ function HubThreadGroupSection({
   const stored = group.defaultOpen
     ? !expandedBuckets.includes(closedId)
     : expandedBuckets.includes(group.id);
+  const needsAttentionBucket = group.id === "waiting" || group.id === "review";
   return (
     <section data-hub-thread-bucket={group.id}>
       <EnvironmentCollapsibleSection
@@ -379,7 +397,9 @@ function HubThreadGroupSection({
             {group.id === "pinned" ? (
               <PinFilledIcon className="size-3 shrink-0" aria-hidden />
             ) : null}
-            <span>{t(group.labelKey)}</span>
+            <span className={cn(needsAttentionBucket && "font-medium text-foreground/85")}>
+              {t(group.labelKey)}
+            </span>
             <span aria-hidden>·</span>
             <span className="tabular-nums">{count}</span>
           </span>
@@ -488,8 +508,10 @@ function GroupThreadRow(props: GroupThreadRowProps) {
       data-active={active ? "true" : undefined}
       className={cn(
         "group/grouprow relative flex flex-col rounded-xl px-2.5 py-2 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none",
-        depth > 0 && "ms-5",
-        depth > 1 && "ms-10",
+        depth === 1 && "ms-4",
+        depth > 1 && "ms-8",
+        depth > 0 &&
+          "before:pointer-events-none before:absolute before:-start-2 before:inset-y-1.5 before:w-px before:rounded-full before:bg-[var(--color-border)]",
         active ? "hub-card" : "hover:bg-[var(--color-background-elevated-secondary)]",
       )}
       onContextMenu={(event) => {
@@ -535,7 +557,15 @@ function GroupThreadRow(props: GroupThreadRowProps) {
               {line ? (
                 <span
                   data-hub-thread-line=""
-                  className="line-clamp-2 text-ui-sm leading-snug wrap-anywhere text-muted-foreground"
+                  title={line}
+                  className={cn(
+                    "line-clamp-2 text-ui-sm leading-snug wrap-anywhere",
+                    row.lineTone === "error"
+                      ? "text-status-failure"
+                      : row.lineTone === "action"
+                        ? "font-medium text-status-waiting"
+                        : "text-muted-foreground",
+                  )}
                 >
                   {line}
                 </span>
@@ -571,25 +601,29 @@ function GroupThreadRowTrailing({
   const { t, formatLocale } = useTranslation();
   return (
     <span className="relative flex h-5 min-w-7 shrink-0 items-center justify-end">
-      <span className="transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
+      <span className="flex items-center gap-1.5 transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
         {row.unread ? (
           <>
             <span
               aria-hidden
               data-testid="hub-thread-unread"
-              className="block size-2 rounded-full bg-[var(--project-blue)]"
+              className="block size-1.5 shrink-0 rounded-full bg-[var(--project-blue)]"
             />
             <span className="sr-only">{t("workspace:hubUnread")}</span>
           </>
-        ) : (
-          <span className="text-ui-xs tabular-nums text-muted-foreground">
-            {formatRelativeTime(
-              row.thread.updatedAt ?? row.thread.createdAt,
-              undefined,
-              formatLocale,
-            )}
-          </span>
-        )}
+        ) : null}
+        <span
+          className={cn(
+            "text-ui-xs tabular-nums",
+            row.unread ? "font-medium text-foreground/75" : "text-muted-foreground",
+          )}
+        >
+          {formatRelativeTime(
+            row.thread.updatedAt ?? row.thread.createdAt,
+            undefined,
+            formatLocale,
+          )}
+        </span>
       </span>
       <IconButton
         type="button"
@@ -622,7 +656,7 @@ function GroupThreadRowPullRequest({
     <div className="flex h-6 items-center ps-[26px] pt-1">
       <span
         aria-hidden
-        className="pointer-events-none absolute start-[17px] top-8 bottom-[17px] w-3 rounded-es-lg border-s border-b border-[var(--color-border)]"
+        className="pointer-events-none absolute start-[17.5px] top-7 bottom-[18px] w-3.5 rounded-es-md border-s border-b border-[var(--color-border)]"
       />
       <PrStateChip
         pr={pullRequest}
@@ -653,16 +687,28 @@ export function GroupAutomationsSection({
 
   if (automations.isLoading && definitions.length === 0) {
     return (
-      <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-        <p>{t("workspace:loadingAutomations")}</p>
-      </PanelStateMessage>
+      <div data-tone="quiet" className="hub-card rounded-xl">
+        <PanelStateMessage
+          density="compact"
+          fill="flex"
+          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+        >
+          <p>{t("workspace:loadingAutomations")}</p>
+        </PanelStateMessage>
+      </div>
     );
   }
   if (definitions.length === 0) {
     return (
-      <PanelStateMessage density="compact" className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}>
-        <p>{t("workspace:hubNoScheduledTasks")}</p>
-      </PanelStateMessage>
+      <div data-tone="quiet" className="hub-card rounded-xl">
+        <PanelStateMessage
+          density="compact"
+          fill="flex"
+          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
+        >
+          <p>{t("workspace:hubNoScheduledTasks")}</p>
+        </PanelStateMessage>
+      </div>
     );
   }
   return (
@@ -697,24 +743,51 @@ function GroupAutomationRow({
   readonly onOpen: () => void;
 }) {
   const { t, formatLocale } = useTranslation();
+  const lastRunFailed = lastRun?.status === "failed" || lastRun?.status === "error";
 
   return (
     <div className="flex min-h-10 items-center gap-2 rounded-xl px-2.5 py-2 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]">
       <button
         type="button"
+        title={definition.name}
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-lg text-left outline-hidden transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-ring"
         onClick={onOpen}
       >
-        <span className={GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME}>{definition.name}</span>
-        <span className="flex items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-          <span className="truncate">{formatSchedule(definition.schedule, formatLocale)}</span>
+        <span
+          className={cn(
+            GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME,
+            !definition.enabled && "font-normal text-muted-foreground",
+          )}
+        >
+          {definition.name}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+          <span className="min-w-0 truncate">
+            {formatSchedule(definition.schedule, formatLocale)}
+          </span>
           <span aria-hidden>·</span>
-          <span className="tabular-nums">
-            {lastRun
-              ? t("workspace:lastRun", {
-                  value0: formatRelativeTime(lastRun.scheduledFor, undefined, formatLocale),
-                })
-              : t("workspace:neverRun")}
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 tabular-nums",
+              lastRunFailed && "font-medium text-status-failure",
+            )}
+          >
+            {lastRunFailed ? (
+              <span
+                aria-hidden
+                data-testid="hub-automation-last-run-failed"
+                className="size-1.5 shrink-0 rounded-full bg-status-failure"
+              />
+            ) : null}
+            <span>
+              {lastRun
+                ? lastRunFailed
+                  ? `${t("workspace:hubWorkState_failed")} ${formatRelativeTime(lastRun.scheduledFor, undefined, formatLocale)}`
+                  : t("workspace:lastRun", {
+                      value0: formatRelativeTime(lastRun.scheduledFor, undefined, formatLocale),
+                    })
+                : t("workspace:neverRun")}
+            </span>
           </span>
         </span>
       </button>
