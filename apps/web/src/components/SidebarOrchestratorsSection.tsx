@@ -296,20 +296,11 @@ export function SidebarOrchestratorsSection({
         </SidebarSectionToolbar>
       </div>
       {rows.length > 0 ? (
-        <div
-          data-testid="sidebar-orchestrators-grid"
-          className={cn(
-            "grid px-0.5 pt-0.5",
-            rows.length === 1
-              ? "grid-cols-1"
-              : "grid-cols-[repeat(auto-fill,minmax(70px,1fr))] gap-1.5",
-          )}
-        >
+        <div data-testid="sidebar-orchestrators-grid" className="grid grid-cols-1 gap-0.5 px-0.5">
           {rows.map((row) => (
-            <OrchestratorTile
+            <OrchestratorRow
               key={row.id}
               row={row}
-              layout={rows.length === 1 ? "single" : "grid"}
               onHover={() => handleHoverRow(row)}
               onPointerDown={() => handlePointerDownRow(row)}
               onClick={() => openRow(row)}
@@ -350,112 +341,16 @@ export function SidebarOrchestratorsSection({
   );
 }
 
-type OrchestratorTileStatus = "needsYou" | "working" | "unread" | null;
+type OrchestratorRowStatus = "needsYou" | "working" | "unread" | null;
 
-const TILE_STATUS_DOT_CLASS_NAME: Record<Exclude<OrchestratorTileStatus, null>, string> = {
-  needsYou: "bg-[var(--status-waiting)]",
-  working: "animate-pulse bg-[var(--status-working)] motion-reduce:animate-none",
-  unread: "bg-[var(--project-blue)]",
-};
-
-function resolveOrchestratorTileStatus(
+function resolveOrchestratorRowStatus(
   row: SidebarOrchestratorRow,
   unread: boolean,
-): OrchestratorTileStatus {
+): OrchestratorRowStatus {
   if (row.needsYou) return "needsYou";
   if (row.working) return "working";
   if (unread) return "unread";
   return null;
-}
-
-function OrchestratorTileCountBadge({
-  id,
-  count,
-  active,
-  status,
-  inline,
-}: {
-  readonly id: ProjectId;
-  readonly count: number;
-  readonly active: boolean;
-  readonly status: OrchestratorTileStatus;
-  readonly inline?: boolean;
-}) {
-  if (count <= 0) return null;
-  const isInline = inline === true;
-  const toneClassName =
-    status === "needsYou"
-      ? "bg-[color-mix(in_srgb,var(--status-waiting)_22%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_52%,transparent)]"
-      : status === "working"
-        ? "bg-[color-mix(in_srgb,var(--status-working)_16%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-working)_36%,transparent)]"
-        : active
-          ? "bg-[color-mix(in_srgb,var(--foreground)_9%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_var(--border-subtle)]"
-          : "bg-[color-mix(in_srgb,var(--foreground)_4%,var(--sidebar))] text-muted-foreground shadow-[0_0_0_1px_var(--border)]";
-  return (
-    <span
-      data-testid={`sidebar-orchestrator-count-${id}`}
-      aria-hidden
-      className={cn(
-        "pointer-events-none inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-ui-2xs font-medium tabular-nums leading-none whitespace-nowrap",
-        !isInline && "absolute top-1.5 right-1.5 z-10",
-        toneClassName,
-      )}
-    >
-      {count}
-    </span>
-  );
-}
-
-function OrchestratorTileAvatar({
-  row,
-  status,
-}: {
-  readonly row: SidebarOrchestratorRow;
-  readonly status: OrchestratorTileStatus;
-}) {
-  const hubAppearance =
-    row.kind === "hub"
-      ? resolveCoordinatorAppearance({
-          coordinatorIcon: row.coordinatorIcon,
-          coordinatorColor: row.coordinatorColor,
-        })
-      : null;
-  const HubCoordinatorIcon = hubAppearance?.Icon ?? HubIcon;
-  const fallbackHubTone = row.active ? "text-foreground" : "text-foreground/80";
-
-  return (
-    <span className="relative flex size-11 shrink-0 items-center justify-center">
-      {row.kind === "mate" && row.mate ? (
-        <MateFace mate={row.mate} size={44} mood={mateMood(row.mate.status)} />
-      ) : (
-        <span
-          className={cn(
-            "flex size-9.5 items-center justify-center rounded-full",
-            row.active
-              ? "bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] shadow-[inset_0_0_0_1px_var(--border-subtle)]"
-              : "bg-[color-mix(in_srgb,var(--foreground)_4.5%,transparent)] shadow-[inset_0_0_0_1px_var(--border)]",
-          )}
-          aria-hidden
-        >
-          <HubCoordinatorIcon
-            className={cn("size-[18px]", hubAppearance?.iconClassName || fallbackHubTone)}
-            aria-hidden
-          />
-        </span>
-      )}
-      {status !== null ? (
-        <span
-          data-testid={`sidebar-orchestrator-status-${row.id}`}
-          data-status={status}
-          aria-hidden
-          className={cn(
-            "pointer-events-none absolute right-0.5 bottom-0.5 z-10 size-2 rounded-full ring-2 ring-[var(--sidebar)]",
-            TILE_STATUS_DOT_CLASS_NAME[status],
-          )}
-        />
-      ) : null}
-    </span>
-  );
 }
 
 function buildOrchestratorMetaParts(input: {
@@ -482,71 +377,14 @@ function buildOrchestratorMetaParts(input: {
   return parts;
 }
 
-function resolveOrchestratorTileSurfaceClassName(
-  active: boolean,
-  status: OrchestratorTileStatus,
-): string {
-  if (active) {
-    return "bg-card text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_14%,transparent),0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[color-mix(in_srgb,var(--foreground)_8%,var(--sidebar))] dark:shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_18%,transparent)]";
-  }
-  if (status === "needsYou") {
-    return "bg-[color-mix(in_srgb,var(--status-waiting)_6%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_36%,transparent)] hover:bg-[color-mix(in_srgb,var(--status-waiting)_10%,var(--sidebar))] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_52%,transparent)]";
-  }
-  return "bg-[color-mix(in_srgb,var(--foreground)_2.5%,transparent)] text-foreground/85 shadow-[0_0_0_1px_var(--border)] hover:bg-[color-mix(in_srgb,var(--foreground)_5.5%,transparent)] hover:text-foreground hover:shadow-[0_0_0_1px_var(--border-subtle)]";
-}
-
-function OrchestratorTileLabel({
-  name,
-  isSingle,
-  emphasized,
-  tooltipMeta,
-}: {
-  readonly name: string;
-  readonly isSingle: boolean;
-  readonly emphasized: boolean;
-  readonly tooltipMeta: string;
-}) {
-  if (isSingle) {
-    return (
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
-          className={cn(
-            "truncate text-ui leading-tight whitespace-nowrap",
-            emphasized ? "font-medium text-foreground" : "font-normal",
-          )}
-        >
-          {name}
-        </span>
-        {tooltipMeta ? (
-          <span className="truncate text-ui-xs leading-tight text-muted-foreground">
-            {tooltipMeta}
-          </span>
-        ) : null}
-      </span>
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "w-full min-w-0 truncate text-center text-ui-xs leading-tight whitespace-nowrap",
-        emphasized ? "font-medium text-foreground" : "font-normal",
-      )}
-    >
-      {name}
-    </span>
-  );
-}
-
-function OrchestratorTile({
+function OrchestratorRow({
   row,
-  layout,
   onHover,
   onPointerDown,
   onClick,
   onContextMenu,
 }: {
   readonly row: SidebarOrchestratorRow;
-  readonly layout: "grid" | "single";
   readonly onHover: () => void;
   readonly onPointerDown: () => void;
   readonly onClick: () => void;
@@ -557,13 +395,13 @@ function OrchestratorTile({
   const lastReplyAt = useStore((state) => (row.mate ? latestMateReplyAt(state, row.mate) : null));
   const unread = Boolean(row.mate && messageState && isMateUnread(row.mate, lastReplyAt));
 
-  const status = resolveOrchestratorTileStatus(row, unread);
-  const statusLabels: Record<Exclude<OrchestratorTileStatus, null>, string> = {
+  const status = resolveOrchestratorRowStatus(row, unread);
+  const statusLabels: Record<Exclude<OrchestratorRowStatus, null>, string> = {
     needsYou: t("workspace:needsYou"),
     working: t("mates:isWorking", { name: row.name }),
     unread: t("mates:unread"),
   };
-  const compactStatusLabels: Record<Exclude<OrchestratorTileStatus, null>, string> = {
+  const compactStatusLabels: Record<Exclude<OrchestratorRowStatus, null>, string> = {
     needsYou: t("workspace:needsYou"),
     working: t("workspace:status_working"),
     unread: t("mates:unread"),
@@ -593,9 +431,18 @@ function OrchestratorTile({
     totalThreadsLabel,
   });
   const accessibleLabel = [row.name, ...metaParts].join(", ");
-  const tooltipMeta = compactMetaParts.join(" · ");
-  const isSingle = layout === "single";
-  const surfaceClassName = resolveOrchestratorTileSurfaceClassName(row.active, status);
+  const tooltipMeta = compactMetaParts.join(", ");
+
+  const hubAppearance =
+    row.kind === "hub"
+      ? resolveCoordinatorAppearance({
+          coordinatorIcon: row.coordinatorIcon,
+          coordinatorColor: row.coordinatorColor,
+        })
+      : null;
+  const HubCoordinatorIcon = hubAppearance?.Icon ?? HubIcon;
+  const showAttentionCount = status === "needsYou" && row.needsYouThreadCount > 0;
+  const showAttentionText = status === "needsYou" && row.needsYouThreadCount === 0;
 
   return (
     <Tooltip>
@@ -614,44 +461,68 @@ function OrchestratorTile({
             onClick={onClick}
             onContextMenu={onContextMenu}
             className={cn(
-              "group/orchestrator-tile relative flex min-w-0 cursor-pointer select-none",
-              isSingle
-                ? "min-h-14 flex-row items-center gap-2.5 rounded-xl px-2.5 py-2 text-left"
-                : "min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl px-1 pt-2.5 pb-2 text-center",
-              "transition-[background-color,box-shadow,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
+              "group/orchestrator-row flex min-h-8 w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-left",
+              "transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] motion-reduce:transition-none motion-reduce:active:scale-100",
               SIDEBAR_ROW_FOCUS_CLASS_NAME,
-              surfaceClassName,
+              row.active
+                ? "bg-[var(--sidebar-accent)] text-foreground"
+                : "text-foreground/85 hover:bg-[var(--sidebar-accent)] hover:text-foreground",
             )}
           />
         }
       >
-        {!isSingle ? (
-          <OrchestratorTileCountBadge
-            id={row.id}
-            count={row.activeThreadCount}
-            active={row.active}
-            status={status}
-          />
-        ) : null}
-        <OrchestratorTileAvatar row={row} status={status} />
-        <OrchestratorTileLabel
-          name={row.name}
-          isSingle={isSingle}
-          emphasized={row.active || status === "needsYou"}
-          tooltipMeta={tooltipMeta}
-        />
-        {isSingle ? (
-          <OrchestratorTileCountBadge
-            id={row.id}
-            count={row.activeThreadCount}
-            active={row.active}
-            status={status}
-            inline
-          />
+        <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
+          {row.kind === "mate" && row.mate ? (
+            <MateFace mate={row.mate} size={18} mood={mateMood(row.mate.status)} />
+          ) : (
+            <HubCoordinatorIcon
+              className={cn(
+                "size-4",
+                hubAppearance?.iconClassName ||
+                  (row.active ? "text-foreground" : "text-muted-foreground"),
+              )}
+              aria-hidden
+            />
+          )}
+        </span>
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-ui leading-snug whitespace-nowrap",
+            row.active || status === "needsYou" ? "font-medium text-foreground" : "font-normal",
+          )}
+        >
+          {row.name}
+        </span>
+        {showAttentionCount ? (
+          <span
+            data-testid={`sidebar-orchestrator-count-${row.id}`}
+            data-status={status}
+            aria-hidden
+            className="shrink-0 text-ui-xs font-medium tabular-nums text-status-waiting"
+          >
+            {row.needsYouThreadCount}
+          </span>
+        ) : showAttentionText ? (
+          <span
+            data-testid={`sidebar-orchestrator-status-${row.id}`}
+            data-status={status}
+            aria-hidden
+            className="shrink-0 text-ui-xs font-medium text-status-waiting"
+          >
+            {t("workspace:needsYou")}
+          </span>
+        ) : status === "working" ? (
+          <span
+            data-testid={`sidebar-orchestrator-status-${row.id}`}
+            data-status={status}
+            className="sr-only"
+          >
+            {t("workspace:status_working")}
+          </span>
         ) : null}
       </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        <span className="flex flex-col items-center gap-0.5 text-center">
+      <TooltipPopup side="right">
+        <span className="flex flex-col gap-0.5">
           <span className="font-medium text-foreground">{row.name}</span>
           {tooltipMeta ? (
             <span className="text-ui-xs text-muted-foreground">{tooltipMeta}</span>

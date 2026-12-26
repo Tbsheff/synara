@@ -3,7 +3,6 @@ import { formatCompact } from "@synara/profile-ui/formatting";
 import { useQuery } from "@tanstack/react-query";
 
 import {
-  SettingsCard,
   SettingsEmptyState,
   SettingsListRow,
   SettingsSectionShell,
@@ -69,9 +68,9 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
         }).format(summary.coordinatorShare);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <SettingsSectionShell title="workspace:hubUsageTitle">
-        <SettingsCard>
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
           <SettingsListRow
             inlineActions
             title={t("workspace:hubUsageTotal")}
@@ -85,8 +84,8 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
             }
             actions={tokens(summary.coordinatorTokens)}
           />
-        </SettingsCard>
-        <div className="mt-2 space-y-1 px-1 text-ui-sm text-muted-foreground text-pretty">
+        </div>
+        <div className="mt-2 space-y-1 text-ui-sm text-muted-foreground text-pretty">
           {summary.unreportedThreads > 0 ? (
             <p>{t("workspace:hubUsageUnreported", { count: summary.unreportedThreads })}</p>
           ) : null}
@@ -100,7 +99,7 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
             {t("workspace:hubUsageNoThreads")}
           </SettingsEmptyState>
         ) : (
-          <SettingsCard>
+          <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
             {threads.map((thread) => (
               <SettingsListRow
                 key={thread.threadId}
@@ -110,7 +109,7 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
                 actions={tokens(thread.tokens)}
               />
             ))}
-          </SettingsCard>
+          </div>
         )}
       </SettingsSectionShell>
     </div>

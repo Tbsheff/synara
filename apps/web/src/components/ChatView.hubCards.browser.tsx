@@ -124,13 +124,11 @@ describe("Hub cards in the coordinator chat", () => {
     await openHubChat(server);
     await expect.element(decisions().getByText("Repair the sign-in redirect")).toBeVisible();
     await expect.element(decisions().getByText("Recommended", { exact: true })).toBeVisible();
-    const recommended = decisions().getByRole("button", { name: /^A Ship it alone/ });
+    const recommended = decisions().getByRole("button", { name: /Ship it alone/ });
     await expect.element(recommended).toHaveAttribute("aria-pressed", "false");
     expect(server.answers).toHaveLength(0);
 
-    await decisions()
-      .getByRole("button", { name: /^B Hold/ })
-      .click();
+    await decisions().getByRole("button", { name: /^Hold/ }).click();
     await expect.element(decisions()).not.toBeInTheDocument();
     expect(server.answers).toHaveLength(1);
     expect(server.answers[0]).toMatchObject({

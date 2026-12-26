@@ -611,10 +611,8 @@
   }
 
   .hub-card[data-tone="warning"] {
-    --hub-card-bg: color-mix(in srgb, var(--status-waiting) 5%, var(--card));
-    --hub-card-shadow:
-      0 0 0 1px color-mix(in srgb, var(--status-waiting) 24%, transparent),
-      0 1px 2px -1px color-mix(in srgb, var(--foreground) 4%, transparent);
+    --hub-card-bg: color-mix(in srgb, var(--foreground) 2.5%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent);
   }
 
   .dark .hub-card {
@@ -630,8 +628,8 @@
   }
 
   .dark .hub-card[data-tone="warning"] {
-    --hub-card-bg: color-mix(in srgb, var(--status-waiting) 7%, var(--background));
-    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--status-waiting) 24%, transparent);
+    --hub-card-bg: color-mix(in srgb, var(--foreground) 3%, var(--background));
+    --hub-card-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent);
   }
 
   @media (prefers-reduced-motion: reduce) {

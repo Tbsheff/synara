@@ -24,15 +24,15 @@ export function CharacterCountTextarea({
         className={cn("w-full border-[color:var(--color-border)]", className)}
         {...props}
       />
-      <div className="flex items-start justify-between gap-3 px-1">
+      <div className="flex items-start justify-between gap-3">
         {helper ? (
-          <p className="text-ui-sm text-muted-foreground text-pretty">{helper}</p>
+          <p className="text-ui-xs text-muted-foreground text-pretty">{helper}</p>
         ) : (
           <span />
         )}
         <p
           className={cn(
-            "shrink-0 text-ui-sm tabular-nums",
+            "shrink-0 text-ui-xs tabular-nums",
             overLimit ? "text-destructive" : "text-muted-foreground",
           )}
         >

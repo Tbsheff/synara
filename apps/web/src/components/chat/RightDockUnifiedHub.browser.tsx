@@ -564,11 +564,14 @@ describe("RightDock unified Hub sidebar", () => {
       const contextTab = page.getByTestId("hub-panel-tab-context");
       await expect.element(threadsTab).toHaveAttribute("aria-selected", "true");
       await expect.element(threadsTab).toHaveTextContent("3");
-      await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
+      await expect.element(page.getByTestId("hub-threads-waiting-badge")).not.toBeInTheDocument();
       await expect.element(contextTab).toHaveAttribute("aria-selected", "false");
 
+      await contextTab.click();
+      await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
       await page.getByTestId("hub-threads-waiting-badge").click();
       expect(onJumpToNextWaiting).toHaveBeenCalledTimes(1);
+      await threadsTab.click();
 
       await page.getByRole("button", { name: "Open Worker A", exact: true }).click();
       await expect.element(page.getByTestId("inline-worker-view")).toBeVisible();

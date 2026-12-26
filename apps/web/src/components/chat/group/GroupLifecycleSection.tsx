@@ -1,11 +1,7 @@
 import { useRef, useState } from "react";
 
 import { HubDeleteDialog } from "~/components/HubDeleteDialog";
-import {
-  SettingsCard,
-  SettingsRow,
-  SettingsSectionShell,
-} from "~/components/settings/SettingsPanelPrimitives";
+import { SettingsRow, SettingsSectionShell } from "~/components/settings/SettingsPanelPrimitives";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
@@ -41,9 +37,9 @@ export function GroupLifecycleSection(props: {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <SettingsSectionShell title="workspace:lifecycle">
-        <SettingsCard>
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
           <SettingsRow
             title={paused ? "workspace:resumeHub" : "workspace:pauseHub"}
             description={
@@ -111,11 +107,11 @@ export function GroupLifecycleSection(props: {
               </Button>
             }
           />
-        </SettingsCard>
+        </div>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:dangerZone">
-        <SettingsCard className="border-destructive/30">
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-destructive/30 [&>[data-slot=settings-row]]:px-0">
           <SettingsRow
             title={<span className="text-destructive">{t("workspace:deleteHub")}</span>}
             description="workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe"
@@ -132,7 +128,7 @@ export function GroupLifecycleSection(props: {
               </Button>
             }
           />
-        </SettingsCard>
+        </div>
       </SettingsSectionShell>
       <HubDeleteDialog
         hub={confirmOpen ? { id: config.projectId, name: projectName } : null}

@@ -29,8 +29,8 @@ export interface GroupThreadSectionSpec {
 }
 
 export const GROUP_THREAD_SECTIONS: readonly GroupThreadSectionSpec[] = [
-  { id: "review", labelKey: "workspace:hubStateReview", defaultOpen: true },
   { id: "waiting", labelKey: "workspace:hubStateWaiting", defaultOpen: true },
+  { id: "review", labelKey: "workspace:hubStateReview", defaultOpen: true },
   { id: "working", labelKey: "workspace:hubStateWorking", defaultOpen: true },
   { id: "landing", labelKey: "workspace:hubStateLanding", defaultOpen: true },
   { id: "idle", labelKey: "workspace:hubStateIdle", defaultOpen: true },
@@ -202,8 +202,11 @@ function resolveGroupThreadRowLine(input: {
   const happened = textLine(resultLine ?? thread.latestReplyPreview);
   if (happened) return { line: happened, lineTone: "default" };
   if (state === "review") {
+    if (input.pullRequest) {
+      return { line: null, lineTone: "default" };
+    }
     return {
-      line: keyLine(input.pullRequest ? "hubReviewPullRequest" : "hubReviewThread"),
+      line: keyLine("hubReviewThread"),
       lineTone: "default",
     };
   }

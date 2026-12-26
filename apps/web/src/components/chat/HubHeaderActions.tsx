@@ -12,7 +12,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import {
   ChatHeaderIconButton,
-  PanelAttentionBadge,
   SurfacePanelToggle,
   type SurfacePanelToggleState,
 } from "./chatHeaderControls";
@@ -65,10 +64,25 @@ export function HubHeaderActions({
           <TooltipTrigger
             render={
               <MenuTrigger
-                render={<ChatHeaderIconButton tone="surface" label={label} className="relative" />}
+                render={
+                  <ChatHeaderIconButton
+                    tone="surface"
+                    label={label}
+                    className={
+                      attention.attentionCount ? "relative w-auto gap-1 px-1.5" : "relative"
+                    }
+                  />
+                }
               >
                 <BellIcon className="size-4" aria-hidden />
-                <PanelAttentionBadge state={attention} />
+                {attention.attentionCount ? (
+                  <span
+                    aria-hidden
+                    className="text-ui-xs font-medium leading-none tabular-nums text-status-waiting"
+                  >
+                    {attention.attentionCount}
+                  </span>
+                ) : null}
               </MenuTrigger>
             }
           />
@@ -97,10 +111,9 @@ export function HubHeaderActions({
                     <span
                       aria-hidden
                       data-testid="hub-header-menu-attention-count"
-                      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
+                      className="shrink-0 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
                     >
-                      <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
-                      <span>{state.attentionCount}</span>
+                      {state.attentionCount}
                     </span>
                   ) : state.attention ? (
                     <span

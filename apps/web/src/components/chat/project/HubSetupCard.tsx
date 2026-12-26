@@ -140,10 +140,10 @@ export function HubSetupCard({
   return (
     <section
       aria-label={t("workspace:hubSetupRecommendations")}
-      className="hub-card my-2 min-w-0 max-w-[36rem] overflow-hidden rounded-xl"
+      className="my-3 min-w-0 max-w-[36rem] border-y border-[var(--app-surface-divider)] py-1"
       data-scroll-anchor-ignore
     >
-      <header className="border-b border-[var(--app-surface-divider)] px-3.5 py-3">
+      <header className="px-1 py-2.5">
         <h3 className="text-ui font-medium leading-snug text-foreground">
           {requested ? t("workspace:hubSetupUpdated") : t("workspace:hubSetupRecommendations")}
         </h3>
@@ -153,7 +153,7 @@ export function HubSetupCard({
           </p>
         )}
       </header>
-      <div className="space-y-5 px-3.5 py-3">
+      <div className="space-y-5 px-1 py-2.5">
         {repositories.length > 0 ? (
           <SetupGroup title={t("workspace:hubSetupRepositories")}>
             {repositories.map(({ projectId, project, linked, reason }) => (
@@ -200,7 +200,7 @@ export function HubSetupCard({
         ) : null}
       </div>
       {requested ? null : (
-        <footer className="flex items-center justify-between gap-2 border-t border-[var(--app-surface-divider)] px-3.5 py-2.5">
+        <footer className="flex items-center justify-between gap-2 px-1 py-2.5">
           <Button
             size="sm"
             className="transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
@@ -259,9 +259,7 @@ function SetupRow({
             {title}
           </span>
           {meta ? (
-            <span className="inline-flex min-w-0 items-center rounded bg-foreground/[0.06] px-1.5 py-px text-ui-xs leading-4 wrap-anywhere text-muted-foreground">
-              {meta}
-            </span>
+            <span className="text-ui-xs leading-4 wrap-anywhere text-muted-foreground">{meta}</span>
           ) : null}
         </div>
         {detail ? (

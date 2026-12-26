@@ -172,8 +172,8 @@ describe("six-group classification and waiting count", () => {
         group.entries.map(({ row }) => row.thread.id).toSorted(),
       ]),
     ).toEqual([
-      ["review", true, [reviewPr.id, reviewTurn.id].toSorted()],
       ["waiting", true, [waiting.id]],
+      ["review", true, [reviewPr.id, reviewTurn.id].toSorted()],
       ["working", true, [workingQueued.id, workingRunning.id].toSorted()],
       ["landing", true, [landing.id]],
       ["idle", true, [idleVisited.id]],

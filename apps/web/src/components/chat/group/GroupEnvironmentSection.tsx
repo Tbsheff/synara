@@ -3,7 +3,6 @@ import { useMemo, useRef, useState } from "react";
 
 import type { Project } from "~/types";
 import {
-  SettingsCard,
   SettingsEmptyState,
   SettingsListRow,
   SettingsRow,
@@ -105,7 +104,7 @@ export function GroupEnvironmentSection(props: {
             {t("workspace:noLinkedRepositories")}
           </SettingsEmptyState>
         ) : (
-          <SettingsCard>
+          <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
             {linkedProjects.map((project) => (
               <SettingsListRow
                 key={project.id}
@@ -134,15 +133,15 @@ export function GroupEnvironmentSection(props: {
                 }
               />
             ))}
-          </SettingsCard>
+          </div>
         )}
-        <p className="mt-2 px-1 text-ui-sm text-muted-foreground">
+        <p className="mt-2 text-ui-sm text-muted-foreground">
           {t("workspace:linkingAndUnlinkingApplyImmediately")}
         </p>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:editor_workspaceLabel">
-        <SettingsCard>
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
           <SettingsRow
             id="setting-hub-folder"
             title="workspace:hubFolder"
@@ -181,11 +180,11 @@ export function GroupEnvironmentSection(props: {
               />
             }
           />
-        </SettingsCard>
+        </div>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:libraryHosting">
-        <SettingsCard>
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
           <SettingsRow
             id="setting-location"
             title="workspace:location"
@@ -241,10 +240,10 @@ export function GroupEnvironmentSection(props: {
               />
             }
           />
-          <div className="px-3 py-2.5 text-ui-sm text-muted-foreground text-pretty">
+          <div className="py-2.5 text-ui-sm text-muted-foreground text-pretty">
             {t("workspace:theLibraryIsAGitRepositoryEveryChangeIs")}
           </div>
-        </SettingsCard>
+        </div>
       </SettingsSectionShell>
 
       <GroupLinkProjectDialog

@@ -443,10 +443,7 @@ describe("thread row line, unread mark and reopen", () => {
   it("shows what happened, and falls back to the review request", () => {
     const replied = makeThread({ latestReplyPreview: "Fixed the parser\nDetails" });
     expect(withPr(replied, makePr()).line).toEqual({ kind: "text", text: "Fixed the parser" });
-    expect(withPr(makeThread(), makePr()).line).toEqual({
-      kind: "key",
-      key: "workspace:hubReviewPullRequest",
-    });
+    expect(withPr(makeThread(), makePr()).line).toBeNull();
   });
 
   it("marks a finished turn unread until the thread is visited", () => {

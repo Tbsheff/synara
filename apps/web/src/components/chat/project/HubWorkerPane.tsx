@@ -1052,6 +1052,7 @@ function HubWorkerTopHeaderBar({
         threadsTestId="hub-worker-tab-threads"
         contextTestId="hub-worker-tab-context"
         newThreadTestId="hub-worker-new-thread"
+        showWaitingOnThreadsTab
         onSelectThreads={onBackToThreads}
         onSelectContext={onOpenContext}
         onJumpToNextWaiting={onJumpToNextWaiting}

@@ -6,7 +6,7 @@ import { IconButton } from "~/components/ui/icon-button";
 import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
-import { ArrowRightIcon, ArrowUpRightIcon, ChatBubbleIcon } from "~/lib/icons";
+import { ArrowRightIcon, ArrowUpRightIcon } from "~/lib/icons";
 import { settleAfter } from "~/lib/settle";
 import { HubWorkState } from "../group/HubWorkItemRows";
 import { HubConversationContext } from "./hubConversationContext";
@@ -81,18 +81,18 @@ export function SuggestedThreadsCard({
   return (
     <section
       aria-label={t("workspace:hubSuggestedThreads")}
-      className="hub-card my-2 min-w-0 max-w-[36rem] overflow-hidden rounded-xl"
+      className="my-3 min-w-0 max-w-[36rem] border-y border-[var(--app-surface-divider)] py-1"
       data-scroll-anchor-ignore
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--app-surface-divider)] px-3.5 py-2.5">
-        <h3 className="text-ui-sm font-medium text-muted-foreground">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-1 py-2">
+        <h3 className="text-ui-xs font-medium text-muted-foreground">
           {t("workspace:hubSuggestedThreads")}
         </h3>
         {card.threads.length > 1 && waiting.length > 0 ? (
           <Button
             size="xs"
-            variant="outline"
-            className="rounded-md transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-35"
+            variant="ghost"
+            className="rounded-md font-medium text-foreground transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-35"
             disabled={!hub || !settled}
             onClick={() => void start(waiting)}
           >
@@ -112,14 +112,10 @@ export function SuggestedThreadsCard({
           return (
             <li
               key={`${index}:${thread.title}`}
-              className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5"
+              className="flex min-w-0 items-start gap-2.5 px-1 py-2.5"
             >
-              <ChatBubbleIcon
-                aria-hidden
-                className="mt-[3px] size-3.5 shrink-0 text-muted-foreground"
-              />
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {hub && workerThreadId ? (
                     <button
                       type="button"
@@ -138,7 +134,7 @@ export function SuggestedThreadsCard({
                     </span>
                   )}
                   {thread.repository ? (
-                    <span className="inline-flex min-w-0 items-center rounded bg-foreground/[0.06] px-1.5 py-px font-mono text-ui-xs leading-4 wrap-anywhere text-muted-foreground">
+                    <span className="font-mono text-ui-xs leading-4 wrap-anywhere text-muted-foreground">
                       {thread.repository}
                     </span>
                   ) : null}
@@ -165,8 +161,8 @@ export function SuggestedThreadsCard({
                 ) : (
                   <IconButton
                     size="icon-sm"
-                    variant="outline"
-                    className="size-7 rounded-lg transition-[background-color,border-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-30 sm:size-7"
+                    variant="ghost"
+                    className="size-7 rounded-lg transition-[background-color,color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-30 sm:size-7"
                     label={t("workspace:hubStartSuggestedThread", { title: thread.title })}
                     disabled={!hub || !settled}
                     onClick={() => void start([index])}

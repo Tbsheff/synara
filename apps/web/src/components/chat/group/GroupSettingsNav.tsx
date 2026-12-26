@@ -1,12 +1,8 @@
-import { useRef, type ComponentType, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 
-import { SidebarLeadingIcon } from "~/components/SidebarLeadingIcon";
 import { useTranslation } from "~/i18n";
-import { createCentralIconComponent } from "~/lib/central-icons";
-import { FolderOpenIcon, UsageGaugeIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import {
-  SETTINGS_SIDEBAR_ICON_CLASS_NAME,
   SETTINGS_SIDEBAR_ITEM_CLASS_NAME,
   SETTINGS_SIDEBAR_ITEM_LABEL_CLASS_NAME,
   SETTINGS_SIDEBAR_LIST_GAP_CLASS_NAME,
@@ -18,18 +14,6 @@ import {
   GROUP_SETTINGS_SECTION_LABEL_KEYS,
   type GroupSettingsSection,
 } from "./groupSettingsDialog.logic";
-
-const GROUP_SETTINGS_SECTION_ICONS: Record<
-  GroupSettingsSection,
-  ComponentType<{ className?: string }>
-> = {
-  general: createCentralIconComponent("settings-gear-4"),
-  memory: createCentralIconComponent("brain"),
-  environment: FolderOpenIcon,
-  usage: UsageGaugeIcon,
-  plugins: createCentralIconComponent("plugin-1"),
-  advanced: createCentralIconComponent("toolbox"),
-};
 
 export function GroupSettingsNav(props: {
   readonly sections: ReadonlyArray<GroupSettingsSection>;
@@ -71,7 +55,7 @@ export function GroupSettingsNav(props: {
   return (
     <nav
       aria-label={t("settings:hubSettingsSections")}
-      className="shrink-0 border-b border-[color:var(--color-border-light)] px-3 py-2 sm:w-[216px] sm:overflow-y-auto sm:border-b-0 sm:border-r sm:px-2 sm:py-2.5"
+      className="shrink-0 border-b border-[color:var(--color-border-light)] px-3 py-2 sm:w-[184px] sm:overflow-y-auto sm:border-b-0 sm:border-r sm:px-2.5 sm:py-3"
     >
       <ul
         className={cn(
@@ -81,7 +65,6 @@ export function GroupSettingsNav(props: {
       >
         {props.sections.map((id) => {
           const isActive = id === props.active;
-          const SectionIcon = GROUP_SETTINGS_SECTION_ICONS[id];
           return (
             <li key={id} className="shrink-0">
               <button
@@ -94,17 +77,14 @@ export function GroupSettingsNav(props: {
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   SETTINGS_SIDEBAR_ITEM_CLASS_NAME,
-                  "w-auto whitespace-nowrap px-2.5 sm:w-full sm:px-2",
+                  "w-auto whitespace-nowrap px-2.5 sm:w-full",
                   isActive
-                    ? SETTINGS_SIDEBAR_ROW_FILL_ACTIVE_CLASS_NAME
-                    : SETTINGS_SIDEBAR_ROW_FILL_HOVER_CLASS_NAME,
+                    ? cn(SETTINGS_SIDEBAR_ROW_FILL_ACTIVE_CLASS_NAME, "font-medium text-foreground")
+                    : cn(SETTINGS_SIDEBAR_ROW_FILL_HOVER_CLASS_NAME, "text-muted-foreground"),
                 )}
                 onKeyDown={(event) => handleKeyDown(event, id)}
                 onClick={() => props.onSelect(id)}
               >
-                <SidebarLeadingIcon size="sm" tone="text-inherit">
-                  <SectionIcon className={SETTINGS_SIDEBAR_ICON_CLASS_NAME} />
-                </SidebarLeadingIcon>
                 <span className={SETTINGS_SIDEBAR_ITEM_LABEL_CLASS_NAME}>
                   {t(GROUP_SETTINGS_SECTION_LABEL_KEYS[id])}
                 </span>

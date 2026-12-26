@@ -572,7 +572,10 @@ describe("ProjectPanel polished sections", () => {
     await renderPanel();
 
     await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
+    await expect.element(page.getByTestId("hub-threads-waiting-badge")).not.toBeInTheDocument();
+    await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
+    await page.getByRole("tab", { name: /^Threads/ }).click();
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
 
@@ -661,7 +664,7 @@ describe("ProjectPanel polished sections", () => {
     await renderPanel();
 
     const showMore = page.getByTestId("hub-threads-show-more");
-    await expect.element(showMore).toHaveTextContent("Show more· 3");
+    await expect.element(showMore).toHaveTextContent(/Show more\s*3/);
     await expect.element(showMore).toHaveAttribute("aria-expanded", "false");
     expect(threadIds()).toEqual(["Task 0", "Task 1", "Task 2", "Task 3", "Task 4"]);
 
@@ -766,8 +769,7 @@ describe("ProjectPanel polished sections", () => {
 
     const bucket = () =>
       document.querySelector("[data-hub-thread-bucket]")?.getAttribute("data-hub-thread-bucket");
-    await expect.element(page.getByText("Review the pull request")).toBeVisible();
-    await expect.element(page.getByTestId("hub-thread-unread")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /#12/ })).toBeVisible();
     expect(bucket()).toBe("review");
 
     landing.resolve({ landing: [{ number: 12, reason: "merge-queue" }] });
@@ -864,7 +866,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([worker]);
     await renderPanel();
     const strip = page.getByTestId("hub-artifacts-strip");
-    await expect.element(strip.getByText("Ship the parser first.")).toBeInTheDocument();
+    await expect.element(strip.getByText("known.md")).toBeInTheDocument();
     await expect.element(page.getByTestId("hub-artifact-new")).not.toBeInTheDocument();
 
     listArtifacts([known, artifact("plan.md", minutesAgo(1))]);
@@ -1065,8 +1067,10 @@ describe("ProjectPanel polished sections", () => {
     const onOpenThread = vi.fn();
     await renderPanel({ activeThreadId: newerWaiting.id, onOpenThread });
 
+    await page.getByRole("tab", { name: "Context" }).click();
     await page.getByTestId("hub-threads-waiting-badge").click();
     expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(olderWaiting.id);
+    await page.getByRole("tab", { name: /^Threads/ }).click();
 
     const firstRow = page
       .getByRole("button", { name: /^Renew signing cert/ })

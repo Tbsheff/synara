@@ -26,7 +26,6 @@ import {
   ArrowLeftIcon,
   BotIcon,
   ChevronRightIcon,
-  ClockIcon,
   FolderOpenIcon,
   PageTextIcon,
   PanelCollapseIcon,
@@ -70,7 +69,6 @@ import {
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
 import { countActiveHubThreadRows, countWaitingHubThreadRows } from "./hubThreads.logic";
-import { HubThreadStateGlyph } from "./HubThreadStateGlyph";
 import {
   projectDigestFocusRows,
   resolveNextWaitingHubThreadId,
@@ -614,14 +612,10 @@ export function ProjectPanel({
       {hubPaused ? (
         <div
           role="status"
-          className="mx-3.5 mt-2 flex items-start justify-between gap-2 rounded-xl bg-status-waiting/8 px-3 py-2 text-ui-xs leading-snug text-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_28%,transparent)]"
+          className="mx-3.5 mt-2 flex items-center justify-between gap-2 border-b border-[var(--app-surface-divider)] pb-2 text-ui-xs leading-snug text-foreground"
         >
-          <span className="flex min-w-0 items-start gap-2 py-0.5 text-pretty">
-            <span
-              className="mt-[5px] size-1.5 shrink-0 rounded-full bg-status-waiting"
-              aria-hidden
-            />
-            <span>{t("workspace:hubPausedHint")}</span>
+          <span className="min-w-0 text-pretty text-status-waiting">
+            {t("workspace:hubPausedHint")}
           </span>
           <Button
             type="button"
@@ -867,57 +861,48 @@ export function ProjectPanel({
 
                 {configured && projectId !== null ? (
                   <>
-                    {agent.overview?.blockers.map((blocker) => {
-                      const worker = agent.tasks.find(
-                        (task) => task.id === blocker.taskId,
-                      )?.assignedThreadId;
-                      return (
-                        <div
-                          key={blocker.taskId}
-                          data-tone="warning"
-                          className="hub-card grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-xl px-2.5 py-2.5 [overflow-wrap:anywhere]"
-                        >
-                          <HubThreadStateGlyph state="waiting" className="mt-px" />
-                          <p className="text-ui font-medium leading-snug text-foreground">
-                            <span className="text-status-waiting">{t("workspace:blocked")}</span>{" "}
-                            {blocker.title}
-                          </p>
-                          <p className="col-start-2 text-ui-sm leading-snug text-pretty text-muted-foreground">
-                            {blocker.reason}
-                          </p>
-                          {worker ? (
-                            <div className="col-start-2 pt-1">
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="secondary"
-                                className="rounded-lg font-medium transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
-                                onClick={() => onOpenThread(worker)}
-                              >
-                                {t("workspace:hubReviewThread")}
-                              </Button>
+                    {agent.overview?.blockers.length ? (
+                      <section className="flex flex-col gap-1">
+                        {agent.overview.blockers.map((blocker) => {
+                          const worker = agent.tasks.find(
+                            (task) => task.id === blocker.taskId,
+                          )?.assignedThreadId;
+                          return (
+                            <div
+                              key={blocker.taskId}
+                              className="flex flex-col gap-0.5 rounded-lg px-2 py-2 [overflow-wrap:anywhere]"
+                            >
+                              <p className="text-ui font-medium leading-snug text-foreground">
+                                <span className="me-1.5 text-status-waiting">
+                                  {t("workspace:blocked")}
+                                </span>
+                                {blocker.title}
+                              </p>
+                              <p className="text-ui-sm leading-snug text-pretty text-muted-foreground">
+                                {blocker.reason}
+                              </p>
+                              {worker ? (
+                                <div className="pt-1">
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="ghost"
+                                    className="h-6 rounded-md px-0 text-ui-xs font-medium text-foreground underline underline-offset-2 hover:bg-transparent"
+                                    onClick={() => onOpenThread(worker)}
+                                  >
+                                    {t("workspace:hubReviewThread")}
+                                  </Button>
+                                </div>
+                              ) : null}
                             </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-
-                    {queuedWorkItems.length > 0 ? (
-                      <section
-                        aria-label={t("workspace:queuedWork")}
-                        className="flex flex-col gap-1.5"
-                      >
-                        <p className="flex items-center gap-1.5 px-2.5 text-ui-sm font-normal text-muted-foreground">
-                          <span>{t("workspace:queuedWork")}</span>
-                          <span aria-hidden>·</span>
-                          <span className="tabular-nums">{queuedWorkItems.length}</span>
-                        </p>
-                        <HubWorkItemCards items={queuedWorkItems} onOpenThread={onOpenThread} />
+                          );
+                        })}
                       </section>
                     ) : null}
 
                     {threadRows.length > 0 ||
-                    (!queuedWorkItems.length && !agent.overview?.blockers.length) ? (
+                    queuedWorkItems.length > 0 ||
+                    !agent.overview?.blockers.length ? (
                       <GroupThreadsSection
                         projectId={projectId}
                         rows={threadRows}
@@ -927,6 +912,23 @@ export function ProjectPanel({
                         onOpenFullThread={onOpenFullThread}
                         onOpenThreadSplit={onOpenThreadSplit}
                         onOpenPullRequest={onOpenPullRequest}
+                        queuedSection={
+                          queuedWorkItems.length > 0 ? (
+                            <section
+                              aria-label={t("workspace:queuedWork")}
+                              className="flex flex-col gap-1"
+                            >
+                              <h3 className="px-2 py-1 text-ui-xs font-medium text-muted-foreground">
+                                {t("workspace:hubWorkState_queued")}
+                              </h3>
+                              <HubWorkItemCards
+                                items={queuedWorkItems}
+                                onOpenThread={onOpenThread}
+                                hideStatus
+                              />
+                            </section>
+                          ) : null
+                        }
                         strip={
                           <HubArtifactsStrip
                             root={hubArtifacts.root}
@@ -939,24 +941,23 @@ export function ProjectPanel({
                     ) : null}
 
                     {hideHeader ? (
-                      <div className="mt-auto shrink-0 border-t border-[var(--app-surface-divider)] pt-2">
-                        <EnvironmentRow
-                          icon={<ClockIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
-                          label={t("workspace:hubScheduledTasks")}
+                      <div className="mt-auto shrink-0 border-t border-[var(--app-surface-divider)] pt-1.5">
+                        <button
+                          type="button"
                           data-testid="hub-panel-scheduled-row"
-                          className={HUB_PANEL_NAV_ROW_CLASS_NAME}
                           onClick={() => setTab("scheduled")}
-                          trailing={
-                            <>
-                              {scopedAutomations.length > 0 ? (
-                                <span className={HUB_PANEL_ROW_COUNT_CLASS_NAME}>
-                                  {scopedAutomations.length}
-                                </span>
-                              ) : null}
-                              <HubPanelRowChevron />
-                            </>
-                          }
-                        />
+                          className="flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-ui-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.04] hover:text-foreground motion-safe:active:scale-[0.985] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate">{t("workspace:hubScheduledTasks")}</span>
+                            {scopedAutomations.length > 0 ? (
+                              <span className="font-normal tabular-nums text-muted-foreground/75">
+                                {scopedAutomations.length}
+                              </span>
+                            ) : null}
+                          </span>
+                          <HubPanelRowChevron />
+                        </button>
                       </div>
                     ) : null}
                   </>
@@ -1013,12 +1014,13 @@ export function ProjectPanel({
   );
 }
 
-const GROUP_PANEL_TILE_CLASS_NAME = "hub-card flex flex-col rounded-xl p-1";
+const GROUP_PANEL_TILE_CLASS_NAME =
+  "flex flex-col border-b border-[var(--app-surface-divider)] pb-2";
 
 const HUB_PANEL_ROW_ICON_CLASS_NAME = "size-4 shrink-0 text-muted-foreground";
 
 const HUB_PANEL_NAV_ROW_CLASS_NAME =
-  "min-h-9 rounded-lg px-2.5 py-2 font-medium transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98]";
+  "min-h-8 rounded-lg px-2 py-1.5 font-normal text-muted-foreground hover:text-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.98]";
 
 const HUB_PANEL_ROW_COUNT_CLASS_NAME =
   "text-ui-xs font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]";
@@ -1219,7 +1221,7 @@ function HubPanelLayer({
       inert={!active}
       onKeyDown={onKeyDown}
       className={cn(
-        "@container/hubpanel absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
+        "@container/hubpanel absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-2.5 [scrollbar-gutter:stable]",
         paneSwitchLayerClassName(active, direction, { slideOnMount: slideOnMount ?? true }),
         className,
       )}
@@ -1296,7 +1298,7 @@ function HubContextView({
           />
         </Suspense>
       </div>
-      <div className="hub-card flex flex-col gap-0.5 rounded-xl p-1">
+      <div className="flex flex-col gap-0.5 border-y border-[var(--app-surface-divider)] py-1.5">
         <EnvironmentRow
           icon={<PageTextIcon className={HUB_PANEL_ROW_ICON_CLASS_NAME} />}
           label={t("workspace:hubMemory")}

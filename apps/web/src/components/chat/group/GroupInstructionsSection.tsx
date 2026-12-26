@@ -1,4 +1,3 @@
-import { SettingsSectionShell } from "~/components/settings/SettingsPanelPrimitives";
 import { useTranslation } from "~/i18n";
 
 import { CharacterCountTextarea } from "./CharacterCountTextarea";
@@ -12,7 +11,8 @@ export function GroupInstructionsSection(props: {
 }) {
   const { t } = useTranslation();
   return (
-    <SettingsSectionShell title="workspace:hubInstructions">
+    <section className="space-y-2">
+      <h2 className="text-ui-sm font-medium text-foreground">{t("workspace:hubInstructions")}</h2>
       <GroupTextFieldFrame control={props.control}>
         <CharacterCountTextarea
           value={props.control.value}
@@ -29,6 +29,6 @@ export function GroupInstructionsSection(props: {
           {props.loadError}
         </p>
       ) : null}
-    </SettingsSectionShell>
+    </section>
   );
 }

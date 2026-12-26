@@ -382,6 +382,8 @@
   "hubBackToThreads": "Back to threads",
   "hubArtifacts": "Artifacts",
   "hubArtifactNew": "New",
+  "hubEmptyThreadsHint": "Ask the coordinator for work and threads will appear here.",
+  "hubPullRequestNumber": "PR #{{number}}",
   "hubNextArtifacts": "Show next artifacts",
   "hubPreviousArtifacts": "Show previous artifacts",
   "hubOpenArtifact": "Open {{value0}}",

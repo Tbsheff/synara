@@ -16,9 +16,8 @@ import {
 } from "~/components/ui/menu";
 import { Switch } from "~/components/ui/switch";
 import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
-import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
-import { PrStateChip } from "~/components/pullRequest/PrStateChip";
 import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
+import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import {
   ActivityFilterIcon,
   CheckIcon,
@@ -41,7 +40,6 @@ import {
   type GroupThreadHierarchyEntry,
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
-import { HubThreadStateGlyph } from "./HubThreadStateGlyph";
 import { reopenHubThread, resolveHubThread } from "./hubThreadResolve";
 import {
   filterHubThreadRows,
@@ -81,6 +79,7 @@ export function GroupThreadsSection({
   rows: allRows,
   agent,
   activeThreadId,
+  queuedSection,
   strip,
   onOpenThread,
   onOpenFullThread,
@@ -91,6 +90,7 @@ export function GroupThreadsSection({
   readonly rows: readonly GroupThreadRowData[];
   readonly agent: ProjectAgent;
   readonly activeThreadId?: ThreadId | null | undefined;
+  readonly queuedSection?: ReactNode;
   readonly strip?: ReactNode;
   readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread?: ((threadId: ThreadId) => void) | undefined;
@@ -146,15 +146,17 @@ export function GroupThreadsSection({
 
   if (allRows.length === 0) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
+        {queuedSection}
+        {queuedSection ? null : (
+          <div className="flex flex-col gap-1 px-2 py-8">
+            <p className="text-ui font-medium text-foreground">{t("workspace:noThreadsYet")}</p>
+            <p className="text-ui-sm leading-relaxed text-pretty text-muted-foreground">
+              {t("workspace:hubEmptyThreadsHint")}
+            </p>
+          </div>
+        )}
         {strip}
-        <PanelStateMessage
-          density="compact"
-          fill="flex"
-          className={GROUP_PANEL_EMPTY_STATE_CLASS_NAME}
-        >
-          <p>{t("workspace:noThreadsYetAskTheCoordinatorForWorkAnd")}</p>
-        </PanelStateMessage>
       </div>
     );
   }
@@ -172,9 +174,47 @@ export function GroupThreadsSection({
   ];
   const hasCustomView = groupBy !== "status" || sortBy !== "last_activity";
 
+  const activeGroups = groups.filter((group) => group.id !== "resolved");
+  const resolvedGroups = groups.filter((group) => group.id === "resolved");
+  const workingIndex = activeGroups.findIndex((group) => group.id === "working");
+  const groupsBeforeQueued =
+    workingIndex >= 0
+      ? activeGroups.slice(0, workingIndex + 1)
+      : activeGroups.filter(
+          (group) => group.id === "pinned" || group.id === "waiting" || group.id === "review",
+        );
+  const groupsAfterQueued = activeGroups.slice(groupsBeforeQueued.length);
+
+  const renderGroup = (group: HubThreadGroup) => (
+    <HubThreadGroupSection
+      key={group.id}
+      projectId={projectId}
+      group={group}
+      searching={searching}
+      renderRow={({ row, depth }) => (
+        <GroupThreadRow
+          key={row.thread.id}
+          row={row}
+          depth={depth}
+          namesState={row.state !== group.stateId}
+          pinned={pinnedIdSet.has(row.thread.id)}
+          onTogglePin={() => togglePinned(projectId, row.thread.id)}
+          agent={agent}
+          active={activeThreadId === row.thread.id}
+          onHoverThread={handleHoverThread}
+          onPointerDownThread={handlePointerDownThread}
+          onOpenThread={onOpenThread}
+          onOpenFullThread={onOpenFullThread}
+          onOpenThreadSplit={onOpenThreadSplit}
+          onOpenPullRequest={onOpenPullRequest}
+        />
+      )}
+    />
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex h-8.5 w-full items-center rounded-xl bg-[var(--app-inset-surface,var(--input))] ps-3 pe-1 shadow-[inset_0_0_0_1px_var(--app-surface-divider)] transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:shadow-[inset_0_0_0_1px_var(--color-border-subtle,var(--color-border))] focus-within:bg-card focus-within:shadow-[0_0_0_1px_var(--ring)] focus-within:ring-2 focus-within:ring-ring/15">
+      <div className="flex h-8 w-full items-center border-b border-[var(--app-surface-divider)] px-2 transition-[border-color] duration-150 ease-out motion-reduce:transition-none focus-within:border-foreground/35">
         <SearchIcon
           className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
           aria-hidden
@@ -210,7 +250,6 @@ export function GroupThreadsSection({
             <XIcon className="size-3" aria-hidden />
           </button>
         ) : null}
-        <span aria-hidden className="mx-1.5 h-3.5 w-px shrink-0 bg-[var(--app-surface-divider)]" />
         <Menu>
           <MenuTrigger
             render={
@@ -223,19 +262,12 @@ export function GroupThreadsSection({
                 data-testid="hub-threads-display-menu"
                 className={cn(
                   "relative !size-7 shrink-0 rounded-lg text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-foreground/[0.06] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-1.5 after:content-['']",
-                  hasCustomView &&
-                    "bg-[var(--color-background-elevated-secondary)] text-foreground",
+                  hasCustomView && "text-foreground",
                 )}
               />
             }
           >
             <ActivityFilterIcon className="size-3.5" aria-hidden />
-            {hasCustomView ? (
-              <span
-                className="absolute top-0.5 end-0.5 size-1.5 rounded-full bg-[var(--project-blue)] ring-2 ring-[var(--color-background-elevated-secondary)]"
-                aria-hidden
-              />
-            ) : null}
           </MenuTrigger>
           <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
             <MenuSub>
@@ -276,10 +308,8 @@ export function GroupThreadsSection({
         </Menu>
       </div>
 
-      {searching ? null : strip}
-
       {groups.length === 0 ? (
-        <div className="flex flex-col items-start gap-2.5 px-2.5 py-2">
+        <div className="flex flex-col items-start gap-2.5 px-2 py-2">
           <p className="text-ui-sm text-pretty text-muted-foreground">
             {t("workspace:hubNoMatchingThreads")}
           </p>
@@ -297,32 +327,11 @@ export function GroupThreadsSection({
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          {groups.map((group) => (
-            <HubThreadGroupSection
-              key={group.id}
-              projectId={projectId}
-              group={group}
-              searching={searching}
-              renderRow={({ row, depth }) => (
-                <GroupThreadRow
-                  key={row.thread.id}
-                  row={row}
-                  depth={depth}
-                  namesState={row.state !== group.stateId}
-                  pinned={pinnedIdSet.has(row.thread.id)}
-                  onTogglePin={() => togglePinned(projectId, row.thread.id)}
-                  agent={agent}
-                  active={activeThreadId === row.thread.id}
-                  onHoverThread={handleHoverThread}
-                  onPointerDownThread={handlePointerDownThread}
-                  onOpenThread={onOpenThread}
-                  onOpenFullThread={onOpenFullThread}
-                  onOpenThreadSplit={onOpenThreadSplit}
-                  onOpenPullRequest={onOpenPullRequest}
-                />
-              )}
-            />
-          ))}
+          {groupsBeforeQueued.map(renderGroup)}
+          {searching ? null : queuedSection}
+          {groupsAfterQueued.map(renderGroup)}
+          {searching ? null : strip}
+          {resolvedGroups.map(renderGroup)}
         </div>
       )}
     </div>
@@ -352,7 +361,7 @@ function HubThreadGroupSection({
   );
   const collapsible = !searching && limitGroupThreadEntries(group.entries).hiddenCount > 0;
   const list = (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-0.5">
       {visible.map(renderRow)}
       {collapsible ? (
         <Button
@@ -361,13 +370,11 @@ function HubThreadGroupSection({
           variant="ghost"
           aria-expanded={showAll}
           data-testid="hub-threads-show-more"
-          className="self-center gap-1 rounded-lg px-2.5 text-ui-sm font-medium"
+          className="mt-1 self-start gap-1.5 rounded-lg px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground"
           onClick={() => setBucketExpanded(projectId, moreId, !showAll)}
         >
-          {showAll ? t("workspace:timeline_showLess") : t("workspace:hubShowMore")}
-          {showAll ? null : (
-            <span className="font-normal tabular-nums text-muted-foreground">· {hiddenCount}</span>
-          )}
+          <span>{showAll ? t("workspace:timeline_showLess") : t("workspace:hubShowMore")}</span>
+          {showAll ? null : <span className="font-normal tabular-nums">{hiddenCount}</span>}
         </Button>
       ) : null}
     </div>
@@ -381,27 +388,41 @@ function HubThreadGroupSection({
   const stored = group.defaultOpen
     ? !expandedBuckets.includes(closedId)
     : expandedBuckets.includes(group.id);
-  const needsAttentionBucket = group.id === "waiting" || group.id === "review";
+  const isOpen = searching || stored;
+  const isPrimaryBucket = group.id === "waiting";
   return (
     <section data-hub-thread-bucket={group.id}>
       <EnvironmentCollapsibleSection
-        open={searching || stored}
+        open={isOpen}
         onOpenChange={(open) =>
           group.defaultOpen
             ? setBucketExpanded(projectId, closedId, !open)
             : setBucketExpanded(projectId, group.id, open)
         }
-        triggerClassName="min-h-8 rounded-lg px-2.5 py-1.5"
+        triggerClassName={cn(
+          "min-h-7 rounded-lg px-2 py-1",
+          isOpen &&
+            "[&_svg:last-child]:opacity-0 hover:[&_svg:last-child]:opacity-100 focus-visible:[&_svg:last-child]:opacity-100",
+        )}
         label={
-          <span className="flex items-center gap-1.5 text-ui-sm font-normal text-muted-foreground">
+          <span className="flex items-center gap-2">
             {group.id === "pinned" ? (
-              <PinFilledIcon className="size-3 shrink-0" aria-hidden />
+              <PinFilledIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
             ) : null}
-            <span className={cn(needsAttentionBucket && "font-medium text-foreground/85")}>
+            <span
+              className={cn(
+                isPrimaryBucket
+                  ? "text-ui-sm font-medium text-foreground"
+                  : "text-ui-xs font-medium text-muted-foreground",
+              )}
+            >
               {t(group.labelKey)}
             </span>
-            <span aria-hidden>·</span>
-            <span className="tabular-nums">{count}</span>
+            {!isOpen ? (
+              <span className="text-ui-xs font-normal tabular-nums text-muted-foreground/75">
+                {count}
+              </span>
+            ) : null}
           </span>
         }
       >
@@ -507,12 +528,12 @@ function GroupThreadRow(props: GroupThreadRowProps) {
       data-thread-depth={depth}
       data-active={active ? "true" : undefined}
       className={cn(
-        "group/grouprow relative flex flex-col rounded-xl px-2.5 py-2 transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none",
+        "group/grouprow relative flex flex-col rounded-lg px-2 py-1.5 transition-[background-color] duration-150 ease-out motion-reduce:transition-none",
         depth === 1 && "ms-4",
         depth > 1 && "ms-8",
         depth > 0 &&
           "before:pointer-events-none before:absolute before:-start-2 before:inset-y-1.5 before:w-px before:rounded-full before:bg-[var(--color-border)]",
-        active ? "hub-card" : "hover:bg-[var(--color-background-elevated-secondary)]",
+        active ? "bg-foreground/[0.06]" : "hover:bg-foreground/[0.04]",
       )}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -526,7 +547,7 @@ function GroupThreadRow(props: GroupThreadRowProps) {
           aria-current={active ? "true" : undefined}
           aria-labelledby={titleId}
           aria-describedby={detailId}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-lg text-start outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 cursor-pointer items-start rounded-md text-start outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           title={
             row.taskLine
               ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })
@@ -537,26 +558,37 @@ function GroupThreadRow(props: GroupThreadRowProps) {
           onPointerDown={() => onPointerDownThread(threadId)}
           onClick={() => onOpenThread(threadId)}
         >
-          <HubThreadStateGlyph
-            state={row.state}
-            errored={row.lineTone === "error"}
-            className="mt-px"
-          />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span
               id={titleId}
               className={cn(
-                GROUP_OVERVIEW_ROW_TITLE_CLASS_NAME,
-                "leading-snug",
-                row.state === "resolved" && "font-normal text-muted-foreground",
+                "min-w-0 truncate leading-snug",
+                row.state === "waiting"
+                  ? "text-ui font-medium text-foreground"
+                  : row.state === "resolved"
+                    ? "text-ui-sm font-normal text-muted-foreground"
+                    : row.state === "review"
+                      ? "text-ui font-medium text-foreground"
+                      : "text-ui font-normal text-foreground",
               )}
             >
               {threadTitle}
             </span>
             <span id={detailId} className="flex min-w-0 flex-col">
               {props.namesState ? (
-                <span className="sr-only">
-                  {t(resolveHubThreadStatusBadge(row.state).labelKey)}
+                <span
+                  className={cn(
+                    "text-ui-xs leading-snug",
+                    row.lineTone === "error"
+                      ? "font-medium text-status-failure"
+                      : row.state === "waiting"
+                        ? "font-medium text-status-waiting"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {row.lineTone === "error"
+                    ? t("workspace:hubWorkState_failed")
+                    : t(resolveHubThreadStatusBadge(row.state).labelKey)}
                 </span>
               ) : null}
               {line ? (
@@ -564,15 +596,24 @@ function GroupThreadRow(props: GroupThreadRowProps) {
                   data-hub-thread-line=""
                   title={line}
                   className={cn(
-                    "line-clamp-2 text-ui-sm leading-snug wrap-anywhere",
+                    "line-clamp-2 leading-snug wrap-anywhere",
                     row.lineTone === "error"
-                      ? "text-status-failure"
+                      ? "text-ui-xs text-status-failure"
                       : row.lineTone === "action"
-                        ? "font-medium text-status-waiting"
-                        : "text-muted-foreground",
+                        ? "text-ui-sm font-medium text-status-waiting"
+                        : "text-ui-sm text-muted-foreground",
                   )}
                 >
-                  {line}
+                  {row.lineTone === "error" && !props.namesState ? (
+                    <>
+                      <span className="me-1.5 font-medium">
+                        {t("workspace:hubWorkState_failed")}
+                      </span>
+                      <span className="font-mono">{line}</span>
+                    </>
+                  ) : (
+                    line
+                  )}
                 </span>
               ) : null}
             </span>
@@ -606,23 +647,8 @@ function GroupThreadRowTrailing({
   const { t, formatLocale } = useTranslation();
   return (
     <span className="relative flex h-5 min-w-7 shrink-0 items-center justify-end">
-      <span className="flex items-center gap-1.5 transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
-        {row.unread ? (
-          <>
-            <span
-              aria-hidden
-              data-testid="hub-thread-unread"
-              className="block size-1.5 shrink-0 rounded-full bg-[var(--project-blue)]"
-            />
-            <span className="sr-only">{t("workspace:hubUnread")}</span>
-          </>
-        ) : null}
-        <span
-          className={cn(
-            "text-ui-xs tabular-nums",
-            row.unread ? "font-medium text-foreground/75" : "text-muted-foreground",
-          )}
-        >
+      <span className="flex items-center transition-opacity duration-150 motion-reduce:transition-none group-focus-within/grouprow:opacity-0 group-hover/grouprow:opacity-0 pointer-coarse:me-8 pointer-coarse:opacity-100!">
+        <span className="text-ui-xs tabular-nums text-muted-foreground/75">
           {formatRelativeTime(
             row.thread.updatedAt ?? row.thread.createdAt,
             undefined,
@@ -657,16 +683,14 @@ function GroupThreadRowPullRequest({
   readonly pullRequest: NonNullable<GroupThreadRowData["pullRequest"]>;
   readonly onOpenPullRequest?: ((url: string) => void) | undefined;
 }) {
+  const { t } = useTranslation();
   return (
-    <div className="flex h-6 items-center ps-[26px] pt-1">
-      <span
-        aria-hidden
-        className="pointer-events-none absolute start-[17.5px] top-7 bottom-[18px] w-3.5 rounded-es-md border-s border-b border-[var(--color-border)]"
-      />
-      <PrStateChip
-        pr={pullRequest}
-        className="mx-0"
-        onOpen={(event) => {
+    <div className="mt-0.5 flex items-center">
+      <button
+        type="button"
+        title={pullRequest.title}
+        className="cursor-pointer rounded-xs text-ui-xs font-medium tabular-nums text-muted-foreground underline-offset-2 transition-colors duration-150 hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+        onClick={(event) => {
           const external = event.metaKey || event.ctrlKey || event.button === 1;
           if (onOpenPullRequest && !external) {
             onOpenPullRequest(pullRequest.url);
@@ -674,7 +698,9 @@ function GroupThreadRowPullRequest({
           }
           void readNativeApi()?.shell.openExternal(pullRequest.url);
         }}
-      />
+      >
+        {t("workspace:hubPullRequestNumber", { number: pullRequest.number })}
+      </button>
     </div>
   );
 }
@@ -762,23 +788,20 @@ function GroupAutomationRow({
         >
           {definition.name}
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+        <span className="flex min-w-0 items-center gap-2.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
           <span className="min-w-0 truncate">
             {formatSchedule(definition.schedule, formatLocale)}
           </span>
-          <span aria-hidden>·</span>
           <span
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 tabular-nums",
+              "inline-flex shrink-0 items-center tabular-nums",
               lastRunFailed && "font-medium text-status-failure",
             )}
           >
             {lastRunFailed ? (
-              <span
-                aria-hidden
-                data-testid="hub-automation-last-run-failed"
-                className="size-1.5 shrink-0 rounded-full bg-status-failure"
-              />
+              <span className="sr-only" data-testid="hub-automation-last-run-failed">
+                {t("workspace:hubWorkState_failed")}
+              </span>
             ) : null}
             <span>
               {lastRun

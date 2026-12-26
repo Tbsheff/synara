@@ -10,7 +10,6 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
 import { EnvironmentCollapsibleSection } from "~/components/chat/environment/EnvironmentRow";
 import {
-  SettingsCard,
   SettingsEmptyState,
   SettingsListRow,
   SettingsRow,
@@ -325,7 +324,7 @@ export function GroupMemorySection(props: {
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:autoMemory">
-        <SettingsCard>
+        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
           <SettingsRow
             id="setting-write-memory-notes"
             title="workspace:writeMemoryNotes"
@@ -351,14 +350,14 @@ export function GroupMemorySection(props: {
               </Button>
             }
           />
-        </SettingsCard>
+        </div>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:memoryFiles">
         {memoryDocuments.length === 0 ? (
           <SettingsEmptyState layout="status">{t("workspace:noMemoryFilesYet")}</SettingsEmptyState>
         ) : (
-          <SettingsCard>
+          <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
             {memoryDocuments.map((document) => (
               <MemoryFileRow
                 key={document.logicalPath}
@@ -368,7 +367,7 @@ export function GroupMemorySection(props: {
                 onDelete={requestDeleteDocument}
               />
             ))}
-          </SettingsCard>
+          </div>
         )}
         {threadDocuments.length > 0 ? (
           <div className="mt-3">
@@ -376,7 +375,7 @@ export function GroupMemorySection(props: {
               label={t("workspace:threadMemory", { value0: threadDocuments.length })}
               defaultOpen={false}
             >
-              <SettingsCard>
+              <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
                 {threadDocuments.map((document) => (
                   <MemoryFileRow
                     key={document.logicalPath}
@@ -386,7 +385,7 @@ export function GroupMemorySection(props: {
                     onDelete={requestDeleteDocument}
                   />
                 ))}
-              </SettingsCard>
+              </div>
             </EnvironmentCollapsibleSection>
           </div>
         ) : null}

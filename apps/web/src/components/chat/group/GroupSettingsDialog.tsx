@@ -13,10 +13,7 @@ import {
 } from "~/components/ui/dialog";
 import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
-import { CheckIcon, CircleAlertIcon, PauseIcon } from "~/lib/icons";
-import { cn } from "~/lib/utils";
-
-import { resolveCoordinatorAppearance } from "./coordinatorAppearance";
+import { CheckIcon, CircleAlertIcon } from "~/lib/icons";
 import { GroupSettingsNav } from "./GroupSettingsNav";
 import { GroupSettingsSectionContent } from "./GroupSettingsSectionContent";
 import {
@@ -105,59 +102,48 @@ function GroupSettingsSaveStatus(props: {
   }
   if (props.recentlySaved && !props.hasError) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-status-success">
+      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
         <CheckIcon className="size-3.5" aria-hidden />
         {t("workspace:saved")}
       </span>
     );
   }
-  return t("workspace:hubSettingsSaveAsYouGo");
+  return null;
 }
 
 function GroupSettingsDialogHeader(props: {
   readonly onboarding: boolean;
   readonly title: string;
   readonly paused: boolean;
-  readonly coordinatorIcon: string | null | undefined;
-  readonly coordinatorColor: string | null | undefined;
   readonly saving: boolean;
   readonly recentlySaved: boolean;
   readonly hasError: boolean;
 }) {
   const { t } = useTranslation();
-  const appearance = resolveCoordinatorAppearance({
-    coordinatorIcon: props.coordinatorIcon,
-    coordinatorColor: props.coordinatorColor,
-  });
-  const HubTitleIcon = appearance.Icon;
+  const statusContent = GroupSettingsSaveStatus(props);
 
   return (
-    <DialogHeader className="border-b border-[color:var(--color-border-light)] px-4 pb-3 sm:px-5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {props.onboarding ? null : (
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--color-background-elevated-secondary)]">
-            <HubTitleIcon
-              className={cn("size-3.5 text-muted-foreground", appearance.iconClassName)}
-              aria-hidden
-            />
-          </span>
-        )}
+    <DialogHeader className="border-b border-[color:var(--color-border-light)] px-5 pb-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
         <DialogTitle className="min-w-0 truncate">{props.title}</DialogTitle>
         {props.paused ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-status-waiting/30 bg-status-waiting/10 px-1.5 py-0.5 text-ui-xs font-medium text-status-waiting">
-            <PauseIcon className="size-3" aria-hidden />
+          <span className="inline-flex shrink-0 items-center text-ui-xs font-medium text-status-waiting">
             {t("workspace:hubPaused")}
           </span>
         ) : null}
+        {!props.onboarding && statusContent ? (
+          <span aria-live="polite" className="text-ui-xs font-normal text-muted-foreground">
+            {statusContent}
+          </span>
+        ) : null}
       </div>
-      <DialogDescription aria-live={props.onboarding ? undefined : "polite"}>
-        <GroupSettingsSaveStatus
-          onboarding={props.onboarding}
-          saving={props.saving}
-          recentlySaved={props.recentlySaved}
-          hasError={props.hasError}
-        />
-      </DialogDescription>
+      {props.onboarding ? (
+        <DialogDescription>{statusContent}</DialogDescription>
+      ) : (
+        <DialogDescription className="sr-only">
+          {t("workspace:hubSettingsSaveAsYouGo")}
+        </DialogDescription>
+      )}
     </DialogHeader>
   );
 }
@@ -423,8 +409,6 @@ export function GroupSettingsDialog(props: {
           onboarding={onboarding}
           title={resolved.title}
           paused={!onboarding && config?.pausedAt != null}
-          coordinatorIcon={resolved.values?.coordinatorIcon ?? config?.coordinatorIcon}
-          coordinatorColor={resolved.values?.coordinatorColor ?? config?.coordinatorColor}
           saving={state.savesInFlight > 0}
           recentlySaved={recentlySaved}
           hasError={resolved.error !== null}

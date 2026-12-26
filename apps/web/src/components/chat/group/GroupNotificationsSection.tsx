@@ -1,7 +1,7 @@
 import type { HubNotificationSettings, ProjectId } from "@synara/contracts";
 
 import { useAppSettings } from "~/appSettings";
-import { SettingsRow, SettingsSection } from "~/components/settings/SettingsPanelPrimitives";
+import { SettingsRow } from "~/components/settings/SettingsPanelPrimitives";
 import { Switch } from "~/components/ui/switch";
 import { useTranslation } from "~/i18n";
 
@@ -44,8 +44,11 @@ export function GroupNotificationsSection(props: {
   const everyChannelIsOff =
     !settings.enableTaskCompletionToasts && !settings.enableSystemTaskCompletionNotifications;
   return (
-    <div className="space-y-2">
-      <SettingsSection title="workspace:hubNotifications">
+    <section className="space-y-1.5 border-t border-[var(--app-surface-divider)] pt-5">
+      <h2 className="text-ui-xs font-medium text-muted-foreground">
+        {t("workspace:hubNotifications")}
+      </h2>
+      <div className="divide-y divide-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
         {HUB_NOTIFICATION_ROWS.map((row) => (
           <SettingsRow
             key={row.key}
@@ -65,12 +68,12 @@ export function GroupNotificationsSection(props: {
             }
           />
         ))}
-      </SettingsSection>
+      </div>
       {everyChannelIsOff ? (
-        <p className="px-1 text-ui-sm text-muted-foreground">
+        <p className="pt-1 text-ui-xs text-muted-foreground">
           {t("workspace:hubNotifyChannelsOff")}
         </p>
       ) : null}
-    </div>
+    </section>
   );
 }
