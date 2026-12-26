@@ -2,10 +2,13 @@ import type { HubSetupRecommendations, MessageId, ProjectId } from "@synara/cont
 import { type ReactNode, useContext, useId, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
+import { CheckIcon } from "~/lib/icons";
 import { settleAfter } from "~/lib/settle";
+import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { HubConversationContext } from "./hubConversationContext";
@@ -137,66 +140,77 @@ export function HubSetupCard({
   return (
     <section
       aria-label={t("workspace:hubSetupRecommendations")}
-      className="hub-card my-2 min-w-0 max-w-[36rem] space-y-3 rounded-xl px-3.5 py-3"
+      className="hub-card my-2 min-w-0 max-w-[36rem] overflow-hidden rounded-xl"
       data-scroll-anchor-ignore
     >
-      <header>
-        <h3 className="text-ui font-medium text-foreground">
+      <header className="border-b border-[var(--app-surface-divider)] px-3.5 py-3">
+        <h3 className="text-ui font-medium leading-snug text-foreground">
           {requested ? t("workspace:hubSetupUpdated") : t("workspace:hubSetupRecommendations")}
         </h3>
         {requested ? null : (
-          <p className="text-ui-sm text-pretty text-muted-foreground">
+          <p className="mt-0.5 text-ui-sm leading-5 text-pretty text-muted-foreground">
             {t("workspace:hubSetupRecommendationsDetail")}
           </p>
         )}
       </header>
-      {repositories.length > 0 ? (
-        <SetupGroup title={t("workspace:hubSetupRepositories")}>
-          {repositories.map(({ projectId, project, linked, reason }) => (
-            <SetupRow
-              key={projectId}
-              title={project?.name ?? projectId}
-              detail={project ? reason : t("workspace:hubSetupUnavailable")}
-              checked={project !== undefined && !off.has(projectId)}
-              disabled={locked || !project}
-              status={
-                linked
-                  ? t("workspace:hubSetupLinked")
-                  : requested
-                    ? t("workspace:hubSetupSkipped")
+      <div className="space-y-5 px-3.5 py-3">
+        {repositories.length > 0 ? (
+          <SetupGroup title={t("workspace:hubSetupRepositories")}>
+            {repositories.map(({ projectId, project, linked, reason }) => (
+              <SetupRow
+                key={projectId}
+                title={project?.name ?? projectId}
+                detail={project ? reason : t("workspace:hubSetupUnavailable")}
+                checked={project !== undefined && !off.has(projectId)}
+                disabled={locked || !project}
+                muted={!project}
+                status={
+                  linked
+                    ? { label: t("workspace:hubSetupLinked"), applied: true }
+                    : requested
+                      ? { label: t("workspace:hubSetupSkipped"), applied: false }
+                      : null
+                }
+                onCheckedChange={(on) => toggle(projectId, on)}
+              />
+            ))}
+          </SetupGroup>
+        ) : null}
+        {card.schedules.length > 0 ? (
+          <SetupGroup title={t("workspace:hubSetupSchedules")}>
+            {card.schedules.map((schedule, index) => (
+              <SetupRow
+                key={`${index}:${schedule.title}`}
+                title={schedule.title}
+                meta={schedule.cadence}
+                detail={schedule.task}
+                checked={!off.has(`schedule:${index}`)}
+                disabled={locked}
+                status={
+                  requested
+                    ? requested.has(index)
+                      ? { label: t("workspace:hubSetupRequested"), applied: true }
+                      : { label: t("workspace:hubSetupSkipped"), applied: false }
                     : null
-              }
-              onCheckedChange={(on) => toggle(projectId, on)}
-            />
-          ))}
-        </SetupGroup>
-      ) : null}
-      {card.schedules.length > 0 ? (
-        <SetupGroup title={t("workspace:hubSetupSchedules")}>
-          {card.schedules.map((schedule, index) => (
-            <SetupRow
-              key={`${index}:${schedule.title}`}
-              title={schedule.title}
-              meta={schedule.cadence}
-              detail={schedule.task}
-              checked={!off.has(`schedule:${index}`)}
-              disabled={locked}
-              status={
-                requested
-                  ? requested.has(index)
-                    ? t("workspace:hubSetupRequested")
-                    : t("workspace:hubSetupSkipped")
-                  : null
-              }
-              onCheckedChange={(on) => toggle(`schedule:${index}`, on)}
-            />
-          ))}
-        </SetupGroup>
-      ) : null}
+                }
+                onCheckedChange={(on) => toggle(`schedule:${index}`, on)}
+              />
+            ))}
+          </SetupGroup>
+        ) : null}
+      </div>
       {requested ? null : (
-        <Button size="sm" disabled={locked || nothingChosen} onClick={() => void update()}>
-          {updating ? t("workspace:hubUpdatingSetup") : t("workspace:hubUpdateSetup")}
-        </Button>
+        <footer className="flex items-center justify-between gap-2 border-t border-[var(--app-surface-divider)] px-3.5 py-2.5">
+          <Button
+            size="sm"
+            className="transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
+            disabled={locked || nothingChosen}
+            onClick={() => void update()}
+          >
+            {updating ? <LiveStatusSpinner className="size-3.5 shrink-0" /> : null}
+            {updating ? t("workspace:hubUpdatingSetup") : t("workspace:hubUpdateSetup")}
+          </Button>
+        </footer>
       )}
     </section>
   );
@@ -205,8 +219,8 @@ export function HubSetupCard({
 function SetupGroup({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <h4 className="pb-1 text-ui-xs text-muted-foreground">{title}</h4>
-      <div className="space-y-2">{children}</div>
+      <h4 className="pb-2 text-ui-xs font-medium text-muted-foreground">{title}</h4>
+      <div className="space-y-2.5">{children}</div>
     </div>
   );
 }
@@ -217,6 +231,7 @@ function SetupRow({
   detail,
   checked,
   disabled,
+  muted,
   status,
   onCheckedChange,
 }: {
@@ -225,31 +240,46 @@ function SetupRow({
   readonly detail: string | undefined;
   readonly checked: boolean;
   readonly disabled: boolean;
-  readonly status: string | null;
+  readonly muted?: boolean;
+  readonly status: { readonly label: string; readonly applied: boolean } | null;
   readonly onCheckedChange: (checked: boolean) => void;
 }) {
   const titleId = useId();
   return (
     <div className="flex min-w-0 items-start justify-between gap-3">
       <div className="min-w-0">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span id={titleId} className="min-w-0 text-ui wrap-anywhere text-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span
+            id={titleId}
+            className={cn(
+              "min-w-0 text-ui leading-5 wrap-anywhere",
+              muted ? "font-normal text-muted-foreground" : "font-medium text-foreground",
+            )}
+          >
             {title}
           </span>
           {meta ? (
-            <span className="min-w-0 text-ui-xs wrap-anywhere text-muted-foreground">{meta}</span>
+            <span className="inline-flex min-w-0 items-center rounded bg-foreground/[0.06] px-1.5 py-px text-ui-xs leading-4 wrap-anywhere text-muted-foreground">
+              {meta}
+            </span>
           ) : null}
         </div>
         {detail ? (
-          <p className="text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
+          <p className="mt-0.5 text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
             {detail}
           </p>
         ) : null}
       </div>
       {status ? (
-        <span className="shrink-0 text-ui-xs text-muted-foreground">{status}</span>
+        <span className="inline-flex min-h-5 shrink-0 items-center gap-1 whitespace-nowrap text-ui-xs font-medium text-muted-foreground">
+          {status.applied ? (
+            <CheckIcon aria-hidden className="size-3 shrink-0 text-status-success" />
+          ) : null}
+          <span>{status.label}</span>
+        </span>
       ) : (
         <Switch
+          className="mt-0.5"
           aria-labelledby={titleId}
           checked={checked}
           disabled={disabled}

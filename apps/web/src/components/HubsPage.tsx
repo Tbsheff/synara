@@ -122,13 +122,16 @@ export function HubsPage({
                   onChange={setFilter}
                 />
                 {waitingCount > 0 ? (
-                  <StatusChip dotClassName="bg-status-waiting" className="text-muted-foreground">
+                  <StatusChip
+                    dotClassName="bg-status-waiting"
+                    className="whitespace-nowrap font-medium tabular-nums text-foreground/85"
+                  >
                     {t("workspace:hubWaitingCount", { count: waitingCount })}
                   </StatusChip>
                 ) : null}
               </div>
               {visibleRows.length > 0 ? (
-                <ul className="divide-y divide-border/60 rounded-xl border border-border">
+                <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card/40">
                   {visibleRows.map((row) => (
                     <HubsPageRow
                       key={row.hub.id}
@@ -205,25 +208,67 @@ function HubsPageRow({
     coordinatorIcon: summary?.coordinatorIcon,
     coordinatorColor: summary?.coordinatorColor,
   });
+  const hasWaiting = waiting.length > 0 && !archived;
+  const configured = summary?.configured === true;
+  const hasStateChip =
+    !archived &&
+    (!configured || summary.pausedAt != null || summary.coordinatorStatus === "running");
+
   return (
-    <li className="px-3 py-2.5">
-      <div className="flex items-center gap-3">
-        <appearance.Icon className={cn("size-4 shrink-0", appearance.iconClassName)} aria-hidden />
+    <li
+      className={cn(
+        "px-2 py-2 transition-colors duration-150",
+        hasWaiting && "bg-[color-mix(in_srgb,var(--status-waiting)_4.5%,transparent)]",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
           disabled={archived}
           className={cn(
-            "min-w-0 flex-1 rounded-md text-start enabled:cursor-pointer",
+            "flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1.5 text-start transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-[var(--color-background-button-secondary-hover)]",
             FOCUS_RING_CLASS_NAME,
           )}
           aria-label={t("workspace:open", { value0: hub.name })}
           onClick={() => onOpenHub(hub.id, summary?.coordinatorThreadId ?? null)}
         >
-          <span className="block truncate text-ui font-medium">{hub.name}</span>
-          <span className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted-foreground">
-            <HubState row={row} />
-            <span>{t("workspace:hubThreadCount", { count: row.threadCount })}</span>
-            {row.lastActivityAt ? <span>{formatRelativeTimeAgo(row.lastActivityAt)}</span> : null}
+          <span
+            aria-hidden
+            className={cn(
+              "relative flex size-8 shrink-0 items-center justify-center rounded-lg",
+              hasWaiting
+                ? "bg-[color-mix(in_srgb,var(--status-waiting)_12%,transparent)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_30%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] shadow-[inset_0_0_0_1px_var(--border)]",
+            )}
+          >
+            <appearance.Icon
+              className={cn("size-4 shrink-0", appearance.iconClassName || "text-foreground/80")}
+              aria-hidden
+            />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui font-medium text-foreground">{hub.name}</span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-ui-sm tabular-nums text-muted-foreground">
+              <HubState row={row} />
+              {configured ? (
+                <>
+                  {hasStateChip ? (
+                    <span aria-hidden className="text-muted-foreground/50">
+                      ·
+                    </span>
+                  ) : null}
+                  <span>{t("workspace:hubThreadCount", { count: row.threadCount })}</span>
+                </>
+              ) : null}
+              {row.lastActivityAt ? (
+                <>
+                  <span aria-hidden className="text-muted-foreground/50">
+                    ·
+                  </span>
+                  <span>{formatRelativeTimeAgo(row.lastActivityAt)}</span>
+                </>
+              ) : null}
+            </span>
           </span>
         </button>
         {archived ? (
@@ -258,20 +303,20 @@ function HubsPageRow({
         </Menu>
       </div>
       {waiting.length > 0 ? (
-        <ul className="mt-1.5 ms-7 grid gap-0.5">
+        <ul className="mt-1 ms-11 flex min-w-0 flex-col gap-0.5 pe-1">
           {waiting.map((thread) => (
-            <li key={thread.id}>
+            <li key={thread.id} className="min-w-0">
               <button
                 type="button"
                 className={cn(
-                  "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start text-ui-sm hover:bg-[var(--color-background-button-secondary-hover)]",
+                  "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-ui-sm transition-colors duration-150 hover:bg-[var(--color-background-button-secondary-hover)]",
                   FOCUS_RING_CLASS_NAME,
                 )}
                 onClick={() => onOpenThread(thread.id)}
               >
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
-                <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                <span className="shrink-0 text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate text-foreground">{thread.title}</span>
+                <span className="shrink-0 whitespace-nowrap text-ui-xs font-medium text-muted-foreground">
                   {t(waitingReasonKey(thread))}
                 </span>
               </button>

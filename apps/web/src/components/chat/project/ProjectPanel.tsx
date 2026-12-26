@@ -39,6 +39,7 @@ import {
 import { FastModeBadgeIcon } from "../FastModeBadgeIcon";
 import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/threadModelSummary";
 import { paneSwitchLayerClassName } from "~/lib/disclosureMotion";
+import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
 import { cn } from "~/lib/utils";
 import { settleAttempt } from "~/lib/settle";
 import { requestComposerFocus } from "~/composerFocusRequestStore";
@@ -69,8 +70,10 @@ import {
   type GroupThreadRow as GroupThreadRowData,
 } from "./groupOverview.logic";
 import { countActiveHubThreadRows, countWaitingHubThreadRows } from "./hubThreads.logic";
+import { HubThreadStateGlyph } from "./HubThreadStateGlyph";
 import {
   projectDigestFocusRows,
+  resolveNextWaitingHubThreadId,
   sanitizeProjectDigestSummary,
   type ProjectFocusRow,
 } from "./projectPanel.logic";
@@ -210,6 +213,7 @@ export function ProjectPanel({
 
   const persistedHubView = useHubViewStateStore(selectHubViewState(projectId));
   const setPersistedActiveTab = useHubViewStateStore((state) => state.setActiveTab);
+  const setThreadsSearchQuery = useHubViewStateStore((state) => state.setThreadsSearchQuery);
   const [localTab, setLocalTab] = useState<HubRightPaneTab>(requestedTab?.tab ?? "activity");
   const tab = projectId !== null ? persistedHubView.activeTab : localTab;
   const [hasVisitedContextTab, setHasVisitedContextTab] = useState(() => tab === "context");
@@ -524,8 +528,8 @@ export function ProjectPanel({
                 waitingThreadCount > 0
                   ? (onJumpToNextWaiting ??
                     (() => {
-                      const firstWaiting = threadRows.find((row) => row.state === "waiting");
-                      if (firstWaiting) onOpenThread(firstWaiting.thread.id);
+                      const nextWaiting = resolveNextWaitingHubThreadId(threadRows, activeThreadId);
+                      if (nextWaiting) onOpenThread(nextWaiting);
                     }))
                   : undefined
               }
@@ -608,23 +612,40 @@ export function ProjectPanel({
         />
       ) : null}
       {hubPaused ? (
-        <p
+        <div
           role="status"
-          className="px-4 pt-2.5 pb-1 text-ui-sm leading-normal text-pretty text-muted-foreground"
+          className="mx-3.5 mt-2 flex items-start justify-between gap-2 rounded-xl bg-status-waiting/8 px-3 py-2 text-ui-xs leading-snug text-foreground shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_28%,transparent)]"
         >
-          {t("workspace:hubPausedHint")}
-        </p>
+          <span className="flex min-w-0 items-start gap-2 py-0.5 text-pretty">
+            <span
+              className="mt-[5px] size-1.5 shrink-0 rounded-full bg-status-waiting"
+              aria-hidden
+            />
+            <span>{t("workspace:hubPausedHint")}</span>
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="h-6 shrink-0 rounded-lg px-2 text-ui-xs font-medium text-foreground transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
+            onClick={() => setAgentDialogOpen(true)}
+          >
+            {t("workspace:hubSettings")}
+          </Button>
+        </div>
       ) : null}
       {agent.error ? (
         <div
-          className="mx-3.5 mt-2 flex items-center justify-between gap-2 rounded-xl bg-destructive/8 px-3 py-2 text-ui-xs leading-snug text-destructive shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--destructive)_25%,transparent)]"
+          className="mx-3.5 mt-2 flex items-start justify-between gap-2 rounded-xl bg-destructive/8 px-3 py-2 text-ui-xs leading-snug text-destructive shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--destructive)_25%,transparent)]"
           role="alert"
         >
-          <span className="min-w-0 truncate">{agent.error}</span>
+          <span className="min-w-0 flex-1 py-0.5 text-pretty [overflow-wrap:anywhere]">
+            {agent.error}
+          </span>
           <Button
             size="xs"
             variant="ghost"
-            className="h-6 shrink-0 px-2 text-ui-xs text-destructive transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
+            className="h-6 shrink-0 rounded-lg px-2 text-ui-xs text-destructive transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-destructive/12 hover:text-destructive motion-safe:active:scale-[0.96]"
             onClick={() => void agent.load()}
           >
             {t("workspace:hubRetry")}
@@ -660,6 +681,13 @@ export function ProjectPanel({
             id={hideHeader ? undefined : scheduledPanelId}
             labelledBy={hideHeader ? undefined : scheduledTabId}
             label={t("workspace:hubScheduledTasks")}
+            onKeyDown={(event) => {
+              if (!shouldHandleLayerEscape(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
+              setTab("activity");
+            }}
           >
             <div className="mx-auto flex w-full max-w-[44rem] flex-col gap-3">
               <HubPanelBackHeader
@@ -681,6 +709,13 @@ export function ProjectPanel({
             direction="forward"
             label={openArtifact.name}
             className="flex flex-col gap-2 overflow-hidden"
+            onKeyDown={(event) => {
+              if (!shouldHandleLayerEscape(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.nativeEvent.stopPropagation();
+              setOpenArtifact(null);
+            }}
           >
             <HubPanelBackHeader title={openArtifact.name} onBack={() => setOpenArtifact(null)} />
             <div className="hub-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
@@ -704,8 +739,18 @@ export function ProjectPanel({
           id={configured && !hideHeader ? threadsPanelId : undefined}
           labelledBy={configured && !hideHeader ? threadsTabId : undefined}
           label={configured ? t("chat:views_threads") : undefined}
+          onKeyDown={(event) => {
+            if (event.defaultPrevented) return;
+            handleThreadsLayerKeyDown(event, {
+              projectId,
+              searchQuery: persistedHubView.threadsSearchQuery,
+              clearSearch: () => {
+                if (projectId !== null) setThreadsSearchQuery(projectId, "");
+              },
+            });
+          }}
         >
-          <div className="mx-auto flex min-h-full w-full max-w-[44rem] flex-col gap-5">
+          <div className="mx-auto flex min-h-full w-full max-w-[44rem] flex-col gap-3.5">
             {!agent.overview && !configured ? (
               <p role="status" className="px-2.5 text-ui-sm text-muted-foreground">
                 {agent.error ? null : t("workspace:loadingHub")}
@@ -734,7 +779,10 @@ export function ProjectPanel({
                         trailing={
                           <>
                             {coordinatorModelSummary ? (
-                              <span className="max-w-28 truncate text-ui-xs text-muted-foreground">
+                              <span
+                                className="hidden max-w-36 truncate text-ui-xs text-muted-foreground @[340px]/hubpanel:inline"
+                                title={formatThreadModelSummaryLabel(coordinatorModelSummary)}
+                              >
                                 {formatThreadModelSummaryLabel(coordinatorModelSummary)}
                               </span>
                             ) : null}
@@ -770,9 +818,9 @@ export function ProjectPanel({
                         }
                       />
                       {focusSummary || focusUpdating || digestFocus.length > 0 ? (
-                        <div className="mt-1 flex flex-col gap-1.5 border-t border-[var(--app-surface-divider)] px-2 pt-2 pb-1">
+                        <div className="mt-0.5 flex flex-col gap-1.5 border-t border-[var(--app-surface-divider)] px-2 pt-2 pb-1.5">
                           {focusSummary ? (
-                            <p className="text-ui-sm leading-relaxed text-pretty text-muted-foreground">
+                            <p className="text-ui-sm leading-snug text-pretty text-muted-foreground">
                               {focusSummary}
                             </p>
                           ) : focusUpdating ? (
@@ -785,10 +833,10 @@ export function ProjectPanel({
                               {digestFocus.map((item) => (
                                 <li
                                   key={item.id}
-                                  className="flex items-start gap-2 text-ui-sm leading-normal"
+                                  className="flex items-start gap-2 text-ui-sm leading-snug"
                                 >
                                   <span
-                                    className="mt-2 size-1 shrink-0 rounded-full bg-[var(--color-text-foreground-tertiary)]"
+                                    className="mt-[7px] size-1 shrink-0 rounded-full bg-[var(--color-text-foreground-tertiary)]"
                                     aria-hidden
                                   />
                                   <ProjectFocusLink row={item} onOpenThread={onOpenThread} />
@@ -827,31 +875,28 @@ export function ProjectPanel({
                         <div
                           key={blocker.taskId}
                           data-tone="warning"
-                          className="hub-card flex flex-col items-start gap-1.5 rounded-xl p-3 [overflow-wrap:anywhere]"
+                          className="hub-card grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-xl px-2.5 py-2.5 [overflow-wrap:anywhere]"
                         >
-                          <p className="flex items-start gap-2 text-ui font-medium leading-snug text-foreground">
-                            <span
-                              className="mt-[6px] size-2 shrink-0 rounded-full bg-status-waiting"
-                              aria-hidden
-                            />
-                            <span>
-                              <span className="text-status-waiting">{t("workspace:blocked")}</span>{" "}
-                              {blocker.title}
-                            </span>
+                          <HubThreadStateGlyph state="waiting" className="mt-px" />
+                          <p className="text-ui font-medium leading-snug text-foreground">
+                            <span className="text-status-waiting">{t("workspace:blocked")}</span>{" "}
+                            {blocker.title}
                           </p>
-                          <p className="text-ui-sm leading-relaxed text-pretty text-muted-foreground">
+                          <p className="col-start-2 text-ui-sm leading-snug text-pretty text-muted-foreground">
                             {blocker.reason}
                           </p>
                           {worker ? (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="secondary"
-                              className="mt-0.5 rounded-lg font-medium transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.97]"
-                              onClick={() => onOpenThread(worker)}
-                            >
-                              {t("workspace:hubReviewThread")}
-                            </Button>
+                            <div className="col-start-2 pt-1">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="secondary"
+                                className="rounded-lg font-medium transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96]"
+                                onClick={() => onOpenThread(worker)}
+                              >
+                                {t("workspace:hubReviewThread")}
+                              </Button>
+                            </div>
                           ) : null}
                         </div>
                       );
@@ -860,19 +905,12 @@ export function ProjectPanel({
                     {queuedWorkItems.length > 0 ? (
                       <section
                         aria-label={t("workspace:queuedWork")}
-                        className="flex flex-col gap-2"
+                        className="flex flex-col gap-1.5"
                       >
-                        <p className="flex items-center gap-1.5 px-1 text-ui-xs font-medium tracking-[0.01em] text-muted-foreground">
+                        <p className="flex items-center gap-1.5 px-2.5 text-ui-sm font-normal text-muted-foreground">
                           <span>{t("workspace:queuedWork")}</span>
-                          <span
-                            aria-hidden
-                            className="text-[var(--color-text-foreground-tertiary)]"
-                          >
-                            ·
-                          </span>
-                          <span className="font-normal tabular-nums text-[var(--color-text-foreground-tertiary)]">
-                            {queuedWorkItems.length}
-                          </span>
+                          <span aria-hidden>·</span>
+                          <span className="tabular-nums">{queuedWorkItems.length}</span>
                         </p>
                         <HubWorkItemCards items={queuedWorkItems} onOpenThread={onOpenThread} />
                       </section>
@@ -975,7 +1013,7 @@ export function ProjectPanel({
   );
 }
 
-const GROUP_PANEL_TILE_CLASS_NAME = "hub-card flex flex-col rounded-xl p-1.5";
+const GROUP_PANEL_TILE_CLASS_NAME = "hub-card flex flex-col rounded-xl p-1";
 
 const HUB_PANEL_ROW_ICON_CLASS_NAME = "size-4 shrink-0 text-muted-foreground";
 
@@ -1014,13 +1052,25 @@ function HubGoalBar({
   if (goal?.status !== "active" && goal?.status !== "paused") return null;
   const active = goal.status === "active";
   const Icon = active ? PauseOutlineIcon : PlayOutlineIcon;
+  const objective = goal.objective || t("workspace:hub");
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--app-surface-divider)] px-3.5 py-1.5 text-ui-xs text-muted-foreground">
-      <span className="min-w-0 truncate">{goal.objective || t("workspace:hub")}</span>
+      <span className="flex min-w-0 items-center gap-2" title={objective}>
+        <span
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            active
+              ? "bg-status-working motion-safe:animate-pulse"
+              : "bg-[var(--color-text-foreground-tertiary)]",
+          )}
+          aria-hidden
+        />
+        <span className="min-w-0 truncate">{objective}</span>
+      </span>
       <Button
         size="xs"
         variant="ghost"
-        className="h-6 shrink-0 gap-1 px-2 text-ui-xs"
+        className="h-6 shrink-0 gap-1 rounded-lg px-2 text-ui-xs font-normal text-muted-foreground hover:text-foreground"
         onClick={active ? onPause : onResume}
       >
         <Icon className="size-3" aria-hidden />
@@ -1039,6 +1089,105 @@ function HubPanelRowChevron() {
   );
 }
 
+function isEventInsideEditableField(event: React.KeyboardEvent<HTMLDivElement>): boolean {
+  if (isEditableEventTarget(event.nativeEvent)) return true;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  return Boolean(target?.closest('[role="textbox"], [role="combobox"], [role="searchbox"]'));
+}
+
+function shouldHandleLayerEscape(event: React.KeyboardEvent<HTMLDivElement>): boolean {
+  if (
+    event.key !== "Escape" ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.repeat ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return false;
+  }
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target || !event.currentTarget.contains(target)) return false;
+  if (isEventInsideEditableField(event) || hasOpenDismissibleOverlay(event.currentTarget)) {
+    return false;
+  }
+  return true;
+}
+
+const THREAD_ROW_NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+
+function resolveNextThreadRowIndex(key: string, index: number, count: number): number {
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  if (key === "ArrowDown") return Math.min(index + 1, count - 1);
+  return Math.max(index - 1, 0);
+}
+
+function focusAdjacentThreadRow(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  target: HTMLElement,
+): void {
+  const currentRow = target.closest<HTMLButtonElement>("button[data-hub-thread-row]");
+  if (!currentRow) return;
+  const rows = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-hub-thread-row]"),
+  ].filter((button) => button.offsetParent !== null);
+  const index = rows.indexOf(currentRow);
+  if (index === -1 || rows.length <= 1) return;
+
+  const nextIndex = resolveNextThreadRowIndex(event.key, index, rows.length);
+  if (nextIndex === index) return;
+  event.preventDefault();
+  rows[nextIndex]?.focus();
+}
+
+function handleThreadsLayerKeyDown(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  context: {
+    readonly projectId: ProjectId | null;
+    readonly searchQuery: string;
+    readonly clearSearch: () => void;
+  },
+) {
+  if (event.nativeEvent.isComposing) return;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target || !event.currentTarget.contains(target)) return;
+  if (hasOpenDismissibleOverlay(event.currentTarget)) return;
+
+  if (
+    event.key === "Escape" &&
+    target.dataset.testid === "hub-threads-search" &&
+    context.searchQuery.length > 0 &&
+    context.projectId !== null
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.nativeEvent.stopPropagation();
+    context.clearSearch();
+    return;
+  }
+
+  if (isEventInsideEditableField(event)) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+  if (event.key === "/") {
+    const searchInput = event.currentTarget.querySelector<HTMLInputElement>(
+      '[data-testid="hub-threads-search"]',
+    );
+    if (searchInput) {
+      event.preventDefault();
+      searchInput.focus();
+    }
+    return;
+  }
+
+  if (!event.shiftKey && THREAD_ROW_NAV_KEYS.has(event.key)) {
+    focusAdjacentThreadRow(event, target);
+  }
+}
+
 function HubPanelLayer({
   active,
   direction,
@@ -1047,6 +1196,7 @@ function HubPanelLayer({
   labelledBy,
   label,
   className,
+  onKeyDown,
   children,
 }: {
   readonly active: boolean;
@@ -1056,6 +1206,7 @@ function HubPanelLayer({
   readonly labelledBy?: string | undefined;
   readonly label?: string | undefined;
   readonly className?: string | undefined;
+  readonly onKeyDown?: React.KeyboardEventHandler<HTMLDivElement> | undefined;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -1066,8 +1217,9 @@ function HubPanelLayer({
       aria-label={labelledBy ? undefined : label}
       aria-hidden={!active || undefined}
       inert={!active}
+      onKeyDown={onKeyDown}
       className={cn(
-        "absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
+        "@container/hubpanel absolute inset-0 overflow-y-auto overscroll-contain px-3.5 py-3 [scrollbar-gutter:stable]",
         paneSwitchLayerClassName(active, direction, { slideOnMount: slideOnMount ?? true }),
         className,
       )}
@@ -1204,16 +1356,17 @@ function ProjectFocusLink({
   const title = row.threadId ? (
     <button
       type="button"
-      className="text-left font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground/60"
+      title={row.title}
+      className="line-clamp-2 cursor-pointer rounded-xs text-left font-medium text-foreground/90 underline-offset-2 outline-hidden transition-colors duration-150 hover:text-foreground hover:underline hover:decoration-foreground/40 focus-visible:ring-1 focus-visible:ring-ring"
       onClick={() => onOpenThread(row.threadId!)}
     >
       {row.title}
     </button>
   ) : (
-    <span className="font-medium text-foreground">{row.title}</span>
+    <span className="font-medium text-foreground/90">{row.title}</span>
   );
   return (
-    <p className="min-w-0 text-ui-sm leading-normal text-pretty text-muted-foreground">
+    <p className="min-w-0 text-ui-sm leading-snug text-pretty text-muted-foreground">
       {title}
       {row.detail ? <> — {row.detail}</> : null}
     </p>

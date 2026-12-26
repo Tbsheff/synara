@@ -77,23 +77,41 @@ export function HubHeaderActions({
         <ComposerPickerMenuPopup
           align="end"
           side="bottom"
-          className="w-48 min-w-48"
+          className="w-52 min-w-48"
           aria-label={activity}
         >
-          {items.map(({ state, icon: Icon, name, action }) => (
-            <MenuCheckboxItem
-              key={name}
-              checked={state.open}
-              onCheckedChange={state.onOpenChange}
-              closeOnClick
-              aria-label={`${name}, ${state.attention ? t("chat:needsAttention", { value0: action }) : action}`}
-            >
-              <span className="flex items-center gap-2">
-                <Icon className="size-4" aria-hidden />
-                {name}
-              </span>
-            </MenuCheckboxItem>
-          ))}
+          {items.map(({ state, icon: Icon, name, action }) => {
+            const hasAttention = state.attention === true || Boolean(state.attentionCount);
+            return (
+              <MenuCheckboxItem
+                key={name}
+                checked={state.open}
+                onCheckedChange={state.onOpenChange}
+                closeOnClick
+                aria-label={`${name}, ${hasAttention ? t("chat:needsAttention", { value0: action }) : action}`}
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <Icon className="size-4 shrink-0" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{name}</span>
+                  {state.attentionCount ? (
+                    <span
+                      aria-hidden
+                      data-testid="hub-header-menu-attention-count"
+                      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center gap-1 rounded-full bg-status-waiting/12 px-1.5 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
+                      <span>{state.attentionCount}</span>
+                    </span>
+                  ) : state.attention ? (
+                    <span
+                      aria-hidden
+                      className="size-1.5 shrink-0 rounded-full bg-status-waiting"
+                    />
+                  ) : null}
+                </span>
+              </MenuCheckboxItem>
+            );
+          })}
         </ComposerPickerMenuPopup>
       </Menu>
       <SurfacePanelToggle

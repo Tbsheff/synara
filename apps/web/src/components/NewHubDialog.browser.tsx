@@ -296,3 +296,27 @@ it("stops when the user switches computers while the hub is set up", async () =>
   expect(harness.dispatchCommand).toHaveBeenCalledOnce();
   expect(uploads).toHaveLength(1);
 });
+
+it("submits from a textarea with Ctrl+Enter for keyboard-only creation", async () => {
+  const onCreated = vi.fn();
+  await render(
+    <NewHubDialog
+      open
+      modelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+      onOpenChange={vi.fn()}
+      onCreated={onCreated}
+    />,
+  );
+  await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
+  const goal = page.getByRole("textbox", { name: /What do you want to work on/ });
+  await goal.fill("Ship fast");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await vi.waitFor(() =>
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ coordinatorThreadId: COORDINATOR_ID }),
+    ),
+  );
+  expect(harness.configure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ goal: "Ship fast" }),
+  );
+});

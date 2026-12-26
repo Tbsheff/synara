@@ -1,5 +1,5 @@
 import type { ProjectId } from "@synara/contracts";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import type { Project } from "~/types";
 import {
@@ -36,6 +36,7 @@ export function GroupEnvironmentSection(props: {
   readonly libraryPath: HubTextFieldControl;
   readonly libraryRemoteUrl: HubTextFieldControl;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
+  readonly onSettingSaved?: (() => void) | undefined;
 }) {
   const { t } = useTranslation();
 
@@ -43,6 +44,7 @@ export function GroupEnvironmentSection(props: {
   const projects = useStore((state) => state.projects);
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const [linkPickerOpen, setLinkPickerOpen] = useState(false);
+  const addRepoButtonRef = useRef<HTMLButtonElement>(null);
 
   const projectById = useMemo(
     () => new Map(projects.map((project) => [project.id, project] as const)),
@@ -71,7 +73,9 @@ export function GroupEnvironmentSection(props: {
         title: t("workspace:unableToUnlinkRepository"),
         description: props.agent.readError() ?? t("workspace:anUnknownErrorOccurred"),
       });
+      return;
     }
+    props.onSettingSaved?.();
   };
 
   const pickLibraryPath = async () => {
@@ -86,7 +90,12 @@ export function GroupEnvironmentSection(props: {
       <SettingsSectionShell
         title="workspace:linkedRepositories"
         action={
-          <Button size="xs" variant="outline" onClick={() => setLinkPickerOpen(true)}>
+          <Button
+            ref={addRepoButtonRef}
+            size="xs"
+            variant="outline"
+            onClick={() => setLinkPickerOpen(true)}
+          >
             {t("workspace:addRepository")}
           </Button>
         }
@@ -192,33 +201,34 @@ export function GroupEnvironmentSection(props: {
                 <Button size="xs" variant="outline" onClick={() => void pickLibraryPath()}>
                   {t("workspace:change")}
                 </Button>
-              ) : (
-                <GroupTextFieldFrame control={libraryPath} className="w-full sm:w-64">
-                  <Input
-                    value={libraryPath.value}
-                    onChange={(event) => libraryPath.onChange(event.target.value)}
-                    placeholder={t("workspace:absolutePath")}
-                    aria-label={t("workspace:libraryLocation")}
-                  />
-                </GroupTextFieldFrame>
-              )
+              ) : undefined
             }
-          />
+          >
+            {canPickFolder ? null : (
+              <GroupTextFieldFrame control={libraryPath} className="mt-2">
+                <Input
+                  value={libraryPath.value}
+                  onChange={(event) => libraryPath.onChange(event.target.value)}
+                  placeholder={t("workspace:absolutePath")}
+                  aria-label={t("workspace:libraryLocation")}
+                />
+              </GroupTextFieldFrame>
+            )}
+          </SettingsRow>
           <SettingsRow
             id="setting-git-remote"
             title="workspace:gitRemote"
             description="workspace:remoteTheLibraryPushesTo"
-            control={
-              <GroupTextFieldFrame control={libraryRemoteUrl} className="w-full sm:w-64">
-                <Input
-                  value={libraryRemoteUrl.value}
-                  onChange={(event) => libraryRemoteUrl.onChange(event.target.value)}
-                  placeholder="https://…"
-                  aria-label={t("workspace:libraryGitRemote")}
-                />
-              </GroupTextFieldFrame>
-            }
-          />
+          >
+            <GroupTextFieldFrame control={libraryRemoteUrl} className="mt-2">
+              <Input
+                value={libraryRemoteUrl.value}
+                onChange={(event) => libraryRemoteUrl.onChange(event.target.value)}
+                placeholder="https://…"
+                aria-label={t("workspace:libraryGitRemote")}
+              />
+            </GroupTextFieldFrame>
+          </SettingsRow>
           <SettingsRow
             id="setting-push-on-change"
             title="workspace:pushOnChange"
@@ -231,7 +241,7 @@ export function GroupEnvironmentSection(props: {
               />
             }
           />
-          <div className="px-4 py-2.5 text-ui-sm text-muted-foreground">
+          <div className="px-3 py-2.5 text-ui-sm text-muted-foreground text-pretty">
             {t("workspace:theLibraryIsAGitRepositoryEveryChangeIs")}
           </div>
         </SettingsCard>
@@ -241,9 +251,13 @@ export function GroupEnvironmentSection(props: {
         open={linkPickerOpen}
         projects={projects}
         linkedProjectIds={linkedProjectIds}
-        onOpenChange={setLinkPickerOpen}
+        onOpenChange={(open) => {
+          setLinkPickerOpen(open);
+          if (!open) requestAnimationFrame(() => addRepoButtonRef.current?.focus());
+        }}
         onPick={(projectId) => {
           setLinkPickerOpen(false);
+          requestAnimationFrame(() => addRepoButtonRef.current?.focus());
           void props.agent.linkProject(projectId).then((ok) => {
             if (!ok) {
               toastManager.add({
@@ -251,7 +265,9 @@ export function GroupEnvironmentSection(props: {
                 title: t("workspace:unableToLinkRepository"),
                 description: props.agent.readError() ?? t("workspace:anUnknownErrorOccurred"),
               });
+              return;
             }
+            props.onSettingSaved?.();
           });
         }}
       />

@@ -34,7 +34,10 @@ const HUB_NOTIFICATION_ROWS = [
   description: string;
 }>;
 
-export function GroupNotificationsSection(props: { readonly projectId: ProjectId }) {
+export function GroupNotificationsSection(props: {
+  readonly projectId: ProjectId;
+  readonly onSaved?: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
   const { hub, ready, update } = useHubSettings(props.projectId);
@@ -52,9 +55,11 @@ export function GroupNotificationsSection(props: { readonly projectId: ProjectId
               <Switch
                 checked={hub.notifications[row.key]}
                 disabled={!ready}
-                onCheckedChange={(checked) =>
-                  void update({ notifications: { [row.key]: Boolean(checked) } })
-                }
+                onCheckedChange={(checked) => {
+                  void update({ notifications: { [row.key]: Boolean(checked) } }).then((ok) => {
+                    if (ok) props.onSaved?.();
+                  });
+                }}
                 aria-label={t(row.title)}
               />
             }

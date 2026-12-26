@@ -3,7 +3,13 @@ import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { IconButton } from "~/components/ui/icon-button";
 import { useState } from "react";
-import { ArrowUpRightIcon, ChatBubbleIcon, CheckIcon } from "~/lib/icons";
+import {
+  ArrowUpRightIcon,
+  ChatBubbleIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CircleDashedIcon,
+} from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { TaskProgressSteps } from "../TaskProgressSteps";
 import { useTranslation } from "~/i18n";
@@ -20,8 +26,8 @@ export const HUB_WORK_STATE_PRESENTATION: Record<
 > = {
   queued: {
     labelKey: "workspace:hubWorkState_queued",
-    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    pillClass: "text-[var(--color-text-foreground-tertiary)]",
+    dotClass: "bg-[var(--color-text-foreground-tertiary,var(--muted-foreground))]",
+    pillClass: "text-[var(--color-text-foreground-tertiary,var(--muted-foreground))]",
   },
   starting: {
     labelKey: "workspace:hubWorkState_starting",
@@ -42,7 +48,8 @@ export const HUB_WORK_STATE_PRESENTATION: Record<
   },
   idle: {
     labelKey: "workspace:hubWorkState_idle",
-    dotClass: "border-[1.5px] border-[var(--color-text-foreground-tertiary)] bg-transparent",
+    dotClass:
+      "border-[1.5px] border-[var(--color-text-foreground-tertiary,var(--muted-foreground))] bg-transparent",
     pillClass: "text-muted-foreground",
   },
   completed: {
@@ -58,8 +65,8 @@ export const HUB_WORK_STATE_PRESENTATION: Record<
   },
   cancelled: {
     labelKey: "workspace:hubWorkState_cancelled",
-    dotClass: "bg-[var(--color-text-foreground-tertiary)]",
-    pillClass: "text-[var(--color-text-foreground-tertiary)]",
+    dotClass: "bg-[var(--color-text-foreground-tertiary,var(--muted-foreground))]",
+    pillClass: "text-[var(--color-text-foreground-tertiary,var(--muted-foreground))]",
   },
 };
 
@@ -67,15 +74,15 @@ function HubWorkItemLeading({
   hasDetails,
   expanded,
   isClickable,
+  state,
   title,
-  statePresentation,
   onToggle,
 }: {
   hasDetails: boolean;
   expanded: boolean;
   isClickable: boolean;
+  state: HubWorkItem["state"];
   title: string;
-  statePresentation: (typeof HUB_WORK_STATE_PRESENTATION)[HubWorkItem["state"]];
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
@@ -98,15 +105,11 @@ function HubWorkItemLeading({
   return (
     <span className="flex size-7 shrink-0 items-center justify-center" aria-hidden>
       {isClickable ? (
-        <ChatBubbleIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 group-hover/workcard:text-muted-foreground" />
+        <ChatBubbleIcon className="size-3.5 text-[var(--color-text-foreground-tertiary,var(--muted-foreground))] transition-colors duration-150 group-hover/workcard:text-muted-foreground" />
+      ) : state === "failed" ? (
+        <CircleAlertIcon className="size-3.5 text-status-failure/80" />
       ) : (
-        <span
-          className={cn(
-            "block size-1.5 rounded-full",
-            statePresentation.dotClass,
-            statePresentation.pulse && "motion-safe:animate-pulse",
-          )}
-        />
+        <CircleDashedIcon className="size-3.5 text-[var(--color-text-foreground-tertiary,var(--muted-foreground))]" />
       )}
     </span>
   );
@@ -144,6 +147,14 @@ function HubWorkItemStatusPill({
   );
 }
 
+function workCardTone(
+  state: HubWorkItem["state"],
+  isClickable: boolean,
+): "warning" | "quiet" | undefined {
+  if (state === "waiting") return "warning";
+  return isClickable ? undefined : "quiet";
+}
+
 export function HubWorkItemCard({
   item,
   onOpenThread,
@@ -174,7 +185,7 @@ export function HubWorkItemCard({
     <article
       className="group/workcard hub-card min-w-0 rounded-xl px-2.5 py-2"
       data-interactive={isClickable ? "true" : undefined}
-      data-tone={isClickable ? undefined : "quiet"}
+      data-tone={workCardTone(item.state, isClickable)}
       aria-label={t("workspace:work", { value0: item.title })}
     >
       <div className="grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto] items-start gap-0.5">
@@ -182,8 +193,8 @@ export function HubWorkItemCard({
           hasDetails={hasDetails}
           expanded={expanded}
           isClickable={isClickable}
+          state={item.state}
           title={item.title}
-          statePresentation={statePresentation}
           onToggle={() => setExpanded(!expanded)}
         />
         {workerThreadId && onOpenThread ? (
@@ -211,7 +222,7 @@ export function HubWorkItemCard({
         </p>
       ) : null}
       <DisclosureRegion open={hasDetails && expanded}>
-        <div className="mt-1.5 border-t border-[var(--app-surface-divider)] pt-2 pr-2 pb-0.5">
+        <div className="mt-2 border-t border-[var(--app-surface-divider)] pt-2 pr-2 pb-0.5">
           {item.progress?.summary ? (
             <p className="pl-9 text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
               {item.progress.summary}

@@ -12,17 +12,29 @@ import { useTranslation } from "~/i18n";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 
-export function HubMessagingSetting({ projectCwd }: { readonly projectCwd: string }) {
+export function HubMessagingSetting({
+  projectCwd,
+  onSaved,
+}: {
+  readonly projectCwd: string;
+  readonly onSaved?: (() => void) | undefined;
+}) {
   const projectId = useStore(
     (state) =>
       state.projects.find(
         (project) => project.cwd === projectCwd && isGroupContainerKind(project.kind),
       )?.id ?? null,
   );
-  return projectId === null ? null : <HubMessagingSwitch projectId={projectId} />;
+  return projectId === null ? null : <HubMessagingSwitch projectId={projectId} onSaved={onSaved} />;
 }
 
-function HubMessagingSwitch({ projectId }: { readonly projectId: ProjectId }) {
+function HubMessagingSwitch({
+  projectId,
+  onSaved,
+}: {
+  readonly projectId: ProjectId;
+  readonly onSaved?: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const queryKey = ["hub-messages", "settings", projectId] as const;
@@ -37,6 +49,7 @@ function HubMessagingSwitch({ projectId }: { readonly projectId: ProjectId }) {
     onSuccess: (saved) => {
       client.setQueryData(queryKey, saved);
       void client.invalidateQueries({ queryKey: ["hub-messages", "pending"] });
+      onSaved?.();
     },
   });
   const isShownOn = save.isPending ? save.variables : (settings.data?.enabled ?? false);

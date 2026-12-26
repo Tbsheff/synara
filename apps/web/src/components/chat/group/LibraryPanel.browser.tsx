@@ -571,4 +571,53 @@ describe("LibraryPanel", () => {
       .toBeVisible();
     expect(page.getByText("Artifacts", { exact: true }).query()).toBeNull();
   });
+
+  it("clears a no-match search and exits history on Escape without browse controls", async () => {
+    harness.rootEntries = [fileEntry("plan.md")];
+    const { container } = await renderPanel();
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Search library" }).click();
+    const search = container.querySelector("input:not([type=file])")!;
+    await page.elementLocator(search).fill("missing-item");
+    await expect.element(page.getByText("No files match.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).nth(1).click();
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Filter and view" }).click();
+    await page.getByRole("menuitem", { name: "Library history" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Back to library from history" }))
+      .toBeVisible();
+    expect(page.getByRole("button", { name: "Search library" }).query()).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+  });
+
+  it("handles one Escape at a time when a menu is open or an outer listener watches Escape", async () => {
+    harness.rootEntries = [fileEntry("plan.md")];
+    const outerEscape = vi.fn();
+    const onOuterKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) outerEscape();
+    };
+    window.addEventListener("keydown", onOuterKeyDown);
+    try {
+      await renderPanel();
+      await page.getByRole("button", { name: "Filter and view" }).click();
+      await page.getByRole("menuitem", { name: "Library history" }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Back to library from history" }))
+        .toBeVisible();
+
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+      expect(outerEscape).not.toHaveBeenCalled();
+
+      await userEvent.keyboard("{Escape}");
+      expect(outerEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", onOuterKeyDown);
+    }
+  });
 });

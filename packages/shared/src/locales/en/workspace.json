@@ -2254,5 +2254,9 @@
   "chatMoveFailed": "Could not move the chat",
   "chatMoveFailedHint": "{{reason}} Nothing was deleted, and a retry never makes a second copy.",
   "chatMovedToHub": "Moved to {{hub}}",
-  "chatMovedToHubHint": "The original chat is in your archive."
+  "chatMovedToHubHint": "The original chat is in your archive.",
+  "hubRestartCoordinatorFailed": "Could not restart the coordinator",
+  "sidebarOrchestrators": "Orchestrators",
+  "manageMates": "Manage mates",
+  "newOrchestrator": "New orchestrator"
 }

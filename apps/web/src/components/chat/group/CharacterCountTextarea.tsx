@@ -17,15 +17,19 @@ export function CharacterCountTextarea({
   const value = typeof props.value === "string" ? props.value : "";
   const overLimit = value.length > maxChars;
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <Textarea
         aria-invalid={overLimit || undefined}
         maxLength={maxChars}
-        className={cn("w-full", className)}
+        className={cn("w-full border-[color:var(--color-border)]", className)}
         {...props}
       />
-      <div className="flex items-start justify-between gap-3">
-        {helper ? <p className="text-ui-sm text-muted-foreground">{helper}</p> : <span />}
+      <div className="flex items-start justify-between gap-3 px-1">
+        {helper ? (
+          <p className="text-ui-sm text-muted-foreground text-pretty">{helper}</p>
+        ) : (
+          <span />
+        )}
         <p
           className={cn(
             "shrink-0 text-ui-sm tabular-nums",

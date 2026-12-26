@@ -28,9 +28,19 @@ export function GroupSettingsSectionContent(props: {
   readonly instructionsLoading: boolean;
   readonly instructionsError: string | null;
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
+  readonly onSettingSaved?: (() => void) | undefined;
   readonly onDeleted: () => void;
 }) {
-  const { agent, onboarding, onChange, projectId, textField, values, workspacePath } = props;
+  const {
+    agent,
+    onboarding,
+    onChange,
+    onSettingSaved,
+    projectId,
+    textField,
+    values,
+    workspacePath,
+  } = props;
   switch (props.section) {
     case "general":
       return (
@@ -46,9 +56,18 @@ export function GroupSettingsSectionContent(props: {
               loadError={props.instructionsError}
             />
           }
-          autoContinue={onboarding ? null : <GroupAutoContinueRow projectId={projectId} />}
-          notifications={onboarding ? null : <GroupNotificationsSection projectId={projectId} />}
+          autoContinue={
+            onboarding ? null : (
+              <GroupAutoContinueRow projectId={projectId} onSaved={onSettingSaved} />
+            )
+          }
+          notifications={
+            onboarding ? null : (
+              <GroupNotificationsSection projectId={projectId} onSaved={onSettingSaved} />
+            )
+          }
           onChange={onChange}
+          onSettingSaved={onSettingSaved}
         />
       );
     case "memory":
@@ -60,6 +79,7 @@ export function GroupSettingsSectionContent(props: {
           agent={agent}
           goal={textField("goal")}
           onChange={onChange}
+          onSettingSaved={onSettingSaved}
         />
       );
     case "environment":
@@ -71,6 +91,7 @@ export function GroupSettingsSectionContent(props: {
           libraryPath={textField("libraryPath")}
           libraryRemoteUrl={textField("libraryRemoteUrl")}
           onChange={onChange}
+          onSettingSaved={onSettingSaved}
         />
       );
     case "usage":

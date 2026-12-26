@@ -88,29 +88,30 @@ export function filterHubThreadRows(
   rows: readonly GroupThreadRow[],
   query: string,
 ): GroupThreadRow[] {
-  const normalized = query.trim().toLowerCase();
-  if (normalized.length === 0) {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token.length > 0);
+  if (tokens.length === 0) {
     return [...rows];
   }
   return rows.filter((row) => {
-    const title = row.thread.title.toLowerCase();
-    if (title.includes(normalized)) return true;
-    if (row.projectName && row.projectName.toLowerCase().includes(normalized)) return true;
-    if (row.resultLine?.toLowerCase().includes(normalized)) return true;
-    if (row.line?.kind === "text" && row.line.text.toLowerCase().includes(normalized)) return true;
-    if (row.taskLine && row.taskLine.toLowerCase().includes(normalized)) return true;
-    if (row.thread.branch && row.thread.branch.toLowerCase().includes(normalized)) return true;
-    if (row.pullRequest) {
-      const prTag = `#${row.pullRequest.number}`;
-      if (
-        prTag.includes(normalized) ||
-        row.pullRequest.title.toLowerCase().includes(normalized) ||
-        row.pullRequest.state.toLowerCase().includes(normalized)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    const fields = [
+      row.thread.title,
+      row.state,
+      row.projectName,
+      row.resultLine,
+      row.line?.kind === "text" ? row.line.text : null,
+      row.taskLine,
+      row.thread.branch,
+      row.pullRequest ? `#${row.pullRequest.number}` : null,
+      row.pullRequest?.title,
+      row.pullRequest?.state,
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .map((value) => value.toLowerCase());
+    return tokens.every((token) => fields.some((field) => field.includes(token)));
   });
 }
 

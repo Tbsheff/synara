@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page } from "vitest/browser";
 import { render as renderBare } from "vitest-browser-react";
 
+import { useComposerFocusRequestStore } from "~/composerFocusRequestStore";
 import { useStore } from "~/store";
 import { makeProject } from "~/storeTestFixtures";
 import type { SidebarThreadSummary } from "~/types";
@@ -135,9 +136,11 @@ function makeSidebarThread(
 }
 
 describe("HubWorkerPane", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await page.viewport(1200, 720);
     vi.clearAllMocks();
     window.localStorage.clear();
+    useComposerFocusRequestStore.setState(useComposerFocusRequestStore.getInitialState(), true);
     useStore.setState(useStore.getInitialState(), true);
     useStore.setState({
       projects: [
@@ -470,5 +473,89 @@ describe("HubWorkerPane", () => {
     });
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByTestId("hub-worker-reopen")).toBeVisible();
+  });
+
+  it("shows failed status with error details, makes multi-PR footer fully interactive, and restores coordinator focus on close", async () => {
+    const pr1 = {
+      number: 101,
+      title: "Fix retry lock",
+      url: "https://github.com/Tbsheff/synara/pull/101",
+      baseBranch: "main",
+      headBranch: "synara/retry-lock",
+      state: "open" as const,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+    };
+    const pr2 = {
+      number: 102,
+      title: "Add concurrency test",
+      url: "https://github.com/Tbsheff/synara/pull/102",
+      baseBranch: "main",
+      headBranch: "synara/retry-test",
+      state: "open" as const,
+      isDraft: true,
+      mergeability: "unknown" as const,
+    };
+    const failedWorker = ThreadId.makeUnsafe("thread-worker-failed");
+    useStore.setState((state) => ({
+      threadIds: [...(state.threadIds ?? []), failedWorker],
+      sidebarThreadSummaryById: {
+        ...state.sidebarThreadSummaryById,
+        [failedWorker]: makeSidebarThread({
+          id: failedWorker,
+          projectId: LINKED_REPO_ID,
+          title: "Run nightly E2E",
+          session: {
+            provider: "codex",
+            status: "error",
+            orchestrationStatus: "error",
+            lastError: "OAuth token expired",
+            createdAt: "2026-12-14T10:00:00.000Z",
+            updatedAt: "2026-12-14T11:00:00.000Z",
+          },
+          lastKnownPr: pr1,
+          pullRequests: [
+            { pullRequest: pr1, source: "agent", linkedAt: "2026-12-15T10:00:00.000Z" },
+            { pullRequest: pr2, source: "agent", linkedAt: "2026-12-15T10:01:00.000Z" },
+          ],
+        }),
+      },
+    }));
+
+    const onOpenPullRequest = vi.fn();
+    const onBackToThreads = vi.fn();
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={failedWorker}
+          memberThreadIds={new Set([WORKER_A, WORKER_B, failedWorker])}
+          needsYouThreadIds={new Set([failedWorker])}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onOpenPullRequest={onOpenPullRequest}
+          onBackToThreads={onBackToThreads}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    const statusPill = page.getByTestId("hub-worker-status-pill");
+    await expect.element(statusPill).toHaveTextContent("Failed");
+    await expect.element(statusPill).toHaveAttribute("data-hub-worker-status", "failed");
+    await expect.element(statusPill).toHaveAttribute("title", "OAuth token expired");
+
+    await page.getByTestId("hub-worker-pr-footer").click();
+    await page.getByRole("menuitem", { name: /#102 Add concurrency test/ }).click();
+    expect(onOpenPullRequest).toHaveBeenCalledWith(pr2.url);
+
+    await page.getByRole("button", { name: "Back to threads" }).click();
+    expect(onBackToThreads).toHaveBeenCalledTimes(1);
+    expect(useComposerFocusRequestStore.getState().requestsByThreadId[COORDINATOR_ID]).toBe(1);
   });
 });

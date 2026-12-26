@@ -4,6 +4,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -22,20 +23,21 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
-import { DOCK_HEADER_ICON_BUTTON_CLASS, SurfaceTabStrip } from "./chatHeaderControls";
+import { SurfaceTabStrip } from "./chatHeaderControls";
 import {
   HUB_PINNED_CONTEXT_TAB_KEY,
   HUB_PINNED_THREADS_TAB_KEY,
   type HubPinnedTabKey,
 } from "./rightSurfaceCoordination.logic";
-import { HubPinnedTabs } from "./project/HubRightPaneTabBar";
+import { HubPinnedTabs, type HubTabKeyboardItemProps } from "./project/HubRightPaneTabBar";
+import type { HubRightPaneTab } from "./project/hubWorkerPane.logic";
 import { findHiddenSurfaceTabIndexes } from "./surfaceContentTabs.logic";
 
 const UNIFIED_ACTIVE_INDICATOR_CLASS =
   "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
 
 const TOOL_TAB_CLOSE_BUTTON_CLASS =
-  "relative -me-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
+  "relative inline-flex size-4 @[360px]/docktabs:size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 export interface UnifiedRightDockToolTab {
   readonly key: string;
@@ -73,7 +75,7 @@ function UnifiedToolTabIcon({
   readonly isDragging: boolean;
 }) {
   return (
-    <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+    <span className="relative hidden size-3.5 shrink-0 items-center justify-center @[360px]/docktabs:flex">
       <span
         className={cn(
           "flex items-center justify-center transition-opacity duration-150",
@@ -101,11 +103,13 @@ function UnifiedToolTabItem({
   tab,
   active,
   draggable,
+  keyboardProps,
   sortable,
 }: {
   readonly tab: UnifiedRightDockToolTab;
   readonly active: boolean;
   readonly draggable: boolean;
+  readonly keyboardProps: HubTabKeyboardItemProps;
   readonly sortable?:
     | {
         readonly setNodeRef: (node: HTMLElement | null) => void;
@@ -137,7 +141,7 @@ function UnifiedToolTabItem({
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(
-        "group/dock-tab relative flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+        "group/dock-tab relative flex h-full max-w-full shrink-0 items-center gap-0 @[360px]/docktabs:gap-0.5 [-webkit-app-region:no-drag]",
         isDragging && "z-10",
       )}
       {...middleClickCloseHandlers(tab.onClose)}
@@ -147,12 +151,13 @@ function UnifiedToolTabItem({
         role="tab"
         aria-selected={active}
         title={tab.title}
+        {...keyboardProps}
         onClick={(event) => {
           event.stopPropagation();
           tab.onSelect?.();
         }}
         className={cn(
-          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-0.5 text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring focus-visible:rounded-sm",
+          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink cursor-pointer items-center gap-1.5 whitespace-nowrap px-0 text-ui-sm @[360px]/docktabs:px-0.5 @[360px]/docktabs:text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] before:pointer-events-none before:absolute before:-inset-x-1 before:inset-y-1.5 before:rounded-md before:content-[''] focus-visible:outline-hidden focus-visible:before:ring-1 focus-visible:before:ring-ring",
           active
             ? "font-medium text-foreground"
             : "font-normal text-muted-foreground hover:text-foreground",
@@ -190,9 +195,11 @@ function UnifiedToolTabItem({
 function SortableUnifiedToolTabItem({
   tab,
   active,
+  keyboardProps,
 }: {
   readonly tab: UnifiedRightDockToolTab;
   readonly active: boolean;
+  readonly keyboardProps: HubTabKeyboardItemProps;
 }) {
   const sortable = useSortable({ id: tab.key });
   return (
@@ -200,6 +207,7 @@ function SortableUnifiedToolTabItem({
       tab={tab}
       active={active}
       draggable
+      keyboardProps={keyboardProps}
       sortable={{
         setNodeRef: sortable.setNodeRef,
         style: {
@@ -215,13 +223,19 @@ function SortableUnifiedToolTabItem({
 
 function UnifiedHiddenToolTabsMenu({
   hiddenToolTabs,
+  totalToolTabCount,
   activeToolTabKey,
 }: {
   readonly hiddenToolTabs: readonly UnifiedRightDockToolTab[];
+  readonly totalToolTabCount: number;
   readonly activeToolTabKey: string | null;
 }) {
   const { t } = useTranslation();
   if (hiddenToolTabs.length === 0) return null;
+  const triggerCountText =
+    hiddenToolTabs.length < totalToolTabCount
+      ? `+${hiddenToolTabs.length}`
+      : String(hiddenToolTabs.length);
 
   return (
     <Menu modal={false}>
@@ -229,30 +243,59 @@ function UnifiedHiddenToolTabsMenu({
         render={
           <Button
             variant="chrome"
-            size="icon-xs"
+            size="xs"
+            data-testid="hub-dock-overflow-tabs-trigger"
             aria-label={t("chat:more", {
               value0: hiddenToolTabs.length,
               value1: hiddenToolTabs.length === 1 ? t("computer:tab") : t("chat:tabs"),
             })}
             title={t("chat:showHiddenTabs")}
-            className={cn(DOCK_HEADER_ICON_BUTTON_CLASS, "shrink-0 self-center")}
+            className="!h-7 shrink-0 self-center gap-0.5 rounded-lg squircle px-1 @[360px]/docktabs:px-1.5 text-muted-foreground transition-[color,background-color,scale] duration-150 ease-out motion-reduce:transition-none hover:text-foreground motion-safe:active:not-disabled:scale-[0.96]"
           />
         }
       >
-        <ChevronDownIcon className="size-3.5" />
+        <span className="text-ui-xs font-medium leading-none tabular-nums">{triggerCountText}</span>
+        <ChevronDownIcon className="size-3 shrink-0 opacity-75" aria-hidden />
       </MenuTrigger>
-      <ComposerPickerMenuPopup align="end" side="bottom" className="w-64 min-w-48">
-        {hiddenToolTabs.map((tab) => (
-          <MenuItem
-            key={tab.key}
-            disabled={!tab.onSelect}
-            onClick={() => tab.onSelect?.()}
-            data-active={tab.key === activeToolTabKey ? "" : undefined}
-          >
-            <span className="flex size-3.5 shrink-0 items-center justify-center">{tab.icon}</span>
-            <span className="min-w-0 truncate">{tab.title}</span>
-          </MenuItem>
-        ))}
+      <ComposerPickerMenuPopup align="end" side="bottom" className="w-68 min-w-52">
+        {hiddenToolTabs.map((tab) => {
+          const isActive = tab.key === activeToolTabKey;
+          const closeLabel = t("common:closeNamedItem", { title: tab.title });
+          return (
+            <div key={tab.key} className="flex items-center gap-0.5">
+              <MenuItem
+                disabled={!tab.onSelect}
+                onClick={() => tab.onSelect?.()}
+                title={tab.title}
+                data-active={isActive ? "" : undefined}
+                className="min-w-0 flex-1"
+              >
+                <span className="flex size-3.5 shrink-0 items-center justify-center opacity-80">
+                  {tab.icon}
+                </span>
+                <span className={cn("min-w-0 flex-1 truncate", isActive && "font-medium")}>
+                  {tab.title}
+                </span>
+                {isActive ? (
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-foreground" />
+                ) : null}
+              </MenuItem>
+              <button
+                type="button"
+                aria-label={closeLabel}
+                title={closeLabel}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  tab.onClose();
+                }}
+                className="me-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground hover:opacity-100 motion-safe:active:scale-[0.96] focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring/60"
+              >
+                <CentralIcon name="cross-small" className="size-3.5 shrink-0" />
+              </button>
+            </div>
+          );
+        })}
       </ComposerPickerMenuPopup>
     </Menu>
   );
@@ -276,9 +319,81 @@ export function UnifiedRightDockTabBar({
   const { t } = useTranslation();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const navRef = useRef<HTMLElement>(null);
+  const tabButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const [hiddenToolTabIndexes, setHiddenToolTabIndexes] = useState<readonly number[]>([]);
   const toolTabCount = toolTabs.length;
   const canReorderToolTabs = Boolean(onMoveToolTab) && toolTabCount > 1;
+  const activePinnedTab: HubRightPaneTab | null =
+    activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY
+      ? scheduledActive
+        ? "scheduled"
+        : "activity"
+      : activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY
+        ? "context"
+        : null;
+  const showScheduledTab = activePinnedTab === "scheduled" && onSelectScheduled !== undefined;
+  const orderedTabKeys = [
+    "pinned:activity",
+    "pinned:context",
+    ...(showScheduledTab ? ["pinned:scheduled"] : []),
+    ...toolTabs.map((tab) => `tool:${tab.key}`),
+  ];
+  const activeUnifiedKey =
+    activeToolTabKey && toolTabs.some((tab) => tab.key === activeToolTabKey)
+      ? `tool:${activeToolTabKey}`
+      : activePinnedTab
+        ? `pinned:${activePinnedTab}`
+        : "pinned:activity";
+
+  const selectUnifiedTabKey = (key: string) => {
+    if (key === "pinned:activity") {
+      onSelectThreads();
+    } else if (key === "pinned:context") {
+      onSelectContext();
+    } else if (key === "pinned:scheduled") {
+      onSelectScheduled?.();
+    } else if (key.startsWith("tool:")) {
+      const toolKey = key.slice("tool:".length);
+      toolTabs.find((tab) => tab.key === toolKey)?.onSelect?.();
+    }
+  };
+
+  const handleUnifiedTabKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    currentKey: string,
+  ) => {
+    if (orderedTabKeys.length === 0) return;
+    let nextKey: string | undefined;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      const currentIndex = Math.max(0, orderedTabKeys.indexOf(currentKey));
+      nextKey = orderedTabKeys[(currentIndex + 1) % orderedTabKeys.length];
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      const currentIndex = Math.max(0, orderedTabKeys.indexOf(currentKey));
+      nextKey = orderedTabKeys[(currentIndex - 1 + orderedTabKeys.length) % orderedTabKeys.length];
+    } else if (event.key === "Home") {
+      nextKey = orderedTabKeys[0];
+    } else if (event.key === "End") {
+      nextKey = orderedTabKeys[orderedTabKeys.length - 1];
+    } else {
+      return;
+    }
+    event.preventDefault();
+    if (!nextKey || nextKey === currentKey) return;
+    selectUnifiedTabKey(nextKey);
+    tabButtonRefs.current.get(nextKey)?.focus();
+  };
+
+  const getUnifiedTabKeyboardProps = (key: string): HubTabKeyboardItemProps => ({
+    ref: (node: HTMLButtonElement | null) => {
+      if (node) {
+        tabButtonRefs.current.set(key, node);
+      } else {
+        tabButtonRefs.current.delete(key);
+      }
+    },
+    tabIndex: key === activeUnifiedKey ? 0 : -1,
+    onKeyDown: (event) => handleUnifiedTabKeyDown(event, key),
+  });
 
   useLayoutEffect(() => {
     const strip = navRef.current?.querySelector<HTMLElement>(".unified-right-dock-tabs");
@@ -326,10 +441,22 @@ export function UnifiedRightDockTabBar({
 
   const toolTabNodes = toolTabs.map((tab) => {
     const active = tab.key === activeToolTabKey;
+    const keyboardProps = getUnifiedTabKeyboardProps(`tool:${tab.key}`);
     return canReorderToolTabs ? (
-      <SortableUnifiedToolTabItem key={tab.key} tab={tab} active={active} />
+      <SortableUnifiedToolTabItem
+        key={tab.key}
+        tab={tab}
+        active={active}
+        keyboardProps={keyboardProps}
+      />
     ) : (
-      <UnifiedToolTabItem key={tab.key} tab={tab} active={active} draggable={false} />
+      <UnifiedToolTabItem
+        key={tab.key}
+        tab={tab}
+        active={active}
+        draggable={false}
+        keyboardProps={keyboardProps}
+      />
     );
   });
 
@@ -337,7 +464,7 @@ export function UnifiedRightDockTabBar({
     toolTabCount > 0 ? (
       <SurfaceTabStrip
         activeKey={activeToolTabKey}
-        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-3.5"
+        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-2.5 [--scroll-fade-s-size:0px] [--scroll-fade-e-size:0px] @[360px]/docktabs:[--scroll-fade-e-size:0.75rem]"
       >
         {toolTabNodes}
       </SurfaceTabStrip>
@@ -347,23 +474,16 @@ export function UnifiedRightDockTabBar({
     <nav
       ref={navRef}
       aria-label={t("chat:openPanels")}
-      className="flex h-full min-w-0 flex-1 items-stretch gap-1.5"
+      className="@container/docktabs flex h-full min-w-0 flex-1 items-stretch gap-0.5 @[360px]/docktabs:gap-1.5"
     >
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className="flex h-full min-w-0 flex-initial items-stretch gap-3.5"
+        className="flex h-full min-w-0 flex-initial items-stretch gap-1 @[360px]/docktabs:gap-2.5"
       >
         <HubPinnedTabs
-          activeTab={
-            activePinnedTabKey === HUB_PINNED_THREADS_TAB_KEY
-              ? scheduledActive
-                ? "scheduled"
-                : "activity"
-              : activePinnedTabKey === HUB_PINNED_CONTEXT_TAB_KEY
-                ? "context"
-                : null
-          }
+          activeTab={activePinnedTab}
+          compactNarrow={toolTabCount > 0}
           threadsTestId="hub-panel-tab-threads"
           contextTestId="hub-panel-tab-context"
           threadCount={threadCount}
@@ -372,6 +492,7 @@ export function UnifiedRightDockTabBar({
           onSelectContext={onSelectContext}
           onSelectScheduled={onSelectScheduled}
           onJumpToNextWaiting={onJumpToNextWaiting}
+          getTabKeyboardProps={(tab) => getUnifiedTabKeyboardProps(`pinned:${tab}`)}
         />
 
         {toolTabCount > 0 ? (
@@ -406,9 +527,14 @@ export function UnifiedRightDockTabBar({
       </div>
       <UnifiedHiddenToolTabsMenu
         hiddenToolTabs={hiddenToolTabs}
+        totalToolTabCount={toolTabCount}
         activeToolTabKey={activeToolTabKey}
       />
-      {trailing ? <div className="flex shrink-0 items-center self-center">{trailing}</div> : null}
+      {trailing ? (
+        <div className="flex shrink-0 items-center self-center @[360px]/docktabs:ms-0.5">
+          {trailing}
+        </div>
+      ) : null}
     </nav>
   );
 }

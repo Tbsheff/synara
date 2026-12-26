@@ -5,6 +5,7 @@ import { useProjectInstructionsSource } from "~/components/chat/project/useProje
 import { useProjectAgentSummariesStore } from "~/components/chat/project/useProjectAgentSummaries";
 import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import { useTranslation } from "~/i18n";
+import { PencilIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -61,23 +62,29 @@ export function LibraryInstructionsCard({ projectId }: { projectId: ProjectId })
     <>
       <button
         type="button"
+        data-interactive="true"
+        data-tone={instructions ? undefined : "quiet"}
         aria-label={t("workspace:libraryEditInstructions")}
-        className="group/instructions block h-24 w-full shrink-0 cursor-pointer overflow-hidden rounded-xl bg-foreground/[0.05] px-3 pt-3 text-left outline-hidden transition-colors duration-150 motion-reduce:transition-none hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring"
+        className="hub-card group/instructions flex w-full shrink-0 cursor-pointer flex-col gap-1 rounded-xl px-3 py-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => setOpen(true)}
       >
-        <span className="block h-full rounded-t-lg border border-b-0 border-[color:var(--color-border)] bg-card px-3 pt-2.5">
-          <span className="block text-ui font-medium text-foreground">
+        <span className="flex w-full items-center justify-between gap-2">
+          <span className="text-ui-sm font-medium text-foreground">
             {t("workspace:libraryInstructions")}
           </span>
-          <span
-            data-testid="library-instructions-preview"
-            className={cn(
-              "mt-0.5 min-h-[3lh] line-clamp-3 whitespace-pre-line text-ui-sm text-muted-foreground wrap-anywhere",
-              "[mask-image:linear-gradient(to_bottom,black_45%,transparent)]",
-            )}
-          >
-            {instructions || t("workspace:instructionsEveryThreadInThisHubFollows")}
-          </span>
+          <PencilIcon
+            aria-hidden
+            className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 group-hover/instructions:text-foreground group-focus-visible/instructions:text-foreground motion-reduce:transition-none"
+          />
+        </span>
+        <span
+          data-testid="library-instructions-preview"
+          className={cn(
+            "line-clamp-3 whitespace-pre-line text-pretty text-ui-sm leading-snug wrap-anywhere",
+            instructions ? "text-muted-foreground" : "text-[var(--color-text-foreground-tertiary)]",
+          )}
+        >
+          {instructions || t("workspace:instructionsEveryThreadInThisHubFollows")}
         </span>
       </button>
       {project ? (

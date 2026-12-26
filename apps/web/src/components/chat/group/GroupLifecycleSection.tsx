@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { HubDeleteDialog } from "~/components/HubDeleteDialog";
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSectionShell,
+} from "~/components/settings/SettingsPanelPrimitives";
 import { Button } from "~/components/ui/button";
-import { SettingsCard, SettingsSectionShell } from "~/components/settings/SettingsPanelPrimitives";
 import { toastManager } from "~/components/ui/toast";
+import { useTranslation } from "~/i18n";
 
 import type { useProjectAgent } from "../project/useProjectAgent";
-import { useTranslation } from "~/i18n";
 
 export function GroupLifecycleSection(props: {
   readonly agent: ReturnType<typeof useProjectAgent>;
@@ -17,6 +21,7 @@ export function GroupLifecycleSection(props: {
 
   const { agent, projectName } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
 
   const config = agent.overview?.config ?? null;
   if (!config) return null;
@@ -30,7 +35,7 @@ export function GroupLifecycleSection(props: {
       toastManager.add({
         type: "error",
         title: errorTitle,
-        description: agent.error ?? t("common:proposedPlan_unknownError"),
+        description: agent.readError() ?? t("common:proposedPlan_unknownError"),
       });
     }
   };
@@ -39,103 +44,102 @@ export function GroupLifecycleSection(props: {
     <div className="space-y-6">
       <SettingsSectionShell title="workspace:lifecycle">
         <SettingsCard>
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-ui font-medium">
-                {paused ? t("workspace:resumeHub") : t("workspace:pauseHub")}
-              </p>
-              <p className="text-ui-sm text-muted-foreground">
-                {paused
-                  ? t("workspace:threadsAndAutomationsAreStoppedUntilYouResume")
-                  : t("workspace:interruptsRunningThreadsAndStopsNewCoordinatorWakes")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || archived}
-              onClick={() =>
-                void run(
-                  () =>
-                    paused
-                      ? agent.resumeGroup(config.projectId)
-                      : agent.pauseGroup(config.projectId),
-                  paused ? "Unable to resume hub" : "Unable to pause hub",
-                )
-              }
-            >
-              {paused ? t("chat:detail_resume") : t("workspace:detail_pause")}
-            </Button>
-          </div>
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-ui font-medium">{t("workspace:restartCoordinator")}</p>
-              <p className="text-ui-sm text-muted-foreground">
-                {t("workspace:stopsAndRestartsTheCoordinatorSSessionTranscriptIs")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || paused || archived}
-              onClick={() =>
-                void run(
-                  () => agent.restartCoordinator(config.projectId),
-                  "Unable to restart the coordinator",
-                )
-              }
-            >
-              {t("common:restart")}
-            </Button>
-          </div>
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-ui font-medium">{t("workspace:archiveHub")}</p>
-              <p className="text-ui-sm text-muted-foreground">
-                {t("workspace:archivesEveryThreadAndHidesTheHubInThe")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy || archived}
-              onClick={() =>
-                void run(() => agent.archiveGroup(config.projectId), "Unable to archive hub")
-              }
-            >
-              {t("workspace:detail_archive")}
-            </Button>
-          </div>
+          <SettingsRow
+            title={paused ? "workspace:resumeHub" : "workspace:pauseHub"}
+            description={
+              paused
+                ? "workspace:threadsAndAutomationsAreStoppedUntilYouResume"
+                : "workspace:interruptsRunningThreadsAndStopsNewCoordinatorWakes"
+            }
+            control={
+              <Button
+                type="button"
+                variant={paused ? "default" : "outline"}
+                size="sm"
+                disabled={busy || archived}
+                onClick={() =>
+                  void run(
+                    () =>
+                      paused
+                        ? agent.resumeGroup(config.projectId)
+                        : agent.pauseGroup(config.projectId),
+                    t(paused ? "workspace:hubResumeFailed" : "workspace:hubPauseFailed"),
+                  )
+                }
+              >
+                {paused ? t("chat:detail_resume") : t("workspace:detail_pause")}
+              </Button>
+            }
+          />
+          <SettingsRow
+            title="workspace:restartCoordinator"
+            description="workspace:stopsAndRestartsTheCoordinatorSSessionTranscriptIs"
+            control={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || paused || archived}
+                onClick={() =>
+                  void run(
+                    () => agent.restartCoordinator(config.projectId),
+                    t("workspace:hubRestartCoordinatorFailed"),
+                  )
+                }
+              >
+                {t("common:restart")}
+              </Button>
+            }
+          />
+          <SettingsRow
+            title="workspace:archiveHub"
+            description="workspace:archivesEveryThreadAndHidesTheHubInThe"
+            control={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || archived}
+                onClick={() =>
+                  void run(
+                    () => agent.archiveGroup(config.projectId),
+                    t("workspace:hubArchiveFailed"),
+                  )
+                }
+              >
+                {t("workspace:detail_archive")}
+              </Button>
+            }
+          />
         </SettingsCard>
       </SettingsSectionShell>
 
       <SettingsSectionShell title="workspace:dangerZone">
-        <SettingsCard>
-          <div className="space-y-3 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-ui font-medium text-destructive">{t("workspace:deleteHub")}</p>
-              <p className="text-ui-sm text-muted-foreground">
-                {t("workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="destructive-outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => setConfirmOpen(true)}
-            >
-              {t("workspace:deleteHub2")}
-            </Button>
-          </div>
+        <SettingsCard className="border-destructive/30">
+          <SettingsRow
+            title={<span className="text-destructive">{t("workspace:deleteHub")}</span>}
+            description="workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe"
+            control={
+              <Button
+                ref={deleteButtonRef}
+                type="button"
+                variant="destructive-outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => setConfirmOpen(true)}
+              >
+                {t("workspace:deleteHub2")}
+              </Button>
+            }
+          />
         </SettingsCard>
       </SettingsSectionShell>
       <HubDeleteDialog
         hub={confirmOpen ? { id: config.projectId, name: projectName } : null}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          setConfirmOpen(false);
+          requestAnimationFrame(() => deleteButtonRef.current?.focus());
+        }}
         onDeleted={props.onDeleted}
       />
     </div>

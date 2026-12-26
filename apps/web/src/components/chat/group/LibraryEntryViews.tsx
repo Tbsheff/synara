@@ -11,7 +11,6 @@ import { useTranslation } from "~/i18n";
 import { EllipsisIcon } from "~/lib/icons";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
-import { SOFT_SURFACE_FILL_CLASS_NAME } from "~/surfaceStyles";
 
 import type { LibraryEntrySource, LibraryRow } from "./libraryPanel.logic";
 
@@ -26,7 +25,7 @@ export function readLibraryFileDrag(event: DragEvent, projectId: ProjectId | nul
 }
 
 const ACTIONS_BUTTON_CLASS_NAME =
-  "opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/library-entry:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100";
+  "opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/library-entry:opacity-100 group-focus-within/library-entry:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100";
 
 export interface LibraryEntryViewProps {
   readonly row: LibraryRow;
@@ -105,7 +104,12 @@ function EntryRenameInput(props: LibraryEntryViewProps) {
         onKeyDown={(event) => {
           const imeOwnsEnter = event.nativeEvent.isComposing;
           if (event.key === "Enter" && !imeOwnsEnter) props.onRenameCommit();
-          if (event.key === "Escape") props.onRenameCancel();
+          if (event.key === "Escape" && !event.defaultPrevented && !imeOwnsEnter) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.nativeEvent.stopPropagation();
+            props.onRenameCancel();
+          }
         }}
         onBlur={props.onRenameCommit}
       />
@@ -118,8 +122,7 @@ export function LibraryListRow(props: LibraryEntryViewProps & { readonly expande
   const { meta, edited } = useEntryDetails(props);
   return (
     <div
-      className="group/library-entry grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 border-b border-[color:var(--color-border-light)] py-0.5 last:border-b-0"
-      style={{ paddingLeft: depth * 14 }}
+      className="group/library-entry relative flex items-center rounded-lg transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)]"
       {...dragProps(props)}
     >
       {props.renaming ? (
@@ -128,7 +131,14 @@ export function LibraryListRow(props: LibraryEntryViewProps & { readonly expande
         <>
           <button
             type="button"
-            className={fileRowClassName(false, "min-h-10 gap-2.5 px-2 py-1")}
+            className={cn(
+              fileRowClassName(
+                false,
+                "min-h-10 gap-2.5 rounded-lg px-2 py-1.5 hover:bg-transparent",
+              ),
+              "focus-visible:bg-[var(--color-background-button-secondary)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:pr-9",
+            )}
+            style={depth > 0 ? { paddingLeft: 8 + depth * 18 } : undefined}
             title={entry.relativePath}
             aria-expanded={entry.kind === "directory" ? props.expanded : undefined}
             onClick={() => props.onOpen(entry)}
@@ -146,7 +156,7 @@ export function LibraryListRow(props: LibraryEntryViewProps & { readonly expande
               expanded={props.expanded}
               className="size-4 shrink-0 opacity-85"
             />
-            <span className="flex min-w-0 flex-col">
+            <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-medium text-foreground">
                 {props.deliveryTitle ?? entry.name}
               </span>
@@ -154,14 +164,17 @@ export function LibraryListRow(props: LibraryEntryViewProps & { readonly expande
                 {meta}
               </span>
             </span>
+            <time
+              dateTime={entry.modifiedAt}
+              className="min-w-7 shrink-0 text-right text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)] transition-opacity duration-150 motion-reduce:transition-none group-hover/library-entry:opacity-0 group-focus-within/library-entry:opacity-0 pointer-coarse:hidden"
+            >
+              {edited}
+            </time>
           </button>
-          <time
-            dateTime={entry.modifiedAt}
-            className="text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]"
-          >
-            {edited}
-          </time>
-          <EntryActionsButton {...props} />
+          <EntryActionsButton
+            {...props}
+            className="absolute top-1/2 right-1.5 z-1 -translate-y-1/2"
+          />
         </>
       )}
     </div>
@@ -177,10 +190,7 @@ export function LibraryGridTile(props: LibraryEntryViewProps) {
       <button
         type="button"
         data-interactive="true"
-        className={cn(
-          "hub-card flex h-full w-full min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-xl p-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring hover:bg-foreground/[0.05]",
-          SOFT_SURFACE_FILL_CLASS_NAME,
-        )}
+        className="hub-card flex h-full w-full min-w-0 cursor-pointer flex-col items-start gap-2 rounded-xl p-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring"
         title={entry.relativePath}
         onClick={() => props.onOpen(entry)}
         onContextMenu={(event) => {
@@ -198,19 +208,19 @@ export function LibraryGridTile(props: LibraryEntryViewProps) {
             className="size-4 shrink-0 opacity-85"
           />
         </span>
-        <span className="flex w-full min-w-0 flex-col gap-0.5 overflow-hidden">
+        <span className="flex w-full min-w-0 flex-1 flex-col gap-1 overflow-hidden">
           <span className="line-clamp-2 w-full text-ui-sm font-medium leading-snug text-foreground wrap-anywhere">
             {props.deliveryTitle ?? entry.name}
           </span>
-          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            {meta}
-          </span>
-          <span className="w-full truncate text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
-            {edited}
+          <span className="mt-auto flex w-full min-w-0 items-center justify-between gap-2 pt-0.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+            <span className="min-w-0 truncate">{meta}</span>
+            <time dateTime={entry.modifiedAt} className="shrink-0 tabular-nums">
+              {edited}
+            </time>
           </span>
         </span>
       </button>
-      <EntryActionsButton {...props} className="absolute top-1.5 right-1.5" />
+      <EntryActionsButton {...props} className="absolute top-1.5 right-1.5 z-1" />
     </div>
   );
 }

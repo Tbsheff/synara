@@ -78,6 +78,7 @@ export function GroupLinkProjectDialog(props: {
         </DialogHeader>
         <DialogPanel className="space-y-3">
           <SearchInput
+            autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("workspace:projectPicker_searchProjects")}

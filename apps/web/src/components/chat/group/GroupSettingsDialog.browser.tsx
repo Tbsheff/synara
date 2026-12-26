@@ -65,6 +65,8 @@ const api = vi.hoisted(() => {
       unlinkProject: vi.fn(),
       pauseGroup: vi.fn(),
       resumeGroup: vi.fn(),
+      restartCoordinator: vi.fn(),
+      archiveGroup: vi.fn(),
       deleteGroup: vi.fn(async () => ({
         deletedProjectId: "project-group-1",
         libraryLeftOnDiskPath: null,
@@ -93,6 +95,7 @@ vi.mock("~/components/PluginLibrary", () => ({
 }));
 
 import { makeProject } from "~/storeTestFixtures";
+import { toastManager } from "~/components/ui/toast";
 import { useStore } from "~/store";
 
 import { GroupSettingsDialog } from "./GroupSettingsDialog";
@@ -646,6 +649,74 @@ describe("GroupSettingsDialog", () => {
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
     expect(api.projectAgent.deleteGroup).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ projectId: PROJECT_ID, confirmName: "alpha" }),
+    );
+  });
+
+  it("confirms Saved in the header after a setting saves", async () => {
+    await renderDialog();
+    await page.getByRole("combobox", { name: "Parallel threads" }).click();
+    await page.getByRole("option", { name: "3", exact: true }).click();
+
+    await expect.element(page.getByText("Saved", { exact: true })).toBeVisible();
+  });
+
+  it("navigates sections with Arrow, Home, and End keys", async () => {
+    await renderDialog();
+    const nav = page.getByRole("navigation", { name: "Hub settings sections" });
+    const general = nav.getByRole("button", { name: "General" });
+    await general.click();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(nav.getByRole("button", { name: "Memory" })).toHaveFocus();
+    await expect.element(page.getByLabelText("Hub goal")).toBeInTheDocument();
+
+    await userEvent.keyboard("{End}");
+    await expect.element(nav.getByRole("button", { name: "Advanced" })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: "Delete hub…" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Home}");
+    await expect.element(nav.getByRole("button", { name: "General" })).toHaveFocus();
+  });
+
+  it("saves multiline text with Cmd/Ctrl+Enter and returns focus after canceling delete", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await goal.fill("ship fast");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() => expect(hub.config?.goal).toBe("ship fast"));
+
+    await openSection("Advanced");
+    const deleteButton = page.getByRole("button", { name: "Delete hub…" });
+    await deleteButton.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect.element(deleteButton).toHaveFocus();
+  });
+
+  it("names the failing lifecycle action in error toasts instead of a generic save title", async () => {
+    const toastAdd = vi.spyOn(toastManager, "add");
+    api.projectAgent.pauseGroup.mockRejectedValueOnce(new Error("pause failed"));
+    api.projectAgent.restartCoordinator.mockRejectedValueOnce(new Error("restart failed"));
+    api.projectAgent.archiveGroup.mockRejectedValueOnce(new Error("archive failed"));
+    await renderDialog({ initialSection: "advanced" });
+
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not pause the hub" }),
+      ),
+    );
+
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not restart the coordinator" }),
+      ),
+    );
+
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Could not archive the hub" }),
+      ),
     );
   });
 });

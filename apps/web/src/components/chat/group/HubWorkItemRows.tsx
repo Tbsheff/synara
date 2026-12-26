@@ -4,16 +4,18 @@ import { useState } from "react";
 import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { useTranslation } from "~/i18n";
-import { ChatBubbleIcon } from "~/lib/icons";
+import { ChatBubbleIcon, CheckIcon, CircleAlertIcon, CircleDashedIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { HUB_WORK_STATE_PRESENTATION } from "./HubWorkItemCard";
 
 const ROW_CLASS_NAME =
-  "group/hubrow flex min-h-7 w-fit max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-ui-sm leading-5 text-muted-foreground";
+  "group/hubrow flex min-h-7 w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-ui-sm leading-5 text-muted-foreground";
 const ROW_BUTTON_CLASS_NAME =
-  "cursor-pointer transition-colors duration-150 hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]";
+  "cursor-pointer transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground motion-safe:active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]";
 
 const STATE_TEXT_CLASS_NAME: Partial<Record<HubWorkItem["state"], string>> = {
+  working: "text-status-working",
+  starting: "text-status-working",
   waiting: "text-status-waiting",
   failed: "text-status-failure",
 };
@@ -31,18 +33,22 @@ export function HubWorkState({ state }: { readonly state: HubWorkItem["state"] }
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs",
-        STATE_TEXT_CLASS_NAME[state],
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs font-medium tabular-nums",
+        STATE_TEXT_CLASS_NAME[state] ?? "text-muted-foreground",
       )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "block size-1.5 shrink-0 rounded-full",
-          presentation.dotClass,
-          presentation.pulse && "motion-safe:animate-pulse",
-        )}
-      />
+      {presentation.showCheck ? (
+        <CheckIcon aria-hidden className="size-3 shrink-0 text-status-success" />
+      ) : (
+        <span
+          aria-hidden
+          className={cn(
+            "block size-1.5 shrink-0 rounded-full",
+            presentation.dotClass,
+            presentation.pulse && "motion-safe:animate-pulse",
+          )}
+        />
+      )}
       {t(presentation.labelKey)}
     </span>
   );
@@ -56,6 +62,7 @@ export function HubWorkItemRow({
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const { workerThreadId } = item;
+  const isClickable = Boolean(workerThreadId && onOpenThread);
   const reason =
     workerThreadId === null
       ? item.state === "queued"
@@ -64,17 +71,33 @@ export function HubWorkItemRow({
           ? (item.resultSummary ?? item.queueReason)
           : null
       : null;
+  const leadingIcon = isClickable ? (
+    <ChatBubbleIcon
+      aria-hidden
+      className="size-3.5 shrink-0 text-muted-foreground transition-colors duration-150 group-hover/hubrow:text-foreground"
+    />
+  ) : item.state === "failed" ? (
+    <CircleAlertIcon aria-hidden className="size-3.5 shrink-0 text-status-failure/80" />
+  ) : (
+    <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />
+  );
   const content = (
     <>
-      <ChatBubbleIcon aria-hidden className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate" title={item.title}>
+      {leadingIcon}
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          isClickable && "font-medium text-foreground/90 group-hover/hubrow:text-foreground",
+        )}
+        title={item.title}
+      >
         {item.title}
       </span>
       <HubWorkState state={item.state} />
     </>
   );
   return (
-    <div className="min-w-0" data-hub-work-row={item.id}>
+    <div className="w-full min-w-0" data-hub-work-row={item.id}>
       {workerThreadId && onOpenThread ? (
         <button
           type="button"
@@ -87,7 +110,7 @@ export function HubWorkItemRow({
         <div className={ROW_CLASS_NAME}>{content}</div>
       )}
       {reason ? (
-        <p className="ps-7 pe-2 pb-1 text-ui-xs text-pretty wrap-anywhere text-muted-foreground">
+        <p className="ps-7.5 pe-2 pb-1 text-ui-xs leading-4 text-pretty wrap-anywhere text-muted-foreground">
           {reason}
         </p>
       ) : null}
@@ -112,33 +135,78 @@ export function HubWorkItemRows({
   const waiting = count("waiting");
   const failed = count("failed");
   const working = count("starting", "working");
+  const summaryParts: ReadonlyArray<{
+    readonly key: string;
+    readonly text: string;
+    readonly textClass: string;
+    readonly dotClass: string;
+  }> = [
+    ...(waiting > 0
+      ? [
+          {
+            key: "waiting",
+            text: t("workspace:hubThreadsWaiting", { count: waiting }),
+            textClass: "text-status-waiting",
+            dotClass: "bg-status-waiting",
+          },
+        ]
+      : []),
+    ...(failed > 0
+      ? [
+          {
+            key: "failed",
+            text: t("workspace:hubThreadsFailed", { count: failed }),
+            textClass: "text-status-failure",
+            dotClass: "bg-status-failure",
+          },
+        ]
+      : []),
+    ...(working > 0
+      ? [
+          {
+            key: "working",
+            text: t("workspace:hubThreadsWorking", { count: working }),
+            textClass: "text-status-working",
+            dotClass: "bg-status-working",
+          },
+        ]
+      : []),
+  ];
   return (
-    <div className="min-w-0">
+    <div className="w-full min-w-0">
       <button
         type="button"
         aria-expanded={open}
-        className={cn(ROW_CLASS_NAME, ROW_BUTTON_CLASS_NAME, "flex-wrap")}
+        className={cn(ROW_CLASS_NAME, ROW_BUTTON_CLASS_NAME, "items-start justify-between")}
         onClick={() => setOpen(!open)}
       >
-        <ChatBubbleIcon aria-hidden className="size-3.5 shrink-0" />
-        <span>{t("workspace:hubThreadCount", { count: items.length })}</span>
-        {waiting > 0 ? (
-          <span className="text-ui-xs text-status-waiting">
-            {t("workspace:hubThreadsWaiting", { count: waiting })}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+          <span className="inline-flex items-center gap-2 font-medium text-foreground/90 tabular-nums">
+            <ChatBubbleIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{t("workspace:hubThreadCount", { count: items.length })}</span>
           </span>
-        ) : null}
-        {failed > 0 ? (
-          <span className="text-ui-xs text-status-failure">
-            {t("workspace:hubThreadsFailed", { count: failed })}
-          </span>
-        ) : null}
-        {working > 0 ? (
-          <span className="text-ui-xs">{t("workspace:hubThreadsWorking", { count: working })}</span>
-        ) : null}
-        <DisclosureChevron open={open} className="size-3.5 shrink-0" />
+          {summaryParts.map((part) => (
+            <span
+              key={part.key}
+              className={cn(
+                "inline-flex items-center gap-1.5 text-ui-xs font-medium tabular-nums",
+                part.textClass,
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn("block size-1.5 shrink-0 rounded-full", part.dotClass)}
+              />
+              <span>{part.text}</span>
+            </span>
+          ))}
+        </span>
+        <span className="flex h-5 shrink-0 items-center">
+          <DisclosureChevron open={open} className="size-3.5" />
+        </span>
       </button>
       <DisclosureRegion open={open}>
-        <div className="ms-3 flex flex-col border-s border-[color:var(--color-border-light)] ps-2">
+        <div className="ms-3.5 mt-0.5 flex flex-col gap-0.5 border-s border-[color:var(--color-border-light)] ps-2">
           {items.map((item) => (
             <HubWorkItemRow key={item.id} item={item} onOpenThread={onOpenThread} />
           ))}

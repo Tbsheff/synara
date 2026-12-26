@@ -9,12 +9,13 @@ import { useTranslation } from "~/i18n";
 import { ChevronLeftIcon, ChevronRightIcon } from "~/lib/icons";
 import { projectReadFileQueryOptions } from "~/lib/projectReactQuery";
 import { formatRelativeTime } from "~/lib/relativeTime";
+import { cn } from "~/lib/utils";
 
 import { hubArtifactTextExcerpt, type HubArtifact } from "./hubArtifacts.logic";
 
 function ArtifactIconPreview({ artifact }: { readonly artifact: HubArtifact }) {
   return (
-    <span className="absolute inset-0 grid place-items-center">
+    <span className="absolute inset-0 grid place-items-center text-muted-foreground">
       <FileEntryIcon pathValue={artifact.relativePath} kind="file" className="size-5" />
     </span>
   );
@@ -33,7 +34,15 @@ function ArtifactImagePreview({
     cacheKey: artifact.modifiedAt,
   });
   if (status === "error") return <ArtifactIconPreview artifact={artifact} />;
-  return <img {...imgProps} alt="" className="absolute inset-0 size-full object-cover" />;
+  return (
+    <>
+      <img {...imgProps} alt="" className="absolute inset-0 size-full object-cover" />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-0 rounded-t-[inherit] ring-1 ring-inset ring-black/10 dark:ring-white/10"
+      />
+    </>
+  );
 }
 
 function ArtifactFilePreview({
@@ -87,6 +96,7 @@ function useStripScroll(itemCount: number) {
   useEffect(() => {
     const list = listRef.current;
     if (!list || itemCount === 0) return;
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(list);
     return () => observer.disconnect();
@@ -104,6 +114,22 @@ function useStripScroll(itemCount: number) {
   return { listRef, overflow, measure, scrollPage };
 }
 
+function resolveStripFadeMask(overflow: {
+  readonly before: boolean;
+  readonly after: boolean;
+}): string | undefined {
+  if (overflow.before && overflow.after) {
+    return "linear-gradient(to right, transparent, black 16px, black calc(100% - 24px), transparent)";
+  }
+  if (overflow.after) {
+    return "linear-gradient(to right, black calc(100% - 24px), transparent)";
+  }
+  if (overflow.before) {
+    return "linear-gradient(to right, transparent, black 16px)";
+  }
+  return undefined;
+}
+
 export function HubArtifactsStrip({
   root,
   artifacts,
@@ -119,15 +145,18 @@ export function HubArtifactsStrip({
   const { listRef, overflow, measure, scrollPage } = useStripScroll(artifacts.length);
   if (root === null || artifacts.length === 0) return null;
   const scrollable = overflow.before || overflow.after;
+  const maskImage = resolveStripFadeMask(overflow);
   return (
     <section
       aria-label={t("workspace:hubArtifacts")}
       data-testid="hub-artifacts-strip"
       className="flex min-w-0 flex-col gap-1.5"
     >
-      <div className="flex min-h-7 items-center justify-between gap-2 px-2">
-        <p className="text-ui-sm font-medium text-muted-foreground">
-          {t("workspace:hubArtifacts")}
+      <div className="flex min-h-7 items-center justify-between gap-2 px-2.5">
+        <p className="flex items-center gap-1.5 text-ui-sm font-normal text-muted-foreground">
+          <span>{t("workspace:hubArtifacts")}</span>
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{artifacts.length}</span>
         </p>
         {scrollable ? (
           <div className="flex shrink-0 items-center gap-0.5">
@@ -157,41 +186,56 @@ export function HubArtifactsStrip({
       <ul
         ref={listRef}
         onScroll={measure}
-        className="flex min-w-0 snap-x gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
+        className="flex min-w-0 snap-x gap-2.5 overflow-x-auto overscroll-x-contain px-0.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {artifacts.map((artifact) => {
           const fresh = isNew(artifact);
           return (
-            <li key={artifact.relativePath} className="w-36 shrink-0 snap-start">
+            <li key={artifact.relativePath} className="w-44 shrink-0 snap-start">
               <button
                 type="button"
                 data-testid="hub-artifact"
+                data-interactive="true"
                 aria-label={t(
                   fresh ? "workspace:hubOpenNewArtifact" : "workspace:hubOpenArtifact",
                   { value0: artifact.name },
                 )}
                 title={artifact.name}
                 onClick={() => onOpen(artifact)}
-                className="flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-[var(--app-surface-divider)] text-start transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[var(--color-background-elevated-secondary)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-safe:active:scale-[0.98] motion-reduce:transition-none"
+                className={cn(
+                  "hub-card flex w-full cursor-pointer flex-col overflow-hidden rounded-xl text-start",
+                  "focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring",
+                  "motion-safe:active:scale-[0.97] motion-reduce:transition-none",
+                )}
               >
                 <span
                   aria-hidden
                   className="relative block h-18 w-full overflow-hidden border-b border-[var(--app-surface-divider)] bg-[var(--color-background-elevated-secondary)]"
                 >
                   <ArtifactPreview artifact={artifact} root={root} />
-                  {fresh ? (
-                    <span
-                      data-testid="hub-artifact-new"
-                      className="absolute start-1.5 top-1.5 rounded-md bg-[var(--color-blue-600)] px-1.5 py-1 text-ui-xs font-medium leading-none text-white"
-                    >
-                      {t("workspace:hubArtifactNew")}
-                    </span>
-                  ) : null}
                 </span>
-                <span className="flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-ui-sm">
-                  <span className="min-w-0 flex-1 truncate text-foreground">{artifact.name}</span>
-                  <span className="shrink-0 text-ui-xs tabular-nums text-muted-foreground">
-                    {formatRelativeTime(artifact.modifiedAt, undefined, formatLocale)}
+                <span className="flex min-w-0 flex-col gap-0.5 px-2.5 py-2">
+                  <span className="min-w-0 truncate text-ui-sm font-medium leading-snug text-foreground">
+                    {artifact.name}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-none tabular-nums text-muted-foreground">
+                    <span>{formatRelativeTime(artifact.modifiedAt, undefined, formatLocale)}</span>
+                    {fresh ? (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span
+                          data-testid="hub-artifact-new"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--project-blue)]"
+                        >
+                          <span
+                            aria-hidden
+                            className="size-1.5 shrink-0 rounded-full bg-[var(--project-blue)]"
+                          />
+                          <span>{t("workspace:hubArtifactNew")}</span>
+                        </span>
+                      </>
+                    ) : null}
                   </span>
                 </span>
               </button>

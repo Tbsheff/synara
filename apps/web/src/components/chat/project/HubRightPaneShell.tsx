@@ -204,7 +204,7 @@ export function HubRightPaneShell({
             role="separator"
             tabIndex={0}
             aria-orientation="vertical"
-            aria-label="Resize thread pane"
+            aria-label={t("workspace:resizeSidebar")}
             aria-valuemin={HUB_WORKER_PANE_MIN_WIDTH_PX}
             aria-valuenow={Math.round(paneWidth)}
             className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 touch-none cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"

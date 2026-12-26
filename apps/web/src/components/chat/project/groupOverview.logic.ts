@@ -111,6 +111,8 @@ export type GroupThreadRowLine =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "key"; readonly key: string };
 
+export type GroupThreadRowLineTone = "default" | "action" | "error";
+
 export interface GroupThreadRow {
   readonly thread: SidebarThreadSummary;
   readonly task: ProjectTask | null;
@@ -120,6 +122,7 @@ export interface GroupThreadRow {
   readonly resultLine: string | null;
   readonly taskLine: string | null;
   readonly line: GroupThreadRowLine | null;
+  readonly lineTone: GroupThreadRowLineTone;
   readonly unread: boolean;
   readonly canReopen: boolean;
 }
@@ -138,15 +141,30 @@ function keyLine(key: string): GroupThreadRowLine {
   return { kind: "key", key: `workspace:${key}` };
 }
 
-function resolveWaitingLine(thread: SidebarThreadSummary, resultLine: string | null) {
+function resolveWaitingLine(
+  thread: SidebarThreadSummary,
+  resultLine: string | null,
+): { readonly line: GroupThreadRowLine; readonly lineTone: GroupThreadRowLineTone } {
   if (canSessionAnswerPendingRequests(thread.session)) {
-    if (thread.hasPendingApprovals) return keyLine("hubReviewPermission");
-    if (thread.hasPendingUserInput) return keyLine("hubAnswerQuestion");
+    if (thread.hasPendingApprovals) {
+      return { line: keyLine("hubReviewPermission"), lineTone: "action" };
+    }
+    if (thread.hasPendingUserInput) {
+      return { line: keyLine("hubAnswerQuestion"), lineTone: "action" };
+    }
   }
   const failed =
     thread.session?.orchestrationStatus === "error" || thread.latestTurn?.state === "error";
-  if (failed) return textLine(thread.session?.lastError) ?? keyLine("hubThreadFailed");
-  return textLine(resultLine ?? thread.latestReplyPreview) ?? keyLine("hubReviewThread");
+  if (failed) {
+    return {
+      line: textLine(thread.session?.lastError) ?? keyLine("hubThreadFailed"),
+      lineTone: "error",
+    };
+  }
+  return {
+    line: textLine(resultLine ?? thread.latestReplyPreview) ?? keyLine("hubReviewThread"),
+    lineTone: "default",
+  };
 }
 
 function resolveWorkingLine(
@@ -167,21 +185,29 @@ function resolveGroupThreadRowLine(input: {
   readonly resultLine: string | null;
   readonly taskLine: string | null;
   readonly projectName: string | null;
-}): GroupThreadRowLine | null {
+}): { readonly line: GroupThreadRowLine | null; readonly lineTone: GroupThreadRowLineTone } {
   const { thread, state, resultLine, taskLine } = input;
   if (state === "waiting") return resolveWaitingLine(thread, resultLine);
-  if (state === "working") return resolveWorkingLine(thread, input.work, taskLine);
+  if (state === "working") {
+    return { line: resolveWorkingLine(thread, input.work, taskLine), lineTone: "default" };
+  }
   if (state === "landing") {
-    return keyLine(
-      input.pullRequest?.landing === "merge-queue" ? "hubLandingQueue" : "hubLandingAutoMerge",
-    );
+    return {
+      line: keyLine(
+        input.pullRequest?.landing === "merge-queue" ? "hubLandingQueue" : "hubLandingAutoMerge",
+      ),
+      lineTone: "default",
+    };
   }
   const happened = textLine(resultLine ?? thread.latestReplyPreview);
-  if (happened) return happened;
+  if (happened) return { line: happened, lineTone: "default" };
   if (state === "review") {
-    return keyLine(input.pullRequest ? "hubReviewPullRequest" : "hubReviewThread");
+    return {
+      line: keyLine(input.pullRequest ? "hubReviewPullRequest" : "hubReviewThread"),
+      lineTone: "default",
+    };
   }
-  return textLine(taskLine ?? input.projectName);
+  return { line: textLine(taskLine ?? input.projectName), lineTone: "default" };
 }
 
 function resolveWorkResultLine(
@@ -232,6 +258,15 @@ function buildGroupThreadRow(
   const projectName = resolveForeignProjectName(summary, input);
   const taskLine = firstLineOf(task?.description);
   const resultLine = resolveWorkResultLine(summary, work);
+  const { line, lineTone } = resolveGroupThreadRowLine({
+    thread,
+    state,
+    work,
+    pullRequest,
+    resultLine,
+    taskLine,
+    projectName,
+  });
   return {
     thread: summary,
     task,
@@ -240,15 +275,8 @@ function buildGroupThreadRow(
     projectName,
     resultLine,
     taskLine,
-    line: resolveGroupThreadRowLine({
-      thread,
-      state,
-      work,
-      pullRequest,
-      resultLine,
-      taskLine,
-      projectName,
-    }),
+    line,
+    lineTone,
     unread: state !== "working" && state !== "resolved" && hasUnseenCompletion(summary),
     canReopen:
       state === "resolved" &&

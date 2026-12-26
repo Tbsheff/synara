@@ -1,6 +1,19 @@
 import { SidePanelOverlay } from "~/components/chat/SidePanelOverlay";
-import type { LibraryCommit, LibraryEntry, ProjectId } from "@synara/contracts";
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  LibraryCommit,
+  LibraryEntry,
+  ProjectAgentLibraryStatusResult,
+  ProjectId,
+} from "@synara/contracts";
+import {
+  type ChangeEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   AlertDialog,
@@ -15,8 +28,16 @@ import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
 import { WorkspaceFilePreview } from "~/components/WorkspaceFilePreview";
-import { ArrowLeftIcon, ArrowUpIcon, ArrowDownIcon, CloudSyncIcon } from "~/lib/icons";
+import {
+  AddPlusIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  CircleAlertIcon,
+  CloudSyncIcon,
+} from "~/lib/icons";
 import { contextMenuGroup } from "~/lib/contextMenuGroup";
+import { hasOpenDismissibleOverlay, isEditableEventTarget } from "~/lib/editableEventTarget";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
@@ -41,7 +62,7 @@ import {
 import { LibraryGridTile, LibraryListRow } from "./LibraryEntryViews";
 import { LibraryHistoryView } from "./LibraryHistoryView";
 import { LibraryInstructionsCard } from "./LibraryInstructionsCard";
-import { LibraryPanelHeader } from "./LibraryPanelHeader";
+import { LibraryPanelHeader, type LibraryHeaderBack } from "./LibraryPanelHeader";
 import { LibraryPinnedSection } from "./LibraryPinnedSection";
 import { LibraryUploadStatus } from "./LibraryUploadStatus";
 import { useGroupLibrary, useLibrarySearch } from "./useGroupLibrary";
@@ -58,6 +79,181 @@ export interface LibraryPanelProps {
 }
 
 type LibraryArea = "pins" | "files";
+
+function LibraryRemoteStatusBanner({
+  status,
+}: {
+  readonly status: ProjectAgentLibraryStatusResult | null;
+}) {
+  const { t } = useTranslation();
+  if (!status?.remoteConfigured) return null;
+  if (status.lastPushError) {
+    return (
+      <div
+        className="mx-3 mb-2 flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-ui-xs text-destructive"
+        title={status.lastPushError}
+      >
+        <CloudSyncIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <div className="min-w-0 flex-1 leading-snug">
+          <p className="font-medium">{t("git:pushFailed")}</p>
+          <p className="line-clamp-2 text-pretty text-destructive/85 wrap-anywhere">
+            {status.lastPushError}
+          </p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1.5 px-3 pb-2">
+      <span
+        className="inline-flex items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]"
+        title={status.lastPushAt ?? t("workspace:notPushedYet")}
+      >
+        <CloudSyncIcon aria-hidden className="size-3.5 shrink-0" />
+        {status.lastPushAt ? t("workspace:pushed") : t("workspace:notPushedYet")}
+      </span>
+    </div>
+  );
+}
+
+function LibrarySortHeader({
+  sort,
+  onSortChange,
+}: {
+  readonly sort: LibrarySortState;
+  readonly onSortChange: (key: LibrarySortKey) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-[color:var(--color-border-light)] px-2 pb-1.5 text-ui-xs text-muted-foreground">
+      {(
+        [
+          ["name", "common:scripts_name"],
+          ["modifiedAt", "workspace:libraryEdited"],
+        ] as ReadonlyArray<readonly [LibrarySortKey, string]>
+      ).map(([key, labelKey]) => {
+        const active = sort.key === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            className={cn(
+              "flex items-center gap-0.5 rounded-sm text-left outline-hidden transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none",
+              active && "font-medium text-foreground",
+            )}
+            aria-label={t("workspace:sortBy", { value0: t(labelKey) })}
+            aria-pressed={active}
+            onClick={() => onSortChange(key)}
+          >
+            {t(labelKey)}
+            {active ? (
+              sort.direction === "asc" ? (
+                <ArrowUpIcon className="size-2.5" />
+              ) : (
+                <ArrowDownIcon className="size-2.5" />
+              )
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function LibraryEmptyState({
+  narrowed,
+  addDisabled,
+  onClear,
+  onAdd,
+}: {
+  readonly narrowed: boolean;
+  readonly addDisabled: boolean;
+  readonly onClear: () => void;
+  readonly onAdd: (kind: "files" | "folder") => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <PanelStateMessage density="compact" fill="flex" className="min-h-28 py-4">
+      {narrowed ? (
+        <div className="flex flex-col items-center gap-2.5">
+          <p className="text-pretty text-ui-sm text-muted-foreground">
+            {t("workspace:noFilesMatch")}
+          </p>
+          <Button size="xs" variant="outline" onClick={onClear}>
+            {t("chat:clear")}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-3">
+          <p className="max-w-[18rem] text-pretty text-ui-sm text-muted-foreground">
+            {t("workspace:noFilesYetAddDocumentsOrArtifactsForThis")}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={addDisabled}
+              onClick={() => onAdd("files")}
+            >
+              <AddPlusIcon className="size-3" />
+              {t("workspace:addFiles")}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={addDisabled}
+              onClick={() => onAdd("folder")}
+            >
+              {t("workspace:libraryAddFolder")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </PanelStateMessage>
+  );
+}
+
+function useSubviewEscape(
+  enabled: boolean,
+  panelRef: RefObject<HTMLDivElement | null>,
+  onBack: () => void,
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (isEditableEventTarget(event) || isTerminalFocused()) return;
+      if (hasOpenDismissibleOverlay(panel)) return;
+      const active = document.activeElement;
+      const dockHost = panel.closest("[data-right-dock-content]");
+      const activeInsideLibraryOrDock =
+        active === null ||
+        active === document.body ||
+        active === document.documentElement ||
+        panel.contains(active) ||
+        (dockHost !== null && dockHost.contains(active));
+      if (!activeInsideLibraryOrDock) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onBack();
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [enabled, onBack, panelRef]);
+}
 
 export function LibraryPanel({
   open,
@@ -90,6 +286,7 @@ export function LibraryPanel({
     null,
   );
   const [renameDraft, setRenameDraft] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const uploadDirectoryRef = useRef<string | undefined>(undefined);
@@ -346,9 +543,49 @@ export function LibraryPanel({
       void openEntryMenu(entry, area, position),
   });
 
+  const headerBack: LibraryHeaderBack | undefined =
+    previewPath !== null && library.root
+      ? {
+          label: deliveryTitle
+            ? `${deliveryTitle} / ${previewPath.split("/").at(-1)}`
+            : previewPath,
+          ariaLabel: t("workspace:backToLibraryFrom", { value0: previewPath }),
+          title: t("workspace:backToLibrary"),
+          pathTooltip: previewPath,
+          onBack: () => setPreviewPath(null),
+        }
+      : historyPath !== null
+        ? {
+            label:
+              historyScope === "library"
+                ? t("workspace:history")
+                : t("workspace:history2", { value0: historyPath }),
+            ariaLabel: t("workspace:backToLibraryFromHistory"),
+            title: t("workspace:backToLibrary"),
+            pathTooltip: historyScope === "library" ? t("chat:library") : historyPath,
+            onBack: () => {
+              setHistoryPath(null);
+              setHistoryCommits(null);
+            },
+          }
+        : undefined;
+
+  const inSubview = (previewPath !== null && library.root !== null) || historyPath !== null;
+  const exitSubview = useCallback(() => {
+    setPreviewPath(null);
+    setHistoryPath(null);
+    setHistoryCommits(null);
+  }, []);
+  useSubviewEscape(
+    open && inSubview && deleteTarget === null && upload.conflicts === null,
+    panelRef,
+    exitSubview,
+  );
+
   const content = (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col">
       <LibraryPanelHeader
+        back={headerBack}
         typeFilter={typeFilter}
         onTypeFilterChange={setTypeFilter}
         viewMode={viewMode}
@@ -383,75 +620,38 @@ export function LibraryPanel({
 
       <LibraryUploadStatus upload={upload} />
 
-      {remoteStatus?.remoteConfigured ? (
-        <div className="flex items-center gap-1.5 px-3 pb-2">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-ui-xs",
-              remoteStatus.lastPushError
-                ? "border-destructive/40 text-destructive"
-                : "border-[color:var(--color-border)] text-muted-foreground",
-            )}
-            title={
-              remoteStatus.lastPushError ?? remoteStatus.lastPushAt ?? t("workspace:notPushedYet")
-            }
-          >
-            <CloudSyncIcon className="size-3" />
-            {remoteStatus.lastPushError
-              ? t("git:pushFailed")
-              : remoteStatus.lastPushAt
-                ? t("workspace:pushed")
-                : t("workspace:notPushedYet")}
-          </span>
+      <LibraryRemoteStatusBanner status={remoteStatus} />
+
+      {library.error ? (
+        <div
+          className="mx-3 mb-2 flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-destructive"
+          role="alert"
+        >
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <p className="min-w-0 flex-1 text-pretty text-ui-xs leading-snug wrap-anywhere">
+            {library.error}
+          </p>
         </div>
       ) : null}
 
-      {library.error ? (
-        <p className="px-2 pb-1 text-ui-sm text-destructive" role="alert">
-          {library.error}
-        </p>
-      ) : null}
-
       {previewPath !== null && library.root ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center px-2 pb-1">
-            <button
-              type="button"
-              aria-label={t("workspace:backToLibraryFrom", { value0: previewPath })}
-              title={t("workspace:backToLibrary")}
-              className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-ui-sm text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-              onClick={() => setPreviewPath(null)}
-            >
-              <ArrowLeftIcon className="size-3.5 shrink-0" />
-              <span className="min-w-0 truncate" title={previewPath}>
-                {deliveryTitle
-                  ? `${deliveryTitle} / ${previewPath.split("/").at(-1)}`
-                  : previewPath}
-              </span>
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <WorkspaceFilePreview
-              workspaceRoot={library.root}
-              filePath={previewPath}
-              markdownPreviewDefault
-              editable={false}
-            />
-          </div>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <WorkspaceFilePreview
+            workspaceRoot={library.root}
+            filePath={previewPath}
+            markdownPreviewDefault
+            editable={false}
+          />
         </div>
       ) : historyPath !== null ? (
         <LibraryHistoryView
           path={historyScope === "library" ? null : historyPath}
           commits={historyCommits}
           busy={busy}
-          onBack={() => {
-            setHistoryPath(null);
-            setHistoryCommits(null);
-          }}
           onRestore={(path, sha) => void restoreVersion(path, sha)}
         />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 pb-3">
           {projectId !== null && !narrowed ? (
             <>
               <LibraryInstructionsCard projectId={projectId} />
@@ -472,63 +672,39 @@ export function LibraryPanel({
             </>
           ) : null}
           <div className="flex flex-1 flex-col" data-library-view={viewMode}>
-            {viewMode === "list" ? (
-              <div className="flex items-center justify-between gap-2 border-b border-[color:var(--color-border-light)] pr-8 pb-1.5 pl-2 text-ui-sm text-muted-foreground">
-                {(
-                  [
-                    ["name", "common:scripts_name"],
-                    ["modifiedAt", "workspace:libraryEdited"],
-                  ] as ReadonlyArray<readonly [LibrarySortKey, string]>
-                ).map(([key, labelKey]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="flex items-center gap-0.5 rounded-sm text-left outline-hidden transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none"
-                    aria-label={t("workspace:sortBy", { value0: t(labelKey) })}
-                    onClick={() => setSort((current) => nextLibrarySort(current, key))}
-                  >
-                    {t(labelKey)}
-                    {sort.key === key ? (
-                      sort.direction === "asc" ? (
-                        <ArrowUpIcon className="size-2.5" />
-                      ) : (
-                        <ArrowDownIcon className="size-2.5" />
-                      )
-                    ) : null}
-                  </button>
-                ))}
-              </div>
+            {viewMode === "list" && !emptyLibrary ? (
+              <LibrarySortHeader
+                sort={sort}
+                onSortChange={(key) => setSort((current) => nextLibrarySort(current, key))}
+              />
             ) : null}
             {searchQuery && (page?.legacy || page?.partial || page?.error) ? (
-              <p role="status" className="px-2 py-1 text-ui-sm text-muted-foreground">
+              <p role="status" className="px-2 py-1 text-ui-xs text-muted-foreground">
                 {t(page.legacy ? "workspace:libraryLocalSearch" : "workspace:libraryPartialSearch")}
               </p>
-            ) : null}
-            {page?.cursor != null ? (
-              <Button size="sm" variant="ghost" disabled={page.busy} onClick={() => void more()}>
-                {t("workspace:libraryMore")}
-              </Button>
             ) : null}
             {searchQuery && !page ? (
               <p className="p-2 text-ui-sm text-muted-foreground" role="status">
                 {t("workspace:librarySearching")}
               </p>
             ) : emptyLibrary ? (
-              <PanelStateMessage density="compact" fill="flex" className="min-h-24">
-                {narrowed ? (
-                  <p>{t("workspace:noFilesMatch")}</p>
-                ) : (
-                  <p>{t("workspace:noFilesYetAddDocumentsOrArtifactsForThis")}</p>
-                )}
-              </PanelStateMessage>
+              <LibraryEmptyState
+                narrowed={narrowed}
+                addDisabled={busy || projectId === null}
+                onClear={() => {
+                  setQuery("");
+                  setTypeFilter("all");
+                }}
+                onAdd={(kind) => pickUpload(kind, undefined)}
+              />
             ) : viewMode === "grid" ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
                 {rows.map((row) => (
                   <LibraryGridTile key={row.entry.relativePath} {...entryProps(row, "files")} />
                 ))}
               </div>
             ) : (
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-0.5 pt-1">
                 {rows.map((row) => (
                   <LibraryListRow
                     key={row.entry.relativePath}
@@ -538,6 +714,13 @@ export function LibraryPanel({
                 ))}
               </div>
             )}
+            {page?.cursor != null ? (
+              <div className="flex justify-center pt-2">
+                <Button size="xs" variant="ghost" disabled={page.busy} onClick={() => void more()}>
+                  {t("workspace:libraryMore")}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
