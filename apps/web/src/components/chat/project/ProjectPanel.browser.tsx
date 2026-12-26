@@ -1042,4 +1042,47 @@ describe("ProjectPanel polished sections", () => {
 
     await expect.element(textarea).toHaveValue("Saved from the card");
   });
+
+  it("cycles across waiting threads from the badge and navigates rows and search with the keyboard", async () => {
+    const olderWaiting = makeThreadSummary(ThreadId.makeUnsafe("thread-wait-old"), {
+      title: "Approve migration",
+      hasPendingApprovals: true,
+      updatedAt: minutesAgo(10),
+    });
+    const newerWaiting = makeThreadSummary(ThreadId.makeUnsafe("thread-wait-new"), {
+      title: "Renew signing cert",
+      hasPendingApprovals: true,
+      updatedAt: minutesAgo(1),
+    });
+    const idle = makeThreadSummary(ThreadId.makeUnsafe("thread-idle-kbd"), {
+      title: "Audit focus order",
+      updatedAt: minutesAgo(20),
+    });
+    harness.api.projectAgent.listThreadIndex.mockResolvedValue(
+      threadIndexEntries([olderWaiting.id, newerWaiting.id, idle.id]),
+    );
+    setSidebarSummaries([olderWaiting, newerWaiting, idle]);
+    const onOpenThread = vi.fn();
+    await renderPanel({ activeThreadId: newerWaiting.id, onOpenThread });
+
+    await page.getByTestId("hub-threads-waiting-badge").click();
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(olderWaiting.id);
+
+    const firstRow = page
+      .getByRole("button", { name: /^Renew signing cert/ })
+      .element() as HTMLElement;
+    firstRow.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent).toContain("Approve migration");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement?.textContent).toContain("Renew signing cert");
+
+    await userEvent.keyboard("/");
+    const search = page.getByTestId("hub-threads-search");
+    expect(document.activeElement).toBe(search.element());
+    await search.fill("audit");
+    await expect.element(search).toHaveValue("audit");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).toHaveValue("");
+  });
 });

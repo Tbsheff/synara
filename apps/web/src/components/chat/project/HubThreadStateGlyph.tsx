@@ -7,25 +7,26 @@ const GLYPH_SHAPES: Record<GroupThreadSectionId, React.ReactNode> = {
   review: (
     <>
       <circle cx="8" cy="8" r="6" />
-      <circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="2.25" fill="currentColor" stroke="none" />
     </>
   ),
   waiting: (
     <>
       <circle cx="8" cy="8" r="6" />
-      <path d="M8 4.75a3.25 3.25 0 0 1 0 6.5z" fill="currentColor" stroke="none" />
+      <path d="M8 5.1v3.15" strokeWidth="1.65" />
+      <circle cx="8" cy="10.75" r="0.95" fill="currentColor" stroke="none" />
     </>
   ),
   working: (
     <>
-      <circle cx="8" cy="8" r="6" opacity="0.25" />
-      <path d="M8 2a6 6 0 0 1 6 6" />
+      <circle cx="8" cy="8" r="6" opacity="0.22" />
+      <path d="M8 2a6 6 0 0 1 5.2 9" strokeWidth="1.75" />
     </>
   ),
   landing: (
     <>
       <circle cx="8" cy="8" r="6" />
-      <path d="M8 5v6M5.75 8.75 8 11l2.25-2.25" />
+      <path d="M8 10.75v-5.5M5.75 7.5 8 5.25l2.25 2.25" />
     </>
   ),
   idle: <circle cx="8" cy="8" r="6" strokeDasharray="0.01 3.13" />,

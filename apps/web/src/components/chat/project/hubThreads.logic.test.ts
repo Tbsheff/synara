@@ -203,6 +203,9 @@ describe("filterHubThreadRows", () => {
     expect(filterHubThreadRows(rows, "#77").map((r) => r.thread.id)).toEqual([auth.id]);
     expect(filterHubThreadRows(rows, "callback").map((r) => r.thread.id)).toEqual([auth.id]);
     expect(filterHubThreadRows(rows, "readme").map((r) => r.thread.id)).toEqual([docs.id]);
+    expect(filterHubThreadRows(rows, "fix #77").map((r) => r.thread.id)).toEqual([auth.id]);
+    expect(filterHubThreadRows(rows, "review oauth").map((r) => r.thread.id)).toEqual([auth.id]);
+    expect(filterHubThreadRows(rows, "idle readme").map((r) => r.thread.id)).toEqual([docs.id]);
     expect(filterHubThreadRows(rows, "nonexistent")).toEqual([]);
   });
 });
