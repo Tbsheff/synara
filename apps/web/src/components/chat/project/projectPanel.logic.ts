@@ -4,7 +4,25 @@ import {
   sanitizeProjectDigestSummary,
 } from "@synara/shared/projectAgent";
 
+import { resolveNextWaitingHubWorkerId } from "~/hubViewStateStore.logic";
+import type { GroupThreadRow } from "./groupOverview.logic";
+import { sortHubThreadRows } from "./hubThreads.logic";
+
 export { sanitizeProjectDigestFocusTitle, sanitizeProjectDigestSummary };
+
+export function resolveNextWaitingHubThreadId(
+  rows: readonly GroupThreadRow[],
+  activeThreadId: ThreadId | null | undefined,
+): ThreadId | null {
+  const waitingIds = sortHubThreadRows(
+    rows.filter((row) => row.state === "waiting"),
+    "last_activity",
+  ).map((row) => row.thread.id);
+  return resolveNextWaitingHubWorkerId({
+    waitingThreadIds: waitingIds,
+    activeWorkerThreadId: activeThreadId ?? null,
+  });
+}
 
 export type ProjectFocusRowState = "open" | "done" | "archived";
 
