@@ -45,8 +45,16 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
 
   const summary = summarizeHubUsage(usage.data.threads);
   const threads = usage.data.threads.filter((thread) => thread.role === "thread");
-  const tokens = (value: number | null) => (
-    <span className={value === null ? "text-ui-sm text-muted-foreground" : "text-ui tabular-nums"}>
+  const tokens = (value: number | null, emphasized = false) => (
+    <span
+      className={
+        value === null
+          ? "text-ui-sm text-muted-foreground"
+          : emphasized
+            ? "text-ui font-medium text-foreground tabular-nums"
+            : "text-ui tabular-nums"
+      }
+    >
       {value === null
         ? t("workspace:hubUsageNotReported")
         : t("workspace:hubUsageTokens", { tokens: formatCompact(value, formatLocale) })}
@@ -67,7 +75,7 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
           <SettingsListRow
             inlineActions
             title={t("workspace:hubUsageTotal")}
-            actions={tokens(summary.totalTokens)}
+            actions={tokens(summary.totalTokens, true)}
           />
           <SettingsListRow
             inlineActions
@@ -78,7 +86,7 @@ export function GroupUsageSection(props: { readonly projectId: ProjectId }) {
             actions={tokens(summary.coordinatorTokens)}
           />
         </SettingsCard>
-        <div className="mt-2 space-y-1 px-1 text-ui-sm text-muted-foreground">
+        <div className="mt-2 space-y-1 px-1 text-ui-sm text-muted-foreground text-pretty">
           {summary.unreportedThreads > 0 ? (
             <p>{t("workspace:hubUsageUnreported", { count: summary.unreportedThreads })}</p>
           ) : null}

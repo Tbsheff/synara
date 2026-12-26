@@ -7,7 +7,10 @@ import { useTranslation } from "~/i18n";
 
 import { useHubSettings } from "./useHubSettings";
 
-export function GroupAutoContinueRow(props: { readonly projectId: ProjectId }) {
+export function GroupAutoContinueRow(props: {
+  readonly projectId: ProjectId;
+  readonly onSaved?: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const everyChat = useUsageLimitRecoverySetting();
   const { hub, ready, update } = useHubSettings(props.projectId);
@@ -27,9 +30,11 @@ export function GroupAutoContinueRow(props: { readonly projectId: ProjectId }) {
         <Switch
           checked={hub.autoContinueAfterUsageLimits}
           disabled={!ready}
-          onCheckedChange={(checked) =>
-            void update({ autoContinueAfterUsageLimits: Boolean(checked) })
-          }
+          onCheckedChange={(checked) => {
+            void update({ autoContinueAfterUsageLimits: Boolean(checked) }).then((ok) => {
+              if (ok) props.onSaved?.();
+            });
+          }}
           aria-label={t("workspace:hubAutoContinue")}
         />
       }

@@ -648,4 +648,43 @@ describe("GroupSettingsDialog", () => {
       expect.objectContaining({ projectId: PROJECT_ID, confirmName: "alpha" }),
     );
   });
+
+  it("confirms Saved in the header after a setting saves", async () => {
+    await renderDialog();
+    await page.getByRole("combobox", { name: "Parallel threads" }).click();
+    await page.getByRole("option", { name: "3", exact: true }).click();
+
+    await expect.element(page.getByText("Saved", { exact: true })).toBeVisible();
+  });
+
+  it("navigates sections with Arrow, Home, and End keys", async () => {
+    await renderDialog();
+    const nav = page.getByRole("navigation", { name: "Hub settings sections" });
+    const general = nav.getByRole("button", { name: "General" });
+    await general.click();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(nav.getByRole("button", { name: "Memory" })).toHaveFocus();
+    await expect.element(page.getByLabelText("Hub goal")).toBeInTheDocument();
+
+    await userEvent.keyboard("{End}");
+    await expect.element(nav.getByRole("button", { name: "Advanced" })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: "Delete hub…" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Home}");
+    await expect.element(nav.getByRole("button", { name: "General" })).toHaveFocus();
+  });
+
+  it("saves multiline text with Cmd/Ctrl+Enter and returns focus after canceling delete", async () => {
+    await renderDialog({ initialSection: "memory" });
+    const goal = page.getByLabelText("Hub goal");
+    await goal.fill("ship fast");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() => expect(hub.config?.goal).toBe("ship fast"));
+
+    await openSection("Advanced");
+    const deleteButton = page.getByRole("button", { name: "Delete hub…" });
+    await deleteButton.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect.element(deleteButton).toHaveFocus();
+  });
 });
