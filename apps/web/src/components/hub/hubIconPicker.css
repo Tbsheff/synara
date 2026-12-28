@@ -1,0 +1,88 @@
+.hub-icon-picker {
+  width: 288px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--hub-popup);
+  color: var(--hub-ink);
+  box-shadow: var(--hub-popup-shadow);
+  backdrop-filter: none;
+  corner-shape: round;
+  transition: none;
+  user-select: none;
+}
+.hub-icon-picker[data-starting-style],
+.hub-icon-picker[data-ending-style] {
+  opacity: 1;
+  scale: 1;
+}
+.hub-icon-picker [data-slot="popover-viewport"] {
+  padding: 12px;
+}
+.hub-icon-picker-cell {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--hub-tint);
+  cursor: pointer;
+  outline: none;
+  corner-shape: round;
+}
+.hub-icon-picker-cell > * {
+  width: 16px;
+  height: 16px;
+}
+.hub-icon-picker-cell[aria-checked="true"] {
+  background: color-mix(in srgb, var(--hub-tint) 10%, transparent);
+}
+.hub-icon-picker-cell:hover {
+  background: var(--hub-selected);
+}
+.hub-icon-picker-cell:focus-visible,
+.hub-icon-picker-color:focus-visible {
+  outline: 1px solid var(--hub-accent);
+  outline-offset: -1px;
+}
+.hub-icon-picker-color {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 9999px;
+  cursor: pointer;
+  outline: none;
+}
+.hub-icon-picker-color > span {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--hub-tint);
+}
+.hub-icon-picker-color[aria-checked="true"] > span {
+  outline: 1px solid var(--hub-ink);
+  outline-offset: 2px;
+}
+.hub-icon-picker-color > [data-hub-color="default"] {
+  border: 1px solid rgb(0 0 0 / 8%);
+  background:
+    linear-gradient(
+      to bottom right,
+      transparent calc(50% - 0.5px),
+      rgb(0 0 0 / 50%) calc(50% - 0.5px) calc(50% + 0.5px),
+      transparent calc(50% + 0.5px)
+    ),
+    var(--hub-field);
+}
+.dark .hub-icon-picker-color > [data-hub-color="default"] {
+  border-color: rgb(255 255 255 / 4%);
+  background:
+    linear-gradient(
+      to bottom right,
+      transparent calc(50% - 0.5px),
+      rgb(255 255 255 / 50%) calc(50% - 0.5px) calc(50% + 0.5px),
+      transparent calc(50% + 0.5px)
+    ),
+    var(--hub-field);
+}
+.hub-icon-picker .tabler-icon {
+  stroke-width: 1.5;
+}

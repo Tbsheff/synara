@@ -10,6 +10,7 @@ import type { AppState } from "../../../storeState";
 import type { ThreadPullRequest } from "../../../hooks/useThreadPullRequests";
 import type { SidebarThreadSummary } from "../../../types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
+import { pullRequestLinkKey, visiblePullRequestLinks } from "@synara/shared/threadPullRequestLinks";
 import { hasUnseenCompletion } from "../../Sidebar.logic";
 import {
   canSessionAnswerPendingRequests,
@@ -30,8 +31,8 @@ export interface GroupThreadSectionSpec {
 
 export const GROUP_THREAD_SECTIONS: readonly GroupThreadSectionSpec[] = [
   { id: "waiting", labelKey: "workspace:hubStateWaiting", defaultOpen: true },
-  { id: "review", labelKey: "workspace:hubStateReview", defaultOpen: true },
   { id: "working", labelKey: "workspace:hubStateWorking", defaultOpen: true },
+  { id: "review", labelKey: "workspace:hubStateReview", defaultOpen: true },
   { id: "landing", labelKey: "workspace:hubStateLanding", defaultOpen: true },
   { id: "idle", labelKey: "workspace:hubStateIdle", defaultOpen: true },
   { id: "resolved", labelKey: "workspace:hubStateResolved", defaultOpen: false },
@@ -113,11 +114,40 @@ export type GroupThreadRowLine =
 
 export type GroupThreadRowLineTone = "default" | "action" | "error";
 
+export type GroupThreadPullRequest = Pick<
+  NonNullable<ThreadPullRequest>,
+  "number" | "state" | "title" | "url"
+> & {
+  readonly additions?: number | null | undefined;
+  readonly deletions?: number | null | undefined;
+};
+
+const PULL_REQUEST_STATE_ORDER = { open: 0, merged: 1, closed: 2 } as const;
+
+export function collectGroupThreadPullRequests(
+  thread: Pick<SidebarThreadSummary, "pullRequests">,
+  current: GroupThreadPullRequest | null,
+): GroupThreadPullRequest[] {
+  const byKey = new Map<string, GroupThreadPullRequest>(
+    visiblePullRequestLinks(thread.pullRequests).map(({ pullRequest }) => [
+      pullRequestLinkKey(pullRequest.url),
+      pullRequest,
+    ]),
+  );
+  if (current) byKey.set(pullRequestLinkKey(current.url), current);
+  return [...byKey.values()].toSorted(
+    (left, right) =>
+      PULL_REQUEST_STATE_ORDER[left.state] - PULL_REQUEST_STATE_ORDER[right.state] ||
+      left.number - right.number,
+  );
+}
+
 export interface GroupThreadRow {
   readonly thread: SidebarThreadSummary;
   readonly task: ProjectTask | null;
   readonly state: GroupThreadSectionId;
   readonly pullRequest: ThreadPullRequest;
+  readonly pullRequests: readonly GroupThreadPullRequest[];
   readonly projectName: string | null;
   readonly resultLine: string | null;
   readonly taskLine: string | null;
@@ -275,6 +305,7 @@ function buildGroupThreadRow(
     task,
     state,
     pullRequest,
+    pullRequests: collectGroupThreadPullRequests(summary, pullRequest),
     projectName,
     resultLine,
     taskLine,

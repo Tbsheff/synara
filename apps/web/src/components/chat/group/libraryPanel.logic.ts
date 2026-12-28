@@ -98,19 +98,6 @@ export function nextLibrarySort(current: LibrarySortState, key: LibrarySortKey):
   return { key, direction: current.direction === "asc" ? "desc" : "asc" };
 }
 
-export function toggleLibraryDirectory(
-  expanded: ReadonlySet<string>,
-  relativePath: string,
-): ReadonlySet<string> {
-  const next = new Set(expanded);
-  if (next.has(relativePath)) {
-    next.delete(relativePath);
-  } else {
-    next.add(relativePath);
-  }
-  return next;
-}
-
 export type LibraryEntriesByDirectory = ReadonlyMap<string, readonly LibraryEntry[]>;
 
 function flattenInto(
@@ -160,9 +147,10 @@ export function flattenLibraryRows(input: {
   readonly sort: LibrarySortState;
   readonly typeFilter: LibraryTypeFilter;
   readonly query: string;
+  readonly directory?: string;
 }): LibraryRow[] {
   const rows: LibraryRow[] = [];
-  flattenInto(rows, "", 0, input);
+  flattenInto(rows, input.directory ?? "", 0, input);
   return rows;
 }
 

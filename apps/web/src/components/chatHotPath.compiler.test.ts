@@ -185,6 +185,11 @@ const HOT_PATH_MODULES: readonly HotPathModule[] = [
   { relativePath: "chat/TimelineWorkEntryRow.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/InlineVisualFrame.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ChatTranscriptPane.tsx", allowedBailoutReasons: [] },
+  {
+    relativePath: "chat/group/LibraryBrowser.tsx",
+    requiredFunction: "LibraryBrowser",
+    allowedBailoutReasons: [],
+  },
   { relativePath: "chat/ComposerCommandMenu.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/ComposerMenuPanel.tsx", allowedBailoutReasons: [] },
   { relativePath: "chat/TraitsPicker.tsx", allowedBailoutReasons: [] },

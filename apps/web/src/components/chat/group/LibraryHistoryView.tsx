@@ -24,7 +24,7 @@ export function LibraryHistoryView({
   const { t, formatLocale } = useTranslation();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
         {commits === null ? (
           <PanelStateMessage density="compact" fill="flex">
             <p>{t("workspace:loadingHistory")}</p>
@@ -43,23 +43,23 @@ export function LibraryHistoryView({
               return (
                 <li
                   key={commit.sha}
-                  className="flex items-center gap-2.5 rounded-lg px-2 py-2 text-ui transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)]"
+                  className="flex items-center gap-2.5 rounded-[8px] px-2 py-2 text-hub hover:bg-hub-fill"
                 >
                   <span
                     aria-hidden
                     className={cn(
                       "size-1.5 shrink-0 rounded-full",
-                      index === 0 ? "bg-foreground/70" : "bg-muted-foreground/40",
+                      index === 0 ? "bg-hub-ink" : "bg-hub-ink-3",
                     )}
                   />
                   <div className="min-w-0 flex-1">
                     <p
-                      className="truncate text-ui-sm font-medium leading-snug text-foreground"
+                      className="truncate text-hub font-hub-heading text-hub-ink"
                       title={commit.message}
                     >
                       {commit.message}
                     </p>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+                    <p className="mt-0.5 flex items-center gap-1.5 text-hub-sm text-hub-ink-2">
                       <span className="font-mono">{commit.sha.slice(0, 7)}</span>
                       <span aria-hidden>·</span>
                       <time dateTime={commit.at} className="tabular-nums">

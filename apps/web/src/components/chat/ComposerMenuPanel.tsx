@@ -68,7 +68,10 @@ export function ComposerMenuPanel(props: {
         props.onHighlightRow(typeof highlightedValue === "string" ? highlightedValue : null);
       }}
     >
-      <div className={cn(COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME, props.surfaceClassName)}>
+      <div
+        data-slot="composer-menu-surface"
+        className={cn(COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME, props.surfaceClassName)}
+      >
         {hasRows || props.footer ? (
           <CommandList className={cn("max-h-72 scroll-py-1 p-1", props.listClassName)}>
             {props.groups.map((group, groupIndex) => (
@@ -123,6 +126,7 @@ const ComposerMenuPanelItem = memo(function ComposerMenuPanelItem({
       ref={rowRef}
       value={row.id}
       disabled={row.disabled ?? false}
+      data-active={isActive ? "" : undefined}
       className={cn(
         COMPOSER_COMMAND_MENU_ITEM_CLASS_NAME,
         isActive && COMPOSER_COMMAND_MENU_ITEM_ACTIVE_CLASS_NAME,
@@ -151,15 +155,26 @@ const ComposerMenuPanelItem = memo(function ComposerMenuPanelItem({
       )}
       <div className="min-w-0 flex flex-1 items-center gap-3">
         <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
-          <span className="shrink-0 text-ui-sm font-medium text-muted-foreground">{row.title}</span>
+          <span
+            data-slot="composer-menu-title"
+            className="shrink-0 text-ui-sm font-medium text-muted-foreground"
+          >
+            {row.title}
+          </span>
           {row.secondary ? (
-            <span className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+            <span
+              data-slot="composer-menu-secondary"
+              className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]"
+            >
               {row.secondary}
             </span>
           ) : null}
         </div>
         {row.trailing === undefined || row.trailing === null ? null : (
-          <span className="shrink-0 flex items-center pl-2 text-right text-ui-xs text-[var(--color-text-foreground-tertiary)]">
+          <span
+            data-slot="composer-menu-trailing"
+            className="shrink-0 flex items-center pl-2 text-right text-ui-xs text-[var(--color-text-foreground-tertiary)]"
+          >
             {row.trailing}
           </span>
         )}

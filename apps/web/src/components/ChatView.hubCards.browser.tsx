@@ -140,6 +140,25 @@ describe("Hub cards in the coordinator chat", () => {
     expect(server.starts).toHaveLength(0);
   });
 
+  it("replaces the loading note with the start of the conversation when a new hub is empty", async () => {
+    await openHubChat(createHubServer({ messages: [] }));
+    await expect.element(page.getByText("Here are a few ways to begin.")).toBeVisible();
+    await expect.element(page.getByText("Loading conversation")).not.toBeInTheDocument();
+  });
+
+  it("skips a worker's question once, with no answers", async () => {
+    const server = createHubServer({
+      messages: [hubMessage("request", "user", "Repair sign-in.")],
+      worker: workerQuestionThread(),
+    });
+    await openHubChat(server);
+    await decisions().getByRole("button", { name: "Skip", exact: true }).dblClick();
+    await expect.element(decisions()).not.toBeInTheDocument();
+    expect(server.answers).toHaveLength(1);
+    expect(server.answers[0]).toMatchObject({ threadId: WORKER_ID, requestId: QUESTION_ID });
+    expect(server.answers[0]).toHaveProperty("answers", {});
+  });
+
   it("clears the card when the user answers in the worker's own pane", async () => {
     const server = createHubServer({
       messages: [hubMessage("request", "user", "Repair sign-in.")],
@@ -154,7 +173,7 @@ describe("Hub cards in the coordinator chat", () => {
       threadId: WORKER_ID,
       answers: { release: "Ship it alone (Recommended)" },
     });
-    await page.getByRole("button", { name: "Back to threads" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect.element(decisions()).not.toBeInTheDocument();
   });
 
@@ -220,11 +239,11 @@ describe("Hub cards in the coordinator chat", () => {
     });
     await openHubChat(server, [1500, 900]);
     await decisions().getByRole("button", { name: "Repair the sign-in redirect" }).click();
-    await expect.element(page.getByRole("button", { name: "Back to threads" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Back", exact: true })).toBeVisible();
 
     await page.getByTestId("hub-panel-tab-threads").click();
     await expect
-      .element(page.getByRole("button", { name: "Back to threads" }))
+      .element(page.getByRole("button", { name: "Back", exact: true }))
       .not.toBeInTheDocument();
     await vi.waitFor(() => {
       const active = document.activeElement;

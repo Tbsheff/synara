@@ -45,7 +45,7 @@ const WARNING_ICON_CLASS_NAME = "size-3.5 shrink-0 text-warning";
 
 const RESET_TIME_ONLY_WITHIN_MS = 12 * 3_600_000;
 
-function formatResetTime(
+export function formatResetTime(
   resetMs: number,
   nowMs: number,
   locale: string,

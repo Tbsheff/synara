@@ -94,6 +94,7 @@ vi.mock("~/components/PluginLibrary", () => ({
   PluginLibrary: () => <div data-testid="plugin-library-stub">PluginLibrary stub</div>,
 }));
 
+import { appHistory } from "~/appNavigation";
 import { makeProject } from "~/storeTestFixtures";
 import { toastManager } from "~/components/ui/toast";
 import { useStore } from "~/store";
@@ -233,7 +234,7 @@ describe("GroupSettingsDialog", () => {
     expect(page.getByRole("button", { name: "Pause", exact: true }).elements()).toHaveLength(0);
 
     await openSection("Memory");
-    await expect.element(page.getByLabelText("Hub goal")).toHaveValue("ship it");
+    await expect.element(page.getByLabelText("Initial goal")).toHaveValue("ship it");
 
     await openSection("Environment");
     await expect
@@ -254,7 +255,7 @@ describe("GroupSettingsDialog", () => {
 
   it("opens at initialSection when provided", async () => {
     await renderDialog({ initialSection: "memory" });
-    await expect.element(page.getByLabelText("Hub goal")).toBeInTheDocument();
+    await expect.element(page.getByLabelText("Initial goal")).toBeInTheDocument();
   });
 
   it("saves a choice as soon as it is made", async () => {
@@ -278,11 +279,11 @@ describe("GroupSettingsDialog", () => {
 
   it("turns memory notes off without saving the goal that is still being typed", async () => {
     await renderDialog({ initialSection: "memory" });
-    await page.getByLabelText("Hub goal").fill("half a sen");
+    await page.getByLabelText("Initial goal").fill("half a sen");
     await expect.element(saveChanges()).toBeVisible();
     api.projectAgent.configure.mockClear();
 
-    const goal = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Hub goal"]')!;
+    const goal = page.getByLabelText("Initial goal").element() as HTMLTextAreaElement;
     expect(document.activeElement).toBe(goal);
     document
       .querySelector<HTMLElement>('[role="switch"][aria-label="Include extra thread notes"]')!
@@ -295,7 +296,7 @@ describe("GroupSettingsDialog", () => {
 
   it("shows Save changes and Discard only while a text is edited", async () => {
     await renderDialog({ initialSection: "memory" });
-    const goal = page.getByLabelText("Hub goal");
+    const goal = page.getByLabelText("Initial goal");
     await expect.element(goal).toHaveValue("ship it");
     expect(saveChanges().elements()).toHaveLength(0);
 
@@ -309,7 +310,7 @@ describe("GroupSettingsDialog", () => {
 
   it("discards an edit without saving it", async () => {
     await renderDialog({ initialSection: "memory" });
-    const goal = page.getByLabelText("Hub goal");
+    const goal = page.getByLabelText("Initial goal");
     await goal.fill("never mind");
     await discard().click();
     await expect.element(goal).toHaveValue("ship it");
@@ -337,7 +338,7 @@ describe("GroupSettingsDialog", () => {
 
   it("keeps the typed text when the hub changed elsewhere, then lets the user replace it", async () => {
     await renderDialog({ initialSection: "memory" });
-    const goal = page.getByLabelText("Hub goal");
+    const goal = page.getByLabelText("Initial goal");
     await goal.fill("my goal");
     changeHubElsewhere({ goal: "their goal" });
 
@@ -353,7 +354,7 @@ describe("GroupSettingsDialog", () => {
 
   it("shows the other version after a conflict is discarded", async () => {
     await renderDialog({ initialSection: "memory" });
-    const goal = page.getByLabelText("Hub goal");
+    const goal = page.getByLabelText("Initial goal");
     await goal.fill("my goal");
     changeHubElsewhere({ goal: "their goal" });
     await saveChanges().click();
@@ -367,16 +368,16 @@ describe("GroupSettingsDialog", () => {
   it("saves edited text on close, and stays open on the text that could not be saved", async () => {
     const onOpenChange = vi.fn();
     await renderDialog({ initialSection: "memory", onOpenChange });
-    await page.getByLabelText("Hub goal").fill("my goal");
+    await page.getByLabelText("Initial goal").fill("my goal");
     await openSection("Usage");
     await vi.waitFor(() => expect(hub.config?.goal).toBe("my goal"));
 
     await openSection("Memory");
     api.projectAgent.configure.mockRejectedValue(new Error("Server is offline"));
-    await page.getByLabelText("Hub goal").fill("a newer goal");
+    await page.getByLabelText("Initial goal").fill("a newer goal");
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("alert")).toHaveTextContent("Server is offline");
-    await expect.element(page.getByLabelText("Hub goal")).toHaveValue("a newer goal");
+    await expect.element(page.getByLabelText("Initial goal")).toHaveValue("a newer goal");
     expect(onOpenChange).not.toHaveBeenCalled();
 
     api.projectAgent.configure.mockImplementation(async (input: ProjectAgentConfigureInput) =>
@@ -395,7 +396,7 @@ describe("GroupSettingsDialog", () => {
     );
     await renderDialog({ onOpenChange });
     await page.getByRole("button", { name: "Hub icon", exact: true }).click();
-    await page.getByRole("button", { name: "Hub icon Brain" }).click();
+    await page.getByRole("radio", { name: "Brain", exact: true }).click();
     await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
     await userEvent.keyboard("{Escape}");
     await userEvent.keyboard("{Escape}");
@@ -419,7 +420,7 @@ describe("GroupSettingsDialog", () => {
       .toHaveTextContent("8");
 
     await page.getByRole("button", { name: "Hub icon", exact: true }).click();
-    await page.getByRole("button", { name: "Hub icon Brain" }).click();
+    await page.getByRole("radio", { name: "Brain", exact: true }).click();
     await vi.waitFor(() => expect(api.projectAgent.configure).toHaveBeenCalledOnce());
     expect(lastConfigure().limits?.maxConcurrentWorkers).toBe(16);
     await userEvent.keyboard("{Escape}");
@@ -432,18 +433,18 @@ describe("GroupSettingsDialog", () => {
   it("saves and clears the coordinator icon and color", async () => {
     await renderDialog();
     await page.getByRole("button", { name: "Hub icon", exact: true }).click();
-    const brain = page.getByRole("button", { name: "Hub icon Brain" });
+    const brain = page.getByRole("radio", { name: "Brain", exact: true });
     await brain.click();
-    await expect.element(brain).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Hub icon color Violet" }).click();
+    await expect.element(brain).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: "Violet", exact: true }).click();
     await vi.waitFor(() =>
       expect(hub.config).toMatchObject({ coordinatorIcon: "brain", coordinatorColor: "violet" }),
     );
 
-    await page.getByRole("button", { name: "Use the default hub icon" }).click();
-    await expect.element(brain).toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Reset icon and color" }).click();
+    await expect.element(brain).toHaveAttribute("aria-checked", "false");
     await vi.waitFor(() =>
-      expect(hub.config).toMatchObject({ coordinatorIcon: null, coordinatorColor: null }),
+      expect(hub.config).toMatchObject({ coordinatorIcon: "hub", coordinatorColor: "default" }),
     );
   });
 
@@ -496,10 +497,17 @@ describe("GroupSettingsDialog", () => {
     });
     await renderDialog({ initialSection: "memory" });
 
-    const deleteNote = page.getByRole("button", { name: "Delete 2026-09-01-release-day.md" });
-    await expect.element(deleteNote).toBeInTheDocument();
+    await page.getByRole("button", { name: "MEMORY.md", exact: true }).click();
+    await expect.element(page.getByRole("region", { name: "MEMORY.md" })).toBeInTheDocument();
     expect(page.getByRole("button", { name: "Delete MEMORY.md" }).elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Memory", exact: true }).last().click();
 
+    const openNote = page.getByRole("button", {
+      name: "2026-09-01-release-day.md",
+      exact: true,
+    });
+    await openNote.click();
+    const deleteNote = page.getByRole("button", { name: "Delete 2026-09-01-release-day.md" });
     await deleteNote.click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     expect(api.projectAgent.forget).not.toHaveBeenCalled();
@@ -514,8 +522,10 @@ describe("GroupSettingsDialog", () => {
         }),
       ),
     );
-    await vi.waitFor(() => expect(deleteNote.elements()).toHaveLength(0));
-    await expect.element(page.getByRole("button", { name: "Delete style.md" })).toBeInTheDocument();
+    await vi.waitFor(() => expect(openNote.elements()).toHaveLength(0));
+    await expect
+      .element(page.getByRole("button", { name: "style.md", exact: true }))
+      .toBeInTheDocument();
   });
 
   it("shows tokens by thread, the coordinator's share, and what was not reported", async () => {
@@ -546,12 +556,20 @@ describe("GroupSettingsDialog", () => {
       ],
     };
     api.projectAgent.getUsage.mockResolvedValue(usage);
-    await renderDialog({ initialSection: "usage" });
-    await expect.element(page.getByText("100K tokens")).toBeInTheDocument();
-    await expect.element(page.getByText("25% of reported tokens")).toBeInTheDocument();
+    const onOpenChange = vi.fn();
+    await renderDialog({ initialSection: "usage", onOpenChange });
+    await expect.element(page.getByText("100K", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("25%", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByText("Write the parser")).toBeInTheDocument();
-    await expect.element(page.getByText("75K tokens")).toBeInTheDocument();
+    await expect
+      .element(page.getByRole("row", { name: /Write the parser/ }).getByText("75K"))
+      .toBeInTheDocument();
     await expect.element(page.getByText("Not reported", { exact: true })).toBeInTheDocument();
+
+    (page.getByRole("button", { name: "Write the parser" }).element() as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(appHistory.location.href).toBe("/thread-1?hubWorker=worker-1");
+    appHistory.push("/");
   });
 
   it("saves the per-hub choice to continue after a usage limit", async () => {
@@ -577,20 +595,60 @@ describe("GroupSettingsDialog", () => {
   });
 
   it.each([
-    ["Coordinator posts", "coordinatorPosts", true],
-    ["Errors", "errors", true],
-    ["Needs your input", "needsInput", true],
-    ["Every finished turn", "everyTurn", false],
-  ] as const)("saves the %s notification choice for this hub", async (name, key, initial) => {
-    await renderDialog();
+    ["Coordinator", "coordinatorPosts"],
+    ["Errors", "errors"],
+  ] as const)("saves the %s notification choice for this hub", async (name, key) => {
+    await renderDialog({ initialSection: "notifications" });
     const toggle = page.getByRole("switch", { name, exact: true });
-    await expect.element(toggle).toHaveAttribute("aria-checked", String(initial));
+    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.click();
-    await expect.element(toggle).toHaveAttribute("aria-checked", String(!initial));
+    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
     expect(settings.hubs[PROJECT_ID]?.notifications).toEqual({
       ...DEFAULT_HUB_SETTINGS.notifications,
-      [key]: !initial,
+      [key]: false,
     });
+  });
+
+  it("saves which thread events notify for this hub", async () => {
+    await renderDialog({ initialSection: "notifications" });
+    const threads = page.getByRole("combobox", { name: "Threads" });
+    await threads.click();
+    await page.getByRole("option", { name: "Every reply" }).click();
+    await vi.waitFor(() =>
+      expect(settings.hubs[PROJECT_ID]?.notifications).toMatchObject({
+        everyTurn: true,
+        needsInput: true,
+      }),
+    );
+    await expect
+      .element(page.getByRole("switch", { name: "Coordinator", exact: true }))
+      .toBeDisabled();
+    await threads.click();
+    await page.getByRole("option", { name: "Never" }).click();
+    await vi.waitFor(() =>
+      expect(settings.hubs[PROJECT_ID]?.notifications).toMatchObject({
+        everyTurn: false,
+        needsInput: false,
+      }),
+    );
+  });
+
+  it("turns every notification for this hub off and back to the defaults", async () => {
+    await renderDialog({ initialSection: "notifications" });
+    const all = page.getByRole("switch", { name: "Notify me about this hub" });
+    await all.click();
+    await vi.waitFor(() =>
+      expect(settings.hubs[PROJECT_ID]?.notifications).toEqual({
+        coordinatorPosts: false,
+        errors: false,
+        needsInput: false,
+        everyTurn: false,
+      }),
+    );
+    await all.click();
+    await vi.waitFor(() =>
+      expect(settings.hubs[PROJECT_ID]?.notifications).toEqual(DEFAULT_HUB_SETTINGS.notifications),
+    );
   });
 
   it("links and unlinks repositories from Environment", async () => {
@@ -636,10 +694,10 @@ describe("GroupSettingsDialog", () => {
     expect(api.projectAgent.deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("deletes the hub from Advanced after its name is typed, then closes settings", async () => {
+  it("deletes the hub from General after its name is typed, then closes settings", async () => {
     const onOpenChange = vi.fn();
-    await renderDialog({ initialSection: "advanced", onOpenChange });
-    await page.getByRole("button", { name: "Delete hub…" }).click();
+    await renderDialog({ onOpenChange });
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     const dialog = page.getByRole("alertdialog");
     const confirm = dialog.getByRole("button", { name: "Delete hub", exact: true });
     await dialog.getByRole("textbox").fill("beta");
@@ -648,7 +706,7 @@ describe("GroupSettingsDialog", () => {
     await expect.element(dialog).not.toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
 
-    await page.getByRole("button", { name: "Delete hub…" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await dialog.getByRole("textbox").fill(" alpha ");
     await confirm.click();
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
@@ -671,12 +729,16 @@ describe("GroupSettingsDialog", () => {
     const general = nav.getByRole("button", { name: "General" });
     await general.click();
     await userEvent.keyboard("{ArrowDown}");
+    await expect.element(nav.getByRole("button", { name: "Notifications" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
     await expect.element(nav.getByRole("button", { name: "Memory" })).toHaveFocus();
-    await expect.element(page.getByLabelText("Hub goal")).toBeInTheDocument();
+    await expect.element(page.getByLabelText("Initial goal")).toBeInTheDocument();
 
     await userEvent.keyboard("{End}");
     await expect.element(nav.getByRole("button", { name: "Advanced" })).toHaveFocus();
-    await expect.element(page.getByRole("button", { name: "Delete hub…" })).toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Pause", exact: true }))
+      .toBeInTheDocument();
 
     await userEvent.keyboard("{Home}");
     await expect.element(nav.getByRole("button", { name: "General" })).toHaveFocus();
@@ -684,13 +746,13 @@ describe("GroupSettingsDialog", () => {
 
   it("saves multiline text with Cmd/Ctrl+Enter and returns focus after canceling delete", async () => {
     await renderDialog({ initialSection: "memory" });
-    const goal = page.getByLabelText("Hub goal");
+    const goal = page.getByLabelText("Initial goal");
     await goal.fill("ship fast");
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await vi.waitFor(() => expect(hub.config?.goal).toBe("ship fast"));
 
-    await openSection("Advanced");
-    const deleteButton = page.getByRole("button", { name: "Delete hub…" });
+    await openSection("General");
+    const deleteButton = page.getByRole("button", { name: "Delete", exact: true });
     await deleteButton.click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await expect.element(deleteButton).toHaveFocus();
@@ -717,6 +779,7 @@ describe("GroupSettingsDialog", () => {
       ),
     );
 
+    await openSection("General");
     await page.getByRole("button", { name: "Archive", exact: true }).click();
     await vi.waitFor(() =>
       expect(toastAdd).toHaveBeenCalledWith(

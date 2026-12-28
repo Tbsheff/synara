@@ -1,38 +1,36 @@
 import type { HubNotificationSettings, ProjectId } from "@synara/contracts";
+import { DEFAULT_HUB_SETTINGS } from "@synara/contracts";
 
 import { useAppSettings } from "~/appSettings";
-import { SettingsRow } from "~/components/settings/SettingsPanelPrimitives";
+import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { useTranslation } from "~/i18n";
 
+import { HubSelect, HubSettingsRow } from "./HubSettingsRow";
 import { useHubSettings } from "./useHubSettings";
 
-const HUB_NOTIFICATION_ROWS = [
-  {
-    key: "coordinatorPosts",
-    title: "workspace:hubNotifyCoordinatorPosts",
-    description: "workspace:hubNotifyCoordinatorPostsDescription",
+const THREAD_NOTIFICATION_CHOICES = {
+  every: {
+    label: "workspace:hubNotifyThreadsEvery",
+    patch: { everyTurn: true, needsInput: true },
   },
-  {
-    key: "errors",
-    title: "workspace:hubNotifyErrors",
-    description: "workspace:hubNotifyErrorsDescription",
+  needsYou: {
+    label: "workspace:hubNotifyThreadsNeedsYou",
+    patch: { everyTurn: false, needsInput: true },
   },
-  {
-    key: "needsInput",
-    title: "workspace:hubNotifyNeedsInput",
-    description: "workspace:hubNotifyNeedsInputDescription",
+  never: {
+    label: "workspace:hubNotifyThreadsNever",
+    patch: { everyTurn: false, needsInput: false },
   },
-  {
-    key: "everyTurn",
-    title: "workspace:hubNotifyEveryTurn",
-    description: "workspace:hubNotifyEveryTurnDescription",
-  },
-] as const satisfies ReadonlyArray<{
-  key: keyof HubNotificationSettings;
-  title: string;
-  description: string;
-}>;
+} as const;
+type ThreadNotificationChoice = keyof typeof THREAD_NOTIFICATION_CHOICES;
+
+const ALL_OFF: HubNotificationSettings = {
+  coordinatorPosts: false,
+  errors: false,
+  needsInput: false,
+  everyTurn: false,
+};
 
 export function GroupNotificationsSection(props: {
   readonly projectId: ProjectId;
@@ -43,37 +41,80 @@ export function GroupNotificationsSection(props: {
   const { hub, ready, update } = useHubSettings(props.projectId);
   const everyChannelIsOff =
     !settings.enableTaskCompletionToasts && !settings.enableSystemTaskCompletionNotifications;
+  const notifications = hub.notifications;
+  const enabled = Object.values(notifications).some(Boolean);
+  const choice: ThreadNotificationChoice = notifications.everyTurn
+    ? "every"
+    : notifications.needsInput
+      ? "needsYou"
+      : "never";
+
+  const save = (patch: Partial<HubNotificationSettings>) => {
+    void update({ notifications: patch }).then((ok) => {
+      if (ok) props.onSaved?.();
+    });
+  };
+
   return (
-    <section className="space-y-1.5 border-t border-[var(--app-surface-divider)] pt-5">
-      <h2 className="text-ui-xs font-medium text-muted-foreground">
-        {t("workspace:hubNotifications")}
-      </h2>
-      <div className="divide-y divide-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
-        {HUB_NOTIFICATION_ROWS.map((row) => (
-          <SettingsRow
-            key={row.key}
-            title={row.title}
-            description={row.description}
-            control={
-              <Switch
-                checked={hub.notifications[row.key]}
-                disabled={!ready}
-                onCheckedChange={(checked) => {
-                  void update({ notifications: { [row.key]: Boolean(checked) } }).then((ok) => {
-                    if (ok) props.onSaved?.();
-                  });
-                }}
-                aria-label={t(row.title)}
-              />
-            }
-          />
-        ))}
-      </div>
+    <div>
+      <HubSettingsRow label={t("workspace:hubNotifyAbout")}>
+        <Switch
+          className="hub-switch"
+          checked={enabled}
+          disabled={!ready}
+          onCheckedChange={(checked) =>
+            save(checked ? DEFAULT_HUB_SETTINGS.notifications : ALL_OFF)
+          }
+          aria-label={t("workspace:hubNotifyAbout")}
+        />
+      </HubSettingsRow>
+      <HubSettingsRow
+        label={t("workspace:coordinator")}
+        description={
+          notifications.everyTurn ? t("workspace:hubNotifyCoordinatorIncluded") : undefined
+        }
+      >
+        <Switch
+          className="hub-switch"
+          checked={notifications.coordinatorPosts || notifications.everyTurn}
+          disabled={!ready || notifications.everyTurn}
+          onCheckedChange={(checked) => save({ coordinatorPosts: Boolean(checked) })}
+          aria-label={t("workspace:coordinator")}
+        />
+      </HubSettingsRow>
+      <HubSettingsRow label={t("workspace:hubNotifyThreads")}>
+        <HubSelect
+          className="w-auto gap-1 pr-1.5 pl-[9px] [&_[data-slot=select-icon]]:size-4"
+          ariaLabel={t("workspace:hubNotifyThreads")}
+          value={choice}
+          disabled={!ready}
+          onValueChange={(next) =>
+            save(THREAD_NOTIFICATION_CHOICES[next as ThreadNotificationChoice].patch)
+          }
+          valueContent={t(THREAD_NOTIFICATION_CHOICES[choice].label)}
+        >
+          {(Object.keys(THREAD_NOTIFICATION_CHOICES) as ThreadNotificationChoice[]).map((key) => (
+            <SelectItem key={key} value={key}>
+              {t(THREAD_NOTIFICATION_CHOICES[key].label)}
+            </SelectItem>
+          ))}
+        </HubSelect>
+      </HubSettingsRow>
+      <HubSettingsRow
+        label={t("workspace:hubNotifyErrors")}
+        description={t("workspace:hubNotifyErrorsDescription")}
+      >
+        <Switch
+          className="hub-switch"
+          checked={notifications.errors}
+          disabled={!ready}
+          onCheckedChange={(checked) => save({ errors: Boolean(checked) })}
+          aria-label={t("workspace:hubNotifyErrors")}
+        />
+      </HubSettingsRow>
       {everyChannelIsOff ? (
-        <p className="pt-1 text-ui-xs text-muted-foreground">
-          {t("workspace:hubNotifyChannelsOff")}
-        </p>
+        <p className="pt-1 text-hub-sm text-hub-ink-2">{t("workspace:hubNotifyChannelsOff")}</p>
       ) : null}
-    </section>
+    </div>
   );
 }

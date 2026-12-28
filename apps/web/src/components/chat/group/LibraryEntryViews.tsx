@@ -1,20 +1,30 @@
 import type { LibraryEntry, ProjectId } from "@synara/contracts";
 import { formatBytes } from "@synara/shared/formatBytes";
-import type { DragEvent } from "react";
+import { isSupportedLocalImagePath } from "@synara/shared/localPreviewFiles";
+import { useState, type DragEvent, type ReactNode } from "react";
 
-import { FileEntryIcon } from "~/components/chat/FileEntryIcon";
-import { fileRowClassName } from "~/components/chat/fileRowStyles";
-import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
-import { IconButton } from "~/components/ui/icon-button";
+import { HubMenuPopup, HubMenuSubPopup } from "~/components/hub/HubMenuPopup";
 import { Input } from "~/components/ui/input";
+import {
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { useTranslation } from "~/i18n";
-import { EllipsisIcon } from "~/lib/icons";
-import { formatRelativeTime } from "~/lib/relativeTime";
+import { EllipsisIcon, FileIcon, FolderIcon, LinkIcon } from "~/lib/icons";
+import { buildLocalImageUrl } from "~/lib/localImageUrls";
+import { formatRelativeTimeAgo } from "~/lib/relativeTime";
 import { cn } from "~/lib/utils";
 
-import type { LibraryEntrySource, LibraryRow } from "./libraryPanel.logic";
+import type { LibraryEntrySource } from "./libraryPanel.logic";
 
 const LIBRARY_FILE_DRAG_TYPE = "application/x-synara-library-file";
+const RELATIVE_DATE_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const MIDDLE_TRUNCATE_FROM = 26;
+const MIDDLE_TRUNCATE_TAIL = 12;
 
 export const hasLibraryFileDrag = (event: DragEvent) =>
   event.dataTransfer.types.includes(LIBRARY_FILE_DRAG_TYPE);
@@ -24,39 +34,7 @@ export function readLibraryFileDrag(event: DragEvent, projectId: ProjectId | nul
   return owner === projectId && relativePath ? relativePath : null;
 }
 
-const ACTIONS_BUTTON_CLASS_NAME =
-  "opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/library-entry:opacity-100 group-focus-within/library-entry:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100";
-
-export interface LibraryEntryViewProps {
-  readonly row: LibraryRow;
-  readonly projectId: ProjectId | null;
-  readonly source: LibraryEntrySource | null;
-  readonly deliveryTitle: string | undefined;
-  readonly renaming: boolean;
-  readonly renameDraft: string;
-  readonly onRenameDraftChange: (value: string) => void;
-  readonly onRenameCommit: () => void;
-  readonly onRenameCancel: () => void;
-  readonly onOpen: (entry: LibraryEntry) => void;
-  readonly onMenu: (entry: LibraryEntry, position: { x: number; y: number }) => void;
-}
-
-function useEntryDetails({ row: { entry }, source }: LibraryEntryViewProps) {
-  const { t, formatLocale } = useTranslation();
-  const sourceLabel =
-    source?.kind === "user"
-      ? t("workspace:libraryAddedByYou")
-      : source
-        ? (source.title ?? t("workspace:libraryFromThread"))
-        : null;
-  const size = entry.kind === "file" ? formatBytes(entry.sizeBytes) : t("workspace:folder");
-  return {
-    meta: sourceLabel ? t("common:symbol9", { value0: sourceLabel, value1: size }) : size,
-    edited: formatRelativeTime(entry.modifiedAt, undefined, formatLocale),
-  };
-}
-
-function dragProps({ row: { entry }, projectId }: LibraryEntryViewProps) {
+export function libraryFileDragProps(entry: LibraryEntry, projectId: ProjectId | null) {
   if (entry.kind !== "file" || !projectId) return {};
   return {
     draggable: true,
@@ -67,160 +45,394 @@ function dragProps({ row: { entry }, projectId }: LibraryEntryViewProps) {
   };
 }
 
-function EntryActionsButton({
-  row: { entry },
-  onMenu,
+export function libraryTypeLabel(name: string, fallback: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : fallback;
+}
+
+export function libraryEditedLabel(iso: string, locale: string): string {
+  const now = Date.now();
+  const at = new Date(iso);
+  if (now - at.getTime() < RELATIVE_DATE_WINDOW_MS) return formatRelativeTimeAgo(iso, now, locale);
+  return new Intl.DateTimeFormat(
+    locale,
+    at.getFullYear() === new Date(now).getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", year: "numeric" },
+  ).format(at);
+}
+
+export interface LibraryRowAction {
+  readonly id: string;
+  readonly label: string;
+  readonly onSelect?: (() => void) | undefined;
+  readonly destructive?: boolean;
+  readonly separatorBefore?: boolean;
+  readonly children?: readonly LibraryRowAction[];
+}
+
+type MenuState = { readonly point: { readonly x: number; readonly y: number } | null } | null;
+
+function RowActionItems({ actions }: { readonly actions: readonly LibraryRowAction[] }) {
+  return actions.map((action) => (
+    <div key={action.id} role="none">
+      {action.separatorBefore ? <MenuSeparator /> : null}
+      {action.children ? (
+        <MenuSub>
+          <MenuSubTrigger>{action.label}</MenuSubTrigger>
+          <HubMenuSubPopup>
+            <RowActionItems actions={action.children} />
+          </HubMenuSubPopup>
+        </MenuSub>
+      ) : (
+        <MenuItem
+          variant={action.destructive ? "destructive" : "default"}
+          onClick={action.onSelect}
+        >
+          {action.label}
+        </MenuItem>
+      )}
+    </div>
+  ));
+}
+
+function RowActionsMenu({
+  label,
+  actions,
+  state,
+  onStateChange,
   className,
-}: LibraryEntryViewProps & {
-  readonly className?: string;
+}: {
+  readonly label: string;
+  readonly actions: readonly LibraryRowAction[];
+  readonly state: MenuState;
+  readonly onStateChange: (state: MenuState) => void;
+  readonly className: string;
 }) {
-  const { t } = useTranslation();
+  const point = state?.point ?? null;
   return (
-    <IconButton
-      type="button"
-      label={t("workspace:libraryFileActions")}
-      aria-haspopup="menu"
-      className={cn(ACTIONS_BUTTON_CLASS_NAME, className)}
-      onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        onMenu(entry, { x: rect.left, y: rect.bottom });
-      }}
+    <Menu
+      open={state !== null}
+      onOpenChange={(open) => onStateChange(open ? { point: null } : null)}
     >
-      <EllipsisIcon className="size-3.5" />
-    </IconButton>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(
+              "hub-focus absolute z-1 flex size-6 cursor-pointer items-center justify-center rounded-[6px] text-hub-ink opacity-0 outline-hidden group-focus-within/library-entry:opacity-100 group-hover/library-entry:opacity-100 hover:bg-hub-ghost focus-visible:opacity-100 data-popup-open:bg-hub-ghost data-popup-open:opacity-100 pointer-coarse:opacity-100",
+              className,
+            )}
+          >
+            <EllipsisIcon aria-hidden className="size-4" />
+          </button>
+        }
+      />
+      <HubMenuPopup
+        align={point ? "start" : "end"}
+        sideOffset={point ? 0 : 6}
+        {...(point
+          ? { anchor: { getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0) } }
+          : {})}
+      >
+        <RowActionItems actions={actions} />
+      </HubMenuPopup>
+    </Menu>
   );
 }
 
-function EntryRenameInput(props: LibraryEntryViewProps) {
-  const { t } = useTranslation();
+const contextMenuOpener =
+  (onStateChange: (state: MenuState) => void) => (event: React.MouseEvent) => {
+    event.preventDefault();
+    onStateChange({ point: { x: event.clientX, y: event.clientY } });
+  };
+
+function MiddleTruncatedName({ name }: { readonly name: string }) {
+  if (name.length < MIDDLE_TRUNCATE_FROM) return <span className="truncate">{name}</span>;
   return (
-    <div className="col-span-full flex items-center gap-1 px-1 py-0.5">
+    <span className="flex min-w-0">
+      <span className="truncate">{name.slice(0, -MIDDLE_TRUNCATE_TAIL)}</span>
+      <span className="shrink-0 whitespace-pre">{name.slice(-MIDDLE_TRUNCATE_TAIL)}</span>
+    </span>
+  );
+}
+
+export function LibraryFolderGlyph({ linked }: { readonly linked?: boolean }) {
+  return (
+    <span aria-hidden className="relative flex size-6 items-center justify-center text-hub-link">
+      <FolderIcon className="size-[22px]" />
+      {linked ? (
+        <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-hub-bg">
+          <LinkIcon className="size-3" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function LibraryFileSheet({
+  entry,
+  root,
+}: {
+  readonly entry?: LibraryEntry | undefined;
+  readonly root?: string | null | undefined;
+}) {
+  const [failed, setFailed] = useState(false);
+  const preview =
+    entry && root && isSupportedLocalImagePath(entry.relativePath) && !failed
+      ? buildLocalImageUrl({
+          src: entry.relativePath,
+          canonicalPath: entry.relativePath,
+          cwd: root,
+          cacheKey: entry.modifiedAt,
+        })
+      : null;
+  return (
+    <span
+      aria-hidden
+      className="flex h-10 w-8 items-center justify-center overflow-hidden rounded-[4px] bg-hub-popup text-hub-ink-2 shadow-[0_0_0_1px_rgb(0_0_0/0.08),0_1px_2px_rgb(11_11_11/0.06),0_2px_8px_rgb(11_11_11/0.08)]"
+    >
+      {preview ? (
+        <img
+          src={preview}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          className="size-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <FileIcon className="size-4" />
+      )}
+    </span>
+  );
+}
+
+export function LibraryRenameInput({
+  icon,
+  label,
+  value,
+  onChange,
+  onCommit,
+  onCancel,
+}: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly onCommit: () => void;
+  readonly onCancel: () => void;
+}) {
+  return (
+    <div className="col-span-full flex h-[59px] items-center gap-3.5 px-2 pb-px">
+      <span className="flex h-10 w-8 shrink-0 items-center justify-center">{icon}</span>
       <Input
         autoFocus
-        value={props.renameDraft}
-        aria-label={t("workspace:rename2", { value0: props.row.entry.name })}
-        className="h-6 flex-1 text-ui"
-        onChange={(event) => props.onRenameDraftChange(event.target.value)}
+        value={value}
+        aria-label={label}
+        className="h-7 min-w-0 flex-1 text-hub"
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           const imeOwnsEnter = event.nativeEvent.isComposing;
-          if (event.key === "Enter" && !imeOwnsEnter) props.onRenameCommit();
+          if (event.key === "Enter" && !imeOwnsEnter) onCommit();
           if (event.key === "Escape" && !event.defaultPrevented && !imeOwnsEnter) {
             event.preventDefault();
             event.stopPropagation();
             event.nativeEvent.stopPropagation();
-            props.onRenameCancel();
+            onCancel();
           }
         }}
-        onBlur={props.onRenameCommit}
+        onBlur={onCommit}
       />
     </div>
   );
 }
 
-export function LibraryListRow(props: LibraryEntryViewProps & { readonly expanded: boolean }) {
-  const { entry, depth } = props.row;
-  const { meta, edited } = useEntryDetails(props);
+export function LibraryTableRow({
+  icon,
+  name,
+  suffix,
+  kind,
+  edited,
+  title,
+  actionsLabel,
+  actions,
+  onOpen,
+  dragProps,
+}: {
+  readonly icon: ReactNode;
+  readonly name: string;
+  readonly suffix?: string | undefined;
+  readonly kind: string;
+  readonly edited?: { readonly iso: string; readonly label: string } | undefined;
+  readonly title?: string | undefined;
+  readonly actionsLabel: string;
+  readonly actions: readonly LibraryRowAction[];
+  readonly onOpen: () => void;
+  readonly dragProps?: ReturnType<typeof libraryFileDragProps>;
+}) {
+  const [menu, setMenu] = useState<MenuState>(null);
   return (
     <div
-      className="group/library-entry relative flex items-center rounded-lg transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary-hover)]"
-      {...dragProps(props)}
+      data-library-row
+      className="group/library-entry relative h-[59px] shrink-0 after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-black/8 last:after:hidden dark:after:bg-white/8"
+      {...dragProps}
     >
-      {props.renaming ? (
-        <EntryRenameInput {...props} />
-      ) : (
-        <>
-          <button
-            type="button"
-            className={cn(
-              fileRowClassName(
-                false,
-                "min-h-10 gap-2.5 rounded-lg px-2 py-1.5 hover:bg-transparent",
-              ),
-              "focus-visible:bg-[var(--color-background-button-secondary)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:pr-9",
-            )}
-            style={depth > 0 ? { paddingLeft: 8 + depth * 18 } : undefined}
-            title={entry.relativePath}
-            aria-expanded={entry.kind === "directory" ? props.expanded : undefined}
-            onClick={() => props.onOpen(entry)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              props.onMenu(entry, { x: event.clientX, y: event.clientY });
-            }}
-          >
-            {entry.kind === "directory" ? (
-              <DisclosureChevron open={props.expanded} className="size-3 shrink-0 opacity-70" />
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-x-0 top-0 h-[58px] rounded-[8px] group-hover/library-entry:bg-hub-fill",
+          menu !== null && "bg-hub-fill",
+        )}
+      />
+      <button
+        type="button"
+        data-interactive="true"
+        className="hub-focus relative flex h-[58px] w-full min-w-0 cursor-pointer items-center rounded-[8px] pr-9 pl-2 text-left outline-hidden"
+        title={title}
+        onClick={onOpen}
+        onContextMenu={contextMenuOpener(setMenu)}
+      >
+        <span className="flex h-10 w-8 shrink-0 items-center justify-center">{icon}</span>
+        <span className="ml-3.5 flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-baseline text-hub font-hub-heading text-hub-ink">
+            <MiddleTruncatedName name={name} />
+            {suffix ? (
+              <span className="ml-3 min-w-0 flex-1 truncate text-hub-xs font-normal text-hub-ink-2">
+                {suffix}
+              </span>
             ) : null}
-            <FileEntryIcon
-              pathValue={entry.name}
-              kind={entry.kind}
-              expanded={props.expanded}
-              className="size-4 shrink-0 opacity-85"
-            />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium text-foreground">
-                {props.deliveryTitle ?? entry.name}
-              </span>
-              <span className="truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-                {meta}
-              </span>
-            </span>
-            <time
-              dateTime={entry.modifiedAt}
-              className="min-w-7 shrink-0 text-right text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)] transition-opacity duration-150 motion-reduce:transition-none group-hover/library-entry:opacity-0 group-focus-within/library-entry:opacity-0 pointer-coarse:hidden"
-            >
-              {edited}
-            </time>
-          </button>
-          <EntryActionsButton
-            {...props}
-            className="absolute top-1/2 right-1.5 z-1 -translate-y-1/2"
-          />
-        </>
-      )}
+          </span>
+          <span className="truncate text-hub-sm leading-[1.31] text-hub-ink-2">{kind}</span>
+        </span>
+        <span className="ml-3 w-16 shrink-0 text-hub-sm leading-[1.27] whitespace-nowrap text-hub-ink-2 tabular-nums">
+          {edited ? <time dateTime={edited.iso}>{edited.label}</time> : null}
+        </span>
+      </button>
+      <RowActionsMenu
+        label={actionsLabel}
+        actions={actions}
+        state={menu}
+        onStateChange={setMenu}
+        className="top-[17px] right-2"
+      />
     </div>
   );
 }
 
-export function LibraryGridTile(props: LibraryEntryViewProps) {
-  const { entry } = props.row;
-  const { meta, edited } = useEntryDetails(props);
-  if (props.renaming) return <EntryRenameInput {...props} />;
+export interface LibraryEntryViewProps {
+  readonly entry: LibraryEntry;
+  readonly root: string | null;
+  readonly projectId: ProjectId | null;
+  readonly source: LibraryEntrySource | null;
+  readonly deliveryTitle: string | undefined;
+  readonly renaming: boolean;
+  readonly renameDraft: string;
+  readonly actions: readonly LibraryRowAction[];
+  readonly onRenameDraftChange: (value: string) => void;
+  readonly onRenameCommit: () => void;
+  readonly onRenameCancel: () => void;
+  readonly onOpen: (entry: LibraryEntry) => void;
+}
+
+function useEntryDetails({ entry, source, deliveryTitle, root }: LibraryEntryViewProps) {
+  const { t, formatLocale } = useTranslation();
+  const sourceLabel =
+    source?.kind === "user"
+      ? t("workspace:libraryAddedByYou")
+      : source
+        ? (source.title ?? t("workspace:libraryFromThread"))
+        : null;
+  const type =
+    entry.kind === "directory"
+      ? t("workspace:folder")
+      : `${libraryTypeLabel(entry.name, t("common:file"))} · ${formatBytes(entry.sizeBytes)}`;
+  return {
+    name: deliveryTitle ?? entry.name,
+    meta: sourceLabel ? `${type} · ${sourceLabel}` : type,
+    edited: { iso: entry.modifiedAt, label: libraryEditedLabel(entry.modifiedAt, formatLocale) },
+    icon:
+      entry.kind === "directory" ? (
+        <LibraryFolderGlyph />
+      ) : (
+        <LibraryFileSheet entry={entry} root={root} />
+      ),
+    actionsLabel: t("workspace:libraryActionsFor", { value0: deliveryTitle ?? entry.name }),
+    renameLabel: t("workspace:rename2", { value0: entry.name }),
+  };
+}
+
+function EntryRename(props: LibraryEntryViewProps) {
+  const { icon, renameLabel } = useEntryDetails(props);
   return (
-    <div className="group/library-entry relative min-w-0" {...dragProps(props)}>
+    <LibraryRenameInput
+      icon={icon}
+      label={renameLabel}
+      value={props.renameDraft}
+      onChange={props.onRenameDraftChange}
+      onCommit={props.onRenameCommit}
+      onCancel={props.onRenameCancel}
+    />
+  );
+}
+
+export function LibraryListRow(props: LibraryEntryViewProps) {
+  const { entry } = props;
+  const details = useEntryDetails(props);
+  if (props.renaming) return <EntryRename {...props} />;
+  return (
+    <LibraryTableRow
+      icon={details.icon}
+      name={details.name}
+      kind={details.meta}
+      edited={details.edited}
+      title={entry.relativePath}
+      actionsLabel={details.actionsLabel}
+      actions={props.actions}
+      onOpen={() => props.onOpen(entry)}
+      dragProps={libraryFileDragProps(entry, props.projectId)}
+    />
+  );
+}
+
+export function LibraryGridTile(props: LibraryEntryViewProps) {
+  const { entry } = props;
+  const details = useEntryDetails(props);
+  const [menu, setMenu] = useState<MenuState>(null);
+  if (props.renaming) return <EntryRename {...props} />;
+  return (
+    <div
+      className="group/library-entry relative min-w-0"
+      {...libraryFileDragProps(entry, props.projectId)}
+    >
       <button
         type="button"
         data-interactive="true"
-        className="hub-card flex h-full w-full min-w-0 cursor-pointer flex-col items-start gap-2 rounded-xl p-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring"
+        className="hub-focus flex h-full w-full min-w-0 cursor-pointer flex-col items-start gap-2 rounded-[12px] bg-hub-fill p-3 text-left outline-hidden hover:bg-hub-fill-hover"
         title={entry.relativePath}
         onClick={() => props.onOpen(entry)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          props.onMenu(entry, { x: event.clientX, y: event.clientY });
-        }}
+        onContextMenu={contextMenuOpener(setMenu)}
       >
-        <span
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.04]"
-          aria-hidden
-        >
-          <FileEntryIcon
-            pathValue={entry.name}
-            kind={entry.kind}
-            className="size-4 shrink-0 opacity-85"
-          />
+        <span className="flex h-10 w-8 shrink-0 items-center justify-center">{details.icon}</span>
+        <span className="line-clamp-2 w-full text-hub font-hub-heading text-hub-ink wrap-anywhere">
+          {details.name}
         </span>
-        <span className="flex w-full min-w-0 flex-1 flex-col gap-1 overflow-hidden">
-          <span className="line-clamp-2 w-full text-ui-sm font-medium leading-snug text-foreground wrap-anywhere">
-            {props.deliveryTitle ?? entry.name}
-          </span>
-          <span className="mt-auto flex w-full min-w-0 items-center justify-between gap-2 pt-0.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
-            <span className="min-w-0 truncate">{meta}</span>
-            <time dateTime={entry.modifiedAt} className="shrink-0 tabular-nums">
-              {edited}
-            </time>
-          </span>
+        <span className="mt-auto flex w-full min-w-0 items-center justify-between gap-2 text-hub-xs text-hub-ink-2">
+          <span className="min-w-0 truncate">{details.meta}</span>
+          <time dateTime={details.edited.iso} className="shrink-0 tabular-nums">
+            {details.edited.label}
+          </time>
         </span>
       </button>
-      <EntryActionsButton {...props} className="absolute top-1.5 right-1.5 z-1" />
+      <RowActionsMenu
+        label={details.actionsLabel}
+        actions={props.actions}
+        state={menu}
+        onStateChange={setMenu}
+        className="top-2 right-2"
+      />
     </div>
   );
 }

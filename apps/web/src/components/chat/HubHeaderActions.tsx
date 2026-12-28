@@ -6,6 +6,7 @@ import {
   LayoutRightIcon,
   PanelTopOpenIcon,
   WorkflowIcon,
+  type LucideIcon,
 } from "~/lib/icons";
 import { Menu, MenuCheckboxItem, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -37,26 +38,6 @@ export function HubHeaderActions({
     : attention.attention
       ? t("chat:needsAttention", { value0: activity })
       : activity;
-  const items = [
-    {
-      state: environment,
-      icon: PanelTopOpenIcon,
-      name: t("workspace:inbox"),
-      action: t("chat:environment_togglePanel"),
-    },
-    {
-      state: project,
-      icon: WorkflowIcon,
-      name: t("chat:activityControls"),
-      action: t("chat:toggleHubPanel"),
-    },
-    {
-      state: library,
-      icon: FoldersIcon,
-      name: t("chat:activityCollection"),
-      action: t("chat:toggleLibraryPanel"),
-    },
-  ];
   return (
     <>
       <Menu modal={false}>
@@ -94,37 +75,7 @@ export function HubHeaderActions({
           className="w-52 min-w-48"
           aria-label={activity}
         >
-          {items.map(({ state, icon: Icon, name, action }) => {
-            const hasAttention = state.attention === true || Boolean(state.attentionCount);
-            return (
-              <MenuCheckboxItem
-                key={name}
-                checked={state.open}
-                onCheckedChange={state.onOpenChange}
-                closeOnClick
-                aria-label={`${name}, ${hasAttention ? t("chat:needsAttention", { value0: action }) : action}`}
-              >
-                <span className="flex min-w-0 flex-1 items-center gap-2">
-                  <Icon className="size-4 shrink-0" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{name}</span>
-                  {state.attentionCount ? (
-                    <span
-                      aria-hidden
-                      data-testid="hub-header-menu-attention-count"
-                      className="shrink-0 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
-                    >
-                      {state.attentionCount}
-                    </span>
-                  ) : state.attention ? (
-                    <span
-                      aria-hidden
-                      className="size-1.5 shrink-0 rounded-full bg-status-waiting"
-                    />
-                  ) : null}
-                </span>
-              </MenuCheckboxItem>
-            );
-          })}
+          <HubPanelMenuItems environment={environment} project={project} library={library} />
         </ComposerPickerMenuPopup>
       </Menu>
       <SurfacePanelToggle
@@ -139,4 +90,70 @@ export function HubHeaderActions({
       />
     </>
   );
+}
+
+export function HubPanelMenuItems({
+  environment,
+  project,
+  library,
+}: {
+  environment: SurfacePanelToggleState | null;
+  project: SurfacePanelToggleState | null;
+  library: SurfacePanelToggleState | null;
+}) {
+  const { t } = useTranslation();
+  const items: {
+    state: SurfacePanelToggleState | null;
+    icon: LucideIcon;
+    name: string;
+    action: string;
+  }[] = [
+    {
+      state: environment,
+      icon: PanelTopOpenIcon,
+      name: t("workspace:inbox"),
+      action: t("chat:environment_togglePanel"),
+    },
+    {
+      state: project,
+      icon: WorkflowIcon,
+      name: t("chat:activityControls"),
+      action: t("chat:toggleHubPanel"),
+    },
+    {
+      state: library,
+      icon: FoldersIcon,
+      name: t("chat:activityCollection"),
+      action: t("chat:toggleLibraryPanel"),
+    },
+  ];
+  return items.map(({ state, icon: Icon, name, action }) => {
+    if (!state) return null;
+    const hasAttention = state.attention === true || Boolean(state.attentionCount);
+    return (
+      <MenuCheckboxItem
+        key={name}
+        checked={state.open}
+        onCheckedChange={state.onOpenChange}
+        closeOnClick
+        aria-label={`${name}, ${hasAttention ? t("chat:needsAttention", { value0: action }) : action}`}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <Icon className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">{name}</span>
+          {state.attentionCount ? (
+            <span
+              aria-hidden
+              data-testid="hub-header-menu-attention-count"
+              className="shrink-0 text-ui-xs font-medium leading-none text-status-waiting tabular-nums"
+            >
+              {state.attentionCount}
+            </span>
+          ) : state.attention ? (
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
+          ) : null}
+        </span>
+      </MenuCheckboxItem>
+    );
+  });
 }

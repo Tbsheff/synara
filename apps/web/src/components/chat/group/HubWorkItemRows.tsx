@@ -1,177 +1,265 @@
 import type { HubWorkItem, ThreadId } from "@synara/contracts";
-import { useState } from "react";
 
-import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
-import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
+import type { GroupThreadSectionId } from "~/components/chat/project/groupOverview.logic";
+import { HubMenuPopup } from "~/components/hub/HubMenuPopup";
+import {
+  HubThreadPreview,
+  HubThreadWorkPreview,
+  useHubThreadState,
+} from "~/components/hub/HubConversationThreadPreview";
+import type { HubStatus } from "~/components/hub/HubStatusIcon";
+import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
+import { CentralIcon } from "~/lib/central-icons";
+import { CircleCheckIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import "~/components/hub/hubConversation.css";
 import { HUB_WORK_STATE_PRESENTATION } from "./HubWorkItemCard";
 
-const ROW_CLASS_NAME =
-  "group/hubrow flex min-h-7 w-full min-w-0 items-center justify-between gap-3 rounded-lg px-2 py-1 text-left text-ui-sm leading-5 text-muted-foreground";
-const ROW_BUTTON_CLASS_NAME =
-  "cursor-pointer transition-[background-color,color,transform] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/[0.04] hover:text-foreground motion-safe:active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)]";
-
 const STATE_TEXT_CLASS_NAME: Partial<Record<HubWorkItem["state"], string>> = {
-  waiting: "text-status-waiting font-medium",
-  failed: "text-status-failure font-medium",
+  waiting: "text-hub-waiting",
+  failed: "text-hub-danger",
 };
 
-const LIVE_STATES: ReadonlySet<HubWorkItem["state"]> = new Set([
-  "queued",
-  "starting",
-  "working",
-  "waiting",
-]);
+const PREVIEW_STATE: Record<HubWorkItem["state"], HubStatus> = {
+  queued: "queued",
+  starting: "working",
+  working: "working",
+  waiting: "waiting",
+  idle: "idle",
+  completed: "review",
+  failed: "failed",
+  cancelled: "idle",
+};
+
+const MAX_STEP_DOTS = 4;
 
 export function HubWorkState({ state }: { readonly state: HubWorkItem["state"] }) {
   const { t } = useTranslation();
-  const presentation = HUB_WORK_STATE_PRESENTATION[state];
   const running = state === "working" || state === "starting";
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs tabular-nums",
-        STATE_TEXT_CLASS_NAME[state] ?? "font-normal text-muted-foreground",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-hub-sm tabular-nums",
+        STATE_TEXT_CLASS_NAME[state] ?? "text-hub-ink-2",
       )}
     >
-      {running ? <LiveStatusSpinner className="size-3 shrink-0 text-muted-foreground" /> : null}
-      {t(presentation.labelKey)}
+      {running ? <LiveStatusSpinner className="size-3 shrink-0" /> : null}
+      {t(HUB_WORK_STATE_PRESENTATION[state].labelKey)}
+    </span>
+  );
+}
+
+function previewState(
+  workState: HubWorkItem["state"],
+  threadState: GroupThreadSectionId | null,
+): HubStatus {
+  if (threadState === "resolved") return threadState;
+  const workEnded = workState === "completed" || workState === "idle" || workState === "cancelled";
+  return workEnded && threadState ? threadState : PREVIEW_STATE[workState];
+}
+
+function reasonWithoutThread(item: HubWorkItem): string | null {
+  if (item.workerThreadId !== null) return null;
+  if (item.state === "queued") return item.queueReason;
+  return item.state === "failed" ? (item.resultSummary ?? item.queueReason) : null;
+}
+
+export type HubWorkLinePlacement = "above" | "below";
+
+function HubThreadCurve({ placement }: { readonly placement: HubWorkLinePlacement }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 12 12"
+      data-placement={placement}
+      className="hub-work-line__curve"
+    >
+      <path d="M.5 12V8.5a8 8 0 0 1 8-8H12" />
+    </svg>
+  );
+}
+
+function HubStepDots({ item }: { readonly item: HubWorkItem }) {
+  const { t } = useTranslation();
+  const steps = item.progress?.steps ?? [];
+  if (steps.length === 0) return null;
+  const done = steps.filter((step) => step.status === "completed").length;
+  const dots = Math.min(steps.length, MAX_STEP_DOTS);
+  const filled = done === steps.length ? dots : Math.floor((done / steps.length) * dots);
+  const current = steps.find((step) => step.status !== "completed");
+  return (
+    <span className="hub-work-line__dots">
+      {Array.from({ length: dots }, (_, index) => (
+        <span key={index} aria-hidden data-done={index < filled || undefined} />
+      ))}
+      <span className="sr-only">
+        {current
+          ? t("workspace:hubStepProgress", {
+              step: done + 1,
+              total: steps.length,
+              text: current.text,
+            })
+          : t("workspace:hubStepsDone", { count: steps.length })}
+      </span>
     </span>
   );
 }
 
 export function HubWorkItemRow({
   item,
+  placement,
+  onOpenThread,
+}: {
+  readonly item: HubWorkItem;
+  readonly placement: HubWorkLinePlacement;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  const { workerThreadId } = item;
+  const threadState = useHubThreadState(workerThreadId, item.state);
+  const resolved = threadState === "resolved";
+  const reason = reasonWithoutThread(item);
+  const content = (
+    <>
+      <CentralIcon name="bubble-5" className="size-3.5 shrink-0" />
+      <span className="truncate" title={workerThreadId ? undefined : item.title}>
+        {item.title}
+      </span>
+      {resolved ? (
+        <>
+          <CircleCheckIcon aria-hidden className="size-3 shrink-0" />
+          <span className="sr-only">{t("workspace:hubStateResolved")}</span>
+        </>
+      ) : (
+        <>
+          <HubStepDots item={item} />
+          {item.state === "completed" ? (
+            <span className="sr-only">{t("workspace:hubWorkState_completed")}</span>
+          ) : (
+            <HubWorkState state={item.state} />
+          )}
+        </>
+      )}
+    </>
+  );
+  return (
+    <div className="hub-work-line" data-hub-work-row={item.id}>
+      <HubThreadCurve placement={placement} />
+      <div className="min-w-0">
+        {workerThreadId && onOpenThread ? (
+          <HubThreadPreview
+            label={item.title}
+            trigger={
+              <button
+                type="button"
+                className="hub-work-line__link hub-focus"
+                onClick={() => onOpenThread(workerThreadId)}
+              >
+                {content}
+              </button>
+            }
+          >
+            <HubThreadWorkPreview
+              threadId={workerThreadId}
+              title={item.title}
+              state={previewState(item.state, threadState)}
+              summary={item.resultSummary ?? item.progress?.summary ?? null}
+              onOpenThread={onOpenThread}
+            />
+          </HubThreadPreview>
+        ) : (
+          <div className="hub-work-line__link">{content}</div>
+        )}
+        {reason ? <p className="hub-work-line__reason">{reason}</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function HubThreadMenuRow({
+  item,
   onOpenThread,
 }: {
   readonly item: HubWorkItem;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
+  const { t } = useTranslation();
   const { workerThreadId } = item;
-  const isClickable = Boolean(workerThreadId && onOpenThread);
-  const reason =
-    workerThreadId === null
-      ? item.state === "queued"
-        ? item.queueReason
-        : item.state === "failed"
-          ? (item.resultSummary ?? item.queueReason)
-          : null
-      : null;
-  const content = (
-    <>
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate",
-          isClickable &&
-            (item.state === "waiting" || item.state === "failed"
-              ? "font-medium text-foreground"
-              : "font-normal text-foreground/90 group-hover/hubrow:text-foreground"),
-        )}
-        title={item.title}
-      >
-        {item.title}
-      </span>
-      <HubWorkState state={item.state} />
-    </>
+  const resolved = useHubThreadState(workerThreadId, item.state) === "resolved";
+  const reason = reasonWithoutThread(item);
+  const Icon = resolved ? (
+    <CircleCheckIcon aria-hidden className="-ms-1 size-4 shrink-0 text-hub-ink-2" />
+  ) : (
+    <CentralIcon name="bubble-5" className="-ms-1 size-4 shrink-0 text-hub-ink-2" />
   );
   return (
-    <div className="w-full min-w-0" data-hub-work-row={item.id}>
-      {workerThreadId && onOpenThread ? (
-        <button
-          type="button"
-          className={cn(ROW_CLASS_NAME, ROW_BUTTON_CLASS_NAME)}
-          onClick={() => onOpenThread(workerThreadId)}
-        >
-          {content}
-        </button>
+    <MenuItem
+      data-hub-work-row={item.id}
+      disabled={!workerThreadId || !onOpenThread}
+      className={reason ? "items-start" : undefined}
+      onClick={() => {
+        if (workerThreadId) onOpenThread?.(workerThreadId);
+      }}
+    >
+      {Icon}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate" title={item.title}>
+          {item.title}
+        </span>
+        {reason ? (
+          <span className="block text-hub-sm font-normal text-pretty wrap-anywhere text-hub-ink-2">
+            {reason}
+          </span>
+        ) : null}
+      </span>
+      {resolved ? (
+        <span className="sr-only">{t("workspace:hubStateResolved")}</span>
+      ) : item.state === "completed" ? (
+        <span className="sr-only">{t("workspace:hubWorkState_completed")}</span>
       ) : (
-        <div className={ROW_CLASS_NAME}>{content}</div>
+        <HubWorkState state={item.state} />
       )}
-      {reason ? (
-        <p className="px-2 pb-1 text-ui-xs leading-4 text-pretty wrap-anywhere text-muted-foreground">
-          {reason}
-        </p>
-      ) : null}
-    </div>
+    </MenuItem>
   );
 }
 
 export function HubWorkItemRows({
   items,
+  placement,
   onOpenThread,
 }: {
   readonly items: readonly HubWorkItem[];
+  readonly placement: HubWorkLinePlacement;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(() => items.some((item) => LIVE_STATES.has(item.state)));
   if (items.length === 1) {
-    return <HubWorkItemRow item={items[0]!} onOpenThread={onOpenThread} />;
+    return <HubWorkItemRow item={items[0]!} placement={placement} onOpenThread={onOpenThread} />;
   }
-  const count = (...states: HubWorkItem["state"][]) =>
-    items.filter((item) => states.includes(item.state)).length;
+  const count = (state: HubWorkItem["state"]) =>
+    items.filter((item) => item.state === state).length;
   const waiting = count("waiting");
   const failed = count("failed");
-  const summaryParts: ReadonlyArray<{
-    readonly key: string;
-    readonly text: string;
-    readonly textClass: string;
-  }> = [
-    ...(waiting > 0
-      ? [
-          {
-            key: "waiting",
-            text: t("workspace:hubThreadsWaiting", { count: waiting }),
-            textClass: "text-status-waiting",
-          },
-        ]
-      : []),
-    ...(failed > 0
-      ? [
-          {
-            key: "failed",
-            text: t("workspace:hubThreadsFailed", { count: failed }),
-            textClass: "text-status-failure",
-          },
-        ]
-      : []),
-  ];
   return (
-    <div className="w-full min-w-0">
-      <button
-        type="button"
-        aria-expanded={open}
-        className={cn(ROW_CLASS_NAME, ROW_BUTTON_CLASS_NAME, "items-center justify-between")}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
-          <span className="font-medium text-foreground/85 tabular-nums">
+    <div className="hub-work-line">
+      <HubThreadCurve placement={placement} />
+      <Menu>
+        <MenuTrigger render={<button type="button" className="hub-work-line__link hub-focus" />}>
+          <CentralIcon name="chat-bubbles" className="size-3.5 shrink-0" />
+          <span className="tabular-nums">
             {t("workspace:hubThreadCount", { count: items.length })}
           </span>
-          {!open
-            ? summaryParts.map((part) => (
-                <span
-                  key={part.key}
-                  className={cn("text-ui-xs font-medium tabular-nums", part.textClass)}
-                >
-                  {part.text}
-                </span>
-              ))
-            : null}
-        </span>
-        <span className="flex h-5 shrink-0 items-center text-muted-foreground">
-          <DisclosureChevron open={open} className="size-3.5" />
-        </span>
-      </button>
-      <DisclosureRegion open={open}>
-        <div className="ms-2 mt-0.5 flex flex-col gap-0.5 border-s border-[color:var(--app-surface-divider)] ps-2">
+          {waiting > 0 ? <span>{t("workspace:hubThreadsWaiting", { count: waiting })}</span> : null}
+          {failed > 0 ? <span>{t("workspace:hubThreadsFailed", { count: failed })}</span> : null}
+        </MenuTrigger>
+        <HubMenuPopup align="start" className="w-auto">
           {items.map((item) => (
-            <HubWorkItemRow key={item.id} item={item} onOpenThread={onOpenThread} />
+            <HubThreadMenuRow key={item.id} item={item} onOpenThread={onOpenThread} />
           ))}
-        </div>
-      </DisclosureRegion>
+        </HubMenuPopup>
+      </Menu>
     </div>
   );
 }

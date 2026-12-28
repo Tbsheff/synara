@@ -1,10 +1,11 @@
 import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 
-import { Button } from "~/components/ui/button";
+import { HUB_PRIMARY_BUTTON_CLASS, HUB_SECONDARY_BUTTON_CLASS } from "~/components/hub/hubStyles";
 import { DisclosureRegion } from "~/components/ui/DisclosureRegion";
 import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
 import { CircleAlertIcon } from "~/lib/icons";
+import { cn } from "~/lib/utils";
 
 export interface HubTextAutosave {
   readonly edited: boolean;
@@ -38,6 +39,7 @@ function submitsTextField(event: KeyboardEvent<HTMLElement>): boolean {
 export function GroupTextFieldFrame(props: {
   readonly control: HubTextFieldControl;
   readonly className?: string;
+  readonly actionsClassName?: string;
   readonly children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -49,7 +51,7 @@ export function GroupTextFieldFrame(props: {
     <div
       className={props.className}
       onBlur={(event) => {
-        if (edited && !saving && focusLeft(event)) autosave.saveOnLeave();
+        if (edited && focusLeft(event)) autosave.saveOnLeave();
       }}
       onKeyDown={(event) => {
         if (!edited || !submitsTextField(event)) return;
@@ -62,7 +64,7 @@ export function GroupTextFieldFrame(props: {
         <div className="space-y-2 pt-2">
           {alertMessage ? (
             <p
-              className="flex items-start gap-1.5 text-ui-sm text-destructive text-pretty"
+              className="flex items-start gap-1.5 text-hub-sm text-hub-danger text-pretty"
               role="alert"
             >
               <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -70,22 +72,26 @@ export function GroupTextFieldFrame(props: {
             </p>
           ) : null}
           <div
-            className="flex flex-wrap items-center gap-2"
+            className={cn("flex flex-wrap items-center gap-2", props.actionsClassName)}
             onPointerDown={(event) => event.preventDefault()}
           >
-            <Button type="button" size="xs" disabled={saving} onClick={autosave.save}>
+            <button
+              type="button"
+              className={HUB_PRIMARY_BUTTON_CLASS}
+              disabled={saving}
+              onClick={autosave.save}
+            >
               {saving ? <Spinner className="size-3" aria-hidden /> : null}
               {saving ? t("common:saving") : t("workspace:scripts_saveChanges")}
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              size="xs"
-              variant="ghost"
+              className={HUB_SECONDARY_BUTTON_CLASS}
               disabled={saving}
               onClick={autosave.discard}
             >
               {t("workspace:hubTextDiscard")}
-            </Button>
+            </button>
           </div>
         </div>
       </DisclosureRegion>

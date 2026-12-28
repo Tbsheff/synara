@@ -1,0 +1,103 @@
+.hub-list-card {
+  background: var(--hub-fill);
+}
+.hub-list-card:hover {
+  background: var(--hub-fill-hover);
+}
+.hub-list-card:has(> * .hub-list-open:active) {
+  background: var(--hub-fill-active);
+}
+.hub-list-open {
+  outline: none;
+}
+.hub-list-open::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  content: "";
+}
+.hub-list-open:focus-visible::after {
+  box-shadow:
+    inset 0 0 0 1px var(--hub-dialog),
+    0 0 0 1px var(--hub-accent);
+}
+
+.hub-field:focus-within,
+textarea.hub-field:focus,
+input.hub-field:focus {
+  box-shadow: 0 0 0 1px var(--hub-accent);
+}
+.hub-field:has(button:focus-visible) {
+  box-shadow: none;
+}
+.hub-field:is(input, textarea),
+.hub-field input {
+  font-family: inherit;
+}
+.hub-field input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hub-menu.hub-menu.hub-check-menu
+  :is([data-slot="menu-radio-item"], [data-slot="menu-checkbox-item"]) {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  padding-inline-end: 50px;
+}
+.hub-menu.hub-menu.hub-check-menu
+  :is([data-slot="menu-radio-item"], [data-slot="menu-checkbox-item"])
+  svg {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 6px;
+  width: 20px;
+  height: 20px;
+  color: var(--hub-accent);
+}
+
+.hub-menu.hub-menu.hub-icon-menu [data-slot="menu-item"] > :is(svg, [data-slot="central-icon"]) {
+  width: 20px;
+  height: 20px;
+  margin-inline: -2px 0;
+  stroke-width: 1.75;
+  opacity: 1;
+}
+
+.hub-dialog.hub-dialog.hub-new-dialog {
+  background: var(--hub-popup);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 8%),
+    0 4px 8px rgb(0 0 0 / 8%),
+    0 12px 28px -2px rgb(0 0 0 / 8%);
+  transition:
+    opacity 200ms cubic-bezier(0.1, 1.18, 0, 1),
+    scale 200ms cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+.dark .hub-dialog.hub-dialog.hub-new-dialog {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 4%),
+    0 4px 8px rgb(0 0 0 / 8%),
+    0 12px 28px -2px rgb(0 0 0 / 24%);
+}
+.hub-dialog.hub-dialog.hub-new-dialog[data-ending-style] {
+  transition-timing-function: cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+.hub-new-dialog-scrim[data-slot="dialog-backdrop"] {
+  background: var(--hub-scrim);
+  transition: opacity 200ms cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+
+.hub-context-card {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 8%);
+}
+.dark .hub-context-card {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 4%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-dialog.hub-dialog.hub-new-dialog,
+  .hub-new-dialog-scrim[data-slot="dialog-backdrop"] {
+    transition: none;
+  }
+}

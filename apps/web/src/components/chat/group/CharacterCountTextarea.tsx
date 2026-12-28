@@ -1,44 +1,37 @@
 import type { ComponentProps } from "react";
 
-import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 
 import { formatCharacterCount } from "./groupSettingsDialog.logic";
 
 export function CharacterCountTextarea({
   maxChars,
-  helper,
   className,
   ...props
-}: ComponentProps<typeof Textarea> & {
+}: ComponentProps<"textarea"> & {
   readonly maxChars: number;
-  readonly helper?: string;
 }) {
   const value = typeof props.value === "string" ? props.value : "";
   const overLimit = value.length > maxChars;
   return (
-    <div className="space-y-1.5">
-      <Textarea
+    <div className="flex flex-col gap-3">
+      <textarea
         aria-invalid={overLimit || undefined}
         maxLength={maxChars}
-        className={cn("w-full border-[color:var(--color-border)]", className)}
+        className={cn(
+          "hub-focus block h-24 min-h-24 w-full resize-y rounded-[8px] bg-hub-field px-3 py-2 text-hub text-hub-ink outline-none placeholder:text-hub-ink-3 hover:bg-hub-field-hover disabled:opacity-60",
+          className,
+        )}
         {...props}
       />
-      <div className="flex items-start justify-between gap-3">
-        {helper ? (
-          <p className="text-ui-xs text-muted-foreground text-pretty">{helper}</p>
-        ) : (
-          <span />
+      <p
+        className={cn(
+          "flex h-7 items-center justify-end text-hub-sm tabular-nums",
+          overLimit ? "text-hub-danger" : "text-hub-ink-2",
         )}
-        <p
-          className={cn(
-            "shrink-0 text-ui-xs tabular-nums",
-            overLimit ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
-          {formatCharacterCount(value, maxChars)}
-        </p>
-      </div>
+      >
+        {formatCharacterCount(value, maxChars)}
+      </p>
     </div>
   );
 }

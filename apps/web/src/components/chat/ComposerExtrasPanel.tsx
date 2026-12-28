@@ -14,9 +14,10 @@ import {
   GoalIcon,
   ListTodoIcon,
   PaperclipIcon,
+  TerminalIcon,
   WindowIcon,
 } from "~/lib/icons";
-import { cn } from "~/lib/utils";
+import { cn, isMacNavigatorPlatform } from "~/lib/utils";
 import {
   COMPOSER_MENU_PANEL_GLYPH_CLASS_NAME,
   ComposerMenuPanel,
@@ -38,6 +39,7 @@ const ROW_PLAN = "extras:mode:plan";
 const ROW_DEBUG = "extras:mode:debug";
 const ROW_FAST = "extras:fast";
 const ROW_BACK = "extras:back";
+const ROW_SLASH = "extras:slash";
 const WINDOW_ROW_PREFIX = "extras:window:";
 
 const CHECK = <CheckIcon className="size-3.5 text-muted-foreground" />;
@@ -65,6 +67,8 @@ export function ComposerExtrasPanel(props: {
   onInsertGoal: () => void;
   onClose: () => void;
   panelId: string;
+  appearance?: "default" | "hub";
+  onInsertSlash?: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -78,6 +82,7 @@ export function ComposerExtrasPanel(props: {
     open: true,
     ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
   });
+  const hub = props.appearance === "hub";
   const firstWindow = appSnap.windows?.[0] ?? null;
   // An app can put untitled auxiliary windows above its document; match by the first app's bundle id, never by app name.
   const frontmostWindow =
@@ -115,13 +120,31 @@ export function ComposerExtrasPanel(props: {
       : [
           {
             id: "add",
-            label: t("workspace:models_add"),
+            label: hub ? null : t("workspace:models_add"),
             rows: [
               {
                 id: ROW_FILES,
                 icon: <PaperclipIcon className={GLYPH} />,
-                title: t("chat:filesAndFolders"),
+                title: hub ? t("workspace:hubComposerAddFiles") : t("chat:filesAndFolders"),
+                ...(hub
+                  ? {
+                      trailing: (
+                        <kbd className="font-sans">
+                          {isMacNavigatorPlatform() ? "⌘U" : "Ctrl+U"}
+                        </kbd>
+                      ),
+                    }
+                  : {}),
               },
+              ...(hub && props.onInsertSlash
+                ? [
+                    {
+                      id: ROW_SLASH,
+                      icon: <TerminalIcon className={GLYPH} />,
+                      title: t("workspace:hubComposerSlashCommands"),
+                    },
+                  ]
+                : []),
               ...(appSnap.available
                 ? [
                     frontmostWindow
@@ -217,6 +240,11 @@ export function ComposerExtrasPanel(props: {
     }
     if (rowId === ROW_BACK) {
       goBack();
+      return;
+    }
+    if (rowId === ROW_SLASH) {
+      props.onClose();
+      props.onInsertSlash?.();
       return;
     }
     if (rowId === ROW_GOAL) {
@@ -342,7 +370,16 @@ export function ComposerExtrasPanel(props: {
         onChange={handleFileInputChange}
       />
       <ComposerMenuPanel
-        groups={groups}
+        groups={
+          hub
+            ? groups.map((group) => ({
+                ...group,
+                rows: group.rows.map((row) =>
+                  row.id.startsWith(WINDOW_ROW_PREFIX) ? row : { ...row, secondary: null },
+                ),
+              }))
+            : groups
+        }
         activeRowId={highlightedRowId}
         onHighlightRow={setActiveRowId}
         onSelectRow={selectRow}

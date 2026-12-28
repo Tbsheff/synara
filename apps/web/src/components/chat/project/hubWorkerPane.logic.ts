@@ -23,11 +23,42 @@ import {
 } from "./groupOverview.logic";
 import { resolveHubThreadStatusBadge } from "./hubThreads.logic";
 
-export const HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX = 860;
+export const HUB_WORKER_PANE_MIN_WIDTH_PX = 280;
+export const HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX = 320;
+export const HUB_WORKER_SIDE_BY_SIDE_MIN_WIDTH_PX =
+  HUB_WORKER_PANE_MIN_WIDTH_PX + HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX;
 export const HUB_WORKER_FULL_WIDTH_PX = 540;
-export const HUB_WORKER_PANE_MIN_WIDTH_PX = 360;
-export const HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX = 360;
-export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 480;
+export const HUB_WORKER_PANE_DEFAULT_WIDTH_PX = 461;
+export const HUB_PANE_DEFAULT_WIDTH_RATIO = 0.4;
+export const HUB_PANE_RATIO_STORAGE_KEY = "hub_right_pane_ratio";
+export const HUB_PANE_LIST_WIDTH_PX = 360;
+const HUB_PANE_KEY_STEP_PX = 24;
+const HUB_PANE_KEY_LARGE_STEP_PX = 120;
+
+export function resolveHubPaneKeyboardWidth(input: {
+  readonly key: string;
+  readonly shiftKey: boolean;
+  readonly widthPx: number;
+  readonly minWidthPx: number;
+  readonly maxWidthPx: number;
+  readonly halfWidthPx: number;
+}): number | null {
+  const step = input.shiftKey ? HUB_PANE_KEY_LARGE_STEP_PX : HUB_PANE_KEY_STEP_PX;
+  const requested =
+    input.key === "ArrowLeft"
+      ? input.widthPx + step
+      : input.key === "ArrowRight"
+        ? input.widthPx - step
+        : input.key === "Home"
+          ? input.maxWidthPx
+          : input.key === "End"
+            ? input.minWidthPx
+            : input.key === "Enter"
+              ? input.halfWidthPx
+              : null;
+  if (requested === null) return null;
+  return Math.round(Math.max(input.minWidthPx, Math.min(input.maxWidthPx, requested)));
+}
 
 export type HubWorkerFit = "side-by-side" | "overlay" | "full";
 
@@ -270,7 +301,7 @@ export function resolveHubWorkerSwitchGroups(input: {
   return groups;
 }
 
-export type HubWorkerEscapeAction = "none" | "unzoom" | "close";
+export type HubWorkerEscapeAction = "none" | "unzoom" | "back" | "close";
 
 export function resolveHubWorkerEscapeAction(input: {
   readonly key: string;
@@ -285,6 +316,7 @@ export function resolveHubWorkerEscapeAction(input: {
   readonly terminalFocused: boolean;
   readonly fit?: HubWorkerFit | undefined;
   readonly zoomed?: boolean | undefined;
+  readonly focused?: boolean | undefined;
 }): HubWorkerEscapeAction {
   if (input.key !== "Escape") {
     return "none";
@@ -307,7 +339,7 @@ export function resolveHubWorkerEscapeAction(input: {
     return "unzoom";
   }
   if (input.fit === "side-by-side") {
-    return "none";
+    return input.focused ? "back" : "none";
   }
   return "close";
 }
@@ -375,9 +407,6 @@ export function resolveHubWorkerComposerPlaceholderKey(
   if (statusKind === "resolved") {
     return "workspace:hubReplyToReopenThread";
   }
-  if (statusKind === "working") {
-    return "chat:placeholder_followUp";
-  }
   return "workspace:hubReplyInThread";
 }
 
@@ -396,4 +425,16 @@ export function shouldCloseHubWorkerOnEscape(input: {
   readonly zoomed?: boolean | undefined;
 }): boolean {
   return resolveHubWorkerEscapeAction(input) === "close";
+}
+
+export function resolveAdjacentHubThreadIds(input: {
+  readonly orderedThreadIds: readonly ThreadId[];
+  readonly threadId: ThreadId;
+}): { readonly previousThreadId: ThreadId | null; readonly nextThreadId: ThreadId | null } {
+  const index = input.orderedThreadIds.indexOf(input.threadId);
+  if (index < 0) return { previousThreadId: null, nextThreadId: null };
+  return {
+    previousThreadId: input.orderedThreadIds[index - 1] ?? null,
+    nextThreadId: input.orderedThreadIds[index + 1] ?? null,
+  };
 }

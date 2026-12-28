@@ -1,14 +1,14 @@
 import type { HubSetupRecommendations, MessageId, ProjectId } from "@synara/contracts";
 import { type ReactNode, useContext, useId, useRef, useState } from "react";
 
-import { Button } from "~/components/ui/button";
+import { HUB_PRIMARY_BUTTON_CLASS } from "~/components/hub/hubStyles";
+import "~/components/hub/hubConversation.css";
 import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { useTranslation } from "~/i18n";
 import { CheckIcon } from "~/lib/icons";
 import { settleAfter } from "~/lib/settle";
-import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { HubConversationContext } from "./hubConversationContext";
@@ -140,20 +140,16 @@ export function HubSetupCard({
   return (
     <section
       aria-label={t("workspace:hubSetupRecommendations")}
-      className="my-3 min-w-0 max-w-[36rem] border-y border-[var(--app-surface-divider)] py-1"
+      className="hub-chat-card"
       data-scroll-anchor-ignore
     >
-      <header className="px-1 py-2.5">
-        <h3 className="text-ui font-medium leading-snug text-foreground">
+      <header className="hub-chat-card__header" data-stacked>
+        <h3>
           {requested ? t("workspace:hubSetupUpdated") : t("workspace:hubSetupRecommendations")}
         </h3>
-        {requested ? null : (
-          <p className="mt-0.5 text-ui-sm leading-5 text-pretty text-muted-foreground">
-            {t("workspace:hubSetupRecommendationsDetail")}
-          </p>
-        )}
+        {requested ? null : <p>{t("workspace:hubSetupRecommendationsDetail")}</p>}
       </header>
-      <div className="space-y-5 px-1 py-2.5">
+      <div>
         {repositories.length > 0 ? (
           <SetupGroup title={t("workspace:hubSetupRepositories")}>
             {repositories.map(({ projectId, project, linked, reason }) => (
@@ -200,16 +196,16 @@ export function HubSetupCard({
         ) : null}
       </div>
       {requested ? null : (
-        <footer className="flex items-center justify-between gap-2 px-1 py-2.5">
-          <Button
-            size="sm"
-            className="transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
+        <footer className="hub-chat-card__footer">
+          <button
+            type="button"
+            className={HUB_PRIMARY_BUTTON_CLASS}
             disabled={locked || nothingChosen}
             onClick={() => void update()}
           >
             {updating ? <LiveStatusSpinner className="size-3.5 shrink-0" /> : null}
             {updating ? t("workspace:hubUpdatingSetup") : t("workspace:hubUpdateSetup")}
-          </Button>
+          </button>
         </footer>
       )}
     </section>
@@ -219,8 +215,8 @@ export function HubSetupCard({
 function SetupGroup({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <h4 className="pb-2 text-ui-xs font-medium text-muted-foreground">{title}</h4>
-      <div className="space-y-2.5">{children}</div>
+      <h4>{title}</h4>
+      {children}
     </div>
   );
 }
@@ -246,38 +242,24 @@ function SetupRow({
 }) {
   const titleId = useId();
   return (
-    <div className="flex min-w-0 items-start justify-between gap-3">
-      <div className="min-w-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span
-            id={titleId}
-            className={cn(
-              "min-w-0 text-ui leading-5 wrap-anywhere",
-              muted ? "font-normal text-muted-foreground" : "font-medium text-foreground",
-            )}
-          >
+    <div className="hub-chat-card__row">
+      <div className="min-w-0 flex-1">
+        <div className="hub-chat-card__title" data-muted={muted || undefined}>
+          <span id={titleId} className="min-w-0 wrap-anywhere">
             {title}
           </span>
-          {meta ? (
-            <span className="text-ui-xs leading-4 wrap-anywhere text-muted-foreground">{meta}</span>
-          ) : null}
+          {meta ? <span className="hub-chat-card__meta">{meta}</span> : null}
         </div>
-        {detail ? (
-          <p className="mt-0.5 text-ui-sm leading-5 text-pretty wrap-anywhere text-muted-foreground">
-            {detail}
-          </p>
-        ) : null}
+        {detail ? <p>{detail}</p> : null}
       </div>
       {status ? (
-        <span className="inline-flex min-h-5 shrink-0 items-center gap-1 whitespace-nowrap text-ui-xs font-medium text-muted-foreground">
-          {status.applied ? (
-            <CheckIcon aria-hidden className="size-3 shrink-0 text-status-success" />
-          ) : null}
+        <span className="hub-chat-card__status gap-1">
+          {status.applied ? <CheckIcon aria-hidden className="size-4 shrink-0" /> : null}
           <span>{status.label}</span>
         </span>
       ) : (
         <Switch
-          className="mt-0.5"
+          className="hub-switch"
           aria-labelledby={titleId}
           checked={checked}
           disabled={disabled}

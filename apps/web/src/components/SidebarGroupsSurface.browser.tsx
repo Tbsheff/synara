@@ -283,7 +283,9 @@ describe("SidebarGroupsSurface", () => {
       await page
         .getByRole("textbox", { name: "What do you want to work on?" })
         .fill("Ship the guide");
-      await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
+      await page.getByRole("button", { name: "Add context", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Add instructions" }).click();
+      await page.getByRole("textbox", { name: "Instructions" }).fill("Keep it short");
       await page.getByRole("button", { name: "Create hub" }).click();
       if (retry) {
         await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));

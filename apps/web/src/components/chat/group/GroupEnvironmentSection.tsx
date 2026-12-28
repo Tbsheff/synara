@@ -1,32 +1,53 @@
 import type { ProjectId } from "@synara/contracts";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { Project } from "~/types";
-import {
-  SettingsEmptyState,
-  SettingsListRow,
-  SettingsRow,
-  SettingsSectionShell,
-} from "~/components/settings/SettingsPanelPrimitives";
-import { SettingsSegmentedControl } from "~/components/settings/SettingControls";
-import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
+import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
+import { HUB_FIELD_CLASS, HUB_SECONDARY_BUTTON_CLASS } from "~/components/hub/hubStyles";
+import { abbreviateHomePath } from "~/components/sidebarHoverCardAnchors";
+import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
-import { abbreviateHomePath } from "~/components/sidebarHoverCardAnchors";
-import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
-import { FolderOpenIcon } from "~/lib/icons";
-import { getNavigatorPlatform } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 import { getRevealInFolderLabel } from "~/lib/fileReferenceContextMenu";
+import { AddPlusIcon, FolderOpenIcon, GitBranchIcon, XIcon } from "~/lib/icons";
 import { revealFolderInShell } from "~/lib/revealFolder";
+import { cn, getNavigatorPlatform } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import { useWorkspacePathsStore } from "~/workspacePathsStore";
 
-import { GroupLinkProjectDialog } from "./GroupLinkProjectDialog";
+import { GroupLinkProjectPopover } from "./GroupLinkProjectDialog";
+import { HubSelect, HubSettingsHeading } from "./HubSettingsRow";
 import { GroupTextFieldFrame, type HubTextFieldControl } from "./GroupTextFieldFrame";
 import type { GroupSettingsDraft } from "./groupSettingsDialog.logic";
-import { useTranslation } from "~/i18n";
+
+const CARD_CLASS = "rounded-[12px] border border-hub-line px-4 py-2";
+const NOTE_CLASS = "text-hub-sm leading-[17px] text-hub-ink-2";
+const ICON_BUTTON_CLASS =
+  "hub-focus flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-hub-ink outline-none hover:bg-hub-ghost";
+
+function CardRow(props: {
+  readonly label: ReactNode;
+  readonly description?: ReactNode;
+  readonly children?: ReactNode;
+  readonly below?: ReactNode;
+}) {
+  return (
+    <div className="border-b border-hub-line py-2 last:border-b-0">
+      <div className="flex min-h-8 items-center gap-7">
+        <div className="min-w-0 flex-1">
+          <div className="text-hub text-hub-ink">{props.label}</div>
+          {props.description ? (
+            <div className={cn(NOTE_CLASS, "break-all")}>{props.description}</div>
+          ) : null}
+        </div>
+        {props.children ? <div className="shrink-0">{props.children}</div> : null}
+      </div>
+      {props.below}
+    </div>
+  );
+}
 
 export function GroupEnvironmentSection(props: {
   readonly workspacePath: string;
@@ -43,7 +64,6 @@ export function GroupEnvironmentSection(props: {
   const projects = useStore((state) => state.projects);
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const [linkPickerOpen, setLinkPickerOpen] = useState(false);
-  const addRepoButtonRef = useRef<HTMLButtonElement>(null);
 
   const projectById = useMemo(
     () => new Map(projects.map((project) => [project.id, project] as const)),
@@ -59,9 +79,20 @@ export function GroupEnvironmentSection(props: {
   const canReveal =
     typeof window !== "undefined" && Boolean(window.desktopBridge) && props.workspacePath;
   const canPickFolder = typeof window !== "undefined" && Boolean(window.desktopBridge?.pickFolder);
+  const workerEnvironmentLabel = (value: GroupSettingsDraft["workerEnvironment"]) =>
+    value === "local" ? t("computer:worktreeMode_local") : t("common:worktreeMode_worktree");
 
-  const revealGroupFolder = () => {
-    revealFolderInShell({ path: props.workspacePath });
+  const linkProject = async (projectId: ProjectId) => {
+    const ok = await props.agent.linkProject(projectId);
+    if (!ok) {
+      toastManager.add({
+        type: "error",
+        title: t("workspace:unableToLinkRepository"),
+        description: props.agent.readError() ?? t("workspace:anUnknownErrorOccurred"),
+      });
+      return;
+    }
+    props.onSettingSaved?.();
   };
 
   const unlinkProject = async (linkedProjectId: ProjectId) => {
@@ -84,192 +115,197 @@ export function GroupEnvironmentSection(props: {
     if (path) onChange({ libraryPath: path });
   };
 
-  return (
-    <div className="space-y-6">
-      <SettingsSectionShell
-        title="workspace:linkedRepositories"
-        action={
-          <Button
-            ref={addRepoButtonRef}
-            size="xs"
-            variant="outline"
-            onClick={() => setLinkPickerOpen(true)}
-          >
-            {t("workspace:addRepository")}
-          </Button>
-        }
+  const repositoryRow = (id: ProjectId, name: string, detail: string | undefined) => (
+    <li key={id} className="flex min-h-10 items-center gap-3" title={detail}>
+      <GitBranchIcon className="size-4 shrink-0 text-hub-ink-2" aria-hidden />
+      <span className="min-w-0 flex-1 truncate text-hub text-hub-ink">{name}</span>
+      {detail === undefined ? (
+        <span className={NOTE_CLASS}>{t("workspace:thisProjectIsNoLongerAvailable")}</span>
+      ) : null}
+      <button
+        type="button"
+        className={ICON_BUTTON_CLASS}
+        aria-label={t("workspace:hubRemoveNamed", { name })}
+        onClick={() => void unlinkProject(id)}
       >
-        {linkedProjects.length === 0 && missingLinkedIds.length === 0 ? (
-          <SettingsEmptyState layout="status">
-            {t("workspace:noLinkedRepositories")}
-          </SettingsEmptyState>
-        ) : (
-          <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
-            {linkedProjects.map((project) => (
-              <SettingsListRow
-                key={project.id}
-                title={project.name}
-                description={abbreviateHomePath(project.cwd, homeDir)}
-                actions={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void unlinkProject(project.id)}
-                  >
-                    {t("workspace:edit_remove")}
-                  </Button>
-                }
-              />
-            ))}
-            {missingLinkedIds.map((id) => (
-              <SettingsListRow
-                key={id}
-                title={id}
-                description={t("workspace:thisProjectIsNoLongerAvailable")}
-                actions={
-                  <Button size="xs" variant="outline" onClick={() => void unlinkProject(id)}>
-                    {t("workspace:edit_remove")}
-                  </Button>
-                }
-              />
-            ))}
-          </div>
-        )}
-        <p className="mt-2 text-ui-sm text-muted-foreground">
-          {t("workspace:linkingAndUnlinkingApplyImmediately")}
-        </p>
-      </SettingsSectionShell>
+        <XIcon className="size-5" aria-hidden />
+      </button>
+    </li>
+  );
 
-      <SettingsSectionShell title="workspace:editor_workspaceLabel">
-        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
-          <SettingsRow
-            id="setting-hub-folder"
-            title="workspace:hubFolder"
-            description={
-              props.workspacePath
-                ? abbreviateHomePath(props.workspacePath, homeDir)
-                : "workspace:noFolderAssigned"
-            }
-            control={
-              canReveal ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={revealGroupFolder}
-                  aria-label={revealLabel}
-                >
-                  <FolderOpenIcon className="size-3.5" />
-                  {revealLabel}
-                </Button>
-              ) : undefined
-            }
-          />
-          <SettingsRow
+  return (
+    <div className="flex flex-col gap-10">
+      <section className="flex flex-col gap-3">
+        <HubSettingsHeading className="min-h-8 pt-0">
+          {t("workspace:editor_workspaceLabel")}
+        </HubSettingsHeading>
+        <div className={CARD_CLASS}>
+          <div
             id="setting-worker-environment"
-            title="workspace:workerEnvironment"
-            description="workspace:whereWorkerThreadsRunTheirTasks"
-            control={
-              <SettingsSegmentedControl
-                value={draft.workerEnvironment}
-                onValueChange={(value) => onChange({ workerEnvironment: value })}
-                options={[
-                  { value: "local", label: t("computer:worktreeMode_local") },
-                  { value: "worktree", label: t("common:worktreeMode_worktree") },
-                ]}
+            className="mb-3 border-b border-hub-line pt-1.5 pb-3"
+          >
+            <div className="flex min-h-8 items-center gap-7">
+              <span className="min-w-0 flex-1 text-hub text-hub-ink">
+                {t("workspace:workerEnvironment")}
+              </span>
+              <HubSelect
+                className="w-auto"
                 ariaLabel={t("workspace:workerEnvironment")}
-              />
-            }
-          />
+                value={draft.workerEnvironment}
+                onValueChange={(value) =>
+                  onChange({
+                    workerEnvironment: value as GroupSettingsDraft["workerEnvironment"],
+                  })
+                }
+                valueContent={workerEnvironmentLabel(draft.workerEnvironment)}
+              >
+                <SelectItem value="local">{workerEnvironmentLabel("local")}</SelectItem>
+                <SelectItem value="worktree">{workerEnvironmentLabel("worktree")}</SelectItem>
+              </HubSelect>
+            </div>
+            <p className={NOTE_CLASS}>{t("workspace:whereWorkerThreadsRunTheirTasks")}</p>
+          </div>
+          <div className="flex min-h-8 items-center gap-7">
+            <h4 className={cn(NOTE_CLASS, "min-w-0 flex-1 font-normal")}>
+              {t("workspace:linkedRepositories")}
+            </h4>
+            <GroupLinkProjectPopover
+              open={linkPickerOpen}
+              projects={projects}
+              linkedProjectIds={linkedProjectIds}
+              triggerClassName={cn(
+                HUB_SECONDARY_BUTTON_CLASS,
+                "gap-1 bg-transparent hover:bg-hub-ghost data-popup-open:bg-hub-ghost",
+              )}
+              triggerLabel={t("workspace:addRepository")}
+              trigger={
+                <>
+                  <AddPlusIcon className="-ml-1 size-5 shrink-0" aria-hidden />
+                  {t("workspace:hubAdd")}
+                </>
+              }
+              onOpenChange={setLinkPickerOpen}
+              onPick={(projectId) => {
+                setLinkPickerOpen(false);
+                void linkProject(projectId);
+              }}
+              onUnpick={(projectId) => {
+                setLinkPickerOpen(false);
+                void unlinkProject(projectId);
+              }}
+            />
+          </div>
+          {linkedProjectIds.length === 0 ? (
+            <p className={cn(NOTE_CLASS, "py-2")}>{t("workspace:noLinkedRepositories")}</p>
+          ) : (
+            <ul>
+              {linkedProjects.map((project) =>
+                repositoryRow(project.id, project.name, abbreviateHomePath(project.cwd, homeDir)),
+              )}
+              {missingLinkedIds.map((id) => repositoryRow(id, id, undefined))}
+            </ul>
+          )}
         </div>
-      </SettingsSectionShell>
+      </section>
 
-      <SettingsSectionShell title="workspace:libraryHosting">
-        <div className="divide-y divide-[var(--app-surface-divider)] border-t border-[var(--app-surface-divider)] [&>[data-slot=settings-row]]:px-0">
-          <SettingsRow
-            id="setting-location"
-            title="workspace:location"
+      <section id="setting-hub-folder" className="flex flex-col gap-3">
+        <HubSettingsHeading
+          className="min-h-8 pt-0"
+          action={
+            canReveal ? (
+              <button
+                type="button"
+                className={cn(HUB_SECONDARY_BUTTON_CLASS, "gap-1")}
+                onClick={() => revealFolderInShell({ path: props.workspacePath })}
+              >
+                <FolderOpenIcon className="-ml-1 size-4 shrink-0" aria-hidden />
+                {revealLabel}
+              </button>
+            ) : undefined
+          }
+        >
+          {t("workspace:hubFolder")}
+        </HubSettingsHeading>
+        <div className={CARD_CLASS}>
+          <p className={cn(NOTE_CLASS, "flex min-h-8 items-center break-all")}>
+            {props.workspacePath
+              ? abbreviateHomePath(props.workspacePath, homeDir)
+              : t("workspace:noFolderAssigned")}
+          </p>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <HubSettingsHeading className="min-h-8 pt-0">
+          {t("workspace:libraryHosting")}
+        </HubSettingsHeading>
+        <div id="setting-location" className={CARD_CLASS}>
+          <CardRow
+            label={t("workspace:location")}
             description={
               canPickFolder
                 ? draft.libraryPath
                   ? abbreviateHomePath(draft.libraryPath, homeDir)
-                  : "workspace:pathNotSet"
-                : "workspace:libraryAbsolutePath"
+                  : t("workspace:pathNotSet")
+                : t("workspace:libraryAbsolutePath")
             }
-            control={
-              canPickFolder ? (
-                <Button size="xs" variant="outline" onClick={() => void pickLibraryPath()}>
-                  {t("workspace:change")}
-                </Button>
-              ) : undefined
+            below={
+              canPickFolder ? null : (
+                <GroupTextFieldFrame control={libraryPath} className="mt-2">
+                  <input
+                    value={libraryPath.value}
+                    onChange={(event) => libraryPath.onChange(event.target.value)}
+                    placeholder={t("workspace:absolutePath")}
+                    aria-label={t("workspace:libraryLocation")}
+                    className={cn(HUB_FIELD_CLASS, "h-7 w-full px-2")}
+                  />
+                </GroupTextFieldFrame>
+              )
             }
           >
-            {canPickFolder ? null : (
-              <GroupTextFieldFrame control={libraryPath} className="mt-2">
-                <Input
-                  value={libraryPath.value}
-                  onChange={(event) => libraryPath.onChange(event.target.value)}
-                  placeholder={t("workspace:absolutePath")}
-                  aria-label={t("workspace:libraryLocation")}
-                />
-              </GroupTextFieldFrame>
-            )}
-          </SettingsRow>
-          <SettingsRow
-            id="setting-git-remote"
-            title="workspace:gitRemote"
-            description="workspace:remoteTheLibraryPushesTo"
-          >
-            <GroupTextFieldFrame control={libraryRemoteUrl} className="mt-2">
-              <Input
-                value={libraryRemoteUrl.value}
-                onChange={(event) => libraryRemoteUrl.onChange(event.target.value)}
-                placeholder="https://…"
-                aria-label={t("workspace:libraryGitRemote")}
-              />
-            </GroupTextFieldFrame>
-          </SettingsRow>
-          <SettingsRow
-            id="setting-push-on-change"
-            title="workspace:pushOnChange"
-            description="workspace:pushLibraryCommitsToTheRemoteAutomatically"
-            control={
+            {canPickFolder ? (
+              <button
+                type="button"
+                className={HUB_SECONDARY_BUTTON_CLASS}
+                onClick={() => void pickLibraryPath()}
+              >
+                {t("workspace:change")}
+              </button>
+            ) : undefined}
+          </CardRow>
+          <div id="setting-git-remote">
+            <CardRow
+              label={t("workspace:gitRemote")}
+              description={t("workspace:remoteTheLibraryPushesTo")}
+              below={
+                <GroupTextFieldFrame control={libraryRemoteUrl} className="mt-2">
+                  <input
+                    value={libraryRemoteUrl.value}
+                    onChange={(event) => libraryRemoteUrl.onChange(event.target.value)}
+                    placeholder="https://…"
+                    aria-label={t("workspace:libraryGitRemote")}
+                    className={cn(HUB_FIELD_CLASS, "h-7 w-full px-2")}
+                  />
+                </GroupTextFieldFrame>
+              }
+            />
+          </div>
+          <div id="setting-push-on-change" className="border-t border-hub-line">
+            <CardRow
+              label={t("workspace:pushOnChange")}
+              description={t("workspace:pushLibraryCommitsToTheRemoteAutomatically")}
+            >
               <Switch
+                className="hub-switch"
                 checked={draft.libraryPushOnChange}
                 onCheckedChange={(checked) => onChange({ libraryPushOnChange: Boolean(checked) })}
                 aria-label={t("workspace:pushOnChange")}
               />
-            }
-          />
-          <div className="py-2.5 text-ui-sm text-muted-foreground text-pretty">
-            {t("workspace:theLibraryIsAGitRepositoryEveryChangeIs")}
+            </CardRow>
           </div>
         </div>
-      </SettingsSectionShell>
-
-      <GroupLinkProjectDialog
-        open={linkPickerOpen}
-        projects={projects}
-        linkedProjectIds={linkedProjectIds}
-        onOpenChange={(open) => {
-          setLinkPickerOpen(open);
-          if (!open) requestAnimationFrame(() => addRepoButtonRef.current?.focus());
-        }}
-        onPick={(projectId) => {
-          setLinkPickerOpen(false);
-          requestAnimationFrame(() => addRepoButtonRef.current?.focus());
-          void props.agent.linkProject(projectId).then((ok) => {
-            if (!ok) {
-              toastManager.add({
-                type: "error",
-                title: t("workspace:unableToLinkRepository"),
-                description: props.agent.readError() ?? t("workspace:anUnknownErrorOccurred"),
-              });
-              return;
-            }
-            props.onSettingSaved?.();
-          });
-        }}
-      />
+        <p className={NOTE_CLASS}>{t("workspace:theLibraryIsAGitRepositoryEveryChangeIs")}</p>
+      </section>
     </div>
   );
 }

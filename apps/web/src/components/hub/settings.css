@@ -1,0 +1,10 @@
+.hub-settings-nav {
+  background: var(--hub-dialog);
+}
+.dark .hub-settings-nav {
+  background: rgb(25 25 25);
+}
+
+.hub-settings :is(input, textarea) {
+  font-family: var(--font-ui-family);
+}

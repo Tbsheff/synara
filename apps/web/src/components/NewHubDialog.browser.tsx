@@ -8,12 +8,19 @@ import { page, userEvent } from "vitest/browser";
 const harness = vi.hoisted(() => ({
   configure: vi.fn(),
   linkProject: vi.fn(),
+  moveThread: vi.fn(),
   dispatchCommand: vi.fn(),
   getShellSnapshot: vi.fn(),
 }));
 
 const api = {
-  projectAgent: { configure: harness.configure, linkProject: harness.linkProject },
+  projectAgent: {
+    configure: harness.configure,
+    linkProject: harness.linkProject,
+    listSummaries: async () => ({ summaries: [] }),
+    onEvent: () => () => {},
+  },
+  hubMove: { moveThread: harness.moveThread },
   orchestration: {
     dispatchCommand: harness.dispatchCommand,
     getShellSnapshot: harness.getShellSnapshot,
@@ -31,7 +38,7 @@ vi.mock("../nativeApi", () => ({
 
 import type { MovableChat } from "../lib/chatHubMove";
 import { useStore } from "../store";
-import type { Project } from "../types";
+import type { Project, SidebarThreadSummary } from "../types";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import { NewHubDialog } from "./NewHubDialog";
@@ -64,6 +71,7 @@ beforeEach(() => {
   });
   harness.configure.mockReset();
   harness.linkProject.mockReset();
+  harness.moveThread.mockReset();
   harness.dispatchCommand.mockReset();
   harness.getShellSnapshot.mockReset();
   harness.configure.mockImplementation(async ({ projectId }) => overview(projectId, []));
@@ -94,7 +102,7 @@ beforeEach(() => {
   };
 });
 
-function chooseFiles(label: "Add files" | "Add folder", files: readonly File[]) {
+function chooseFiles(label: "Upload files" | "Upload folder", files: readonly File[]) {
   const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
   const transfer = new DataTransfer();
   for (const file of files) transfer.items.add(file);
@@ -120,10 +128,10 @@ async function openFilledDialog(sourceChat?: MovableChat) {
       onCreated={onCreated}
     />,
   );
-  await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Atlas");
   await page.getByRole("button", { name: "Add context" }).click();
   await page.getByRole("menuitem", { name: "Add repository" }).click();
-  await page.getByRole("button", { name: "web-shop /repos/web-shop" }).click();
+  await page.getByRole("button", { name: "web-shop", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "Remove web-shop" })).toBeVisible();
   return { onCreated, onOpenChange };
 }
@@ -131,8 +139,8 @@ async function openFilledDialog(sourceChat?: MovableChat) {
 it("creates a hub with a repository, files and a folder", async () => {
   const { onCreated, onOpenChange } = await openFilledDialog();
   await page.getByRole("textbox", { name: /What do you want to work on/ }).fill("Ship it");
-  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add folder"]')!;
+  chooseFiles("Upload files", [new File(["goals"], "goals.txt")]);
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Upload folder"]')!;
   Object.defineProperty(input, "files", {
     configurable: true,
     value: [
@@ -166,7 +174,7 @@ it("creates a hub with a repository, files and a folder", async () => {
 
 it("refuses more files than the Library takes at a time and keeps the earlier choice", async () => {
   await openFilledDialog();
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add folder"]')!;
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Upload folder"]')!;
   Object.defineProperty(input, "files", {
     configurable: true,
     value: Array.from({ length: 1_001 }, (_, index) => folderFile(`big/${index}.txt`, "")),
@@ -177,7 +185,7 @@ it("refuses more files than the Library takes at a time and keeps the earlier ch
     .toHaveTextContent("You picked 1,001 files. Add up to 1,000 at a time.");
   expect(page.getByText("big/0.txt").elements()).toHaveLength(0);
 
-  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  chooseFiles("Upload files", [new File(["goals"], "goals.txt")]);
   await expect.element(page.getByText("goals.txt")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Remove web-shop" })).toBeVisible();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
@@ -198,7 +206,7 @@ it.each([
   ],
 ] as const)("%s", async (_name, megabytes, message, addsSmallFile) => {
   await openFilledDialog();
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Add files"]')!;
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Upload files"]')!;
   const large = megabytes.map((size, index) =>
     Object.defineProperty(new File([], `${index}.bin`), "size", { value: size * 1024 * 1024 }),
   );
@@ -215,7 +223,7 @@ it.each([
 it("keeps the hub when an upload fails and retries only that file", async () => {
   failingUploads.add("goals.txt");
   const { onCreated, onOpenChange } = await openFilledDialog();
-  chooseFiles("Add files", [new File(["goals"], "goals.txt"), new File(["plan"], "plan.txt")]);
+  chooseFiles("Upload files", [new File(["goals"], "goals.txt"), new File(["plan"], "plan.txt")]);
   await page.getByRole("button", { name: "Create hub" }).click();
 
   await expect.element(page.getByText("The disk is full.")).toBeVisible();
@@ -237,7 +245,7 @@ it("keeps the hub when an upload fails and retries only that file", async () => 
 it("uploads a different file that replaces an added one, and a hidden file picked by name", async () => {
   failingUploads.add("plan.txt");
   const { onCreated } = await openFilledDialog();
-  chooseFiles("Add files", [
+  chooseFiles("Upload files", [
     new File(["old"], "goals.txt"),
     new File(["plan"], "plan.txt"),
     new File(["rules"], ".editorconfig"),
@@ -246,7 +254,7 @@ it("uploads a different file that replaces an added one, and a hidden file picke
   await expect.element(page.getByText("The disk is full.")).toBeVisible();
 
   failingUploads.clear();
-  chooseFiles("Add files", [new File(["new"], "goals.txt")]);
+  chooseFiles("Upload files", [new File(["new"], "goals.txt")]);
   await page.getByRole("button", { name: "Retry" }).click();
 
   await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
@@ -266,7 +274,7 @@ it("still hands the chat over when the dialog is closed after a failed upload", 
     title: "Fix the cart",
     repository: null,
   });
-  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  chooseFiles("Upload files", [new File(["goals"], "goals.txt")]);
   await page.getByRole("button", { name: "Create hub" }).click();
   await expect.element(page.getByText("The disk is full.")).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -278,7 +286,7 @@ it("still hands the chat over when the dialog is closed after a failed upload", 
 it("stops when the user switches computers while the hub is set up", async () => {
   const { onCreated } = await openFilledDialog();
   const otherLink = vi.fn();
-  chooseFiles("Add files", [new File(["goals"], "goals.txt")]);
+  chooseFiles("Upload files", [new File(["goals"], "goals.txt")]);
   harness.configure.mockImplementationOnce(async ({ projectId }) => {
     currentApi = { ...api, projectAgent: { ...api.projectAgent, linkProject: otherLink } };
     return overview(projectId, []);
@@ -307,7 +315,7 @@ it("submits from a textarea with Ctrl+Enter for keyboard-only creation", async (
       onCreated={onCreated}
     />,
   );
-  await page.getByRole("textbox", { name: "Name" }).fill("Atlas");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Atlas");
   const goal = page.getByRole("textbox", { name: /What do you want to work on/ });
   await goal.fill("Ship fast");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
@@ -318,5 +326,76 @@ it("submits from a textarea with Ctrl+Enter for keyboard-only creation", async (
   );
   expect(harness.configure).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ goal: "Ship fast" }),
+  );
+});
+
+const chat = (id: string, title: string, extra: Partial<SidebarThreadSummary> = {}) =>
+  ({
+    id: ThreadId.makeUnsafe(id),
+    projectId: REPOSITORY_ID,
+    title,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null,
+    session: null,
+    latestTurn: null,
+    ...extra,
+  }) as unknown as SidebarThreadSummary;
+
+it("moves the picked chats into the new hub and keeps the hub when a move fails", async () => {
+  useStore.setState({
+    sidebarThreadSummaryById: {
+      [ThreadId.makeUnsafe("cart")]: chat("cart", "Fix the cart"),
+      [ThreadId.makeUnsafe("busy")]: chat("busy", "Busy chat", { hasPendingApprovals: true }),
+    },
+  });
+  harness.moveThread.mockRejectedValueOnce(new Error("The connection was lost."));
+  harness.moveThread.mockResolvedValue({ workerThreadId: ThreadId.makeUnsafe("moved") });
+  const { onCreated } = await openFilledDialog();
+  await page.getByRole("button", { name: "Add context" }).click();
+  await page.getByRole("menuitem", { name: "Add chats" }).click();
+  await expect
+    .element(page.getByRole("checkbox", { name: /Busy chat/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  await page.getByText("Fix the cart").click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Create hub" }).click();
+
+  await expect.element(page.getByText("The connection was lost.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open hub" })).toBeEnabled();
+  await page.getByRole("button", { name: "Retry" }).click();
+
+  await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(harness.configure).toHaveBeenCalledOnce();
+  expect(harness.moveThread.mock.calls.map(([input]) => input.sourceThreadId)).toEqual([
+    "cart",
+    "cart",
+  ]);
+});
+
+it("asks for a name instead of creating a hub without one, and sends the picked icon", async () => {
+  const onCreated = vi.fn();
+  await render(
+    <NewHubDialog
+      open
+      modelSelection={{ provider: "codex", model: "gpt-5-codex" }}
+      onOpenChange={vi.fn()}
+      onCreated={onCreated}
+    />,
+  );
+  await page.getByRole("button", { name: "Create hub" }).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Enter a name for the hub.");
+  await expect.element(page.getByRole("textbox", { name: "Name", exact: true })).toHaveFocus();
+  expect(harness.dispatchCommand).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("Atlas");
+  await page.getByRole("button", { name: "Customize hub icon and color" }).click();
+  await page.getByRole("radio", { name: "Star", exact: true }).click();
+  await page.getByRole("radio", { name: "Violet", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await page.getByRole("button", { name: "Create hub" }).click();
+  await vi.waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(harness.configure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ coordinatorIcon: "star", coordinatorColor: "violet" }),
   );
 });
