@@ -1,4 +1,4 @@
-import { formatRelativeTime } from "~/lib/relativeTime";
+import { formatRelativeTime, formatRelativeTimeAgo } from "~/lib/relativeTime";
 
 import {
   GROUP_THREAD_FAMILY_PRIORITY,
@@ -292,6 +292,12 @@ export function formatHubDate(iso: string, nowMs: number, locale?: string): stri
     day: "numeric",
     ...(date.getFullYear() === new Date(nowMs).getFullYear() ? {} : { year: "numeric" }),
   }).format(date);
+}
+
+export function formatHubThreadTimeAgo(iso: string, nowMs: number, locale?: string): string {
+  return nowMs - Date.parse(iso) < HUB_RELATIVE_TIME_LIMIT_MS
+    ? formatRelativeTimeAgo(iso, nowMs, locale)
+    : formatHubDate(iso, nowMs, locale);
 }
 
 export function formatHubThreadTime(iso: string, nowMs: number, locale?: string): string {

@@ -34,6 +34,7 @@ export interface HubThreadMenuProps {
   readonly onPrewarmThread: (threadId: ThreadId) => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFull: () => void;
+  readonly onOpenSplit?: (() => void) | undefined;
   readonly onOpenInNewWindow?: (() => void) | undefined;
   readonly onCopyLink: () => void;
   readonly onCopyThreadId: () => void;
@@ -172,6 +173,9 @@ export function HubThreadMenu(props: HubThreadMenuProps) {
           </MenuItem>
         ) : null}
         <MenuItem onClick={props.onOpenFull}>{t("workspace:hubThreadOpenFull")}</MenuItem>
+        {props.onOpenSplit ? (
+          <MenuItem onClick={props.onOpenSplit}>{t("workspace:openInSplitView")}</MenuItem>
+        ) : null}
         <MenuSub>
           <MenuSubTrigger>
             <span className="flex-1">{t("workspace:hubThreadShare")}</span>

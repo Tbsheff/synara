@@ -642,12 +642,6 @@ export function ProjectPanel({
               setTab("activity");
             }}
           >
-            {hideHeader ? (
-              <HubPanelBackHeader
-                title={t("workspace:hubScheduledTasks")}
-                onBack={() => setTab("activity")}
-              />
-            ) : null}
             <div className="mx-auto flex min-h-0 w-full max-w-[44rem] flex-1 flex-col overflow-y-auto">
               <GroupAutomationsSection
                 definitions={scopedAutomations}
@@ -756,14 +750,6 @@ export function ProjectPanel({
                     projectId={projectId}
                     items={queuedWorkItems}
                     onOpenThread={onOpenThread}
-                  />
-                ) : null
-              }
-              trailing={
-                hideHeader ? (
-                  <HubScheduledEntry
-                    count={scopedAutomations.length}
-                    onOpen={() => setTab("scheduled")}
                   />
                 ) : null
               }
@@ -1059,33 +1045,6 @@ function HubQueuedSection({
         })}
       </div>
     </HubThreadsSection>
-  );
-}
-
-function HubScheduledEntry({
-  count,
-  onOpen,
-}: {
-  readonly count: number;
-  readonly onOpen: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <button
-      type="button"
-      data-testid="hub-panel-scheduled-row"
-      onClick={onOpen}
-      className="hub-focus ms-[11px] mt-4 flex h-7 w-fit shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-[9px] text-hub font-hub-label text-hub-ink-2"
-    >
-      <span>{t("workspace:hubScheduledTasks")}</span>
-      {count > 0 ? (
-        <>
-          <span aria-hidden>·</span>
-          <span className="tabular-nums">{count}</span>
-        </>
-      ) : null}
-      <ChevronRightIcon className="-ms-0.5 size-3.5 rtl:-scale-x-100" aria-hidden />
-    </button>
   );
 }
 

@@ -899,23 +899,6 @@ describe("ProjectPanel polished sections", () => {
     harness.api.automation.list.mockResolvedValue({ definitions: [], runs: [] });
   });
 
-  it("reaches Scheduled tasks from a row when the dock owns the tab bar", async () => {
-    const queryClient = new QueryClient();
-    await render(
-      <QueryClientProvider client={queryClient}>
-        <div className="relative flex h-[600px] w-[420px] flex-col">
-          <ProjectPanel {...panelProps()} variant="pane" hideHeader />
-        </div>
-      </QueryClientProvider>,
-    );
-    await page.getByTestId("hub-panel-scheduled-row").click();
-    await expect
-      .element(page.getByText(/^Ask the coordinator to put recurring work on a schedule/))
-      .toBeVisible();
-    await page.getByRole("button", { name: "Back to threads" }).click();
-    await expect.element(page.getByTestId("hub-panel-scheduled-row")).toBeVisible();
-  });
-
   const artifact = (name: string, modifiedAt: string): LibraryEntry => ({
     name,
     relativePath: `Artifacts/thread-1/${name}`,

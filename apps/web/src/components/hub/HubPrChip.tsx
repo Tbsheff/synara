@@ -65,6 +65,23 @@ export function HubPrStateIcon({
   );
 }
 
+export function openHubPullRequest(
+  event: MouseEvent<HTMLAnchorElement>,
+  url: string,
+  onOpen?: (url: string) => void,
+) {
+  event.stopPropagation();
+  if (onOpen && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    event.preventDefault();
+    onOpen(url);
+    return;
+  }
+  const api = readNativeApi();
+  if (!api) return;
+  event.preventDefault();
+  void api.shell.openExternal(url);
+}
+
 export function HubPrChip({
   number,
   state,
@@ -120,18 +137,6 @@ export function HubPrChip({
       </span>
     );
   }
-  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.stopPropagation();
-    if (onOpen && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-      event.preventDefault();
-      onOpen(url);
-      return;
-    }
-    const api = readNativeApi();
-    if (!api) return;
-    event.preventDefault();
-    void api.shell.openExternal(url);
-  };
   return (
     <a
       href={url}
@@ -139,7 +144,7 @@ export function HubPrChip({
       rel="noreferrer"
       title={title}
       className={chipClassName}
-      onClick={handleClick}
+      onClick={(event) => openHubPullRequest(event, url, onOpen)}
     >
       {content}
     </a>

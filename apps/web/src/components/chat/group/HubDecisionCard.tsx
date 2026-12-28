@@ -115,6 +115,7 @@ function HubDecisionCard({
   const [questionIndex, setQuestionIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
+  const skippedQuestionIds = useRef(new Set<string>());
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const progress = derivePendingUserInputProgress(request.questions, draft, questionIndex);
   const { activeQuestion } = progress;
@@ -130,11 +131,21 @@ function HubDecisionCard({
     [activeQuestion?.id, submitting],
   );
 
-  const saveAnswer = (questionId: string, answer: PendingUserInputDraftAnswer) =>
+  const saveAnswer = (questionId: string, answer: PendingUserInputDraftAnswer) => {
+    skippedQuestionIds.current.delete(questionId);
     setAnswers((current) => ({
       ...current,
       [requestKey]: { ...current[requestKey], [questionId]: answer },
     }));
+  };
+
+  const sendUnskipped = async (latest: Record<string, PendingUserInputDraftAnswer>) => {
+    const resolved = buildPendingUserInputAnswers(
+      request.questions.filter((question) => !skippedQuestionIds.current.has(question.id)),
+      latest,
+    );
+    if (resolved) await send(resolved);
+  };
 
   const advance = async (override?: Record<string, PendingUserInputDraftAnswer>) => {
     if (inFlight.current) return;
@@ -145,8 +156,17 @@ function HubDecisionCard({
       setQuestionIndex(current.questionIndex + 1);
       return;
     }
-    const resolved = buildPendingUserInputAnswers(request.questions, latest);
-    if (resolved) await send(resolved);
+    await sendUnskipped(latest);
+  };
+
+  const skip = () => {
+    if (inFlight.current || !activeQuestion) return;
+    skippedQuestionIds.current.add(activeQuestion.id);
+    if (!progress.isLastQuestion) {
+      setQuestionIndex(progress.questionIndex + 1);
+      return;
+    }
+    void sendUnskipped(answersRef.current[requestKey] ?? NO_ANSWERS);
   };
 
   const send = async (resolved: ProviderUserInputAnswers) => {
@@ -319,7 +339,7 @@ function HubDecisionCard({
           disabled={submitting}
           onClick={(event) => {
             const isRepeatClick = event.detail > 1;
-            if (!isRepeatClick) void send({});
+            if (!isRepeatClick) skip();
           }}
         >
           {t("workspace:hubSkipQuestion")}

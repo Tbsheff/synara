@@ -283,7 +283,7 @@ export function HubCardMenu({
           />
           {coordinator?.latestTurn?.completedAt ? (
             <HubCardMenuItem
-              label={t("workspace:markUnread")}
+              label={t("workspace:hubMarkAsUnread")}
               shortcut="U"
               disabled={hasUnseenCompletion(coordinator)}
               onClick={() => markThreadUnread(coordinator.id)}

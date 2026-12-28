@@ -120,7 +120,7 @@ function HubIconPickerPanel({
           spellCheck={false}
           placeholder={t("workspace:searchIcons")}
           aria-label={t("workspace:searchIcons")}
-          className="h-full min-w-0 flex-1 bg-transparent [font-family:inherit] text-hub text-hub-ink outline-none select-text placeholder:text-hub-ink-3"
+          className="h-full min-w-0 flex-1 bg-transparent [font-family:inherit] text-hub text-hub-ink outline-none select-text placeholder:text-hub-ink-2"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onSearchKeyDown}
         />

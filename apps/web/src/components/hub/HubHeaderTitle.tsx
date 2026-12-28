@@ -30,7 +30,7 @@ export function HubHeaderTitle({
     );
   }
   return (
-    <h2 className="flex min-w-0 [-webkit-app-region:no-drag]">
+    <h2 className="-me-[7.5px] flex min-w-0 [-webkit-app-region:no-drag]">
       <HubTooltip label={t("workspace:rename")}>
         <button
           ref={titleRef}

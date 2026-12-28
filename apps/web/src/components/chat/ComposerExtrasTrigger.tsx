@@ -28,7 +28,7 @@ export function ComposerExtrasTrigger(props: {
         {...triggerProps}
         type="button"
         label={t("workspace:models_add")}
-        className={props.open ? "bg-hub-ghost" : undefined}
+        className={props.open ? "hub-composer-add-open" : undefined}
       >
         <AddPlusIcon aria-hidden="true" className="size-5!" />
       </HubIconButton>

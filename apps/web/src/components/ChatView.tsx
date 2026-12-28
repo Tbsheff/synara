@@ -7416,6 +7416,8 @@ const ChatView = memo(function ChatView({
     isHub: isHubComposer,
     isHubRow: isHubComposerRow,
     statusInBar: composerStatusInBar,
+    menuOpen: composerMenuOpen,
+    prompt,
   });
   const composerSection = shouldRenderChatPaneContent ? (
     <div

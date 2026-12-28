@@ -167,7 +167,7 @@ function HubPinButton({ hub }: { readonly hub: HubMenuProject }) {
         aria-pressed={pinned}
         className={cn(
           HUBS_PAGE_ICON_BUTTON_CLASS,
-          pinned ? "bg-hub-ghost" : REVEALED_ON_HOVER_CLASS,
+          pinned ? "bg-hub-ghost hover:bg-[var(--hub-pressed)]" : REVEALED_ON_HOVER_CLASS,
         )}
         onClick={togglePinned}
       >

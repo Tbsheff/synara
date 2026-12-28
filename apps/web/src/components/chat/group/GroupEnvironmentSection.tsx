@@ -175,7 +175,7 @@ export function GroupEnvironmentSection(props: {
               linkedProjectIds={linkedProjectIds}
               triggerClassName={cn(
                 HUB_SECONDARY_BUTTON_CLASS,
-                "gap-1 bg-transparent hover:bg-hub-ghost data-popup-open:bg-hub-ghost",
+                "gap-1 bg-transparent hover:bg-hub-ghost data-popup-open:bg-[var(--hub-pressed)]",
               )}
               triggerLabel={t("workspace:addRepository")}
               trigger={

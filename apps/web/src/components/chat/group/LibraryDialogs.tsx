@@ -120,7 +120,7 @@ export function LibraryInfoDialog({
             {info?.name}
           </DialogTitle>
           <HubIconButton label={t("common:app_close")} onClick={onClose}>
-            <XIcon />
+            <XIcon className="size-5!" />
           </HubIconButton>
         </div>
         <dl className="grid grid-cols-[minmax(58px,auto)_1fr] gap-x-7 gap-y-3 text-hub">

@@ -1,5 +1,6 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 
+import { t } from "~/i18n";
 import { cn } from "~/lib/utils";
 import type { ContextWindowMeter } from "../chat/ContextWindowMeter";
 import {
@@ -72,7 +73,10 @@ export function resolveComposerSurfaceAttributes(input: {
   readonly isHub: boolean;
   readonly isHubRow: boolean;
   readonly statusInBar: boolean;
+  readonly menuOpen: boolean;
+  readonly prompt: string;
 }) {
+  const showsFilterHint = input.isHub && input.menuOpen && input.prompt === "/";
   const tray = input.statusInBar || input.isHub ? undefined : "";
   return {
     form: {
@@ -83,7 +87,15 @@ export function resolveComposerSurfaceAttributes(input: {
       "data-composer-tray": tray,
       "data-hub-composer": input.isHub ? (input.isHubRow ? "row" : "block") : undefined,
     },
-    editor: { "data-hub-composer-editor": input.isHub ? "" : undefined },
+    editor: {
+      "data-hub-composer-editor": input.isHub ? "" : undefined,
+      "data-filter-hint": showsFilterHint ? "" : undefined,
+      style: showsFilterHint
+        ? ({
+            "--hub-filter-hint": JSON.stringify(t("workspace:hubComposerTypeToFilter")),
+          } as CSSProperties)
+        : undefined,
+    },
   };
 }
 

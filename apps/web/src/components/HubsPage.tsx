@@ -120,9 +120,9 @@ export function HubsPage({
       <RouteSurface>
         <div className="flex min-h-0 flex-1 flex-col bg-hub-bg">
           <RouteSurfaceHeader divider={false} />
-          <header className="shrink-0 overflow-hidden px-3 [scrollbar-gutter:stable_both-edges] md:px-8">
+          <header className="shrink-0 overflow-hidden px-3 [scrollbar-gutter:stable_both-edges] md:px-[22px]">
             <div className="mx-auto flex h-28 w-full max-w-[960px] items-center gap-4 pt-8 pb-12">
-              <h1 className="shrink-0 text-hub-xl font-medium text-hub-ink [font-family:ui-serif,Georgia,serif]">
+              <h1 className="shrink-0 text-hub-xl font-semibold text-hub-ink [font-family:ui-serif,Georgia,serif]">
                 {t("common:hubs")}
               </h1>
               {hubs.length > 0 ? (
@@ -155,7 +155,7 @@ export function HubsPage({
               ) : null}
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 [scrollbar-gutter:stable_both-edges] md:px-8">
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 [scrollbar-gutter:stable_both-edges] md:px-[22px]">
             <div className="mx-auto w-full max-w-[960px]">
               <p role="status" className="sr-only">
                 {trimmedQuery

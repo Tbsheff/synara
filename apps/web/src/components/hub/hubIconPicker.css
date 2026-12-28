@@ -28,12 +28,15 @@
   outline: none;
   corner-shape: round;
 }
+[data-hub-color="default"] .hub-icon-picker-cell {
+  color: var(--hub-ink);
+}
 .hub-icon-picker-cell > * {
   width: 16px;
   height: 16px;
 }
 .hub-icon-picker-cell[aria-checked="true"] {
-  background: color-mix(in srgb, var(--hub-tint) 10%, transparent);
+  background: var(--hub-selected);
 }
 .hub-icon-picker-cell:hover {
   background: var(--hub-selected);

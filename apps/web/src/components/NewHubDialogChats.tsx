@@ -20,6 +20,7 @@ import { Dialog, DialogPopup } from "./ui/dialog";
 interface NewHubDialogChatsProps {
   readonly open: boolean;
   readonly addedThreadIds: readonly ThreadId[];
+  readonly sourceThreadId: ThreadId | null;
   readonly onClose: () => void;
   readonly onAdd: (chats: readonly HubContextItem[]) => void;
 }
@@ -81,6 +82,7 @@ function useAddableChats(): AddableChat[] {
 
 function ChatPicker({
   addedThreadIds,
+  sourceThreadId,
   searchRef,
   onClose,
   onAdd,
@@ -89,8 +91,8 @@ function ChatPicker({
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<ReadonlySet<ThreadId>>(() => new Set());
   const [openedAtMs] = useState(() => Date.now());
-  const added = new Set(addedThreadIds);
-  const chats = useAddableChats().filter(({ thread }) => !added.has(thread.id));
+  const unavailable = new Set([...addedThreadIds, ...(sourceThreadId ? [sourceThreadId] : [])]);
+  const chats = useAddableChats().filter(({ thread }) => !unavailable.has(thread.id));
   const trimmedQuery = query.trim();
   const shown = chats.filter(({ thread }) =>
     thread.title.toLocaleLowerCase().includes(trimmedQuery.toLocaleLowerCase()),
@@ -113,7 +115,7 @@ function ChatPicker({
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <div className="h-72 shrink overflow-y-auto rounded-[12px] border border-hub-line p-1">
+        <div className="h-72 shrink overflow-y-auto rounded-[12px] border border-black/8 p-1 dark:border-white/4">
           {shown.length > 0 ? (
             shown.map(({ thread, running }) => (
               <label
@@ -121,7 +123,7 @@ function ChatPicker({
                 className="flex h-9 cursor-pointer items-center gap-3 rounded-[6px] px-2 hover:bg-hub-ghost has-[[data-disabled]]:cursor-default has-[[data-disabled]]:hover:bg-transparent"
               >
                 <Checkbox
-                  className="size-5 rounded-[5px] border-hub-ink-3 sm:size-5"
+                  className="size-5 rounded-[5px] border-[var(--hub-button-hover)] bg-transparent sm:size-5 dark:not-data-checked:bg-transparent"
                   checked={picked.has(thread.id) && !running}
                   disabled={running}
                   onCheckedChange={(checked) =>

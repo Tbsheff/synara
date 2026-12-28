@@ -1,3 +1,4 @@
+import type { ThreadId } from "@synara/contracts";
 import { useRef, useState, useId, type ChangeEvent, type ReactNode } from "react";
 
 import { useTranslation } from "~/i18n";
@@ -19,6 +20,7 @@ import { HUBS_PAGE_ICON_BUTTON_CLASS } from "./HubsPage.logic";
 import { NewHubDialogChats } from "./NewHubDialogChats";
 import { DialogClose, DialogTitle } from "./ui/dialog";
 import { Menu, MenuItem, MenuTrigger } from "./ui/menu";
+import { cn } from "~/lib/utils";
 
 const ITEM_ICONS = { repository: GitForkIcon, chat: ChatBubbleIcon, file: FileIcon } as const;
 
@@ -52,7 +54,9 @@ export function NewHubDialogContext({
   onAddFiles,
   onAddInstructions,
   onRemove,
+  sourceThreadId,
 }: {
+  readonly sourceThreadId: ThreadId | null;
   readonly items: readonly HubContextItem[];
   readonly failures: ReadonlyMap<string, string>;
   readonly disabled: boolean;
@@ -100,7 +104,10 @@ export function NewHubDialogContext({
               <MenuTrigger
                 ref={addButtonRef}
                 type="button"
-                className={HUBS_PAGE_ICON_BUTTON_CLASS}
+                className={cn(
+                  HUBS_PAGE_ICON_BUTTON_CLASS,
+                  picking === "repository" && "bg-hub-ghost",
+                )}
                 aria-label={t("workspace:hubAddContext")}
                 disabled={disabled}
               >
@@ -203,6 +210,7 @@ export function NewHubDialogContext({
       <NewHubDialogChats
         open={picking === "chats"}
         addedThreadIds={items.flatMap((item) => (item.kind === "chat" ? [item.threadId] : []))}
+        sourceThreadId={sourceThreadId}
         onClose={closePicker}
         onAdd={(chats) => {
           onAdd(chats);

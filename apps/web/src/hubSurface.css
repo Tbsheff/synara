@@ -21,6 +21,7 @@
   --hub-accent-hover: rgb(35 112 205);
   --hub-highlight: rgb(36 118 213);
   --hub-link: rgb(23 87 172);
+  --hub-info-ink: rgb(23 87 172);
   --hub-pr-open: rgb(30 158 60);
   --hub-pr-merged: rgb(142 107 217);
   --hub-review: rgb(0 108 16);
@@ -36,6 +37,14 @@
     0 0 0 1px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 6%), 0 2px 8px rgb(0 0 0 / 8%);
   --hub-tooltip-shadow: 0 1px 2px rgb(11 11 11 / 6%), 0 2px 8px rgb(11 11 11 / 8%);
   --hub-scrim: rgb(0 0 0 / 40%);
+  --hub-button: rgb(0 0 0 / 5%);
+  --hub-button-hover: rgb(0 0 0 / 10%);
+  --hub-pressed: rgb(0 0 0 / 15%);
+  --hub-focus-halo:
+    0 0 0 7px rgb(37 125 224 / 0.4%), 0 0 0 5.6px rgb(37 125 224 / 0.4%),
+    0 0 0 4.5px rgb(37 125 224 / 0.8%), 0 0 0 3.6px rgb(37 125 224 / 0.8%),
+    0 0 0 2.9px rgb(37 125 224 / 0.8%), 0 0 0 2.3px rgb(37 125 224 / 0.8%),
+    0 0 0 1.7px rgb(37 125 224 / 0.8%);
 }
 
 .dark {
@@ -58,6 +67,7 @@
   --hub-primary-hover: rgb(215 215 215);
   --hub-primary-ink: rgb(25 25 25);
   --hub-link: rgb(157 200 247);
+  --hub-info-ink: rgb(106 171 241);
   --hub-pr-open: rgb(50 215 75);
   --hub-pr-merged: rgb(183 150 255);
   --hub-review: rgb(83 197 86);
@@ -74,6 +84,13 @@
   --hub-tooltip-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 4%), 0 1px 2px rgb(11 11 11 / 6%), 0 2px 8px rgb(0 0 0 / 24%);
   --hub-scrim: rgb(0 0 0 / 50%);
+  --hub-button: rgb(255 255 255 / 15%);
+  --hub-button-hover: rgb(255 255 255 / 20%);
+  --hub-pressed: rgb(255 255 255 / 15%);
+  --hub-focus-halo:
+    0 0 0 7px rgb(23 87 172 / 2%), 0 0 0 5.6px rgb(23 87 172 / 2%), 0 0 0 4.5px rgb(23 87 172 / 4%),
+    0 0 0 3.6px rgb(23 87 172 / 4%), 0 0 0 2.9px rgb(23 87 172 / 4%),
+    0 0 0 2.3px rgb(23 87 172 / 4%), 0 0 0 1.7px rgb(23 87 172 / 4%);
 }
 
 [data-hub-color] {
@@ -134,7 +151,9 @@
 .hub-focus:focus-visible {
   outline: 1px solid var(--hub-accent);
   outline-offset: 0;
-  box-shadow: inset 0 0 0 1px var(--hub-dialog);
+  box-shadow:
+    inset 0 0 0 1px var(--hub-dialog),
+    var(--hub-focus-halo);
 }
 
 .hub-menu.hub-menu {
@@ -249,6 +268,9 @@
 .hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) {
   background: var(--hub-highlight);
   color: #fff;
+}
+.dark .hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 20%);
 }
 .hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) :is(svg, kbd, span) {
   color: inherit;

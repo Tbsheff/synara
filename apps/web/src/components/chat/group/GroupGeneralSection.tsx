@@ -40,7 +40,7 @@ export function GroupGeneralSection(props: {
     <div className="flex flex-col">
       <GroupTextFieldFrame control={props.name} actionsClassName="justify-end pb-2">
         <HubSettingsRow label={t("workspace:hubSettingsNameAndIcon")}>
-          <div className="flex h-7 w-[224px] items-center gap-2 rounded-[8px] bg-hub-field pe-3 focus-within:ring-1 focus-within:ring-hub-accent hover:bg-hub-field-hover">
+          <div className="flex h-7 w-[224px] items-center gap-2 rounded-[8px] bg-hub-field pe-3 focus-within:shadow-[0_0_0_1px_var(--hub-accent),var(--hub-focus-halo)] hover:bg-hub-field-hover">
             <span className="grid size-7 shrink-0 place-items-center">
               <HubIconPicker
                 iconKey={currentAppearance.iconKey}

@@ -113,10 +113,10 @@ export function GroupUsageSection(props: {
   );
   const tokenCells = (value: number | null) => (
     <>
-      <td className={`${BODY_CELL} text-right tabular-nums`}>
+      <td className={`${BODY_CELL} pr-0! text-right tabular-nums`}>
         {value === null ? unreported : compact(value)}
       </td>
-      <td className={`${BODY_CELL} pl-1 text-right tabular-nums`}>
+      <td className={`${BODY_CELL} pr-0! pl-1 text-right tabular-nums`}>
         {value === null || !total ? (
           <span aria-hidden className="text-hub-ink-2">
             —
@@ -214,12 +214,10 @@ export function GroupUsageSection(props: {
                   {t("workspace:hubNotifyThreads")}
                 </th>
                 <th className={HEAD_CELL}>{t("workspace:hubUsageMade")}</th>
-                <th className={`${HEAD_CELL} pr-3 text-right`}>
+                <th className={`${HEAD_CELL} text-right`}>
                   {t("workspace:hubUsageTokensHeading")}
                 </th>
-                <th className={`${HEAD_CELL} pr-3 pl-1 text-right`}>
-                  {t("workspace:hubUsageShare")}
-                </th>
+                <th className={`${HEAD_CELL} pl-1 text-right`}>{t("workspace:hubUsageShare")}</th>
                 <th aria-hidden />
               </tr>
             </thead>

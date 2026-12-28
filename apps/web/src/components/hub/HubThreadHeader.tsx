@@ -73,7 +73,7 @@ export function HubThreadHeader({
   const renameRequestedRef = useRef(false);
 
   return (
-    <div className="flex h-[37px] shrink-0 items-start gap-1 border-b border-hub-line px-2 pt-1">
+    <div className="hub-thread-header flex h-[37px] shrink-0 items-start gap-1 border-b border-transparent px-2 pt-1">
       {onBack ? (
         <HubIconButton label={t("workspace:hubThreadBack")} tooltipSide="bottom" onClick={onBack}>
           <ChevronLeftIcon aria-hidden className="size-[18px]! rtl:-scale-x-100" />

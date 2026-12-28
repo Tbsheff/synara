@@ -10,6 +10,11 @@ import { readNativeApi } from "~/nativeApi";
 export const isLibraryMediaPath = (relativePath: string) =>
   isSupportedLocalPreviewFilePath(relativePath);
 
+const BINARY_EXTENSION =
+  /\.(7z|bin|bz2|class|db|dmg|docx?|eot|exe|gz|iso|jar|key|numbers|odp|ods|odt|otf|pages|pkg|pptx?|psd|rar|sketch|sqlite3?|tar|tgz|ttf|wasm|woff2?|xlsx?|xz|zip)$/i;
+
+export const isLibraryBinaryPath = (relativePath: string) => BINARY_EXTENSION.test(relativePath);
+
 async function readLibraryText(root: string, relativePath: string): Promise<string> {
   const api = readNativeApi();
   if (!api) throw new Error(t("workspace:libraryFileTooLarge"));

@@ -160,7 +160,10 @@ function MiddleTruncatedName({ name }: { readonly name: string }) {
 
 export function LibraryFolderGlyph({ linked }: { readonly linked?: boolean }) {
   return (
-    <span aria-hidden className="relative flex size-6 items-center justify-center text-hub-link">
+    <span
+      aria-hidden
+      className="relative flex size-6 items-center justify-center text-[var(--hub-info-ink)]"
+    >
       <FolderIcon className="size-[22px]" />
       {linked ? (
         <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-hub-bg">
@@ -191,7 +194,7 @@ export function LibraryFileSheet({
   return (
     <span
       aria-hidden
-      className="flex h-10 w-8 items-center justify-center overflow-hidden rounded-[4px] bg-hub-popup text-hub-ink-2 shadow-[0_0_0_1px_rgb(0_0_0/0.08),0_1px_2px_rgb(11_11_11/0.06),0_2px_8px_rgb(11_11_11/0.08)]"
+      className="flex h-10 w-8 items-center justify-center overflow-hidden rounded-[4px] bg-hub-popup text-hub-ink-2 shadow-[0_0_0_1px_rgb(0_0_0/0.08),0_1px_2px_rgb(11_11_11/0.06),0_2px_8px_rgb(11_11_11/0.08)] dark:shadow-[0_0_0_1px_rgb(255_255_255/0.135)]"
     >
       {preview ? (
         <img
@@ -277,7 +280,7 @@ export function LibraryTableRow({
   return (
     <div
       data-library-row
-      className="group/library-entry relative h-[59px] shrink-0 after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-black/8 last:after:hidden dark:after:bg-white/8"
+      className="group/library-entry relative h-[59px] shrink-0 after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-black/8 last:after:hidden dark:after:bg-white/4"
       {...dragProps}
     >
       <span

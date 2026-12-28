@@ -43,10 +43,10 @@ export function HubThreadsSection({
       aria-label={label}
       data-hub-thread-bucket={id}
       data-testid={testId}
-      className={cn("group", !open && "pb-0.5")}
+      className={cn("group/bucket", !open && "pb-0.5")}
     >
       <div className="hub-threads-head">
-        <div className="hub-threads-head-ground relative pt-4 group-first:pt-2.5">
+        <div className="hub-threads-head-ground relative pt-4 group-first/bucket:pt-2.5">
           <h4 className="flex h-7 items-center ps-5 pe-5">
             {onToggle ? (
               <button

@@ -289,6 +289,7 @@ function NewHubForm({
               />
             ) : null}
             <NewHubDialogContext
+              sourceThreadId={sourceChat?.id ?? null}
               items={context}
               failures={failures}
               disabled={busy}

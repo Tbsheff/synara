@@ -1537,6 +1537,9 @@ export function SingleChatSurface(props: {
         !hasOpenDismissibleOverlay() &&
         !isTerminalFocused()
       ) {
+        const cancelsHubRename =
+          event.target instanceof Element && event.target.closest(".hub-header-title") !== null;
+        if (cancelsHubRename) return;
         if (hubRightPaneZoomed && hubProjectId !== null) {
           event.preventDefault();
           event.stopPropagation();
@@ -1929,6 +1932,7 @@ export function SingleChatSurface(props: {
                       onFocus={() => setFocusedHubPane("worker")}
                       onSelectThread={handleOpenHubWorker}
                       onOpenFullThread={handleOpenFullHubWorker}
+                      onOpenThreadSplit={handleOpenHubThreadSplit}
                       onOpenTurnDiff={(turnId, filePath) =>
                         handleOpenWorkerTurnDiff(warmHubWorkerThreadId, turnId, filePath)
                       }

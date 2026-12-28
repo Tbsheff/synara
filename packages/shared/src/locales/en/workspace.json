@@ -362,6 +362,8 @@
   "hubLandingQueue": "Queued to merge",
   "hubLandingAutoMerge": "Approved, merges when checks pass",
   "hubReviewPullRequest": "Review the pull request",
+  "hubReviewPr": "Review PR",
+  "hubComposerTypeToFilter": "Type to filter",
   "hubShowMore": "Show more",
   "hubUnread": "Unread",
   "hubBlocked": "Blocked",

@@ -271,7 +271,7 @@ function HubArtifactMenu({
       <HubMenuPopup align="end" className="hub-threads-menu">
         <MenuItem onClick={() => copyPath(`${root}/${artifact.relativePath}`)}>
           <CopyIcon className="mx-0! size-[18px]!" aria-hidden />
-          {t("workspace:copyPath")}
+          {t("workspace:libraryCopyPath")}
         </MenuItem>
         <MenuSeparator />
         <MenuItem variant="destructive" onClick={handleDelete}>

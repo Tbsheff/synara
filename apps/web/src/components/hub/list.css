@@ -19,13 +19,16 @@
 .hub-list-open:focus-visible::after {
   box-shadow:
     inset 0 0 0 1px var(--hub-dialog),
-    0 0 0 1px var(--hub-accent);
+    0 0 0 1px var(--hub-accent),
+    var(--hub-focus-halo);
 }
 
 .hub-field:focus-within,
 textarea.hub-field:focus,
 input.hub-field:focus {
-  box-shadow: 0 0 0 1px var(--hub-accent);
+  box-shadow:
+    0 0 0 1px var(--hub-accent),
+    var(--hub-focus-halo);
 }
 .hub-field:has(button:focus-visible) {
   box-shadow: none;

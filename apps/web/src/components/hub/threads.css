@@ -83,8 +83,11 @@
 }
 
 .hub-thread-select[data-slot="checkbox"] {
-  border-color: color-mix(in srgb, var(--hub-ink) 22%, transparent);
+  border-color: color-mix(in srgb, var(--hub-ink) 48%, transparent);
   background: var(--hub-bg);
+}
+.dark .hub-thread-select[data-slot="checkbox"] {
+  border-color: color-mix(in srgb, var(--hub-ink) 22%, transparent);
 }
 .hub-thread-select [data-slot="checkbox-indicator"][data-checked] {
   background: var(--hub-primary);

@@ -37,7 +37,7 @@ export function LibraryPinnedSection({
         className={cn(
           "rounded-[12px]",
           empty
-            ? "flex h-16 items-center justify-center border border-dashed border-black/20 px-4 text-center text-hub text-hub-ink-2 dark:border-white/20"
+            ? "flex h-16 items-center justify-center border border-dashed border-black/20 px-4 text-center text-hub-sm text-hub-ink-2 dark:border-white/20"
             : "-mx-2 flex flex-col gap-0.5",
           dropping && "bg-hub-field text-hub-ink ring-1 ring-hub-accent ring-inset",
         )}

@@ -364,8 +364,8 @@ export function GroupModelRow(props: {
                   <span className="flex-1">{t("workspace:hubSettingsEffort")}</span>
                   <span className="text-hub-ink-2">{effort.currentLabel}</span>
                 </MenuSubTrigger>
-                <HubMenuSubPopup className="w-80 [&_[data-slot=menu-radio-item]_svg]:text-hub-accent">
-                  <p className="px-2.5 py-1.5 text-hub-sm text-hub-ink-2">
+                <HubMenuSubPopup className="hub-check-menu w-80">
+                  <p className="px-2.5 py-1.5 text-hub text-hub-ink-2">
                     {t("workspace:hubSettingsEffortNote")}
                   </p>
                   <MenuRadioGroup

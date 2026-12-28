@@ -3129,7 +3129,15 @@ describe("deriveMessagesTimelineRows", () => {
         tone: "info",
         activityKind: "user-input.resolved",
         userInputExchange: [
-          { id: "q", header: "Color", question: "Which color?", options: [], answer: "Amber" },
+          {
+            id: "q",
+            header: "Color",
+            question: "Which color?",
+            options: [],
+            optionDescriptions: [],
+            answer: "Amber",
+            resolvedAt: "2026-01-01T00:00:03Z",
+          },
         ],
       },
     };

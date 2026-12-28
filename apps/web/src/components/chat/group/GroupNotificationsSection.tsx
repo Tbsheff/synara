@@ -1,9 +1,11 @@
 import type { HubNotificationSettings, ProjectId } from "@synara/contracts";
 import { DEFAULT_HUB_SETTINGS } from "@synara/contracts";
+import { Schema } from "effect";
 
 import { useAppSettings } from "~/appSettings";
 import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
+import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { useTranslation } from "~/i18n";
 
 import { HubSelect, HubSettingsRow } from "./HubSettingsRow";
@@ -24,6 +26,15 @@ const THREAD_NOTIFICATION_CHOICES = {
   },
 } as const;
 type ThreadNotificationChoice = keyof typeof THREAD_NOTIFICATION_CHOICES;
+
+const PausedNotifications = Schema.Struct({
+  coordinatorPosts: Schema.Boolean,
+  errors: Schema.Boolean,
+  needsInput: Schema.Boolean,
+  everyTurn: Schema.Boolean,
+});
+const pausedNotificationsKey = (projectId: ProjectId) =>
+  `synara:hub-notifications-before-off:${projectId}`;
 
 const ALL_OFF: HubNotificationSettings = {
   coordinatorPosts: false,
@@ -62,9 +73,17 @@ export function GroupNotificationsSection(props: {
           className="hub-switch"
           checked={enabled}
           disabled={!ready}
-          onCheckedChange={(checked) =>
-            save(checked ? DEFAULT_HUB_SETTINGS.notifications : ALL_OFF)
-          }
+          onCheckedChange={(checked) => {
+            const key = pausedNotificationsKey(props.projectId);
+            if (checked) {
+              save(
+                getLocalStorageItem(key, PausedNotifications) ?? DEFAULT_HUB_SETTINGS.notifications,
+              );
+              return;
+            }
+            setLocalStorageItem(key, notifications, PausedNotifications);
+            save(ALL_OFF);
+          }}
           aria-label={t("workspace:hubNotifyAbout")}
         />
       </HubSettingsRow>

@@ -30,6 +30,7 @@ export type ComposerMenuPanelRow = {
   secondary?: string | null;
   trailing?: ReactNode;
   disabled?: boolean;
+  slashCommand?: boolean;
 };
 
 export type ComposerMenuPanelGroup = {
@@ -127,6 +128,7 @@ const ComposerMenuPanelItem = memo(function ComposerMenuPanelItem({
       value={row.id}
       disabled={row.disabled ?? false}
       data-active={isActive ? "" : undefined}
+      data-slash-command={row.slashCommand ? "" : undefined}
       className={cn(
         COMPOSER_COMMAND_MENU_ITEM_CLASS_NAME,
         isActive && COMPOSER_COMMAND_MENU_ITEM_ACTIVE_CLASS_NAME,

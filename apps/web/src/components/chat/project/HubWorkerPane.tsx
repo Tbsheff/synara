@@ -99,6 +99,7 @@ export interface HubWorkerPaneProps {
   readonly onFocus: () => void;
   readonly onSelectThread: (threadId: ThreadId) => void;
   readonly onOpenFullThread: (threadId: ThreadId) => void;
+  readonly onOpenThreadSplit?: ((threadId: ThreadId) => void) | undefined;
   readonly onOpenTurnDiff?: ((turnId: TurnId, filePath?: string) => void) | undefined;
   readonly onOpenBrowserUrl?: ((url?: string) => void) | undefined;
   readonly onOpenPullRequest?: ((url: string) => void) | undefined;
@@ -528,6 +529,7 @@ export function HubWorkerPane({
   onFocus,
   onSelectThread,
   onOpenFullThread,
+  onOpenThreadSplit,
   onOpenTurnDiff,
   onOpenBrowserUrl,
   onOpenPullRequest,
@@ -638,7 +640,10 @@ export function HubWorkerPane({
   const threadActions = useHubThreadActions({
     threadId: workerThreadId,
     title: model.workerTitle,
-    onDeleted: handleBackToThreads,
+    onDeleted: () => {
+      useHubViewStateStore.getState().setWorkerPinned(projectId, workerThreadId, false);
+      handleBackToThreads();
+    },
   });
   const transcript = useHubWorkerTranscript({
     projectId,
@@ -707,6 +712,7 @@ export function HubWorkerPane({
           onPrewarmThread: prewarmThreadDetailForActivation,
           onSelectThread,
           onOpenFull: () => onOpenFullThread(workerThreadId),
+          onOpenSplit: onOpenThreadSplit ? () => onOpenThreadSplit(workerThreadId) : undefined,
           onOpenInNewWindow:
             canManage && isMiniChatAvailable()
               ? () => popOutThreadInMiniChat(workerThreadId)

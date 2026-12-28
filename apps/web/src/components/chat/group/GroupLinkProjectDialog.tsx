@@ -111,7 +111,7 @@ export function GroupLinkProjectPopover(props: {
       >
         <div onKeyDown={moveFocus}>
           <div className="px-1.5 pt-1.5 pb-1">
-            <label className="flex h-7 items-center gap-2 rounded-[8px] bg-hub-field pr-1.5 pl-2.5 focus-within:ring-1 focus-within:ring-hub-accent">
+            <label className="flex h-7 items-center gap-2 rounded-[8px] bg-hub-field pr-1.5 pl-2.5 focus-within:shadow-[0_0_0_1px_var(--hub-accent),var(--hub-focus-halo)]">
               <SearchIcon className="size-3 shrink-0 text-hub-ink" aria-hidden />
               <input
                 ref={searchRef}

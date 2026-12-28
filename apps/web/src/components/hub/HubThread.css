@@ -1,3 +1,25 @@
+[data-hub-thread-pane] {
+  --hub-composer-width: max(878px, var(--app-chat-max-width, 0px));
+  timeline-scope: --hub-thread-scroll;
+}
+[data-hub-thread-pane] [data-chat-composer-form="true"] {
+  --app-chat-max-width: var(--hub-composer-width);
+}
+[data-hub-thread-pane] [data-chat-scroll-container="true"] {
+  padding-top: 8px;
+  scroll-timeline: --hub-thread-scroll block;
+}
+.hub-thread-header {
+  animation: hub-thread-header-line linear both;
+  animation-range: 0 8px;
+  animation-timeline: --hub-thread-scroll;
+}
+@keyframes hub-thread-header-line {
+  to {
+    border-color: var(--hub-line);
+  }
+}
+
 .hub-thread-floating-row {
   margin-bottom: 5px;
 }

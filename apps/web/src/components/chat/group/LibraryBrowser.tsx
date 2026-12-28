@@ -1,4 +1,5 @@
 import type { LibraryCommit, LibraryEntry, ProjectId } from "@synara/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type ChangeEvent,
   type ReactNode,
@@ -44,6 +45,7 @@ import {
   EllipsisIcon,
 } from "~/lib/icons";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
+import { refetchFreshProjectFileQuery } from "~/lib/projectReactQuery";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { useStore } from "~/store";
@@ -66,6 +68,7 @@ import {
   copyLibraryFile,
   copyLibraryPath,
   downloadLibraryFile,
+  isLibraryBinaryPath,
   isLibraryMediaPath,
 } from "./LibraryFileActions";
 import { LibraryHistoryView } from "./LibraryHistoryView";
@@ -314,6 +317,7 @@ export function LibraryBrowser({
   const [viewMode, setViewMode] = useState<LibraryViewMode>("list");
   const [sort, setSort] = useState<LibrarySortState>(DEFAULT_LIBRARY_SORT);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [previewRevision, setPreviewRevision] = useState(0);
   const [previewMode, setPreviewMode] = useState<{ path: string; rendered: boolean } | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
@@ -568,17 +572,21 @@ export function LibraryBrowser({
     return [
       ...(isFile && root
         ? [
+            ...(isLibraryBinaryPath(path)
+              ? []
+              : [
+                  {
+                    id: "download",
+                    label: t("workspace:libraryDownload"),
+                    onSelect: () => void downloadLibraryFile(root, path, entry.name),
+                  },
+                ]),
             {
               id: "quick-look",
               label: t("workspace:libraryQuickLook"),
               onSelect: () => setPreviewPath(path),
             },
-            {
-              id: "download",
-              label: t("workspace:libraryDownload"),
-              onSelect: () => void downloadLibraryFile(root, path, entry.name),
-            },
-            ...(isLibraryMediaPath(path)
+            ...(isLibraryMediaPath(path) || isLibraryBinaryPath(path)
               ? []
               : [
                   {
@@ -778,6 +786,13 @@ export function LibraryBrowser({
   const previewName = previewPath?.slice(previewPath.lastIndexOf("/") + 1) ?? "";
   const previewFolder = previewPath ? parentDirectory(previewPath) : "";
   const previewRoot = library.root;
+  const reloadPreview = () => {
+    void refetchFreshProjectFileQuery(queryClient, {
+      cwd: previewRoot,
+      relativePath: previewPath,
+    });
+    setPreviewRevision((revision) => revision + 1);
+  };
   const previewHasSource =
     previewPath !== null &&
     (isMarkdownPreviewablePath(previewPath) || isHtmlPreviewablePath(previewPath));
@@ -920,7 +935,7 @@ export function LibraryBrowser({
                 </p>
               ) : null}
               {searching ? (
-                <p className="flex h-9 items-center text-hub text-hub-ink-2" role="status">
+                <p className="flex h-9 items-center text-hub-sm text-hub-ink-2" role="status">
                   {t("workspace:librarySearching")}
                 </p>
               ) : directoryPending ? (
@@ -978,7 +993,7 @@ export function LibraryBrowser({
                 </>
               ) : null}
               {loaded && !hasRows && emptyMessage ? (
-                <p className="flex h-9 items-center text-hub text-hub-ink-2">{emptyMessage}</p>
+                <p className="flex h-9 items-center text-hub-sm text-hub-ink-2">{emptyMessage}</p>
               ) : null}
               {loaded && !hasRows && !emptyMessage ? (
                 <PanelStateMessage density="compact" fill="flex" className="min-h-28 py-4">
@@ -1038,13 +1053,15 @@ export function LibraryBrowser({
         actions={
           previewPath && previewRoot ? (
             <>
-              <HubIconButton
-                label={t("workspace:libraryDownloadFile")}
-                onClick={() => void downloadLibraryFile(previewRoot, previewPath, previewName)}
-              >
-                <DownloadIcon />
-              </HubIconButton>
-              {isLibraryMediaPath(previewPath) ? null : (
+              {isLibraryBinaryPath(previewPath) ? null : (
+                <HubIconButton
+                  label={t("workspace:libraryDownloadFile")}
+                  onClick={() => void downloadLibraryFile(previewRoot, previewPath, previewName)}
+                >
+                  <DownloadIcon />
+                </HubIconButton>
+              )}
+              {isLibraryMediaPath(previewPath) || isLibraryBinaryPath(previewPath) ? null : (
                 <HubIconButton
                   label={t("workspace:libraryCopyContents")}
                   onClick={() => void copyLibraryFile(previewRoot, previewPath, previewName)}
@@ -1090,9 +1107,7 @@ export function LibraryBrowser({
                       {t("workspace:history")}
                     </MenuItem>
                   ) : null}
-                  <MenuItem onClick={() => setPreviewRevision((revision) => revision + 1)}>
-                    {t("workspace:libraryReload")}
-                  </MenuItem>
+                  <MenuItem onClick={reloadPreview}>{t("workspace:libraryReload")}</MenuItem>
                 </HubMenuPopup>
               </Menu>
             </>

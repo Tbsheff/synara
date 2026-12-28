@@ -5,7 +5,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import { useTranslation } from "~/i18n";
-import { SettingsIcon, XIcon } from "~/lib/icons";
+import { useFeedbackDialogStore } from "~/feedbackDialogStore";
+import { MegaphoneIcon, SettingsIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import type { ChatPaneChrome } from "../chat/ChatHeader";
 import type { SurfacePanelToggleState } from "../chat/chatHeaderControls";
@@ -59,6 +60,7 @@ export function HubHeader({
     defaultModelSelection: hub.defaultModelSelection,
     summary,
   });
+  const openFeedback = useFeedbackDialogStore((state) => state.openDialog);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const collapsed = paneChrome?.collapseActions === true;
@@ -111,7 +113,7 @@ export function HubHeader({
           onRenamingChange={setRenaming}
           onRename={(next) => save({ name: next })}
         />
-        {menu}
+        {renaming ? null : menu}
       </div>
     </div>
   );
@@ -139,13 +141,18 @@ export function HubHeader({
       <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
         {actions}
         {collapsed ? null : (
-          <HubHeaderButton
-            label={t("workspace:hubSettings")}
-            data-testid="hub-settings-button"
-            onClick={hub.onOpenSettings}
-          >
-            <SettingsIcon className="size-5" aria-hidden />
-          </HubHeaderButton>
+          <>
+            <HubHeaderButton label={t("workspace:sendFeedback")} onClick={() => openFeedback()}>
+              <MegaphoneIcon className="size-5" aria-hidden />
+            </HubHeaderButton>
+            <HubHeaderButton
+              label={t("workspace:hubSettings")}
+              data-testid="hub-settings-button"
+              onClick={hub.onOpenSettings}
+            >
+              <SettingsIcon className="size-5" aria-hidden />
+            </HubHeaderButton>
+          </>
         )}
         {panelToggle}
         {paneChrome?.trailing ?? null}

@@ -47,7 +47,7 @@ const VIEW_MODE_OPTIONS = [
 
 const RADIO_CLASS = "[&_svg]:size-4 [&_svg]:text-hub-accent";
 const GROUP_LABEL_CLASS = "flex h-7 items-center px-2.5 py-0 text-hub font-normal text-hub-ink-2";
-const NEW_ITEM_ICON_CLASS = "-ml-px mr-px size-[18px] shrink-0";
+const NEW_ITEM_ICON_CLASS = "-ml-px mr-[5px] size-[18px] shrink-0";
 
 export interface LibraryCrumb {
   readonly key: string;

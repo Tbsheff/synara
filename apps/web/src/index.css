@@ -41,7 +41,7 @@
   --text-hub-xl: calc(var(--app-font-size-ui) * 24 / 13);
   --text-hub-xl--line-height: calc(32 / 24);
   --font-weight-hub-label: var(--hub-weight-label);
-  --font-weight-hub-heading: 520;
+  --font-weight-hub-heading: 480;
   --color-hub-bg: var(--hub-bg);
   --color-hub-ink: var(--hub-ink);
   --color-hub-ink-2: var(--hub-ink-2);

@@ -76,13 +76,13 @@ export function ComposerExtrasPanel(props: {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<"root" | "windows">("root");
-  const [activeRowId, setActiveRowId] = useState<string | null>(ROW_FILES);
 
   const appSnap = useAppSnapWindows({
     open: true,
     ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
   });
   const hub = props.appearance === "hub";
+  const [activeRowId, setActiveRowId] = useState<string | null>(hub ? null : ROW_FILES);
   const firstWindow = appSnap.windows?.[0] ?? null;
   // An app can put untitled auxiliary windows above its document; match by the first app's bundle id, never by app name.
   const frontmostWindow =
@@ -222,7 +222,9 @@ export function ComposerExtrasPanel(props: {
   const highlightedRowId =
     activeRowId && selectableRowIds.includes(activeRowId)
       ? activeRowId
-      : (selectableRowIds[0] ?? null);
+      : hub && view === "root"
+        ? null
+        : (selectableRowIds[0] ?? null);
 
   const selectRow = (rowId: string) => {
     if (rowId === ROW_FILES) {
@@ -308,7 +310,9 @@ export function ComposerExtrasPanel(props: {
         const currentIndex = highlightedRowId ? selectableRowIds.indexOf(highlightedRowId) : -1;
         const offset = event.key === "ArrowDown" ? 1 : -1;
         const nextIndex =
-          (currentIndex + offset + selectableRowIds.length) % selectableRowIds.length;
+          currentIndex === -1 && offset === -1
+            ? selectableRowIds.length - 1
+            : (currentIndex + offset + selectableRowIds.length) % selectableRowIds.length;
         setActiveRowId(selectableRowIds[nextIndex] ?? null);
         return;
       }

@@ -7,7 +7,7 @@ import {
   type GroupThreadSectionId,
 } from "~/components/chat/project/groupOverview.logic";
 import {
-  formatHubThreadTime,
+  formatHubThreadTimeAgo,
   resolveHubThreadStatusBadge,
 } from "~/components/chat/project/hubThreads.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "~/components/ui/preview-card";
@@ -15,7 +15,7 @@ import { useTranslation } from "~/i18n";
 import { useStore } from "~/store";
 import type { SidebarThreadSummary } from "~/types";
 
-import { HubPrChip, HubPrStateIcon } from "./HubPrChip";
+import { HubPrChip, type HubPrState, HubPrStateIcon, openHubPullRequest } from "./HubPrChip";
 import { HubStatusIcon } from "./HubStatusIcon";
 import { HUB_SECONDARY_BUTTON_CLASS } from "./hubStyles";
 
@@ -102,7 +102,10 @@ export function HubThreadStatusSummary({ threadId }: { readonly threadId: Thread
   return (
     <p className="hub-thread-preview__status">
       <span>
-        <HubStatusIcon state={state} className="size-3" />
+        <HubStatusIcon
+          state={state}
+          className={state === "review" ? "size-3 text-hub-link" : "size-3"}
+        />
         {t(resolveHubThreadStatusBadge(state).labelKey)}
       </span>
       {groups.map(({ prState, number }) => (
@@ -115,13 +118,21 @@ export function HubThreadStatusSummary({ threadId }: { readonly threadId: Thread
         </span>
       ))}
       <span>
-        <time dateTime={updatedAt}>{formatHubThreadTime(updatedAt, Date.now(), formatLocale)}</time>
+        <time dateTime={updatedAt}>
+          {formatHubThreadTimeAgo(updatedAt, Date.now(), formatLocale)}
+        </time>
       </span>
     </p>
   );
 }
 
 const WORK_PREVIEW_PULL_REQUESTS = 1;
+
+const PR_PILL_TONE: Record<HubPrState, string> = {
+  open: "text-hub-pr-open",
+  merged: "text-hub-pr-merged",
+  closed: "text-hub-ink-2",
+};
 
 export function HubThreadWorkPreview({
   threadId,
@@ -138,6 +149,8 @@ export function HubThreadWorkPreview({
 }) {
   const { t } = useTranslation();
   const pullRequests = useHubThreadPreview(threadId)?.pullRequests ?? [];
+  const reviewUrl =
+    state === "review" ? pullRequests.find((entry) => entry.state === "open")?.url : undefined;
   const hiddenCount = pullRequests.length - WORK_PREVIEW_PULL_REQUESTS;
   return (
     <div className="hub-thread-preview__work">
@@ -152,10 +165,11 @@ export function HubThreadWorkPreview({
               state={pullRequest.state}
               url={pullRequest.url}
               title={pullRequest.title}
+              className={`hub-thread-preview__pr ${PR_PILL_TONE[pullRequest.state]}`}
             />
           ))}
           {hiddenCount > 0 ? (
-            <span className="shrink-0 text-hub-sm text-hub-ink-2">
+            <span className="hub-thread-preview__more">
               {t("workspace:hubMoreCount", { count: hiddenCount })}
             </span>
           ) : null}
@@ -164,13 +178,26 @@ export function HubThreadWorkPreview({
           <p className="hub-thread-preview__summary">{summary}</p>
         ) : null}
         {state === "resolved" ? null : (
-          <button
-            type="button"
-            className={`${HUB_SECONDARY_BUTTON_CLASS} mt-3`}
-            onClick={() => onOpenThread(threadId)}
-          >
-            {t("workspace:hubViewThread")}
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {reviewUrl ? (
+              <a
+                href={reviewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={HUB_SECONDARY_BUTTON_CLASS}
+                onClick={(event) => openHubPullRequest(event, reviewUrl)}
+              >
+                {t("workspace:hubReviewPr")}
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className={HUB_SECONDARY_BUTTON_CLASS}
+              onClick={() => onOpenThread(threadId)}
+            >
+              {t("workspace:hubViewThread")}
+            </button>
+          </div>
         )}
       </div>
     </div>
