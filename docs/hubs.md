@@ -94,7 +94,8 @@ tools follow the thread's access mode again. Gateway permissions still apply to 
 
 The coordinator carries your request through. When a thread finishes, it compares the result with
 what you asked for. If a part is missing, uncommitted, failing or unproven, it starts that step
-itself, at most twice without a new message from you. Then it tells you what is left. It does not
+itself. It is told to do this at most twice without a new message from you, then to tell you what is
+left. A thread you stopped stays stopped. It does not
 merge, deploy, delete data or publish unless you asked for that.
 
 After it starts threads, Synara watches them for you (see

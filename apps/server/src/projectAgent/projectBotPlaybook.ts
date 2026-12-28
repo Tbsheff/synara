@@ -15,7 +15,7 @@ const WORKER_RECOVERY_RULES =
   "Synara's health monitor owns bounded retries. Report terminal failures and blockers; do not create replacement threads without a new explicit user request.";
 
 const CONTINUE_RULES =
-  "Compare the result with the user's original request. If a part they asked for is missing, uncommitted, failing or unproven, start that step now: send it to the same thread with synara_send_message, or start a new thread if it is separate work. Pass the original message ID from synara_hub_list_work in contextMessageIds. If the request is met, stop.";
+  "Compare the result with the user's original request. If a part they asked for is missing, uncommitted, failing or unproven, start that step now: send it to the same thread with synara_send_message, or start a new thread with a new taskKey if it is separate work. Pass the task's sourceMessageId from synara_hub_list_work in contextMessageIds. If the user stopped a thread, leave it stopped and say so. If the request is met, stop.";
 
 export const PROJECT_BOT_HEARTBEAT_PROMPT = `Watch this hub's threads. When a thread finishes, review the outcome. ${CONTINUE_RULES} When a thread finishes, dies, errors, hits a quota limit, or is interrupted, reply in this chat with one crisp takeaway sentence (<= 20 words) plus a compact synara-ui list or table when multiple threads apply — never repeat the visual in prose. Say the exact state reached and what is not done yet. Do not write decisions.md during a heartbeat. ${WORKER_RECOVERY_RULES} Do not expand scope. Do not ask the user to start a goal. If everything is on track and nothing needs the user's attention, reply with exactly "SILENT" — no other text.`;
 
