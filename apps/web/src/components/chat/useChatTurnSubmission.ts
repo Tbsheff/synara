@@ -27,8 +27,10 @@ import {
 import { hasPotentialChatAutomationInvocation } from "~/lib/composerAutomation";
 import { promptLooksLikeInternalBrowserTask } from "~/lib/browserPromptContext";
 import { promptLooksLikeDeviceTask } from "~/lib/devicePromptContext";
+import { settleAfter } from "~/lib/settle";
 import { newMessageId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
+import { revokeObjectPreviewUrl } from "../../composerDraftAttachments";
 import { cloneComposerImageAttachment } from "../../composerDraftDomain";
 import {
   stageQueuedComposerImageBlobs,
@@ -223,8 +225,9 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
 
   const executePreparedTurn = useChatTurnExecution(input);
 
-  const onSend = useCallback(
+  const submitTurn = useCallback(
     async (
+      unsentPreviewUrls: Set<string>,
       e?: { preventDefault: () => void },
       requestedDispatchMode?: "queue" | "steer",
       queuedTurn?: QueuedComposerChatTurn,
@@ -403,8 +406,8 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         if (pendingBlobAttachments.length > 0) {
           const hydratedPendingImages =
             await hydratePendingBlobComposerAttachments(pendingBlobAttachments);
+          for (const image of hydratedPendingImages) unsentPreviewUrls.add(image.previewUrl);
           if (hydratedPendingImages.length !== pendingBlobAttachments.length) {
-            for (const image of hydratedPendingImages) URL.revokeObjectURL(image.previewUrl);
             setThreadError(activeThread.id, SAVED_COMPOSER_IMAGE_RESTORE_ERROR);
             return false;
           }
@@ -490,6 +493,13 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           if (canQueueFollowUp && dispatchMode === "queue") {
             clearComposerInput(activeThread.id);
             scheduleComposerFocus();
+            const sourceProposedPlan =
+              followUp.interactionMode === "default"
+                ? buildSourceProposedPlanReference({
+                    threadId: activeThread.id,
+                    proposedPlan: activeProposedPlan,
+                  })
+                : undefined;
             enqueueQueuedComposerTurn(activeThread.id, {
               id: randomUUID(),
               kind: "plan-follow-up",
@@ -500,6 +510,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
               selectedProvider,
               selectedModel,
               selectedPromptEffort,
+              ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
               ...queuedPlanFollowUpDispatchFields(turnDispatchSettings),
             });
             return true;
@@ -680,6 +691,7 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           composerAssistantSelectionsForSend,
         });
         composerImagesForSend = captures.composerImagesForSend;
+        for (const previewUrl of captures.capturedPreviewUrls) unsentPreviewUrls.add(previewUrl);
         if (hasPendingCacheReview()) return false;
       }
 
@@ -922,6 +934,8 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
           sizeBytes: file.sizeBytes,
         })),
       ];
+      // The optimistic message now owns these, except for a drained queued turn, which shows clones.
+      if (queuedChatTurn === null) unsentPreviewUrls.clear();
       if (isCenteredEmptyLanding) {
         setEnvironmentPanelPreferenceOpen(
           resolveEnvironmentPanelPreferenceAfterFirstSend({
@@ -974,7 +988,9 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
         applyingPromptHistoryNavigationRef.current = false;
         expectedPromptHistoryPromptRef.current = null;
         promptRef.current = "";
-        clearComposerDraftContent(threadIdForSend, { preservePreviewUrls: true });
+        clearComposerDraftContent(threadIdForSend, {
+          preservePreviewUrls: new Set(content.images.map((image) => image.previewUrl)),
+        });
         if (isLivePlanFollowUpSubmission) {
           setComposerDraftInteractionMode(threadIdForSend, interactionModeForSend);
         }
@@ -1127,6 +1143,20 @@ export function useChatTurnSubmission(input: ChatTurnSubmissionInput) {
       executePreparedTurn,
       canSendWithProviderHandoff,
     ],
+  );
+  const onSend = useCallback(
+    (
+      e?: { preventDefault: () => void },
+      requestedDispatchMode?: "queue" | "steer",
+      queuedTurn?: QueuedComposerChatTurn,
+    ): Promise<boolean> => {
+      const unsentPreviewUrls = new Set<string>();
+      return settleAfter(
+        () => submitTurn(unsentPreviewUrls, e, requestedDispatchMode, queuedTurn),
+        () => unsentPreviewUrls.forEach(revokeObjectPreviewUrl),
+      );
+    },
+    [submitTurn],
   );
   return { onSend };
 }

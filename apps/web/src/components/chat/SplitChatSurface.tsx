@@ -77,11 +77,8 @@ import {
 } from "../../routes/-chatThreadRoute.logic";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
-import {
-  CHAT_BACKGROUND_CLASS_NAME,
-  CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-} from "./composerPickerStyles";
+import { ContentCard } from "../ContentCard";
+import { CHAT_BACKGROUND_CLASS_NAME } from "./composerPickerStyles";
 import { routeSplitBrowserPanelOpenRequest } from "./browserPanelOpenRequest";
 import {
   PANE_REVEAL_FROM_RIGHT_CLASS,
@@ -1044,7 +1041,7 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
     ) : null;
 
   return (
-    <div className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}>
+    <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
       <SplitPaneLayout
         pane={activeSplitView.root}
         renderLeaf={renderLeaf}
@@ -1059,6 +1056,6 @@ export function SplitChatSurface(props: { splitViewId: SplitViewId; routeThreadI
           {splitPullRequestPanel}
         </div>
       ) : null}
-    </div>
+    </ContentCard>
   );
 }

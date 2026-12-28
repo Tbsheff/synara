@@ -376,10 +376,10 @@ export const ModelSelection: Schema.Codec<typeof ModelSelectionByProvider.Type, 
             instanceId,
             model,
           };
-          if (raw.options !== undefined) {
+          if (raw.options !== undefined && raw.options !== null) {
             base.options = raw.options;
           }
-          if (raw.supportsAutoMode !== undefined) {
+          if (raw.supportsAutoMode !== undefined && raw.supportsAutoMode !== null) {
             base.supportsAutoMode = raw.supportsAutoMode;
           }
           return Effect.succeed(base as typeof ModelSelectionByProvider.Encoded);

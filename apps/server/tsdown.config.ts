@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { asciiChunks } from "../../scripts/lib/ascii-chunks.ts";
 import { buildArtifactReact } from "./scripts/buildArtifactReact.ts";
 import {
   createDynamicMigrationDigestPlugin,
@@ -25,6 +26,11 @@ export default defineConfig({
   external: [/^bun:/u, /^@earendil-works\//u],
   minify: !isWatchMode,
   sourcemap: buildSourcemap,
+  // Escaping shifts columns, so a build with source maps keeps its characters.
+  plugins: [
+    ...(buildSourcemap ? [] : [asciiChunks()]),
+    createDynamicMigrationDigestPlugin(repoRoot),
+  ],
   // `effect` imports `yaml`; because yaml stays external, Rolldown would keep a dead import on the cold boot path (~13ms). yaml is pure.
   treeshake: {
     moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
@@ -32,7 +38,6 @@ export default defineConfig({
   define: {
     __SYNARA_ARTIFACT_REACT__: JSON.stringify(buildArtifactReact()),
   },
-  plugins: [createDynamicMigrationDigestPlugin(repoRoot)],
   ...(watchPaths ? { watch: watchPaths } : {}),
   clean: !isWatchMode,
   noExternal: (id) => id.startsWith("@synara/"),
