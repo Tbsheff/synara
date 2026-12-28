@@ -118,6 +118,7 @@ async function mountMenu(props?: {
   interactionMode?: ProviderInteractionMode;
   supportsFastMode?: boolean;
   threadId?: ThreadId;
+  appearance?: "default" | "hub";
 }) {
   const onAddAttachments = vi.fn();
   const onToggleFastMode = vi.fn();
@@ -133,6 +134,7 @@ async function mountMenu(props?: {
       supportsFastMode={props?.supportsFastMode ?? true}
       fastModeEnabled={props?.fastModeEnabled ?? false}
       {...(props?.threadId !== undefined ? { threadId: props.threadId } : {})}
+      appearance={props?.appearance ?? "default"}
       onAddAttachments={onAddAttachments}
       onToggleFastMode={onToggleFastMode}
       onInteractionModeChange={onInteractionModeChange}
@@ -192,6 +194,23 @@ describe("ComposerExtrasPanel", () => {
       "photo.png",
       "document.pdf",
     ]);
+  });
+
+  it("claims Enter in the hub menu before any row is highlighted, then follows the arrows", async () => {
+    await using menu = await mountMenu({ appearance: "hub", supportsFastMode: false });
+    await expect.element(page.getByText("Goal", { exact: true })).toBeVisible();
+    const press = (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+    expect(press("Enter").defaultPrevented).toBe(true);
+    expect(menu.onClose).not.toHaveBeenCalled();
+
+    press("ArrowUp");
+    await vi.waitFor(() => expect(document.querySelector("[data-active]")).not.toBeNull());
+    press("Enter");
+    expect(menu.onInteractionModeChange).toHaveBeenCalledExactlyOnceWith("debug");
   });
 
   it("toggles the interaction mode and closes", async () => {

@@ -20,6 +20,7 @@ import { newCommandId, newProjectId } from "./utils";
 
 export type HubContextItem = { readonly id: string; readonly label: string } & (
   | { readonly kind: "repository"; readonly projectId: ProjectId }
+  | { readonly kind: "chat"; readonly threadId: ThreadId }
   | { readonly kind: "file"; readonly file: File }
 );
 
@@ -28,6 +29,8 @@ export interface HubDraft {
   readonly goal: string;
   readonly instructions: string;
   readonly modelSelection: ModelSelection;
+  readonly coordinatorIcon: string;
+  readonly coordinatorColor: string;
   readonly context: readonly HubContextItem[];
 }
 
@@ -45,6 +48,13 @@ export const hubRepositoryItem = (projectId: ProjectId, label: string): HubConte
   id: `repository:${projectId}`,
   kind: "repository",
   projectId,
+  label,
+});
+
+export const hubChatItem = (threadId: ThreadId, label: string): HubContextItem => ({
+  id: `chat:${threadId}`,
+  kind: "chat",
+  threadId,
   label,
 });
 
@@ -134,8 +144,15 @@ export class HubCreation {
     projectId: ProjectId,
     draft: HubDraft,
   ): Promise<CreatedHub> {
-    const { title, goal, instructions, modelSelection } = draft;
-    const fingerprint = JSON.stringify([title, goal, instructions, modelSelection]);
+    const { title, goal, instructions, modelSelection, coordinatorIcon, coordinatorColor } = draft;
+    const fingerprint = JSON.stringify([
+      title,
+      goal,
+      instructions,
+      modelSelection,
+      coordinatorIcon,
+      coordinatorColor,
+    ]);
     if (this.#configureRequest?.fingerprint !== fingerprint) {
       this.#configureRequest = { id: crypto.randomUUID(), fingerprint };
     }
@@ -150,7 +167,7 @@ export class HubCreation {
       mode: "onboarding",
       requestId,
       baseline,
-      draft: { ...baseline.draft, goal: goal.trim() },
+      draft: { ...baseline.draft, goal: goal.trim(), coordinatorIcon, coordinatorColor },
       expectedRevision: 0,
       importedInstructions: instructions.trim(),
     });
@@ -180,7 +197,29 @@ async function addContextItem(session: HostSession, projectId: ProjectId, item: 
   if (item.kind === "file") {
     return session.call(() => uploadLibraryFile(projectId, item.label, item.file));
   }
+  if (item.kind === "chat") return moveChatIntoHub(session, projectId, item.threadId);
   await linkRepositoryToHub(session, projectId, item.projectId);
+}
+
+async function moveChatIntoHub(session: HostSession, hubProjectId: ProjectId, chat: ThreadId) {
+  const { workerThreadId } = await session.call((api) =>
+    api.hubMove.moveThread({ hubProjectId, sourceThreadId: chat }),
+  );
+  useProjectAgentSummariesStore.getState().applyEvent({
+    type: "thread-index-upserted",
+    projectId: hubProjectId,
+    threads: [
+      {
+        projectId: hubProjectId,
+        threadId: workerThreadId,
+        excluded: false,
+        archived: false,
+        summaryStatus: "pending",
+        lastUpdatedAt: null,
+        lastSummarizedAt: null,
+      },
+    ],
+  });
 }
 
 export async function linkRepositoryToHub(

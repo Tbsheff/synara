@@ -2,11 +2,12 @@ import { useTranslation } from "~/i18n";
 
 import { Loader2Icon, MicIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { HubIconButton } from "../hub/HubIconButton";
 import { Button } from "../ui/button";
 import { COMPOSER_ACTION_CIRCLE_CLASS_NAME } from "./composerPickerStyles";
 
 export const ComposerVoiceButton = function ComposerVoiceButton(props: {
-  appearance?: "circle" | "ghost";
+  appearance?: "circle" | "ghost" | "hub";
   disabled?: boolean;
   isRecording: boolean;
   isStarting?: boolean;
@@ -24,7 +25,26 @@ export const ComposerVoiceButton = function ComposerVoiceButton(props: {
       ? t("chat:startingMicrophone")
       : props.isRecording
         ? t("chat:stopVoiceNote", { value0: props.durationLabel })
-        : t("chat:recordVoiceNote");
+        : props.appearance === "hub"
+          ? t("workspace:hubComposerDictate")
+          : t("chat:recordVoiceNote");
+
+  if (props.appearance === "hub") {
+    return (
+      <HubIconButton
+        type="button"
+        label={label}
+        disabled={props.disabled || isBusy}
+        onClick={props.onClick}
+      >
+        {isBusy ? (
+          <Loader2Icon aria-hidden="true" className="size-[18px]! animate-spin" />
+        ) : (
+          <MicIcon aria-hidden="true" className="size-[18px]!" />
+        )}
+      </HubIconButton>
+    );
+  }
 
   return (
     <Button

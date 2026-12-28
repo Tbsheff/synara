@@ -1,7 +1,16 @@
 import type { ModelSelection } from "@synara/contracts";
-import { useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type DragEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
-import { useTranslation } from "~/i18n";
+import { t, useTranslation } from "~/i18n";
 import type { MovableChat } from "~/lib/chatHubMove";
 import { errorText } from "~/lib/hubActions";
 import {
@@ -12,29 +21,25 @@ import {
   type CreatedHub,
   type HubContextItem,
 } from "~/lib/hubCreation";
-import { FileIcon, FolderAddIcon, FolderIcon, PlusIcon, XIcon } from "~/lib/icons";
-import { useStore } from "~/store";
-import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
-import { GroupLinkProjectDialog } from "./chat/group/GroupLinkProjectDialog";
+import { resolveCoordinatorAppearance } from "./chat/group/coordinatorAppearance";
 import { GROUP_NAME_MAX_CHARS } from "./chat/group/groupSettingsDialog.logic";
-import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "./ui/dialog";
-import { IconButton } from "./ui/icon-button";
-import { Input } from "./ui/input";
-import { Menu, MenuItem, MenuTrigger } from "./ui/menu";
-import { Textarea } from "./ui/textarea";
+import "./hub/list.css";
+import { HubIconPicker, type HubIconSelection } from "./hub/HubIconPicker";
+import { HubIconTile } from "./hub/HubIconTile";
+import { HUB_PRIMARY_BUTTON_CLASS, HUB_SECONDARY_BUTTON_CLASS } from "./hub/hubStyles";
+import { readDroppedFiles } from "./NewHubDialog.logic";
+import { HubDialogHeader, NewHubDialogContext, OptionalHint } from "./NewHubDialogContext";
+import { Dialog, DialogDescription, DialogPopup } from "./ui/dialog";
+import { toastManager } from "./ui/toast";
 
 const GOAL_MAX_CHARS = 8_000;
 const INSTRUCTIONS_MAX_CHARS = 16_000;
-const FIELD_LABEL_CLASS_NAME = "text-ui-sm font-medium text-foreground";
+const GOAL_EXAMPLES = [
+  "workspace:hubGoalExampleLaunch",
+  "workspace:hubGoalExampleNumbers",
+  "workspace:hubGoalExampleResearch",
+] as const;
+const FIELD_LABEL_CLASS_NAME = "text-hub leading-none font-hub-label text-hub-ink";
 const NO_FAILURES: ReadonlyMap<string, string> = new Map();
 
 export interface NewHubDialogProps {
@@ -49,6 +54,7 @@ export function NewHubDialog(props: NewHubDialogProps) {
   const [busy, setBusy] = useState(false);
   const [creation, setCreation] = useState(() => new HubCreation());
   const [hub, setHub] = useState<CreatedHub | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const openHub = (createdHub: CreatedHub) => {
     props.onOpenChange(false);
     props.onCreated(createdHub);
@@ -67,10 +73,17 @@ export function NewHubDialog(props: NewHubDialogProps) {
         setCreation(new HubCreation());
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup
+        className="hub-dialog hub-new-dialog max-w-[520px]"
+        backdropClassName="hub-new-dialog-scrim"
+        showCloseButton={false}
+        bottomStickOnMobile={false}
+        initialFocus={nameRef}
+      >
         <NewHubForm
           key={props.sourceChat?.id ?? "blank"}
           {...props}
+          nameRef={nameRef}
           creation={creation}
           hub={hub}
           onHubChange={setHub}
@@ -86,6 +99,7 @@ export function NewHubDialog(props: NewHubDialogProps) {
 function NewHubForm({
   modelSelection,
   sourceChat,
+  nameRef,
   creation,
   hub,
   onHubChange,
@@ -94,6 +108,7 @@ function NewHubForm({
   onBusyChange,
   onOpenChange,
 }: NewHubDialogProps & {
+  readonly nameRef: RefObject<HTMLInputElement | null>;
   readonly creation: HubCreation;
   readonly hub: CreatedHub | null;
   readonly onHubChange: (hub: CreatedHub) => void;
@@ -103,10 +118,16 @@ function NewHubForm({
 }) {
   const { t } = useTranslation();
   const formId = useId();
-  const projects = useStore((state) => state.projects);
+  const nameId = useId();
+  const alertId = useId();
   const [name, setName] = useState(sourceChat?.title.slice(0, GROUP_NAME_MAX_CHARS) ?? "");
   const [goal, setGoal] = useState("");
+  const [goalExample] = useState(
+    () => GOAL_EXAMPLES[Math.floor(Math.random() * GOAL_EXAMPLES.length)]!,
+  );
   const [instructions, setInstructions] = useState("");
+  const [instructionsShown, setInstructionsShown] = useState(false);
+  const [icon, setIcon] = useState<HubIconSelection | null>(null);
   const [context, setContext] = useState<readonly HubContextItem[]>(() =>
     sourceChat?.repository
       ? [hubRepositoryItem(sourceChat.repository.id, sourceChat.repository.name)]
@@ -114,17 +135,36 @@ function NewHubForm({
   );
   const [failures, setFailures] = useState(NO_FAILURES);
   const [error, setError] = useState<string | null>(null);
+  const [nameMissing, setNameMissing] = useState(false);
   const title = name.trim();
+  const appearance = resolveCoordinatorAppearance({
+    coordinatorIcon: icon?.iconKey,
+    coordinatorColor: icon?.colorKey,
+  });
 
   const openHub = (createdHub: CreatedHub) => {
     if (creation.isOnCurrentHost) onOpenHub(createdHub);
     else setError(t("workspace:hubHostChanged"));
   };
   const submit = async () => {
-    if (busy || !title || !modelSelection) return;
+    if (busy || !modelSelection) return;
+    if (!title) {
+      setNameMissing(true);
+      nameRef.current?.focus();
+      return;
+    }
     onBusyChange(true);
     setError(null);
-    const attempt = await creation.run({ title, goal, instructions, modelSelection, context }).then(
+    const draft = {
+      title,
+      goal,
+      instructions,
+      modelSelection,
+      coordinatorIcon: icon?.iconKey ?? "",
+      coordinatorColor: icon?.colorKey ?? "",
+      context,
+    };
+    const attempt = await creation.run(draft).then(
       (result) => ({ result, cause: null }),
       (cause: unknown) => ({ result: null, cause }),
     );
@@ -141,8 +181,12 @@ function NewHubForm({
     if (attempt.result.failures.size === 0) openHub(attempt.result.hub);
   };
 
+  const latestContext = useRef(context);
+  useEffect(() => {
+    latestContext.current = context;
+  }, [context]);
   const addFiles = (files: Iterable<File>) => {
-    const added = addHubFiles(context, files);
+    const added = addHubFiles(latestContext.current, files);
     setContext(added.context);
     setError(added.message);
   };
@@ -152,289 +196,219 @@ function NewHubForm({
     setFailures((current) => new Map([...current].filter(([failedId]) => failedId !== id)));
   };
 
+  const locked = busy || hub !== null;
+  const alert =
+    error ??
+    (failures.size > 0 ? t("workspace:hubContextNotAdded", { count: failures.size }) : null);
+
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle className="text-balance">{t("workspace:newHub")}</DialogTitle>
-        <DialogDescription className="text-pretty">
-          {sourceChat
-            ? t("workspace:newHubFromChatDescription", { chat: sourceChat.title })
-            : t("workspace:newHubDescription")}
-        </DialogDescription>
-      </DialogHeader>
-      <DialogPanel>
-        <form
-          id={formId}
-          className="grid gap-3 pt-1.5"
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    <NewHubDropArea disabled={busy} onFiles={addFiles}>
+      {(draggingFiles) => (
+        <>
+          <HubDialogHeader title={t("workspace:newHub")} />
+          <form
+            id={formId}
+            noValidate
+            className="flex min-h-0 flex-col gap-7 overflow-y-auto px-6 py-2"
+            onKeyDown={(event) => {
+              const inPopup = !event.currentTarget.contains(event.target as Node);
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !inPopup) {
+                event.preventDefault();
+                void submit();
+              }
+            }}
+            onSubmit={(event) => {
               event.preventDefault();
               void submit();
-            }
-          }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <label className="grid gap-1.5">
-            <span className={FIELD_LABEL_CLASS_NAME}>{t("common:name")}</span>
-            <Input
-              autoFocus
-              size="lg"
-              value={name}
-              maxLength={GROUP_NAME_MAX_CHARS}
-              placeholder={t("workspace:hubName")}
-              disabled={busy || hub !== null}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <label className="grid gap-1.5">
-            <span className={FIELD_LABEL_CLASS_NAME}>
-              {t("workspace:hubWorkOnQuestion")}{" "}
-              <span className="font-normal text-muted-foreground">
-                {t("workspace:hubFieldOptional")}
-              </span>
-            </span>
-            <Textarea
-              rows={2}
+            }}
+          >
+            <DialogDescription
+              className={sourceChat ? "text-hub leading-[calc(20/14)] text-hub-ink-2" : "sr-only"}
+            >
+              {sourceChat
+                ? t("workspace:newHubFromChatDescription", { chat: sourceChat.title })
+                : t("workspace:newHubDescription")}
+            </DialogDescription>
+            <div className="flex flex-col gap-3">
+              <label htmlFor={nameId} className={FIELD_LABEL_CLASS_NAME}>
+                {t("common:name")}
+              </label>
+              <div className="hub-field flex h-10 items-center gap-3 rounded-[10px] bg-hub-field ps-1.5 pe-4">
+                <HubIconPicker
+                  iconKey={appearance.iconKey}
+                  colorKey={appearance.colorKey}
+                  onChange={setIcon}
+                >
+                  <button
+                    type="button"
+                    disabled={locked}
+                    aria-label={t("workspace:hubCustomizeIcon")}
+                    className="hub-focus shrink-0 cursor-pointer rounded-[4px] transition-opacity duration-150 hover:opacity-80 disabled:cursor-default"
+                  >
+                    <HubIconTile
+                      appearance={appearance}
+                      size="md"
+                      className="rounded-[4px] [&>*]:size-4"
+                    />
+                  </button>
+                </HubIconPicker>
+                <input
+                  ref={nameRef}
+                  id={nameId}
+                  value={name}
+                  maxLength={GROUP_NAME_MAX_CHARS}
+                  placeholder={t("workspace:hubNamePlaceholder")}
+                  aria-invalid={nameMissing ? true : undefined}
+                  aria-describedby={nameMissing ? alertId : undefined}
+                  disabled={locked}
+                  className="h-full min-w-0 flex-1 bg-transparent text-hub-md text-hub-ink outline-none placeholder:text-hub-ink-3"
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setNameMissing(false);
+                  }}
+                />
+              </div>
+            </div>
+            <NewHubTextField
+              label={t("workspace:hubWorkOnQuestion")}
               value={goal}
               maxLength={GOAL_MAX_CHARS}
-              placeholder={t("workspace:hubWorkOnExample")}
-              disabled={busy || hub !== null}
-              onChange={(event) => setGoal(event.target.value)}
+              placeholder={t(goalExample)}
+              disabled={locked}
+              onChange={setGoal}
             />
-          </label>
-          <NewHubContextField
-            items={context}
-            failures={failures}
-            projects={projects}
-            disabled={busy}
-            onAddRepository={(repository) =>
-              setContext((items) => mergeHubContext(items, [repository]))
-            }
-            onAddFiles={addFiles}
-            onRemove={removeItem}
-            removable={(item) => hub === null || failures.has(item.id)}
-          />
-          <div className="grid gap-2 border-t border-border/60 pt-2.5">
-            <label className="grid gap-1.5">
-              <span className={FIELD_LABEL_CLASS_NAME}>
-                {t("workspace:optionalHubInstructions")}
-              </span>
-              <Textarea
-                rows={1}
-                className="min-h-14!"
+            {instructionsShown ? (
+              <NewHubTextField
+                autoFocus
+                label={t("workspace:hubInstructionsLabel")}
                 value={instructions}
                 maxLength={INSTRUCTIONS_MAX_CHARS}
                 placeholder={t("workspace:instructionsEveryThreadInThisHubFollows")}
-                disabled={busy || hub !== null}
-                onChange={(event) => setInstructions(event.target.value)}
+                disabled={locked}
+                onChange={setInstructions}
               />
-            </label>
-            <p className="flex items-center gap-1.5 text-ui-xs text-muted-foreground">
-              {!modelSelection ? (
+            ) : null}
+            <NewHubDialogContext
+              sourceThreadId={sourceChat?.id ?? null}
+              items={context}
+              failures={failures}
+              disabled={busy}
+              dragging={draggingFiles}
+              removable={(item) => hub === null || failures.has(item.id)}
+              onAdd={(items) => setContext((current) => mergeHubContext(current, items))}
+              onAddFiles={addFiles}
+              onAddInstructions={
+                instructionsShown || locked ? null : () => setInstructionsShown(true)
+              }
+              onRemove={removeItem}
+            />
+            <p id={alertId} role="alert" className="text-hub-sm text-hub-danger empty:hidden">
+              {nameMissing ? t("workspace:hubNameRequired") : alert}
+            </p>
+          </form>
+          <div className="flex shrink-0 items-center gap-2 px-6 pt-5 pb-6">
+            <p className="me-auto flex min-w-0 items-center gap-1.5 text-hub-xs text-hub-ink-2">
+              {modelSelection ? null : (
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-status-waiting" />
-              ) : null}
-              <span className={modelSelection ? undefined : "text-foreground"}>
-                {t("workspace:coordinatorModel")} ·{" "}
-                {modelSelection?.model ?? t("workspace:missingHubModel")}
+              )}
+              <span className={modelSelection ? "truncate" : "text-hub-ink"}>
+                {modelSelection
+                  ? `${t("workspace:coordinatorModel")} · ${modelSelection.model}`
+                  : t("workspace:missingHubModel")}
               </span>
             </p>
+            <button
+              type="button"
+              className={HUB_SECONDARY_BUTTON_CLASS}
+              disabled={busy}
+              onClick={() => (hub ? openHub(hub) : onOpenChange(false))}
+            >
+              {hub ? t("workspace:openHub") : t("common:form_cancel")}
+            </button>
+            <button
+              type="submit"
+              form={formId}
+              className={HUB_PRIMARY_BUTTON_CLASS}
+              disabled={busy || !modelSelection}
+            >
+              {submitLabel(t, busy, hub !== null)}
+            </button>
           </div>
-          <p
-            role="alert"
-            className="rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-1.5 text-ui-sm text-destructive empty:hidden"
-          >
-            {error ??
-              (failures.size > 0
-                ? t("workspace:hubContextNotAdded", { count: failures.size })
-                : null)}
-          </p>
-        </form>
-      </DialogPanel>
-      <DialogFooter>
-        {hub ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => openHub(hub)}>
-            {t("workspace:openHub")}
-          </Button>
-        ) : (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
-            {t("common:form_cancel")}
-          </Button>
-        )}
-        <Button size="sm" type="submit" form={formId} disabled={busy || !title || !modelSelection}>
-          {submitLabel(t, busy, hub !== null)}
-        </Button>
-      </DialogFooter>
-    </>
+        </>
+      )}
+    </NewHubDropArea>
+  );
+}
+
+function NewHubTextField({
+  label,
+  onChange,
+  ...props
+}: Omit<ComponentProps<"textarea">, "onChange"> & {
+  readonly label: string;
+  readonly onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <label className="flex flex-col gap-3">
+      <span className={`${FIELD_LABEL_CLASS_NAME} flex items-center gap-1.5`}>
+        {label}
+        <OptionalHint>{t("workspace:hubFieldOptional")}</OptionalHint>
+      </span>
+      <textarea
+        {...props}
+        rows={3}
+        className="hub-field min-h-20 w-full shrink-0 resize-y rounded-[8px] bg-hub-field px-3 py-2 text-hub text-hub-ink outline-none placeholder:text-hub-ink-3"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+
+function NewHubDropArea({
+  disabled,
+  onFiles,
+  children,
+}: {
+  readonly disabled: boolean;
+  readonly onFiles: (files: Iterable<File>) => void;
+  readonly children: (dragging: boolean) => ReactNode;
+}) {
+  const [dragging, setDragging] = useState(false);
+  return (
+    <div
+      className="flex min-h-0 flex-col"
+      onDragOver={(event) => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+        setDragging(!disabled);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        setDragging(false);
+        if (disabled) return;
+        void readDroppedFiles(event.dataTransfer).then(onFiles, (error: unknown) =>
+          toastManager.add({
+            type: "error",
+            title: t("workspace:hubDropFailed"),
+            description: errorText(error),
+          }),
+        );
+      }}
+    >
+      {children(dragging)}
+    </div>
   );
 }
 
 function submitLabel(t: ReturnType<typeof useTranslation>["t"], busy: boolean, hubExists: boolean) {
   if (busy) return hubExists ? t("workspace:hubAddingContext") : t("workspace:hubCreating");
   return hubExists ? t("workspace:hubRetry") : t("workspace:createHub");
-}
-
-function NewHubContextField({
-  items,
-  failures,
-  projects,
-  disabled,
-  removable,
-  onAddRepository,
-  onAddFiles,
-  onRemove,
-}: {
-  readonly items: readonly HubContextItem[];
-  readonly failures: ReadonlyMap<string, string>;
-  readonly projects: React.ComponentProps<typeof GroupLinkProjectDialog>["projects"];
-  readonly disabled: boolean;
-  readonly removable: (item: HubContextItem) => boolean;
-  readonly onAddRepository: (repository: HubContextItem) => void;
-  readonly onAddFiles: (files: Iterable<File>) => void;
-  readonly onRemove: (id: string) => void;
-}) {
-  const { t } = useTranslation();
-  const labelId = useId();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [pickingRepository, setPickingRepository] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
-  const addSelectedFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
-    onAddFiles(event.target.files ?? []);
-    event.target.value = "";
-  };
-
-  return (
-    <div role="group" aria-labelledby={labelId} className="grid gap-1.5">
-      <div className="flex items-center justify-between">
-        <span id={labelId} className={FIELD_LABEL_CLASS_NAME}>
-          {t("workspace:hubContext")}{" "}
-          <span className="font-normal text-muted-foreground">
-            {t("workspace:hubFieldOptional")}
-          </span>
-        </span>
-        <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-          <IconButton
-            render={<MenuTrigger />}
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            className="text-foreground/75 hover:text-foreground"
-            label={t("workspace:hubAddContext")}
-            tooltip={t("workspace:hubAddContext")}
-            disabled={disabled}
-          >
-            <PlusIcon />
-          </IconButton>
-          <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
-            <MenuItem onClick={() => setPickingRepository(true)}>
-              <FolderIcon aria-hidden />
-              <span>{t("workspace:addRepository")}</span>
-            </MenuItem>
-            <MenuItem onClick={() => fileInputRef.current?.click()}>
-              <FileIcon aria-hidden />
-              <span>{t("workspace:addFiles")}</span>
-            </MenuItem>
-            <MenuItem onClick={() => folderInputRef.current?.click()}>
-              <FolderAddIcon aria-hidden />
-              <span>{t("workspace:addFolder")}</span>
-            </MenuItem>
-          </ComposerPickerMenuPopup>
-        </Menu>
-      </div>
-      {items.length === 0 ? (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => setMenuOpen(true)}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 text-start text-ui-sm text-muted-foreground transition-colors duration-150 hover:border-border-subtle hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] disabled:cursor-default disabled:opacity-60"
-        >
-          <PlusIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 text-pretty">{t("workspace:hubContextHint")}</span>
-        </button>
-      ) : (
-        <ul className="max-h-40 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border">
-          {items.map((item) => (
-            <ContextRow
-              key={item.id}
-              item={item}
-              failure={failures.get(item.id)}
-              onRemove={!disabled && removable(item) ? () => onRemove(item.id) : null}
-            />
-          ))}
-        </ul>
-      )}
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        hidden
-        aria-label={t("workspace:addFiles")}
-        onChange={addSelectedFiles}
-      />
-      <input
-        ref={folderInputRef}
-        type="file"
-        multiple
-        hidden
-        aria-label={t("workspace:addFolder")}
-        onChange={addSelectedFiles}
-        {...{ webkitdirectory: "" }}
-      />
-      <GroupLinkProjectDialog
-        open={pickingRepository}
-        projects={projects}
-        linkedProjectIds={items.flatMap((item) =>
-          item.kind === "repository" ? [item.projectId] : [],
-        )}
-        onOpenChange={setPickingRepository}
-        onPick={(projectId) => {
-          setPickingRepository(false);
-          const project = projects.find((candidate) => candidate.id === projectId);
-          if (project) onAddRepository(hubRepositoryItem(projectId, project.name));
-        }}
-      />
-    </div>
-  );
-}
-
-function ContextRow({
-  item,
-  failure,
-  onRemove,
-}: {
-  readonly item: HubContextItem;
-  readonly failure: string | undefined;
-  readonly onRemove: (() => void) | null;
-}) {
-  const { t } = useTranslation();
-  const Icon = item.kind === "repository" ? FolderIcon : FileIcon;
-  return (
-    <li className="flex min-h-9 items-center gap-2 px-3 py-1.5 text-ui">
-      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate" title={item.label}>
-          {item.label}
-        </span>
-        {failure ? (
-          <span className="block text-ui-sm text-destructive [overflow-wrap:anywhere]">
-            {failure}
-          </span>
-        ) : null}
-      </span>
-      {onRemove ? (
-        <IconButton
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          label={t("workspace:remove", { value0: item.label })}
-          onClick={onRemove}
-        >
-          <XIcon />
-        </IconButton>
-      ) : null}
-    </li>
-  );
 }

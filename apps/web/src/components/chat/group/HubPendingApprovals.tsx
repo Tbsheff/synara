@@ -5,7 +5,7 @@ import type {
   ThreadId,
 } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
-import { useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../../composerDraftStore";
 import {
@@ -17,13 +17,22 @@ import { useStore } from "../../../store";
 import { createThreadSelector } from "../../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptionRetention";
 import type { Thread } from "../../../types";
+import {
+  HubCard,
+  HubCardButton,
+  HubCardFooter,
+  HubCardHeader,
+} from "../../hub/HubConversationCard";
 import { LiveStatusSpinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
-import { ComposerPendingApprovalPanel } from "../ComposerPendingApprovalPanel";
-import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "../composerPickerStyles";
-import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
+import {
+  ApprovalDetail,
+  approvalActionsFor,
+  approvalPromptKey,
+  parseApprovalDetail,
+  type ApprovalAction,
+} from "../ComposerPendingApprovalPanel";
 import { respondToThreadApproval } from "../respondToThreadApproval";
-import { cn } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 import { HubThreadDecisions } from "./HubDecisionCard";
 
@@ -153,16 +162,16 @@ export function HubPendingApprovals(props: HubPendingApprovalsProps) {
   const decisionThreadIds = useHubPendingThreadIds(props, "hasPendingUserInput");
   if (pendingThreadIds.length + decisionThreadIds.length === 0) return null;
   return (
-    <div className="-mx-1 mb-2 max-h-[45vh] space-y-3 overflow-y-auto overscroll-contain px-1 py-0.5">
+    <div className="hub-question-list">
       {pendingThreadIds.length > 0 ? (
-        <section aria-label={t("workspace:threadApprovals")} className="space-y-3">
+        <section aria-label={t("workspace:threadApprovals")}>
           {pendingThreadIds.map((id) => (
             <HubThreadApprovals key={id} threadId={id} onOpenThread={props.onOpenThread} />
           ))}
         </section>
       ) : null}
       {decisionThreadIds.length > 0 ? (
-        <section aria-label={t("workspace:hubDecisions")} className="space-y-3">
+        <section aria-label={t("workspace:hubDecisions")}>
           {decisionThreadIds.map((id) => (
             <HubThreadDecisions key={id} threadId={id} onOpenThread={props.onOpenThread} />
           ))}
@@ -182,50 +191,131 @@ function HubThreadApprovals({
   const { t } = useTranslation();
   const { thread, approvals } = useThreadPendingApprovals(threadId);
   if (!thread || !approvals) return null;
-  return (
-    <div className="space-y-1">
-      {approvals.length === 0 ? (
-        <div
-          role="status"
-          className={cn(
-            COMPOSER_INPUT_SURFACE_CLASS_NAME,
-            "space-y-1.5 overflow-hidden px-3.5 py-3",
-          )}
-        >
-          <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
-          <p className="flex items-center gap-2 text-ui-sm text-muted-foreground">
-            <LiveStatusSpinner className="size-3.5 shrink-0" />
-            <span>{t("workspace:loadingApproval")}</span>
-          </p>
-        </div>
-      ) : (
-        <>
-          <ThreadAttributionHeader
-            className="px-1"
-            title={thread.title}
-            onOpen={() => onOpenThread(threadId)}
-          />
-          {approvals.map((approval) => (
-            <HubApprovalCard
-              key={pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration)}
-              thread={thread}
-              approval={approval}
-            />
-          ))}
-        </>
-      )}
-    </div>
-  );
+  if (approvals.length === 0) {
+    return (
+      <HubCard role="status">
+        <HubCardHeader
+          sourceTitle={thread.title}
+          onOpenSource={() => onOpenThread(threadId)}
+          title={
+            <span className="flex items-center gap-2 font-normal text-hub-ink-2">
+              <LiveStatusSpinner className="size-3.5 shrink-0" />
+              {t("workspace:loadingApproval")}
+            </span>
+          }
+        />
+      </HubCard>
+    );
+  }
+  return approvals.map((approval) => (
+    <HubApprovalRow
+      key={pendingRequestInstanceKey(approval.requestId, approval.lifecycleGeneration)}
+      thread={thread}
+      approval={approval}
+      onOpenThread={() => onOpenThread(threadId)}
+    />
+  ));
 }
 
-function HubApprovalCard({ thread, approval }: { thread: Thread; approval: PendingApproval }) {
+function HubApprovalRow({
+  thread,
+  approval,
+  onOpenThread,
+}: {
+  readonly thread: Thread;
+  readonly approval: PendingApproval;
+  readonly onOpenThread: () => void;
+}) {
+  const { t } = useTranslation();
   const { responding, respond } = useThreadApprovalResponder(thread);
+  const parsed = parseApprovalDetail(approval.detail);
+  const requestId = approval.requestId;
+  const requestKey = pendingRequestInstanceKey(requestId, approval.lifecycleGeneration);
+  const submissionKey = JSON.stringify([requestKey, approval.responseAttemptKey ?? null]);
+  const submittedRequestKeyRef = useRef<string | null>(null);
+  const actions = approvalActionsFor(approval);
+  const toolLabel = approval.approvalScope ? null : (approval.toolName ?? parsed.tool);
+
+  const respondOnce = (choice: ApprovalAction) => {
+    if (responding || submittedRequestKeyRef.current === submissionKey) return;
+    submittedRequestKeyRef.current = submissionKey;
+    void respond(
+      requestId,
+      choice.decision,
+      approval.lifecycleGeneration,
+      approval.requestKind,
+    ).catch(() => {
+      if (submittedRequestKeyRef.current === submissionKey) {
+        submittedRequestKeyRef.current = null;
+      }
+    });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (responding || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    if (
+      target instanceof HTMLElement &&
+      target.closest('[contenteditable]:not([contenteditable="false"])')
+    ) {
+      return;
+    }
+    const digit = Number.parseInt(event.key, 10);
+    if (Number.isNaN(digit) || digit < 1 || digit > actions.length) return;
+    const choice = actions[digit - 1];
+    if (!choice) return;
+    event.preventDefault();
+    respondOnce(choice);
+  };
+
   return (
-    <ComposerPendingApprovalPanel
-      approval={approval}
-      pendingCount={1}
-      isResponding={responding}
-      onRespond={respond}
-    />
+    <HubCard onKeyDown={handleKeyDown} aria-busy={responding || undefined}>
+      <HubCardHeader
+        sourceTitle={thread.title}
+        onOpenSource={onOpenThread}
+        title={
+          <>
+            {t(approvalPromptKey(approval))}
+            {toolLabel ? <span className="hub-question-card__tool">{toolLabel}</span> : null}
+          </>
+        }
+      />
+      <div className="hub-question-card__detail">
+        {!approval.permissionProfile &&
+        !approval.toolParamsDisplay?.length &&
+        !parsed.fileName &&
+        (parsed.command ?? parsed.fallback) ? (
+          <pre title={parsed.command ?? parsed.fallback ?? undefined}>
+            <code className="block">{parsed.command ?? parsed.fallback}</code>
+          </pre>
+        ) : (
+          <ApprovalDetail
+            parsed={parsed}
+            {...(approval.permissionProfile
+              ? { permissionProfile: approval.permissionProfile }
+              : {})}
+            {...(approval.toolName ? { toolName: approval.toolName } : {})}
+            {...(approval.toolParamsDisplay
+              ? { toolParamsDisplay: approval.toolParamsDisplay }
+              : {})}
+          />
+        )}
+      </div>
+      <HubCardFooter onOpenSource={onOpenThread}>
+        {actions.map((choice) => (
+          <HubCardButton
+            key={choice.decision}
+            data-primary={choice.tone === "primary" || undefined}
+            data-destructive={choice.tone === "destructive" || undefined}
+            disabled={responding}
+            title={t(choice.descriptionKey)}
+            onClick={() => respondOnce(choice)}
+          >
+            {t(choice.labelKey)}
+          </HubCardButton>
+        ))}
+      </HubCardFooter>
+    </HubCard>
   );
 }

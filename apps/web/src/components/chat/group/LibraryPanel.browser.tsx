@@ -49,9 +49,6 @@ const harness = vi.hoisted(() => ({
         })),
       },
     },
-    contextMenu: {
-      show: vi.fn(async (): Promise<string | null> => null),
-    },
     projects: {
       readFile: vi.fn(async () => ({
         relativePath: "note.md",
@@ -168,6 +165,9 @@ beforeEach(async () => {
   const agent = harness.api.projectAgent;
   agent.library.context.mockReset().mockRejectedValue(new Error("Unknown method"));
   agent.library.planUpload.mockReset();
+  agent.library.mkdir.mockClear();
+  agent.library.rename.mockClear();
+  agent.library.delete.mockClear();
   agent.library.setPinned
     .mockReset()
     .mockImplementation(async (input: { relativePath: string; pinned: boolean }) => {
@@ -202,7 +202,6 @@ beforeEach(async () => {
   harness.api.projectAgent.library.rename.mockResolvedValue({ commitSha: "b" });
   harness.api.projectAgent.library.delete.mockResolvedValue({ commitSha: "c" });
   harness.api.projectAgent.library.restore.mockResolvedValue({ commitSha: "d" });
-  harness.api.contextMenu.show.mockResolvedValue(null);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     if (harness.fetchImpl) return harness.fetchImpl(input, init);
     return Promise.reject(new Error("unexpected fetch"));
@@ -240,7 +239,7 @@ describe("LibraryPanel", () => {
         truncated: false,
       }),
     );
-    await page.getByRole("button", { name: "Search library" }).click();
+    await page.getByRole("button", { name: "Search Context", exact: true }).click();
     const search = container.querySelector("input:not([type=file])")!;
     await page.elementLocator(search).fill("Guide");
     await expect.element(page.getByText("Guide.md", { exact: true })).toBeVisible();
@@ -270,7 +269,7 @@ describe("LibraryPanel", () => {
         };
       },
     );
-    await page.getByRole("button", { name: "Search library" }).click();
+    await page.getByRole("button", { name: "Search Context", exact: true }).click();
     const search = container.querySelector("input:not([type=file])")!;
     await page.elementLocator(search).fill("Guide");
     await page.getByRole("button", { name: "Load more results" }).click();
@@ -295,7 +294,7 @@ describe("LibraryPanel", () => {
       ["Grid", "grid"],
       ["List", "list"],
     ] as const) {
-      await page.getByRole("button", { name: "Filter and view" }).click();
+      await page.getByRole("button", { name: "View options" }).click();
       await page.getByRole("menuitemradio", { name }).click();
       await userEvent.keyboard("{Escape}");
       await expect
@@ -304,7 +303,7 @@ describe("LibraryPanel", () => {
     }
   });
 
-  it("refreshes in place on focus without wiping expanded subfolders", async () => {
+  it("refreshes in place on focus without leaving the open folder", async () => {
     harness.rootEntries = [dirEntry("Artifacts")];
     harness.dirEntries = {
       Artifacts: [
@@ -320,8 +319,9 @@ describe("LibraryPanel", () => {
     };
     await renderPanel();
 
-    await expect.element(page.getByRole("button", { name: "deep" })).toBeVisible();
-    await page.getByRole("button", { name: "deep" }).click();
+    await page.getByRole("button", { name: /^Artifacts/ }).click();
+    await expect.element(page.getByRole("button", { name: /^deep/ })).toBeVisible();
+    await page.getByRole("button", { name: /^deep/ }).click();
     await expect.element(page.getByText("inner.md", { exact: true })).toBeVisible();
 
     const callsBeforeFocus = harness.listCalls.length;
@@ -364,18 +364,69 @@ describe("LibraryPanel", () => {
     await vi.waitFor(() => expect(harness.listCalls.length).toBe(callsBeforeFocus + 4));
   });
 
-  it("goes back to the file list through the preview breadcrumb button", async () => {
+  it("previews a file in a dialog and returns to the list when it closes", async () => {
     harness.rootEntries = [fileEntry("note.md")];
+    await renderPanel();
+
+    await page.getByRole("button", { name: /^note\.md/ }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog).toHaveTextContent("note.md");
+
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => page.getByRole("dialog").query()).toBeNull();
+    await expect.element(page.getByRole("button", { name: /^note\.md/ })).toBeVisible();
+  });
+
+  it("opens a folder in place, keeps it after a reload of the listings and goes back", async () => {
+    harness.rootEntries = [dirEntry("Reports")];
+    harness.dirEntries = { Reports: [fileEntry("inner.md", "Reports/inner.md")] };
+    await renderPanel();
+
+    await page.getByRole("button", { name: /^Reports/ }).click();
+    await expect.element(page.getByRole("button", { name: /^inner\.md/ })).toBeVisible();
+    await page.getByRole("button", { name: "All files" }).click();
+    await expect.element(page.getByRole("button", { name: /^Reports/ })).toBeVisible();
+    expect(page.getByRole("button", { name: /^inner\.md/ }).query()).toBeNull();
+  });
+
+  it("creates a folder inside the open folder", async () => {
+    harness.rootEntries = [dirEntry("Reports")];
+    harness.dirEntries = { Reports: [] };
     const { container } = await renderPanel();
+    await page.getByRole("button", { name: /^Reports/ }).click();
+    await expect.element(page.getByText("This folder is empty.")).toBeVisible();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New folder" }).click();
+    const input = page.getByRole("textbox", { name: "New folder name" });
+    await expect.element(input).toBeVisible();
+    await input.fill("Drafts");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => harness.api.projectAgent.library.mkdir.mock.calls)
+      .toEqual([[{ projectId, relativePath: "Reports/Drafts" }]]);
+    expect(container.querySelector('input[aria-label="New folder name"]')).toBeNull();
+  });
 
-    await page.getByRole("button", { name: "note.md" }).click();
-    const back = page.getByRole("button", { name: "Back to library from note.md" });
-    await expect.element(back).toBeVisible();
-    await expect.element(back).toHaveTextContent("note.md");
+  it("renames and deletes a file from its row menu", async () => {
+    harness.rootEntries = [fileEntry("note.md")];
+    await renderPanel();
 
-    await back.click();
-    await expect.element(page.getByRole("button", { name: "note.md" })).toBeVisible();
-    expect(container.querySelector('[aria-label^="Back to library"]')).toBeNull();
+    await page.getByRole("button", { name: "Actions for note.md" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const input = page.getByRole("textbox", { name: "Rename note.md" });
+    await expect.element(input).toBeVisible();
+    await input.fill("renamed.md");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => harness.api.projectAgent.library.rename.mock.calls)
+      .toEqual([[{ projectId, from: "note.md", to: "renamed.md" }]]);
+
+    await page.getByRole("button", { name: /^note\.md/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect
+      .poll(() => harness.api.projectAgent.library.delete.mock.calls)
+      .toEqual([[{ projectId, relativePath: "note.md" }]]);
   });
 
   it("grows taller and wider on expand and restores on collapse", async () => {
@@ -384,7 +435,7 @@ describe("LibraryPanel", () => {
 
     const surface = () =>
       container.querySelector<HTMLElement>("[data-environment-panel-variant] > div")!;
-    await expect.element(page.getByRole("button", { name: "note-0.md" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^note-0\.md/ })).toBeVisible();
 
     const collapsed = surface().getBoundingClientRect();
     await page.getByRole("button", { name: "Expand library" }).click();
@@ -408,8 +459,8 @@ describe("LibraryPanel", () => {
     planUpload();
     acceptUploads();
     const { container } = await renderPanel();
-    await page.getByRole("button", { name: "Add to Library" }).click();
-    await expect.element(page.getByRole("menuitem", { name: "Add folder" })).toBeVisible();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Upload folder" })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     harness.rootEntries = [dirEntry("docs")];
     pickFiles(container, "folder", [
@@ -419,7 +470,7 @@ describe("LibraryPanel", () => {
       "docs/node_modules/pkg/index.js",
     ]);
 
-    await expect.element(page.getByRole("button", { name: "docs" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^docs/ })).toBeVisible();
     expect(harness.uploaded).toEqual(["docs/readme.md", "docs/guides/start.md"]);
     expect(harness.api.projectAgent.library.planUpload).toHaveBeenCalledTimes(1);
   });
@@ -440,7 +491,7 @@ describe("LibraryPanel", () => {
     expect(harness.uploaded).toEqual([]);
     await dialog.getByRole("button", { name: choice }).click();
     await expect.poll(() => harness.uploaded).toEqual(uploaded);
-    await expect.element(page.getByRole("button", { name: "Add to Library" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "New", exact: true })).toBeEnabled();
   });
 
   it("names a file that is too large and still adds the rest", async () => {
@@ -513,16 +564,16 @@ describe("LibraryPanel", () => {
     const first = await renderPanel();
     const pinned = page.getByRole("region", { name: "Pinned" });
     await userEvent.dragAndDrop(
-      page.getByRole("button", { name: "plan.md" }),
+      page.getByRole("button", { name: /^plan\.md/ }),
       page.getByTestId("library-pin-drop"),
     );
-    await expect.element(pinned.getByRole("button", { name: "plan.md" })).toBeVisible();
+    await expect.element(pinned.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
     await first.unmount();
 
     await renderPanel();
-    await expect.element(pinned.getByRole("button", { name: "plan.md" })).toBeVisible();
-    harness.api.contextMenu.show.mockResolvedValueOnce("toggle-pin");
-    await pinned.getByRole("button", { name: "More actions" }).click();
+    await expect.element(pinned.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
+    await pinned.getByRole("button", { name: "Actions for plan.md" }).click();
+    await page.getByRole("menuitem", { name: "Unpin" }).click();
     await expect.element(pinned.getByText("Drag a file here to pin it")).toBeVisible();
     expect(harness.api.projectAgent.library.setPinned).toHaveBeenLastCalledWith({
       projectId,
@@ -564,10 +615,10 @@ describe("LibraryPanel", () => {
     ];
     await renderPanel();
     await expect
-      .element(page.getByRole("button", { name: /plan\.md\s*Added by you/ }))
+      .element(page.getByRole("button", { name: /^plan\.md.*Added by you/ }))
       .toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: /report\.md\s*Summarize survey/ }))
+      .element(page.getByRole("button", { name: /^report\.md.*Summarize survey/ }))
       .toBeVisible();
     expect(page.getByText("Artifacts", { exact: true }).query()).toBeNull();
   });
@@ -575,24 +626,24 @@ describe("LibraryPanel", () => {
   it("clears a no-match search and exits history on Escape without browse controls", async () => {
     harness.rootEntries = [fileEntry("plan.md")];
     const { container } = await renderPanel();
-    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
 
-    await page.getByRole("button", { name: "Search library" }).click();
+    await page.getByRole("button", { name: "Search Context", exact: true }).click();
     const search = container.querySelector("input:not([type=file])")!;
     await page.elementLocator(search).fill("missing-item");
-    await expect.element(page.getByText("No files match.")).toBeVisible();
-    await page.getByRole("button", { name: "Clear" }).nth(1).click();
-    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+    await expect.element(page.getByText("Nothing matches.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect.element(page.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
 
-    await page.getByRole("button", { name: "Filter and view" }).click();
+    await page.getByRole("button", { name: "View options" }).click();
     await page.getByRole("menuitem", { name: "Library history" }).click();
     await expect
       .element(page.getByRole("button", { name: "Back to library from history" }))
       .toBeVisible();
-    expect(page.getByRole("button", { name: "Search library" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Search Context", exact: true }).query()).toBeNull();
 
     await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
   });
 
   it("handles one Escape at a time when a menu is open or an outer listener watches Escape", async () => {
@@ -604,14 +655,14 @@ describe("LibraryPanel", () => {
     window.addEventListener("keydown", onOuterKeyDown);
     try {
       await renderPanel();
-      await page.getByRole("button", { name: "Filter and view" }).click();
+      await page.getByRole("button", { name: "View options" }).click();
       await page.getByRole("menuitem", { name: "Library history" }).click();
       await expect
         .element(page.getByRole("button", { name: "Back to library from history" }))
         .toBeVisible();
 
       await userEvent.keyboard("{Escape}");
-      await expect.element(page.getByRole("button", { name: "plan.md" })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /^plan\.md/ })).toBeVisible();
       expect(outerEscape).not.toHaveBeenCalled();
 
       await userEvent.keyboard("{Escape}");

@@ -56,6 +56,7 @@ import {
   lazy,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -369,6 +370,11 @@ import { ComposerActiveTaskListCard } from "./chat/ComposerActiveTaskListCard";
 import { ComposerBranchMismatchBanner } from "./chat/ComposerBranchMismatchBanner";
 import { ComposerCapsule, ComposerCapsuleRow } from "./chat/ComposerCapsule";
 import { ComposerColumnFrame } from "./chat/ComposerColumnFrame";
+import { HubComposerFileShortcut } from "./hub/HubComposerFileShortcut";
+import { HubComposerRow } from "./hub/HubComposerRow";
+import { HubComposerUsage } from "./hub/HubComposerUsage";
+import { HUB_WORKER_PANE_SCOPE_ID } from "../lib/chatPaneScope";
+import { useComposerSingleRow } from "./chat/useComposerSingleRow";
 import { ComposerCommandItem, ComposerCommandMenu } from "./chat/ComposerCommandMenu";
 import { ComposerBlockedHandoffNotice } from "./chat/ComposerBlockedHandoffNotice";
 import { ComposerExpiredUserInputNotice } from "./chat/ComposerExpiredUserInputNotice";
@@ -459,18 +465,28 @@ import {
   type EnvironmentPanelProps,
 } from "./chat/environment/EnvironmentPanel";
 import type { GroupSettingsSection } from "./chat/group/groupSettingsDialog.logic";
-import { CoordinatorSuggestions } from "./chat/project/CoordinatorSuggestions";
+import { resolveCoordinatorAppearance } from "./chat/group/coordinatorAppearance";
+import {
+  chatViewHeaderClassName,
+  isHubComposerSingleRowEligible,
+  isHubTranscriptUnderHeader,
+  resolveComposerSurfaceAttributes,
+  resolveContextWindowMeterProps,
+} from "./hub/hubChatView.logic";
+import { useHubConversationStart } from "./hub/useHubConversationStart";
+import {
+  HubConversationBlankStart,
+  HubConversationEmptyContext,
+  HubConversationEmptyState,
+  HubConversationStartContext,
+} from "./hub/HubConversationStart";
+import { type HubTranscript, HubTranscriptContext } from "./hub/HubConversationSurface";
 import {
   HubConversationContext,
   type HubConversation,
 } from "./chat/project/hubConversationContext";
 import { sendHubUserMessage } from "./chat/project/sendHubUserMessage";
-import {
-  isFirstHub,
-  recommendSetupMessageId,
-  shouldShowCoordinatorSuggestions,
-  visibleCoordinatorSuggestionChips,
-} from "./chat/project/coordinatorSuggestions.logic";
+import { isFirstHub, recommendSetupMessageId } from "./chat/project/coordinatorSuggestions.logic";
 const GroupSettingsDialog = lazy(() =>
   import("./chat/group/GroupSettingsDialog").then((module) => ({
     default: module.GroupSettingsDialog,
@@ -595,6 +611,7 @@ const ThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
 
 const EMPTY_ACTIVITIES: OrchestrationThreadActivity[] = [];
 const EMPTY_MESSAGES: ChatMessage[] = [];
+const HUB_EMPTY_STATE = <HubConversationEmptyState />;
 const EMPTY_THREAD_SOURCES = [] as const;
 const selectNoThreadSources = () => EMPTY_THREAD_SOURCES;
 const EMPTY_PINNED_MESSAGES: readonly PinnedMessage[] = [];
@@ -728,6 +745,7 @@ interface ChatViewProps {
   externalProjectPanel?: {
     readonly open: boolean;
     readonly onOpenChange: (open: boolean) => void;
+    readonly unreadCount?: number;
     readonly onScratchpadSurfaceChange?: (surface: "environment" | "library" | null) => void;
   };
   renderTranscript?: (input: ChatTranscriptSlotInput) => ReactNode;
@@ -1697,6 +1715,10 @@ const ChatView = memo(function ChatView({
   );
   const effectiveMateEngine = mateEngine ?? storeMateEngine;
   const isCoordinatorEngineManaged = effectiveMateEngine != null || isCoordinatorConversation;
+  const isHubComposer =
+    !isMateChat &&
+    !composerStatusInBar &&
+    ((isCoordinatorConversation && !isMateHub) || paneScopeId === HUB_WORKER_PANE_SCOPE_ID);
   const providerModels = useChatProviderModels({
     threadId,
     activeThread,
@@ -2306,11 +2328,6 @@ const ChatView = memo(function ChatView({
   const [coordinatorSettingsSection, setCoordinatorSettingsSection] = useState<
     GroupSettingsSection | undefined
   >(undefined);
-  const coordinatorSuggestionChips = visibleCoordinatorSuggestionChips({
-    hasGoal: activeGroupSummary?.hasGoal,
-    instructionsConfigured: activeGroupSummary?.instructionsConfigured,
-    linkedProjectCount: activeGroupSummary?.linkedProjectIds?.length ?? 0,
-  });
   const mateProjectIds = useMateProjectIds();
   const hubSummariesLoaded = useProjectAgentSummariesStore((state) => state.loaded);
   const isFirstHubConversation =
@@ -2321,14 +2338,9 @@ const ChatView = memo(function ChatView({
       loaded: hubSummariesLoaded,
       mateProjectIds,
     });
-  const showCoordinatorSuggestions =
-    isGroupContainer &&
-    !isMateHub &&
-    (coordinatorSuggestionChips.length > 0 || isFirstHubConversation) &&
-    shouldShowCoordinatorSuggestions({
-      isCoordinatorThread: isCoordinatorConversation,
-      messages: activeThread?.messages ?? EMPTY_MESSAGES,
-    });
+  const isHubConversation = isCoordinatorConversation && !isMateHub;
+  const isHubPaused = isCoordinatorConversation && Boolean(activeGroupSummary?.pausedAt);
+  const outerHubTranscript = useContext(HubTranscriptContext);
   const handoffAvailability = resolveThreadHandoffAvailability({
     isGroupContainer,
     isCoordinatorThread: isCoordinatorConversation,
@@ -2528,9 +2540,14 @@ const ChatView = memo(function ChatView({
         />
       );
     }
-    return hasPendingThreadWork || activeThreadIsSidechat ? <span aria-hidden="true" /> : undefined;
+    if (isHubConversation && !hasPendingThreadWork) return <HubConversationBlankStart />;
+    return hasPendingThreadWork || activeThreadIsSidechat || outerHubTranscript !== null ? (
+      <span aria-hidden="true" />
+    ) : undefined;
   }, [
     activeThreadIsSidechat,
+    isHubConversation,
+    outerHubTranscript,
     handleRetryThreadDetailSync,
     hasPendingThreadWork,
     isEditorRail,
@@ -2543,6 +2560,8 @@ const ChatView = memo(function ChatView({
     !activeThread?.parentThreadId &&
     !activeThreadIsSidechat &&
     !isEditorRail &&
+    !isHubConversation &&
+    outerHubTranscript === null &&
     threadDetailHydration === "ready";
   const isEmptyChatLanding =
     isCenteredEmptyLanding && Boolean(homeDir) && isContainerLandingProject;
@@ -3996,6 +4015,7 @@ const ChatView = memo(function ChatView({
     composerFormHeightRef,
     composerFooterHasWideActions,
     isCenteredEmptyLanding,
+    isHubComposer,
   ]);
   const canvasSelectionCard = useCanvasSelectionCard(threadId);
   const composerPrediction = useComposerPrediction({
@@ -4035,6 +4055,34 @@ const ChatView = memo(function ChatView({
         isSubagentThreadView || isNativeSubagentMessagingUnavailable || isComposerEditorDisabled,
     }),
     prompt,
+  });
+  const isHubComposerRow = useComposerSingleRow({
+    formRef: composerFormRef,
+    eligible:
+      isHubComposer &&
+      isHubComposerSingleRowEligible({
+        blocked: [
+          isComposerApprovalState,
+          showPlanFollowUpPrompt,
+          isPreparingComposerImages,
+          pendingAutomationConversation?.threadId === threadId,
+          serverThread?.snoozedUntil != null,
+          activePendingProgress === null && canvasSelectionCard !== null,
+        ],
+        answeringQuestion: activePendingProgress !== null,
+        attachmentCounts: [
+          composerImages.length,
+          composerFiles.length,
+          composerPastedTexts.length,
+          composerAssistantSelections.length,
+          composerBrowserAnnotations.length,
+          composerPullRequestContexts.length,
+          composerFileComments.length,
+          durablyPersistedComposerImageIds.length,
+        ],
+      }),
+    prompt: activePendingProgress ? activePendingProgress.customAnswer : prompt,
+    prediction: composerPrediction.ghost,
   });
 
   useEffect(() => {
@@ -5353,9 +5401,11 @@ const ChatView = memo(function ChatView({
       showEffortBars={
         settings.composerEffortBars &&
         composerFooterControlsPlan.showEffortBars &&
-        !composerStatusInBar
+        !composerStatusInBar &&
+        !isHubComposer
       }
       showEffortLabel={settings.composerEffortLabel}
+      appearance={isHubComposer ? "hub" : "default"}
       fastModeNotice={composerFastModeNotice}
       effortControl={settings.composerEffortSlider ? "slider" : "menu"}
       provider={selectedProvider}
@@ -6138,6 +6188,13 @@ const ChatView = memo(function ChatView({
   const handleOpenHubThread = useStableCallback(openHubThread);
   const hubConversationProjectId =
     isCoordinatorConversation && !isMateHub ? (activeThread?.projectId ?? null) : null;
+  const hubColorKey = resolveCoordinatorAppearance({
+    coordinatorColor: activeGroupSummary?.coordinatorColor,
+  }).colorKey;
+  const hubTranscript = useMemo<HubTranscript>(
+    () => ({ variant: "coordinator", colorKey: hubColorKey }),
+    [hubColorKey],
+  );
   const hubConversation = useMemo<HubConversation | null>(
     () =>
       hubConversationProjectId
@@ -6187,6 +6244,16 @@ const ChatView = memo(function ChatView({
       setCoordinatorSettingsOpen(true);
     },
   );
+  const hubStart = useHubConversationStart({
+    enabled: isHubConversation,
+    isFirstConversation: isFirstHubConversation,
+    summary: activeGroupSummary,
+    hasOlderMessages,
+    messages: timelineMessages,
+    onOpenSettings: handleOpenCoordinatorSettings,
+    onRecommendSetup: handleRecommendSetup,
+  });
+  const handleOpenHubSettings = useStableCallback(() => handleOpenCoordinatorSettings(undefined));
   const handleAddSelectionToSide = useStableCallback(
     async (selection: Parameters<typeof addSelectionToSide>[0]["selection"]) => {
       if (!activeProject || !activeThread) return;
@@ -6271,6 +6338,26 @@ const ChatView = memo(function ChatView({
     );
   }
 
+  const hubHeader =
+    hubConversationProjectId && activeProject && !isEditorRail
+      ? {
+          id: hubConversationProjectId,
+          name: activeProjectDisplayName ?? activeProject.name,
+          cwd: activeProject.cwd,
+          defaultModelSelection: groupPanelDefaultModelSelection,
+          onOpenSettings: handleOpenHubSettings,
+        }
+      : null;
+
+  const hubTranscriptUnderHeader = isHubTranscriptUnderHeader({
+    hasHubHeader: hubHeader !== null,
+    headerHidden: hideHeader,
+    threadError: activeThread.error,
+    openAgentActivityId,
+    providerBannerEnabled: shouldShowProviderHealthBanner,
+    providerStatus: visibleActiveProviderStatus?.status,
+  });
+
   const showOpenThreadTabs =
     settings.showOpenThreadTabs && !isMobileViewport && surfaceMode === "single" && !isEditorRail;
 
@@ -6337,45 +6424,35 @@ const ChatView = memo(function ChatView({
     pendingContextWindowLabel: contextWindowSelectionStatus.pendingSelectedLabel,
   };
   const relocateComposerLeadingControls = composerFooterControlsPlan.relocateLeadingControls;
-  const composerStatusBelow = !isCenteredEmptyLanding;
+  const composerStatusBelow = isHubComposer || !isCenteredEmptyLanding;
   const composerExtrasTrigger = (
     <ComposerExtrasTrigger
       open={isComposerExtrasPanelOpen}
+      appearance={isHubComposer ? "hub" : "default"}
       panelId={COMPOSER_EXTRAS_PANEL_ID}
       onToggle={toggleComposerExtras}
     />
   );
+  const composerContextMeterProps = resolveContextWindowMeterProps({
+    usage: runtimeUsageContextWindow,
+    sessionProvider: activeThread.session?.provider,
+    selectedProvider,
+    isServerThread,
+    onOpenChange: setIsContextWindowMeterOpen,
+    compactAction: {
+      disabledReason: standaloneClaudeCompactDisabledReason,
+      isSubmitting: isRequestingClaudeCompaction,
+      onCompact: onCompactClaudeContext,
+    },
+    cumulativeCostUsd: activeCumulativeCostUsd,
+    activeWindowLabel: contextWindowSelectionStatus.activeLabel,
+    pendingWindowLabel: contextWindowSelectionStatus.pendingSelectedLabel,
+  });
   const composerContextMeter =
     (composerStatusBelow || (!isVoiceRecording && !isVoiceTranscribing)) &&
-    runtimeUsageContextWindow &&
+    composerContextMeterProps &&
     composerFooterControlsPlan.showContextMeter ? (
-      <ContextWindowMeter
-        usage={runtimeUsageContextWindow}
-        showClaudeCache={activeThread?.session?.provider === "claudeAgent"}
-        onOpenChange={setIsContextWindowMeterOpen}
-        {...(selectedProvider === "claudeAgent" &&
-        activeThread?.session?.provider === "claudeAgent" &&
-        isServerThread
-          ? {
-              compactAction: {
-                disabledReason: standaloneClaudeCompactDisabledReason,
-                isSubmitting: isRequestingClaudeCompaction,
-                onCompact: onCompactClaudeContext,
-              },
-            }
-          : {})}
-        {...(activeCumulativeCostUsd != null ? { cumulativeCostUsd: activeCumulativeCostUsd } : {})}
-        {...(contextWindowSelectionStatus.activeLabel !== undefined
-          ? {
-              activeWindowLabel: contextWindowSelectionStatus.activeLabel,
-            }
-          : {})}
-        {...(contextWindowSelectionStatus.pendingSelectedLabel !== undefined
-          ? {
-              pendingWindowLabel: contextWindowSelectionStatus.pendingSelectedLabel,
-            }
-          : {})}
-      />
+      <ContextWindowMeter {...composerContextMeterProps} />
     ) : null;
   const renderComposerLeadingControls = (options: { iconOnly: boolean }) => (
     <>
@@ -6448,11 +6525,34 @@ const ChatView = memo(function ChatView({
       </span>
     ) : null;
   const showEmptyLandingControls =
+    !isHubComposer &&
     isCenteredEmptyLanding &&
     (isEmptyChatLanding ||
       showEmptyLandingProjectPicker ||
       emptyLandingProjectChip !== null ||
       showEmptyLandingBranchToolbar);
+  const containerWorkspacePicker = showContainerChatWorkspacePicker ? (
+    <ProjectPicker
+      align="start"
+      side="top"
+      triggerVariant="ghost"
+      triggerClassName={COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME}
+      showResetToHome={Boolean(
+        isGroupContainer ? resolvedThreadWorkingDirectory : resolvedThreadWorktreePath,
+      )}
+      selectedWorkspaceRoot={
+        isGroupContainer ? resolvedThreadWorkingDirectory : resolvedThreadWorktreePath
+      }
+      onSelectWorkspaceRoot={handleSelectWorkspaceRoot}
+      onResetToHome={handleResetWorkspaceToHome}
+      {...(!isGroupContainer
+        ? {
+            onSelectProject: handleSelectProjectForEmptyDraft,
+            onCreateProjectFromPath: handleCreateProjectFromPickerPath,
+          }
+        : {})}
+    />
+  ) : null;
   const emptyLandingControls = showEmptyLandingControls ? (
     <div
       data-empty-landing-controls="true"
@@ -6465,27 +6565,8 @@ const ChatView = memo(function ChatView({
       {isLocalDraftThread ? (
         <NewChatComputerPicker labelClassName={EMPTY_LANDING_COMPACT_LABEL_CLASS_NAME} />
       ) : null}
-      {showContainerChatWorkspacePicker ? (
-        <ProjectPicker
-          align="start"
-          side="top"
-          triggerVariant="ghost"
-          triggerClassName={COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME}
-          showResetToHome={Boolean(
-            isGroupContainer ? resolvedThreadWorkingDirectory : resolvedThreadWorktreePath,
-          )}
-          selectedWorkspaceRoot={
-            isGroupContainer ? resolvedThreadWorkingDirectory : resolvedThreadWorktreePath
-          }
-          onSelectWorkspaceRoot={handleSelectWorkspaceRoot}
-          onResetToHome={handleResetWorkspaceToHome}
-          {...(!isGroupContainer
-            ? {
-                onSelectProject: handleSelectProjectForEmptyDraft,
-                onCreateProjectFromPath: handleCreateProjectFromPickerPath,
-              }
-            : {})}
-        />
+      {containerWorkspacePicker !== null ? (
+        containerWorkspacePicker
       ) : showEmptyLandingProjectPicker ? (
         <ProjectPicker
           align="start"
@@ -6707,6 +6788,7 @@ const ChatView = memo(function ChatView({
         },
         attention: !hubRightPaneVisible && attentionCount > 0,
         attentionCount: hubRightPaneVisible ? 0 : attentionCount,
+        unreadCount: externalProjectPanel?.unreadCount ?? 0,
       }
     : null;
   const libraryHeaderState = projectPanelEnabled
@@ -6759,20 +6841,45 @@ const ChatView = memo(function ChatView({
     ? countTaskIdsOutside(activeBackgroundTasks?.taskIds, workflowRunState.taskIds)
     : (activeBackgroundTasks?.activeCount ?? 0);
 
-  const composerStatusRow =
-    composerStatusBelow && !composerStatusInBar ? (
-      <div
-        ref={composerStatusRowRef}
-        data-chat-composer-status-row=""
-        className="@container flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 px-0.5 pb-0.5 pt-1"
-      >
-        <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
-        <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
-          {composerPickerControls}
-          {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
-        </div>
+  const composerStatusRow = isHubComposer ? (
+    <HubComposerRow
+      ref={composerStatusRowRef}
+      options={
+        <>
+          <RuntimeUsageControls
+            {...runtimeUsageControlsProps}
+            className="shrink-0"
+            popupClassName="hub-menu"
+          />
+          {isEmptyChatLanding && isLocalDraftThread ? (
+            <NewChatComputerPicker labelClassName={EMPTY_LANDING_COMPACT_LABEL_CLASS_NAME} />
+          ) : null}
+          {containerWorkspacePicker}
+        </>
+      }
+    >
+      {composerPickerControls}
+      <HubComposerUsage
+        threadId={threadId}
+        provider={selectedProvider}
+        instanceId={quotaInstanceId}
+        contextMeter={composerContextMeterProps}
+        onOpenThread={handleOpenHubThread}
+      />
+    </HubComposerRow>
+  ) : composerStatusBelow && !composerStatusInBar ? (
+    <div
+      ref={composerStatusRowRef}
+      data-chat-composer-status-row=""
+      className="@container flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 px-0.5 pb-0.5 pt-1"
+    >
+      <RuntimeUsageControls {...runtimeUsageControlsProps} className="shrink-0" />
+      <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
+        {composerPickerControls}
+        {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   const activeThreadIdValue = activeThread.id;
   const activeThreadProjectId = activeThread.projectId;
@@ -6920,6 +7027,13 @@ const ChatView = memo(function ChatView({
         <div className="pb-2">
           <ComposerReplyNote reply={composerReply} />
         </div>
+      ) : null}
+      {isHubPaused && isHubConversation && activeThread ? (
+        <GroupPausedBanner
+          projectId={activeThread.projectId}
+          surface="hub"
+          onResume={handleResumePausedGroup}
+        />
       ) : null}
       {isCoordinatorConversation ? (
         renderHubApprovals ? (
@@ -7076,7 +7190,13 @@ const ChatView = memo(function ChatView({
 
   const composerOverlayMenuNode =
     shouldRenderChatPaneContent && composerOverlayOpen && !isComposerApprovalState ? (
-      <div className={COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME}>
+      <div
+        className={cn(
+          COMPOSER_COMMAND_MENU_FLOATING_WRAPPER_CLASS_NAME,
+          isHubComposer && "hub-composer-overlay",
+        )}
+        data-hub-overlay={composerExtrasPanelOpen ? "add" : "commands"}
+      >
         {composerExtrasPanelOpen ? (
           <ComposerExtrasPanel
             panelId={COMPOSER_EXTRAS_PANEL_ID}
@@ -7088,6 +7208,11 @@ const ChatView = memo(function ChatView({
             onToggleFastMode={toggleFastMode}
             onInteractionModeChange={handleInteractionModeChange}
             onInsertGoal={insertGoalSlashCommandInComposer}
+            appearance={isHubComposer ? "hub" : "default"}
+            onInsertSlash={() => {
+              const draft = promptRef.current;
+              setComposerPromptValue(/\S$/.test(draft) ? `${draft} /` : `${draft}/`);
+            }}
             onClose={() => {
               setIsComposerExtrasPanelOpen(false);
               scheduleComposerFocus();
@@ -7173,13 +7298,17 @@ const ChatView = memo(function ChatView({
           ? t("chat:placeholder_refinePlan")
           : composerPlaceholder !== undefined
             ? composerPlaceholder
-            : activeThread?.parentThreadId
-              ? t("chat:messageThisSubagent")
-              : (hasLiveTurn || steerInFlight) && !isMateChat
-                ? t("chat:placeholder_followUp")
-                : standaloneSidechatContext
-                  ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
-                  : t("chat:doAnythingInSynara");
+            : isHubComposer && isCoordinatorConversation
+              ? t("workspace:hubComposerPlaceholder", {
+                  name: activeProjectDisplayName ?? activeThread.title,
+                })
+              : activeThread?.parentThreadId
+                ? t("chat:messageThisSubagent")
+                : (hasLiveTurn || steerInFlight) && !isMateChat
+                  ? t("chat:placeholder_followUp")
+                  : standaloneSidechatContext
+                    ? t("chat:askAboutItem", { item: standaloneSidechatItemNoun })
+                    : t("chat:doAnythingInSynara");
 
   const composerPromptEditorNode = shouldRenderChatPaneContent ? (
     <ComposerPromptEditor
@@ -7216,7 +7345,8 @@ const ChatView = memo(function ChatView({
   const composerFooterNode =
     shouldRenderChatPaneContent && !(activePendingApproval && !renderTranscript) ? (
       <ChatComposerFooter
-        layout="block"
+        layout={isHubComposerRow ? "row" : "block"}
+        appearance={isHubComposer ? "hub" : "default"}
         isComposerFooterCompact={isComposerFooterCompact}
         leadingControls={
           composerStatusBelow
@@ -7282,6 +7412,13 @@ const ChatView = memo(function ChatView({
       />
     ) : null;
 
+  const composerSurfaceAttributes = resolveComposerSurfaceAttributes({
+    isHub: isHubComposer,
+    isHubRow: isHubComposerRow,
+    statusInBar: composerStatusInBar,
+    menuOpen: composerMenuOpen,
+    prompt,
+  });
   const composerSection = shouldRenderChatPaneContent ? (
     <div
       className={cn(
@@ -7295,9 +7432,12 @@ const ChatView = memo(function ChatView({
         onSubmit={onSend}
         className="relative z-10 w-full overflow-visible"
         data-chat-composer-form="true"
-        data-composer-tray-host={composerStatusInBar ? undefined : ""}
+        {...composerSurfaceAttributes.form}
         data-chat-pane-scope={paneScopeId}
       >
+        {isHubComposer ? (
+          <HubComposerFileShortcut formRef={composerFormRef} onAddFiles={addComposerAttachments} />
+        ) : null}
         <ComposerColumnFrame>
           <div>
             {composerCapsuleRowNode}
@@ -7313,7 +7453,7 @@ const ChatView = memo(function ChatView({
               isThreadDragOverComposer && "ring-1 ring-info/65",
             )}
             aria-disabled={isSidechatExpired}
-            data-composer-tray={composerStatusInBar ? undefined : ""}
+            {...composerSurfaceAttributes.shell}
             {...threadMentionDropzoneProps}
           >
             {emptyLandingControls}
@@ -7321,7 +7461,8 @@ const ChatView = memo(function ChatView({
               data-chat-composer-surface=""
               className={cn(
                 COMPOSER_INPUT_SURFACE_CLASS_NAME,
-                "shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 dark:shadow-none",
+                !isHubComposer &&
+                  "shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 dark:shadow-none",
                 composerProviderState.composerSurfaceClassName,
                 composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
               )}
@@ -7329,9 +7470,11 @@ const ChatView = memo(function ChatView({
               {composerInputBannersNode}
               <div
                 className={cn(
-                  COMPOSER_EDITOR_PADDING_CLASS_NAME,
+                  !isHubComposer && COMPOSER_EDITOR_PADDING_CLASS_NAME,
+                  isHubComposerRow && (isVoiceRecording || isVoiceTranscribing) && "hidden",
                   composerOverlayOpen && !isComposerApprovalState && "overflow-visible",
                 )}
+                {...composerSurfaceAttributes.editor}
               >
                 {composerOverlayMenuNode}
                 {!isComposerApprovalState &&
@@ -7453,7 +7596,11 @@ const ChatView = memo(function ChatView({
         workspaceRoot={threadArtifactWorkspaceRoot ?? undefined}
         keybindings={keybindings}
         availableEditors={availableEditors}
-        emptyStateContent={transcriptEmptyStateContent}
+        emptyStateContent={
+          isHubConversation || outerHubTranscript !== null
+            ? HUB_EMPTY_STATE
+            : transcriptEmptyStateContent
+        }
         emptyStateProjectName={activeProjectDisplayName}
         terminalWorkspaceTerminalTabActive={terminalWorkspaceTerminalTabActive}
         onMessagesScroll={onMessagesScroll}
@@ -7479,30 +7626,27 @@ const ChatView = memo(function ChatView({
     ) : null;
 
   const hubTranscriptPaneNode = (
-    <HubConversationContext.Provider value={hubConversation}>
-      {chatTranscriptPaneNode}
-    </HubConversationContext.Provider>
+    <HubTranscriptContext.Provider value={isHubConversation ? hubTranscript : outerHubTranscript}>
+      <HubConversationContext.Provider value={hubConversation}>
+        <HubConversationStartContext.Provider value={hubStart}>
+          <HubConversationEmptyContext.Provider value={transcriptEmptyStateContent}>
+            {chatTranscriptPaneNode}
+          </HubConversationEmptyContext.Provider>
+        </HubConversationStartContext.Provider>
+      </HubConversationContext.Provider>
+    </HubTranscriptContext.Provider>
   );
 
-  const groupPausedBannerNode =
-    isCoordinatorConversation && activeGroupSummary?.pausedAt ? (
-      <div
-        className={cn(CHAT_COLUMN_GUTTER_CLASS_NAME, showCoordinatorSuggestions ? "pb-2" : "pb-28")}
-      >
-        <GroupPausedBanner projectId={activeThread.projectId} onResume={handleResumePausedGroup} />
+  const mateHubPausedBannerNode =
+    isHubPaused && !isHubConversation ? (
+      <div className={cn(CHAT_COLUMN_GUTTER_CLASS_NAME, "pb-28")}>
+        <GroupPausedBanner
+          projectId={activeThread.projectId}
+          surface="mate"
+          onResume={handleResumePausedGroup}
+        />
       </div>
     ) : null;
-
-  const coordinatorSuggestionsNode = showCoordinatorSuggestions ? (
-    <CoordinatorSuggestions
-      chips={coordinatorSuggestionChips}
-      composerHeightPx={composerOverlayHeightPx}
-      onOpenSettings={handleOpenCoordinatorSettings}
-      onRecommendSetup={
-        isFirstHubConversation && !activeGroupSummary?.pausedAt ? handleRecommendSetup : undefined
-      }
-    />
-  ) : null;
 
   const terminalWorkspaceNode = terminalWorkspaceOpen ? (
     <div
@@ -7532,13 +7676,16 @@ const ChatView = memo(function ChatView({
           className={cn(
             "pointer-events-none absolute inset-x-0 bottom-full w-full overflow-visible",
             ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
-            CHAT_COLUMN_GUTTER_CLASS_NAME,
+            isHubConversation ? "hub-composer-column" : CHAT_COLUMN_GUTTER_CLASS_NAME,
           )}
           style={contentInsetRightPx ? { paddingRight: contentInsetRightPx } : undefined}
         >
           <div className="pointer-events-auto">{composerSection}</div>
         </div>
-        <div data-chat-composer-bottom-gap="" className={composerStatusInBar ? "pt-3" : "pb-1.5"} />
+        <div
+          data-chat-composer-bottom-gap=""
+          className={isHubComposer ? "h-2" : composerStatusInBar ? "pt-3" : "pb-1.5"}
+        />
         {composerStatusTarget ? createPortal(mateComposerStatusRow, composerStatusTarget) : null}
       </div>
     ) : null;
@@ -7548,6 +7695,7 @@ const ChatView = memo(function ChatView({
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
         CHAT_BACKGROUND_CLASS_NAME,
+        hubHeader && "!bg-hub-bg",
       )}
       onDragEnter={onComposerDragEnter}
       onDragOver={onComposerDragOver}
@@ -7565,14 +7713,13 @@ const ChatView = memo(function ChatView({
       <ChatSurfaceHeader
         hidden={hideHeader}
         className={cn(
-          CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
-          // A canvas pane's header keeps a tight, even inset (no window-width step); it is the
-          // containing block of the pane's move grip, which sits over its start padding.
-          !isEditorRail &&
-            (paneChrome === null ? CHAT_SURFACE_HEADER_PADDING_X_CLASS : "relative px-3"),
-          "flex items-center",
-          isEditorRail ? "h-10" : CHAT_SURFACE_HEADER_HEIGHT_CLASS,
-          isDesktopPresentation && paneChrome === null && "drag-region",
+          chatViewHeaderClassName({
+            isHub: hubHeader !== null,
+            isEditorRail,
+            isPane: paneChrome !== null,
+            isSingleSurface: surfaceMode === "single",
+            isDesktop: isDesktopPresentation,
+          }),
           // The editor-rail chat header sits in the editor's second row (inside the
           // right-side chat pane), not flush against the window edges — the editor's
           // own top bar already reserves both desktop window-control gutters. Applying
@@ -7650,6 +7797,7 @@ const ChatView = memo(function ChatView({
           environment={isEditorRail ? null : environmentHeaderState}
           projectPanel={isEditorRail ? null : projectHeaderState}
           libraryPanel={isEditorRail ? null : libraryHeaderState}
+          hub={hubHeader}
           surfaceMode={surfaceMode}
           editorChatControls={
             isEditorRail && activeProject
@@ -7726,7 +7874,10 @@ const ChatView = memo(function ChatView({
       />
       <div
         ref={setMainContentElement}
-        className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1",
+          hubTranscriptUnderHeader ? "hub-under-header" : "overflow-hidden",
+        )}
       >
         <div
           data-composer-popover-boundary=""
@@ -7822,7 +7973,8 @@ const ChatView = memo(function ChatView({
                 </div>
                 <div
                   className={cn(
-                    "pointer-events-none absolute inset-x-0 bottom-0 z-10 w-full pb-3 sm:pb-4",
+                    "pointer-events-none absolute inset-x-0 bottom-0 z-10 w-full",
+                    isHubComposer ? "pb-2" : "pb-3 sm:pb-4",
                     CHAT_COLUMN_GUTTER_CLASS_NAME,
                   )}
                 >
@@ -7837,7 +7989,7 @@ const ChatView = memo(function ChatView({
                     </div>
                   ) : null}
                   {composerSection}
-                  {relocateComposerLeadingControls ? (
+                  {relocateComposerLeadingControls && !isHubComposer ? (
                     <div className={cn("pointer-events-auto", COMPOSER_COLUMN_FRAME_CLASS_NAME)}>
                       <div className="flex w-full items-center gap-1">
                         <div className="flex shrink-0 items-center gap-1 pl-1">
@@ -7852,7 +8004,12 @@ const ChatView = memo(function ChatView({
 
             {shouldRenderChatPaneContent && !isCenteredEmptyLanding ? (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div
+                  className={cn(
+                    "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+                    hubTranscriptUnderHeader && "hub-under-header-transcript",
+                  )}
+                >
                   {renderTranscript
                     ? renderTranscript({
                         hasPendingTurn:
@@ -7885,8 +8042,7 @@ const ChatView = memo(function ChatView({
                         },
                       })
                     : hubTranscriptPaneNode}
-                  {groupPausedBannerNode}
-                  {coordinatorSuggestionsNode}
+                  {mateHubPausedBannerNode}
                 </div>
 
                 {composerOverlayNode}

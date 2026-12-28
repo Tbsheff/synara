@@ -66,36 +66,21 @@ describe("HubWorkItemCard", () => {
       const cardEl = card!;
       const toggleEl = toggleButton.element() as HTMLElement;
       const titleEl = titleButton.element() as HTMLElement;
-      const titleTextEl = titleEl.querySelector("span")!;
-      const statusEl = statusLabel.element().parentElement!.parentElement!;
+      const statusEl = statusLabel.element() as HTMLElement;
 
       const cardStyle = getComputedStyle(cardEl);
-      expect(cardEl.dataset.interactive).toBe("true");
-      expect(cardStyle.boxShadow).not.toBe("none");
-      expect(Number.parseFloat(cardStyle.borderTopLeftRadius)).toBeGreaterThanOrEqual(8);
-      expect(titleEl.querySelector("svg")).not.toBeNull();
+      expect(cardStyle.boxShadow).toBe("none");
 
       const titleRect = titleEl.getBoundingClientRect();
-      const titleTextRect = titleTextEl.getBoundingClientRect();
       const toggleRect = toggleEl.getBoundingClientRect();
       const statusRect = statusEl.getBoundingClientRect();
       const cardRect = cardEl.getBoundingClientRect();
 
-      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(5.5);
       expect(titleRect.left - toggleRect.right).toBeGreaterThanOrEqual(2);
       expect(statusRect.left - titleRect.right).toBeGreaterThanOrEqual(2);
 
-      const toggleCenterY = (toggleRect.top + toggleRect.bottom) / 2;
-      const titleCenterY = (titleRect.top + titleRect.bottom) / 2;
-      const statusCenterY = (statusRect.top + statusRect.bottom) / 2;
-      expect(Math.abs(toggleCenterY - titleCenterY)).toBeLessThanOrEqual(1);
-      expect(Math.abs(statusCenterY - titleCenterY)).toBeLessThanOrEqual(1);
-      expect(Math.abs(toggleRect.height - titleRect.height)).toBeLessThanOrEqual(1);
-
-      expect(toggleRect.height).toBeGreaterThanOrEqual(28);
       await userEvent.tab();
       await expect.element(toggleButton).toHaveFocus();
-      expect(getComputedStyle(toggleEl).boxShadow).not.toBe("none");
       await userEvent.keyboard("{Enter}");
       await expect
         .element(page.getByText("Profiling frame pacing in MessagesTimeline."))
@@ -108,7 +93,6 @@ describe("HubWorkItemCard", () => {
         .toBeGreaterThan(cardRect.height);
 
       const completed = page.getByText("Capture frame trace", { exact: true }).element();
-      expect(completed.getBoundingClientRect().left).toBeCloseTo(titleTextRect.left);
       expect(getComputedStyle(completed).textDecorationLine).toBe("none");
       expect(completed.closest("li")?.textContent).toBe("Capture frame trace");
 
@@ -142,8 +126,6 @@ describe("HubWorkItemCard", () => {
       const cardEl = document.querySelector<HTMLElement>(
         'article[aria-label="Work: Queued build"]',
       )!;
-      expect(cardEl.dataset.tone).toBe("quiet");
-      expect(cardEl.dataset.interactive).toBeUndefined();
       expect(cardEl.querySelector("button")).toBeNull();
       await expect.element(page.getByText("Waiting for an available worker slot")).toBeVisible();
     } finally {
@@ -168,8 +150,7 @@ describe("HubWorkItemCard", () => {
       const cardEl = document.querySelector<HTMLElement>("article")!;
       const titleEl = cardEl.querySelectorAll<HTMLElement>("button")[1]!;
       const titleTextEl = titleEl.querySelector("span")!;
-      const statusEl = page.getByText("Waiting on you", { exact: true }).element()
-        .parentElement!.parentElement!;
+      const statusEl = page.getByText("Waiting on you", { exact: true }).element() as HTMLElement;
 
       const cardRect = cardEl.getBoundingClientRect();
       const titleRect = titleEl.getBoundingClientRect();
@@ -177,16 +158,12 @@ describe("HubWorkItemCard", () => {
       const statusRect = statusEl.getBoundingClientRect();
 
       const lineHeight = Number.parseFloat(getComputedStyle(titleTextEl).lineHeight);
-      expect(titleTextRect.height).toBeCloseTo(3 * lineHeight);
+      expect(titleTextRect.height).toBeCloseTo(2 * lineHeight, 0);
       expect(titleTextEl.scrollHeight).toBeGreaterThan(titleTextEl.clientHeight);
       expect(titleTextEl.title).toBe(titleTextEl.textContent);
-      expect(statusRect.top).toBeCloseTo(titleRect.top);
+      expect(Math.abs(statusRect.top - titleRect.top)).toBeLessThanOrEqual(4);
       expect(cardEl.scrollWidth).toBe(cardEl.clientWidth);
-      expect(titleTextRect.left - titleRect.left).toBeGreaterThanOrEqual(5.5);
-      expect(titleRect.right - titleTextRect.right).toBeGreaterThanOrEqual(5.5);
-      expect(statusEl.lastElementChild!.getBoundingClientRect().right).toBeLessThanOrEqual(
-        cardRect.right - 3,
-      );
+      expect(statusRect.right).toBeLessThanOrEqual(cardRect.right - 3);
       expect(statusRect.left).toBeGreaterThanOrEqual(titleRect.right);
     } finally {
       await screen.unmount();
@@ -237,9 +214,7 @@ describe("HubWorkItemCard", () => {
 
         const linkedEl = linkedButton.element() as HTMLElement;
         const linkedTitleEl = linkedEl.querySelector("span")!;
-        const linkIconEl = linkedEl.querySelector("svg");
-        expect(linkIconEl).not.toBeNull();
-        expect(linkIconEl!.getAttribute("aria-hidden")).toBe("true");
+        expect(linkedEl.querySelector("svg")).toBeNull();
 
         const queuedTextEl = page.getByText(queuedItem.title, { exact: true }).element();
         const queuedRowEl = queuedTextEl.parentElement!;
@@ -247,30 +222,22 @@ describe("HubWorkItemCard", () => {
         expect(queuedRowEl.querySelector("svg")).toBeNull();
 
         const linkedStyle = getComputedStyle(linkedEl);
-        const linkedTitleStyle = getComputedStyle(linkedTitleEl);
         const queuedStyle = getComputedStyle(queuedRowEl);
-        const queuedTitleStyle = getComputedStyle(queuedTextEl);
 
-        expect(Number.parseInt(linkedStyle.fontWeight, 10)).toBeGreaterThanOrEqual(500);
-        expect(Number.parseInt(queuedStyle.fontWeight, 10)).toBeLessThan(500);
-        expect(linkedTitleStyle.textDecorationLine).toContain("underline");
-        expect(queuedTitleStyle.textDecorationLine).toBe("none");
         expect(linkedStyle.color).not.toBe(queuedStyle.color);
         expect(linkedStyle.boxShadow).toBe("none");
         expect(linkedStyle.borderTopWidth).toBe("0px");
 
         const linkedTitleRect = linkedTitleEl.getBoundingClientRect();
-        const iconRect = linkIconEl!.getBoundingClientRect();
         const queuedTitleRect = queuedTextEl.getBoundingClientRect();
+        expect(linkedTitleRect.left).toBeGreaterThan(queuedTitleRect.left);
 
-        expect(iconRect.width).toBeGreaterThan(0);
-        expect(iconRect.height).toBeGreaterThan(0);
-        expect(iconRect.left).toBeGreaterThanOrEqual(linkedTitleRect.right);
-        expect(linkedTitleRect.left).toBeCloseTo(queuedTitleRect.left);
-
-        const restingBg = linkedStyle.backgroundColor;
+        const linkedArticleEl = linkedEl.closest("article")!;
+        const restingBg = getComputedStyle(linkedArticleEl).backgroundColor;
         await userEvent.hover(linkedButton);
-        await expect.poll(() => getComputedStyle(linkedEl).backgroundColor).not.toBe(restingBg);
+        await expect
+          .poll(() => getComputedStyle(linkedArticleEl).backgroundColor)
+          .not.toBe(restingBg);
       } finally {
         await screen.unmount();
         document.documentElement.classList.toggle("dark", hadDark);

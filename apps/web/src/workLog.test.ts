@@ -540,7 +540,15 @@ describe("deriveWorkLogEntries", () => {
     expect(defaultFileEntry).toMatchObject({ toolTitle: "Read", detail: "/repo/Settings" });
     expect(defaultFileEntry?.displayToolTitle).toBeUndefined();
     expect(entries.find((entry) => entry.id === "localized-answer")?.userInputExchange).toEqual([
-      { id: "choice", header: "Settings", question: "Open", options: ["Save"], answer: "Save" },
+      {
+        id: "choice",
+        header: "Settings",
+        question: "Open",
+        options: ["Save"],
+        optionDescriptions: ["Settings"],
+        answer: "Save",
+        resolvedAt: "2026-02-23T00:00:00.000Z",
+      },
     ]);
     expect(activities).toEqual(sourceSnapshot);
   });

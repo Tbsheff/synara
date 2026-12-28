@@ -86,3 +86,29 @@ it("commits a Hub account's own runtime capabilities when switching accounts", a
     await screen.unmount();
   }
 });
+
+it("changes the thread effort from the model menu and keeps the model and account", async () => {
+  const onChange = vi.fn();
+  const screen = await render(
+    <GroupModelRow
+      title="Threads"
+      showEffort
+      selection={{ provider: "claudeAgent", model: "claude-sonnet-4-6", instanceId: "claude_work" }}
+      defaultSelection={null}
+      projectCwd="/tmp/group"
+      onChange={onChange}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /^Threads/ }).click();
+    await page.getByRole("menuitem", { name: /^Effort/ }).hover();
+    await page.getByRole("menuitemradio", { name: "Low", exact: true }).click();
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      model: "claude-sonnet-4-6",
+      instanceId: "claude_work",
+      options: { effort: "low" },
+    });
+  } finally {
+    await screen.unmount();
+  }
+});

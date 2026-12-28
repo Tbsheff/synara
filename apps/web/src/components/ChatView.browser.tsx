@@ -13069,7 +13069,7 @@ describe("ChatView transcript geometry (full app)", () => {
       useProjectAgentSummariesStore
         .getState()
         .applyOverview(fixture.projectAgentOverviews[STUDIO_PROJECT_ID] as ProjectAgentOverview);
-      await page.getByRole("button", { name: "Close hub panel", exact: true }).click();
+      await page.getByRole("button", { name: "Toggle side panel", exact: true }).click();
       for (const viewport of [DEFAULT_VIEWPORT, { name: "narrow", width: 480, height: 640 }]) {
         await mounted.setViewport(viewport);
         for (const count of [0, 4]) {

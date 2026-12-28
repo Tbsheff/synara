@@ -5,8 +5,6 @@ import { useProjectInstructionsSource } from "~/components/chat/project/useProje
 import { useProjectAgentSummariesStore } from "~/components/chat/project/useProjectAgentSummaries";
 import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import { useTranslation } from "~/i18n";
-import { PencilIcon } from "~/lib/icons";
-import { cn } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 
@@ -48,7 +46,13 @@ function useInstructionsFollowingSaves(projectId: ProjectId): string {
   return saved ?? instructions;
 }
 
-export function LibraryInstructionsCard({ projectId }: { projectId: ProjectId }) {
+export function LibraryInstructionsCard({
+  projectId,
+  onOpenSettings,
+}: {
+  projectId: ProjectId;
+  onOpenSettings?: (() => void) | undefined;
+}) {
   const { t } = useTranslation();
   const instructions = useInstructionsFollowingSaves(projectId)
     .replace(TEMPLATE_HEADING, "")
@@ -63,31 +67,23 @@ export function LibraryInstructionsCard({ projectId }: { projectId: ProjectId })
       <button
         type="button"
         data-interactive="true"
-        data-tone={instructions ? undefined : "quiet"}
         aria-label={t("workspace:libraryEditInstructions")}
-        className="hub-card group/instructions flex w-full shrink-0 cursor-pointer flex-col gap-1 rounded-xl px-3 py-2.5 text-left outline-hidden transition-[background-color,box-shadow,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => setOpen(true)}
+        className="hub-focus group/instructions relative block h-[92px] w-full shrink-0 cursor-pointer overflow-hidden rounded-[10px] bg-hub-field text-left outline-hidden transition-colors duration-150 hover:bg-hub-ghost motion-reduce:transition-none"
+        onClick={() => (onOpenSettings ? onOpenSettings() : setOpen(true))}
       >
-        <span className="flex w-full items-center justify-between gap-2">
-          <span className="text-ui-sm font-medium text-foreground">
+        <span className="absolute inset-x-5 top-5 flex h-[76px] flex-col gap-1 overflow-hidden rounded-t-[6px] bg-hub-popup px-4 pt-3.5 shadow-[0_0_0_1px_rgb(0_0_0/0.08),0_2px_4px_rgb(11_11_11/0.07),0_6px_16px_rgb(11_11_11/0.08)] transition-transform duration-150 ease-out group-hover/instructions:-translate-y-1 group-focus-visible/instructions:-translate-y-1 motion-reduce:transition-none">
+          <span className="text-hub-md font-hub-heading text-hub-ink">
             {t("workspace:libraryInstructions")}
           </span>
-          <PencilIcon
-            aria-hidden
-            className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 group-hover/instructions:text-foreground group-focus-visible/instructions:text-foreground motion-reduce:transition-none"
-          />
-        </span>
-        <span
-          data-testid="library-instructions-preview"
-          className={cn(
-            "line-clamp-3 whitespace-pre-line text-pretty text-ui-sm leading-snug wrap-anywhere",
-            instructions ? "text-muted-foreground" : "text-[var(--color-text-foreground-tertiary)]",
-          )}
-        >
-          {instructions || t("workspace:instructionsEveryThreadInThisHubFollows")}
+          <span
+            data-testid="library-instructions-preview"
+            className="line-clamp-2 [mask-image:linear-gradient(to_top,transparent,black_12px)] pb-3.5 text-hub whitespace-pre-line text-hub-ink-2 wrap-anywhere"
+          >
+            {instructions || t("workspace:libraryTellCoordinator")}
+          </span>
         </span>
       </button>
-      {project ? (
+      {project && !onOpenSettings ? (
         <MountOnFirstOpen open={open}>
           <GroupSettingsDialog
             key={projectId}

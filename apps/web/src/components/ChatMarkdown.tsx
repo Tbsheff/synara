@@ -108,6 +108,8 @@ import {
   COMPOSER_INLINE_CHIP_ICON_LABEL_GAP_CLASS_NAME,
   COMPOSER_INLINE_CHIP_TOKEN_ICON_CLASS_NAME,
 } from "./composerInlineChip";
+import { HubPullRequestLink, HubThreadLink } from "./hub/HubConversationLinks";
+import { useHubTranscriptVariant } from "./hub/HubConversationSurface";
 import { LinkChipIcon } from "./LinkChipIcon";
 import { InlineAgentChip } from "./chat/InlineAgentChip";
 import { readInlineVisualEmbedId } from "@synara/shared/inlineVisual";
@@ -1806,11 +1808,25 @@ function MarkdownAnchorElement(props: {
     children,
     linkedChildren,
   } = props;
+  const hubVariant = useHubTranscriptVariant();
   const { isGitHubPullRequest, pullRequestTarget } = resolveGitHubPullRequestTarget(
     restoredHref,
     isImageOnlyLink,
   );
   if (isGitHubPullRequest && restoredHref) {
+    if (hubVariant) {
+      return (
+        <HubPullRequestLink
+          {...anchorProps}
+          href={restoredHref}
+          pullRequestTarget={pullRequestTarget}
+          isStreaming={isStreaming}
+          linkActions={linkActions}
+        >
+          {linkedChildren}
+        </HubPullRequestLink>
+      );
+    }
     const prTitle = nodeToPlainText(children).trim();
     return (
       <GitHubPullRequestPillLink
@@ -1828,7 +1844,9 @@ function MarkdownAnchorElement(props: {
   const className = isImageOnlyLink
     ? "chat-markdown-image-link"
     : isExternalHttp
-      ? MARKDOWN_EXTERNAL_LINK_CLASS_NAME
+      ? hubVariant
+        ? "hub-external-link"
+        : MARKDOWN_EXTERNAL_LINK_CLASS_NAME
       : anchorProps.className;
   const externalHandlers =
     isExternalHttp && restoredHref
@@ -1859,7 +1877,7 @@ function MarkdownAnchorElement(props: {
       className={className}
       {...externalHandlers}
     >
-      {isExternalHttp && !isImageOnlyLink && restoredHref ? (
+      {isExternalHttp && !isImageOnlyLink && restoredHref && !hubVariant ? (
         <LinkChipIcon url={restoredHref} className={MARKDOWN_EXTERNAL_LINK_ICON_CLASS_NAME} />
       ) : null}
       {linkedChildren}
@@ -2083,12 +2101,21 @@ const MARKDOWN_COMPONENTS: Components = {
       </MarkdownRenderContext.Provider>
     );
     const linkActions = useContext(ChatLinkActionsContext);
+    const hubVariant = useHubTranscriptVariant();
     const restoredHref = href ? restoreLiteralDollarPlaceholders(href) : href;
     const threadHref = resolveMarkdownThreadLinkTarget(restoredHref);
     const customThreadLink = threadHref
       ? (renderThreadLink?.(ThreadId.makeUnsafe(threadHref), linkedChildren) ?? null)
       : null;
     if (customThreadLink !== null) return customThreadLink;
+    if (threadHref && onOpenThread && hubVariant) {
+      const linkedThreadId = ThreadId.makeUnsafe(threadHref);
+      return (
+        <HubThreadLink threadId={linkedThreadId} onOpen={() => onOpenThread(linkedThreadId)}>
+          {linkedChildren}
+        </HubThreadLink>
+      );
+    }
     if (threadHref && onOpenThread) {
       const threadTitle = nodeToPlainText(children).trim();
       return (

@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { useTranslation } from "~/i18n";
 
 interface ComposerVoiceRecorderBarProps {
+  className?: string | undefined;
   disabled?: boolean;
   durationLabel: string;
   isRecording: boolean;
@@ -58,7 +59,7 @@ export function ComposerVoiceRecorderBar(props: ComposerVoiceRecorderBarProps) {
   const isWaitingForAudio = props.isWaitingForAudio === true && !props.isTranscribing;
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+    <div className={cn("flex min-w-0 flex-1 items-center gap-2.5", props.className)}>
       <div ref={trackRef} className="relative flex h-7 min-w-0 flex-1 items-center overflow-hidden">
         <div
           aria-hidden="true"

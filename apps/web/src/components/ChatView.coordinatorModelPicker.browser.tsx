@@ -46,6 +46,7 @@ import {
 import { resetWsNativeApiForTest } from "../wsNativeApi";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
 import "./ChatView";
+import { INFINITY_ANNOUNCEMENT_STORAGE_KEY } from "./infinity/InfinityAnnouncement";
 
 const HUB_PROJECT_ID = ProjectId.makeUnsafe("mate-d844d9d2407c9d79ef2a3d9a");
 const COORDINATOR_THREAD_ID = ThreadId.makeUnsafe("386b97dd-da86-451c-ab64-d28f9fc1059e");
@@ -532,6 +533,7 @@ describe("ChatView coordinator composer model picker", () => {
   beforeEach(async () => {
     localStorage.clear();
     localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+    localStorage.setItem(INFINITY_ANNOUNCEMENT_STORAGE_KEY, JSON.stringify({ acknowledged: true }));
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     useMatesStore.setState(useMatesStore.getInitialState(), true);
     useProjectAgentSummariesStore.setState(useProjectAgentSummariesStore.getInitialState(), true);
@@ -603,6 +605,7 @@ describe("ChatView coordinator composer model picker", () => {
       const trigger = page.getByRole("button", { name: "Change model and reasoning" });
       await expect.element(trigger).toBeVisible();
       await trigger.click();
+      await page.getByRole("menuitem", { name: "More models" }).click();
 
       const claudeHubTab = page.getByRole("tab", { name: "claude-hub", exact: true });
       await expect.element(claudeHubTab).toBeVisible();

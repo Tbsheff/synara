@@ -3,7 +3,7 @@ import "~/index.css";
 import { ProjectId, ThreadId } from "@synara/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render as renderBare } from "vitest-browser-react";
 
 import { useComposerFocusRequestStore } from "~/composerFocusRequestStore";
@@ -57,7 +57,6 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
   DeferredChatView: (props: {
     threadId: ThreadId;
     composerPlaceholder?: string;
-    composerHeaderSlot?: React.ReactNode;
     onOpenLinkedThread?: (threadId: ThreadId) => void;
   }) => (
     <div
@@ -66,7 +65,7 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
       data-composer-placeholder={props.composerPlaceholder ?? ""}
     >
       <span>Worker chat {props.threadId}</span>
-      {props.composerHeaderSlot}
+      <HubThreadFloatingRow visible={false} onScrollToBottom={() => {}} />
       <button
         type="button"
         data-testid="link-to-coordinator"
@@ -92,6 +91,7 @@ vi.mock("../ChatThreadSurfacePrimitives", () => ({
   ),
 }));
 
+import { HubThreadFloatingRow } from "../../hub/HubThreadFloatingRow";
 import { HubWorkerPane } from "./HubWorkerPane";
 
 function render(ui: React.ReactElement) {
@@ -133,6 +133,10 @@ function makeSidebarThread(
     pendingBackgroundWorkCount: 0,
     ...rest,
   };
+}
+
+async function openMoreMenu() {
+  await page.getByTestId("hub-thread-menu").click();
 }
 
 describe("HubWorkerPane", () => {
@@ -182,12 +186,12 @@ describe("HubWorkerPane", () => {
     window.localStorage.clear();
   });
 
-  it("switches Hub threads from the header menu, expands full view, and keeps the side-by-side pane open on Escape", async () => {
+  it("switches Hub threads from the header menu, expands full view, and goes back to the list on Escape", async () => {
     const onSelectThread = vi.fn();
     const onOpenFullThread = vi.fn();
+    const onBackToThreads = vi.fn();
     const onClose = vi.fn();
-
-    await render(
+    const pane = (isFocused: boolean) => (
       <div className="relative flex h-[600px] w-[1100px]">
         <HubWorkerPane
           projectId={HUB_PROJECT_ID}
@@ -197,40 +201,96 @@ describe("HubWorkerPane", () => {
           memberThreadIds={new Set([WORKER_A, WORKER_B])}
           needsYouThreadIds={new Set([WORKER_A])}
           fit="side-by-side"
-          isFocused
+          isFocused={isFocused}
           onFocus={vi.fn()}
           onSelectThread={onSelectThread}
           onOpenFullThread={onOpenFullThread}
+          onBackToThreads={onBackToThreads}
           onClose={onClose}
         />
-      </div>,
+      </div>
     );
+
+    const rendered = await render(pane(true));
 
     await expect
       .element(page.getByTestId("embedded-worker-chat"))
       .toHaveAttribute("data-thread-id", WORKER_A);
     await expect
       .element(page.getByTestId("embedded-worker-chat"))
-      .toHaveAttribute("data-composer-placeholder", "Reply in thread...");
+      .toHaveAttribute("data-composer-placeholder", "Reply in thread");
+    await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
+
+    await openMoreMenu();
     await expect
       .element(page.getByTestId("hub-worker-status-pill"))
       .toHaveTextContent("Waiting on you");
-    await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
-
-    await page.getByRole("button", { name: "Switch Hub thread" }).click();
+    await page.getByRole("menuitem", { name: "Switch thread" }).click();
     await expect.element(page.getByRole("menuitem", { name: /Audit API contract/ })).toBeVisible();
     await expect.element(page.getByRole("menuitem", { name: /Fix sidebar layout/ })).toBeVisible();
     await page.getByRole("menuitem", { name: /Fix sidebar layout/ }).click();
     expect(onSelectThread).toHaveBeenCalledWith(WORKER_B);
 
-    await page.getByRole("button", { name: "Open full screen" }).click();
+    await openMoreMenu();
+    await page.getByRole("menuitem", { name: "Open full view" }).click();
     expect(onOpenFullThread).toHaveBeenCalledWith(WORKER_A);
 
     await page.getByRole("button", { name: "Close thread pane" }).click();
     expect(onClose).toHaveBeenCalledTimes(1);
 
+    await rendered.rerender(pane(false));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onBackToThreads).not.toHaveBeenCalled();
+
+    await rendered.rerender(pane(true));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(onBackToThreads).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renames from the title and leaves the thread open when Escape cancels", async () => {
+    const onBackToThreads = vi.fn();
+    await render(
+      <div className="relative flex h-[600px] w-[1100px]">
+        <HubWorkerPane
+          projectId={HUB_PROJECT_ID}
+          projectName="Release Hub"
+          coordinatorThreadId={COORDINATOR_ID}
+          workerThreadId={WORKER_A}
+          memberThreadIds={new Set([WORKER_A, WORKER_B])}
+          needsYouThreadIds={new Set()}
+          fit="side-by-side"
+          isFocused
+          onFocus={vi.fn()}
+          onSelectThread={vi.fn()}
+          onOpenFullThread={vi.fn()}
+          onBackToThreads={onBackToThreads}
+          onClose={vi.fn()}
+        />
+      </div>,
+    );
+
+    await page.getByTestId("hub-thread-title").click();
+    await page.getByTestId("hub-thread-title-input").fill("Dropped title");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByTestId("hub-thread-title")).toBeVisible();
+    expect(onBackToThreads).not.toHaveBeenCalled();
+    expect(dispatchCommandMock).not.toHaveBeenCalled();
+
+    await openMoreMenu();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await expect.element(page.getByTestId("hub-thread-title-input")).toHaveFocus();
+    await page.getByTestId("hub-thread-title-input").fill("Audit the contract");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      expect(dispatchCommandMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "thread.meta.update",
+          threadId: WORKER_A,
+          title: "Audit the contract",
+        }),
+      );
+    });
   });
 
   it("renders a click-to-close backdrop scrim in overlay fit and full width in full fit", async () => {
@@ -356,7 +416,7 @@ describe("HubWorkerPane", () => {
     await threadsTab.click();
     expect(onBackToThreads).toHaveBeenCalledTimes(1);
 
-    await page.getByRole("button", { name: "Back to threads" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     expect(onBackToThreads).toHaveBeenCalledTimes(2);
 
     await page.getByRole("tab", { name: "Context" }).click();
@@ -366,7 +426,7 @@ describe("HubWorkerPane", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("renders Ready for review status pill and linked PR pills in the worker footer", async () => {
+  it("shows Ready for review in the menu and opens or dismisses linked PRs from the pill", async () => {
     const pr = {
       number: 42,
       title: "Polish orchestrator pane",
@@ -421,14 +481,25 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
+    await openMoreMenu();
     await expect
       .element(page.getByTestId("hub-worker-status-pill"))
       .toHaveTextContent("Ready for review");
-    const prFooter = page.getByTestId("hub-worker-pr-footer");
-    await expect.element(prFooter).toHaveTextContent("#42");
-    await prFooter.click();
+    await userEvent.keyboard("{Escape}");
+
+    const pill = page.getByTestId("hub-thread-pr-pill");
+    await expect.element(pill).toHaveTextContent("1 PR");
+    await pill.click();
+    await page.getByRole("link", { name: /#42 Polish orchestrator pane/ }).click();
     expect(onOpenPullRequest).toHaveBeenCalledWith(pr.url);
     expect(mockNativeApi.shell.openExternal).not.toHaveBeenCalled();
+
+    await page.getByRole("button", { name: "Dismiss #42" }).click();
+    await vi.waitFor(() => {
+      expect(dispatchCommandMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "thread.pull-request.unlink", threadId: prWorker }),
+      );
+    });
   });
 
   it("wires + to onCreateThread and marks the active worker resolved in one click", async () => {
@@ -462,6 +533,7 @@ describe("HubWorkerPane", () => {
     const threadsTab = page.getByRole("tab", { name: /Threads/ });
     await expect.element(threadsTab).toHaveTextContent("2");
 
+    await openMoreMenu();
     await page.getByTestId("hub-worker-resolve").click();
     await vi.waitFor(() => {
       expect(dispatchCommandMock).toHaveBeenCalledWith(
@@ -472,10 +544,11 @@ describe("HubWorkerPane", () => {
       );
     });
     await expect.element(threadsTab).toHaveTextContent("1");
+    await openMoreMenu();
     await expect.element(page.getByTestId("hub-worker-reopen")).toBeVisible();
   });
 
-  it("shows failed status with error details, makes multi-PR footer fully interactive, and restores coordinator focus on close", async () => {
+  it("shows failed status with error details, lists every PR in the pill, and restores coordinator focus on close", async () => {
     const pr1 = {
       number: 101,
       title: "Fix retry lock",
@@ -545,16 +618,18 @@ describe("HubWorkerPane", () => {
       </div>,
     );
 
+    await openMoreMenu();
     const statusPill = page.getByTestId("hub-worker-status-pill");
     await expect.element(statusPill).toHaveTextContent("Failed");
     await expect.element(statusPill).toHaveAttribute("data-hub-worker-status", "failed");
-    await expect.element(statusPill).toHaveAttribute("title", "OAuth token expired");
+    await expect.element(statusPill).toHaveTextContent("OAuth token expired");
+    await userEvent.keyboard("{Escape}");
 
-    await page.getByTestId("hub-worker-pr-footer").click();
-    await page.getByRole("menuitem", { name: /#102 Add concurrency test/ }).click();
+    await page.getByTestId("hub-thread-pr-pill").click();
+    await page.getByRole("link", { name: /#102 Add concurrency test/ }).click();
     expect(onOpenPullRequest).toHaveBeenCalledWith(pr2.url);
 
-    await page.getByRole("button", { name: "Back to threads" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     expect(onBackToThreads).toHaveBeenCalledTimes(1);
     expect(useComposerFocusRequestStore.getState().requestsByThreadId[COORDINATOR_ID]).toBe(1);
   });

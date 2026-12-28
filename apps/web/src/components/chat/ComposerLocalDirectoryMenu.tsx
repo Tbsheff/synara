@@ -361,7 +361,7 @@ export function ComposerLocalDirectoryMenu(props: {
 
   return (
     <Command autoHighlight={false} mode="none">
-      <div className={COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME}>
+      <div data-slot="composer-menu-surface" className={COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME}>
         <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
           {parent ? (
             <button

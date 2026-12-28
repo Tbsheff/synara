@@ -15,13 +15,14 @@ import {
 
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
-import { ChevronDownIcon, DragHandleIcon } from "~/lib/icons";
+import { ChevronDownIcon } from "~/lib/icons";
 import { createResizeDragDeferral } from "~/lib/panelResize";
 import { middleClickCloseHandlers } from "~/lib/tabStrip";
 import { cn } from "~/lib/utils";
 
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { SurfaceTabStrip } from "./chatHeaderControls";
 import {
@@ -29,15 +30,14 @@ import {
   HUB_PINNED_THREADS_TAB_KEY,
   type HubPinnedTabKey,
 } from "./rightSurfaceCoordination.logic";
-import { HubPinnedTabs, type HubTabKeyboardItemProps } from "./project/HubRightPaneTabBar";
+import {
+  HUB_PANEL_TAB_CLASS,
+  HubPinnedTabs,
+  type HubTabKeyboardItemProps,
+  useHubTabIconFit,
+} from "./project/HubRightPaneTabBar";
 import type { HubRightPaneTab } from "./project/hubWorkerPane.logic";
 import { findHiddenSurfaceTabIndexes } from "./surfaceContentTabs.logic";
-
-const UNIFIED_ACTIVE_INDICATOR_CLASS =
-  "pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] rounded-full bg-foreground transition-[scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] starting:scale-x-75 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-x-100 motion-reduce:starting:opacity-100";
-
-const TOOL_TAB_CLOSE_BUTTON_CLASS =
-  "relative inline-flex size-4 @[360px]/docktabs:size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-foreground motion-safe:active:scale-[0.96] after:absolute after:-inset-y-2 after:-inset-x-1 after:content-[''] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 export interface UnifiedRightDockToolTab {
   readonly key: string;
@@ -58,45 +58,8 @@ export interface UnifiedRightDockTabBarProps {
   readonly onSelectContext: () => void;
   readonly scheduledActive?: boolean | undefined;
   readonly onSelectScheduled?: (() => void) | undefined;
-  readonly onJumpToNextWaiting?: (() => void) | undefined;
   readonly onMoveToolTab?: ((key: string, overKey: string) => void) | undefined;
   readonly trailing?: ReactNode;
-}
-
-function UnifiedToolTabIcon({
-  icon,
-  active,
-  draggable,
-  isDragging,
-}: {
-  readonly icon: ReactNode;
-  readonly active: boolean;
-  readonly draggable: boolean;
-  readonly isDragging: boolean;
-}) {
-  return (
-    <span className="relative hidden size-3.5 shrink-0 items-center justify-center @[360px]/docktabs:flex">
-      <span
-        className={cn(
-          "flex items-center justify-center transition-opacity duration-150",
-          active ? "opacity-100" : "opacity-75 group-hover/dock-tab:opacity-100",
-          draggable && "group-hover/dock-tab:opacity-0",
-          isDragging && "opacity-0",
-        )}
-      >
-        {icon}
-      </span>
-      {draggable ? (
-        <DragHandleIcon
-          aria-hidden
-          className={cn(
-            "absolute size-3.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/dock-tab:opacity-100",
-            isDragging && "opacity-100",
-          )}
-        />
-      ) : null}
-    </span>
-  );
 }
 
 function UnifiedToolTabItem({
@@ -140,54 +103,52 @@ function UnifiedToolTabItem({
       }}
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
-      className={cn(
-        "group/dock-tab relative flex h-full max-w-full shrink-0 items-center gap-0 @[360px]/docktabs:gap-0.5 [-webkit-app-region:no-drag]",
-        isDragging && "z-10",
-      )}
+      data-hub-panel-tab=""
+      data-hub-closable=""
+      className={cn("relative flex shrink-0 [-webkit-app-region:no-drag]", isDragging && "z-10")}
       {...middleClickCloseHandlers(tab.onClose)}
     >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              {...keyboardProps}
+              onClick={(event) => {
+                event.stopPropagation();
+                tab.onSelect?.();
+              }}
+              className={cn(HUB_PANEL_TAB_CLASS, "min-w-0 max-w-[10.5rem]", dragCursorClass)}
+            />
+          }
+        >
+          <span
+            aria-hidden
+            data-hub-tab-icon=""
+            className="flex size-5 shrink-0 items-center justify-center [&_[data-slot=central-icon]]:size-[18px] [&_svg]:size-[18px]"
+          >
+            {tab.icon}
+          </span>
+          <span data-hub-tab-label="" className="min-w-0 truncate tabular-nums">
+            {tab.title}
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup side="bottom" className="hub-tooltip hub-shell-tooltip">
+          {tab.title}
+        </TooltipPopup>
+      </Tooltip>
       <button
         type="button"
-        role="tab"
-        aria-selected={active}
-        title={tab.title}
-        {...keyboardProps}
-        onClick={(event) => {
-          event.stopPropagation();
-          tab.onSelect?.();
-        }}
-        className={cn(
-          "relative inline-flex h-full min-w-0 max-w-[10.5rem] shrink cursor-pointer items-center gap-1.5 whitespace-nowrap px-0 text-ui-sm @[360px]/docktabs:px-0.5 @[360px]/docktabs:text-ui transition-[color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none motion-safe:active:scale-[0.96] before:pointer-events-none before:absolute before:-inset-x-1 before:inset-y-1.5 before:rounded-md before:content-[''] focus-visible:outline-hidden focus-visible:before:ring-1 focus-visible:before:ring-ring",
-          active
-            ? "font-medium text-foreground"
-            : "font-normal text-muted-foreground hover:text-foreground",
-          dragCursorClass,
-        )}
-      >
-        <UnifiedToolTabIcon
-          icon={tab.icon}
-          active={active}
-          draggable={draggable}
-          isDragging={isDragging}
-        />
-        <span className="min-w-0 truncate tabular-nums">{tab.title}</span>
-      </button>
-      <button
-        type="button"
+        data-hub-tab-close=""
         aria-label={closeLabel}
-        title={closeLabel}
         onPointerDown={sortable ? (event) => event.stopPropagation() : undefined}
         onClick={handleClose}
-        className={cn(
-          TOOL_TAB_CLOSE_BUTTON_CLASS,
-          active
-            ? "opacity-75 hover:opacity-100"
-            : "opacity-0 group-focus-within/dock-tab:opacity-100 group-hover/dock-tab:opacity-100 pointer-coarse:pointer-events-none",
-        )}
+        className="hub-focus"
       >
-        <CentralIcon name="cross-small" className="size-3.5 shrink-0" />
+        <CentralIcon name="cross-small" className="size-4" />
       </button>
-      {active ? <span aria-hidden className={UNIFIED_ACTIVE_INDICATOR_CLASS} /> : null}
     </div>
   );
 }
@@ -312,13 +273,13 @@ export function UnifiedRightDockTabBar({
   onSelectContext,
   scheduledActive,
   onSelectScheduled,
-  onJumpToNextWaiting,
   onMoveToolTab,
   trailing,
 }: UnifiedRightDockTabBarProps) {
   const { t } = useTranslation();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const navRef = useRef<HTMLElement>(null);
+  useHubTabIconFit(navRef);
   const tabButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const [hiddenToolTabIndexes, setHiddenToolTabIndexes] = useState<readonly number[]>([]);
   const toolTabCount = toolTabs.length;
@@ -464,7 +425,7 @@ export function UnifiedRightDockTabBar({
     toolTabCount > 0 ? (
       <SurfaceTabStrip
         activeKey={activeToolTabKey}
-        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-stretch gap-2.5 [--scroll-fade-s-size:0px] [--scroll-fade-e-size:0px] @[360px]/docktabs:[--scroll-fade-e-size:0.75rem]"
+        className="unified-right-dock-tabs h-full min-w-0 flex-initial items-center gap-[3px] px-px [--scroll-fade-s-size:0px] [--scroll-fade-e-size:0px] @[360px]/docktabs:[--scroll-fade-e-size:0.75rem]"
       >
         {toolTabNodes}
       </SurfaceTabStrip>
@@ -474,33 +435,28 @@ export function UnifiedRightDockTabBar({
     <nav
       ref={navRef}
       aria-label={t("chat:openPanels")}
-      className="@container/docktabs flex h-full min-w-0 flex-1 items-stretch gap-0.5 @[360px]/docktabs:gap-1.5"
+      data-hub-tabs=""
+      className="flex h-full min-w-0 flex-1 items-center gap-1"
     >
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className="flex h-full min-w-0 flex-initial items-stretch gap-1 @[360px]/docktabs:gap-2.5"
+        className="flex h-full min-w-0 flex-initial items-center gap-0.5"
       >
         <HubPinnedTabs
           activeTab={activePinnedTab}
-          compactNarrow={toolTabCount > 0}
           threadsTestId="hub-panel-tab-threads"
           contextTestId="hub-panel-tab-context"
           threadCount={threadCount}
-          waitingCount={waitingCount}
+          badgeCount={waitingCount}
           onSelectThreads={onSelectThreads}
           onSelectContext={onSelectContext}
           onSelectScheduled={onSelectScheduled}
-          onJumpToNextWaiting={onJumpToNextWaiting}
           getTabKeyboardProps={(tab) => getUnifiedTabKeyboardProps(`pinned:${tab}`)}
         />
 
         {toolTabCount > 0 ? (
           <>
-            <span
-              aria-hidden
-              className="my-auto h-3.5 w-px shrink-0 bg-[var(--app-surface-divider)]"
-            />
             {canReorderToolTabs && onMoveToolTab ? (
               <DndContext
                 sensors={sensors}
@@ -531,7 +487,7 @@ export function UnifiedRightDockTabBar({
         activeToolTabKey={activeToolTabKey}
       />
       {trailing ? (
-        <div className="flex shrink-0 items-center self-center @[360px]/docktabs:ms-0.5">
+        <div data-hub-tab-trailing="" className="flex shrink-0 items-center">
           {trailing}
         </div>
       ) : null}

@@ -567,8 +567,11 @@ describe("RightDock unified Hub sidebar", () => {
       await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
       await expect.element(contextTab).toHaveAttribute("aria-selected", "false");
 
-      await page.getByTestId("hub-threads-waiting-badge").click();
+      await contextTab.click();
+      await page.getByRole("button", { name: "New tab", exact: true }).click();
+      await page.getByTestId("hub-right-dock-next-waiting").click();
       expect(onJumpToNextWaiting).toHaveBeenCalledTimes(1);
+      await threadsTab.click();
 
       await page.getByRole("button", { name: "Open Worker A", exact: true }).click();
       await expect.element(page.getByTestId("inline-worker-view")).toBeVisible();
@@ -618,7 +621,7 @@ describe("RightDock unified Hub sidebar", () => {
       await threadsTab.click();
       await expect.element(page.getByTestId("hub-threads-view")).toBeVisible();
 
-      await page.getByRole("button", { name: "Add panel", exact: true }).click();
+      await page.getByRole("button", { name: "New tab", exact: true }).click();
       await page.getByTestId("hub-right-dock-new-thread").click();
       expect(onCreateThread).toHaveBeenCalledTimes(1);
     } finally {
@@ -686,8 +689,8 @@ describe("RightDock unified Hub sidebar", () => {
       try {
         await page.getByRole("button", { name: "Open Worker A" }).click();
         if (maximized) {
-          await page.getByRole("button", { name: "Maximize panel" }).click();
-          await expect.element(page.getByRole("button", { name: "Restore panel" })).toBeVisible();
+          await page.getByRole("button", { name: "Expand", exact: true }).click();
+          await expect.element(page.getByRole("button", { name: "Show chat" })).toBeVisible();
         }
         const draft = page.getByRole("textbox", { name: "Worker draft" });
         await draft.fill("Keep this draft");
@@ -701,7 +704,7 @@ describe("RightDock unified Hub sidebar", () => {
               .getBoundingClientRect().width,
           );
         await expect.poll(dockWidth).toBe(maximized ? 1000 : 500);
-        await page.getByRole("button", { name: "Collapse panel" }).click();
+        await page.getByRole("button", { name: "Toggle side panel" }).click();
         await expect
           .poll(() =>
             screen.container.querySelector("[data-slot='sidebar']")?.getAttribute("data-state"),
@@ -732,7 +735,7 @@ describe("RightDock unified Hub sidebar", () => {
 
     try {
       await expect.poll(measure).toBe(500);
-      const rail = page.getByRole("button", { name: "Resize Sidebar" });
+      const rail = page.getByRole("separator", { name: "Resize Chat and Overview" });
       await rail.dropTo(rail, {
         sourcePosition: { x: 4, y: 300 },
         targetPosition: { x: -76, y: 300 },
@@ -743,14 +746,14 @@ describe("RightDock unified Hub sidebar", () => {
       await page.getByRole("button", { name: "Open PR 42", exact: true }).click();
       await expect.poll(measure).toBe(580);
 
-      await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
+      await page.getByRole("button", { name: "Expand", exact: true }).click();
       await expect.poll(measure).toBe(1000);
 
       await page.getByRole("button", { name: "Close PR #42", exact: true }).click();
       await expect.element(page.getByTestId("hub-threads-view")).toBeVisible();
       await expect.poll(measure).toBe(1000);
 
-      await page.getByRole("button", { name: "Collapse panel", exact: true }).click();
+      await page.getByRole("button", { name: "Toggle side panel", exact: true }).click();
       await expect
         .poll(() => document.querySelector("[data-slot='sidebar']")?.getAttribute("data-state"))
         .toBe("collapsed");
@@ -764,7 +767,7 @@ describe("RightDock unified Hub sidebar", () => {
 
   it("switches to a single overlay sheet on narrow and mobile viewports without crushing main chat", async () => {
     await page.viewport(820, 800);
-    const screen = await renderWithProviders(<UnifiedHubRightSidebarHarness shellWidth="100vw" />);
+    const screen = await renderWithProviders(<UnifiedHubRightSidebarHarness shellWidth={560} />);
 
     try {
       await expect
@@ -773,7 +776,7 @@ describe("RightDock unified Hub sidebar", () => {
       const chatWidth = document
         .querySelector<HTMLElement>('[data-testid="coordinator-chat"]')!
         .getBoundingClientRect().width;
-      expect(chatWidth).toBeGreaterThanOrEqual(800);
+      expect(chatWidth).toBeGreaterThanOrEqual(560);
 
       await page.viewport(640, 800);
       await expect
@@ -808,8 +811,8 @@ describe("RightDock unified Hub sidebar", () => {
         exact: true,
       });
       await expect.element(result).toBeVisible();
-      const footer = page.getByTestId("hub-panel-scheduled-row").element();
-      const footerTop = footer.getBoundingClientRect().top;
+      const panel = search.element().closest('[role="tabpanel"]')!;
+      const panelBottom = panel.getBoundingClientRect().bottom;
       const top = search.element().getBoundingClientRect().top;
       toastManager.add({
         type: "success",
@@ -832,11 +835,9 @@ describe("RightDock unified Hub sidebar", () => {
       const rect = toast.getBoundingClientRect();
       expect(search.element()).toHaveFocus();
       expect(search.element().getBoundingClientRect().top).toBeCloseTo(top);
-      if (width !== 1280) {
-        expect(footer.getBoundingClientRect().top).toBeCloseTo(footerTop);
-        expect(rect.top).toBeGreaterThanOrEqual(
-          footer.closest('[role="tabpanel"]')!.getBoundingClientRect().bottom,
-        );
+      if (width < 600) {
+        expect(panel.getBoundingClientRect().bottom).toBeCloseTo(panelBottom);
+        expect(rect.top).toBeGreaterThanOrEqual(panel.getBoundingClientRect().bottom);
         expect(rect.top).toBeGreaterThan(result.element().getBoundingClientRect().bottom);
         expect(rect.bottom).toBeLessThan(height);
         expect(rect.left).toBeGreaterThan(0);
@@ -851,7 +852,7 @@ describe("RightDock unified Hub sidebar", () => {
       await expect.element(page.getByRole("button", { name: "Dismiss toast" })).toHaveFocus();
       await userEvent.keyboard("{Enter}");
       await expect.element(page.getByText("Finished working.")).not.toBeInTheDocument();
-      expect(footer.getBoundingClientRect().top).toBeCloseTo(footerTop);
+      expect(panel.getBoundingClientRect().bottom).toBeCloseTo(panelBottom);
     } finally {
       await screen.unmount();
     }

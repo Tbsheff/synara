@@ -1,0 +1,282 @@
+:root {
+  --hub-bg: #fff;
+  --hub-ink: rgb(0 0 0 / 90%);
+  --hub-ink-2: rgb(0 0 0 / 60%);
+  --hub-ink-3: rgb(0 0 0 / 53.7%);
+  --hub-fill: rgb(0 0 0 / 3%);
+  --hub-fill-hover: rgb(0 0 0 / 5.5%);
+  --hub-fill-active: rgb(0 0 0 / 7.5%);
+  --hub-field: rgb(0 0 0 / 5%);
+  --hub-field-hover: rgb(0 0 0 / 7.5%);
+  --hub-ghost: rgb(0 0 0 / 10%);
+  --hub-selected: rgb(0 0 0 / 10%);
+  --hub-line: rgb(0 0 0 / 10%);
+  --hub-line-soft: rgb(0 0 0 / 5%);
+  --hub-popup: #fff;
+  --hub-dialog: #fff;
+  --hub-primary: rgb(25 25 25);
+  --hub-primary-hover: rgb(60 60 60);
+  --hub-primary-ink: #fff;
+  --hub-accent: rgb(37 125 224);
+  --hub-accent-hover: rgb(35 112 205);
+  --hub-highlight: rgb(36 118 213);
+  --hub-link: rgb(23 87 172);
+  --hub-info-ink: rgb(23 87 172);
+  --hub-pr-open: rgb(30 158 60);
+  --hub-pr-merged: rgb(142 107 217);
+  --hub-review: rgb(0 108 16);
+  --hub-waiting: rgb(137 89 2);
+  --hub-raised: #fff;
+  --hub-weight-label: 435;
+  --hub-danger: rgb(164 37 40);
+  --hub-danger-fill: rgb(220 60 61 / 12%);
+  --hub-tooltip: rgb(11 11 11);
+  --hub-popup-shadow:
+    0 0 0 1px rgb(0 0 0 / 8%), 0 8px 24px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 8%);
+  --hub-dialog-shadow:
+    0 0 0 1px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 6%), 0 2px 8px rgb(0 0 0 / 8%);
+  --hub-tooltip-shadow: 0 1px 2px rgb(11 11 11 / 6%), 0 2px 8px rgb(11 11 11 / 8%);
+  --hub-scrim: rgb(0 0 0 / 40%);
+  --hub-button: rgb(0 0 0 / 5%);
+  --hub-button-hover: rgb(0 0 0 / 10%);
+  --hub-pressed: rgb(0 0 0 / 15%);
+  --hub-focus-halo:
+    0 0 0 7px rgb(37 125 224 / 0.4%), 0 0 0 5.6px rgb(37 125 224 / 0.4%),
+    0 0 0 4.5px rgb(37 125 224 / 0.8%), 0 0 0 3.6px rgb(37 125 224 / 0.8%),
+    0 0 0 2.9px rgb(37 125 224 / 0.8%), 0 0 0 2.3px rgb(37 125 224 / 0.8%),
+    0 0 0 1.7px rgb(37 125 224 / 0.8%);
+}
+
+.dark {
+  --hub-bg: rgb(25 25 25);
+  --hub-ink: rgb(255 255 255 / 93%);
+  --hub-ink-2: rgb(255 255 255 / 57%);
+  --hub-ink-3: rgb(255 255 255 / 45.5%);
+  --hub-fill: rgb(255 255 255 / 3%);
+  --hub-fill-hover: rgb(255 255 255 / 5%);
+  --hub-fill-active: rgb(255 255 255 / 7.5%);
+  --hub-field: rgb(255 255 255 / 5%);
+  --hub-field-hover: rgb(255 255 255 / 7.5%);
+  --hub-ghost: rgb(255 255 255 / 7.5%);
+  --hub-selected: rgb(255 255 255 / 15%);
+  --hub-line: rgb(255 255 255 / 10%);
+  --hub-line-soft: rgb(255 255 255 / 5%);
+  --hub-popup: rgb(48 48 48);
+  --hub-dialog: rgb(31 31 31);
+  --hub-primary: rgb(239 239 239);
+  --hub-primary-hover: rgb(215 215 215);
+  --hub-primary-ink: rgb(25 25 25);
+  --hub-link: rgb(157 200 247);
+  --hub-info-ink: rgb(106 171 241);
+  --hub-pr-open: rgb(50 215 75);
+  --hub-pr-merged: rgb(183 150 255);
+  --hub-review: rgb(83 197 86);
+  --hub-waiting: rgb(228 156 6);
+  --hub-raised: rgb(31 31 31);
+  --hub-weight-label: 395;
+  --hub-danger: rgb(244 144 144);
+  --hub-danger-fill: rgb(220 60 61 / 20%);
+  --hub-tooltip: rgb(48 48 48);
+  --hub-popup-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 4%), 0 8px 24px rgb(0 0 0 / 32%), 0 2px 6px rgb(0 0 0 / 20%);
+  --hub-dialog-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 5%), 0 1px 2px rgb(0 0 0 / 20%), 0 2px 8px rgb(0 0 0 / 32%);
+  --hub-tooltip-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 4%), 0 1px 2px rgb(11 11 11 / 6%), 0 2px 8px rgb(0 0 0 / 24%);
+  --hub-scrim: rgb(0 0 0 / 50%);
+  --hub-button: rgb(255 255 255 / 15%);
+  --hub-button-hover: rgb(255 255 255 / 20%);
+  --hub-pressed: rgb(255 255 255 / 15%);
+  --hub-focus-halo:
+    0 0 0 7px rgb(23 87 172 / 2%), 0 0 0 5.6px rgb(23 87 172 / 2%), 0 0 0 4.5px rgb(23 87 172 / 4%),
+    0 0 0 3.6px rgb(23 87 172 / 4%), 0 0 0 2.9px rgb(23 87 172 / 4%),
+    0 0 0 2.3px rgb(23 87 172 / 4%), 0 0 0 1.7px rgb(23 87 172 / 4%);
+}
+
+[data-hub-color] {
+  --hub-tint: rgb(121 121 121);
+}
+[data-hub-color="amber"] {
+  --hub-tint: rgb(174 115 3);
+}
+[data-hub-color="cyan"] {
+  --hub-tint: rgb(1 156 127);
+}
+[data-hub-color="blue"] {
+  --hub-tint: rgb(37 125 224);
+}
+[data-hub-color="violet"] {
+  --hub-tint: rgb(120 94 232);
+}
+[data-hub-color="rose"] {
+  --hub-tint: rgb(220 60 61);
+}
+[data-hub-color="orange"] {
+  --hub-tint: rgb(210 95 37);
+}
+[data-hub-color="green"] {
+  --hub-tint: rgb(16 161 34);
+}
+[data-hub-color="magenta"] {
+  --hub-tint: rgb(206 68 125);
+}
+.dark [data-hub-color] {
+  --hub-tint: rgb(149 149 149);
+}
+.dark [data-hub-color="amber"] {
+  --hub-tint: rgb(210 142 5);
+}
+.dark [data-hub-color="cyan"] {
+  --hub-tint: rgb(0 184 148);
+}
+.dark [data-hub-color="blue"] {
+  --hub-tint: rgb(81 156 237);
+}
+.dark [data-hub-color="violet"] {
+  --hub-tint: rgb(152 135 239);
+}
+.dark [data-hub-color="rose"] {
+  --hub-tint: rgb(235 98 99);
+}
+.dark [data-hub-color="orange"] {
+  --hub-tint: rgb(244 114 48);
+}
+.dark [data-hub-color="green"] {
+  --hub-tint: rgb(51 185 59);
+}
+.dark [data-hub-color="magenta"] {
+  --hub-tint: rgb(238 97 155);
+}
+
+.hub-focus:focus-visible {
+  outline: 1px solid var(--hub-accent);
+  outline-offset: 0;
+  box-shadow:
+    inset 0 0 0 1px var(--hub-dialog),
+    var(--hub-focus-halo);
+}
+
+.hub-menu.hub-menu {
+  min-width: 8rem;
+  max-width: 20rem;
+  border: 0;
+  border-radius: 14px;
+  background: var(--hub-popup);
+  color: var(--hub-ink);
+  box-shadow: var(--hub-popup-shadow);
+  backdrop-filter: none;
+  corner-shape: round;
+  transition: none;
+}
+.hub-menu.hub-menu [data-slot="menu-popup-body"] {
+  padding: 6px;
+}
+.hub-menu.hub-menu
+  :is(
+    [data-slot="menu-item"],
+    [data-slot="menu-radio-item"],
+    [data-slot="menu-checkbox-item"],
+    [data-slot="menu-sub-trigger"],
+    [data-slot="select-item"]
+  ) {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--hub-ink);
+  font-size: var(--text-hub);
+  font-weight: var(--hub-weight-label);
+  line-height: var(--text-hub--line-height);
+  corner-shape: round;
+}
+.hub-menu.hub-menu :is([data-highlighted], [data-popup-open]) {
+  background: var(--hub-selected);
+  color: var(--hub-ink);
+}
+.hub-menu.hub-menu [data-slot="menu-item"][data-variant="destructive"] {
+  color: var(--hub-danger);
+}
+.hub-menu.hub-menu [data-slot="menu-item"][data-variant="destructive"][data-highlighted] {
+  background: var(--hub-danger-fill);
+  color: var(--hub-danger);
+}
+.hub-menu.hub-menu :is([data-slot="menu-separator"], [data-slot="select-separator"]) {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--hub-line);
+}
+
+.hub-dialog.hub-dialog {
+  border: 0;
+  border-radius: 16px;
+  background: var(--hub-dialog);
+  color: var(--hub-ink);
+  box-shadow: var(--hub-dialog-shadow);
+  corner-shape: round;
+}
+
+.hub-switch[data-slot="switch"] {
+  --thumb-size: 20px;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 20%);
+  corner-shape: round;
+}
+.dark .hub-switch[data-slot="switch"] {
+  background: rgb(255 255 255 / 20%);
+}
+.hub-switch[data-slot="switch"][data-checked] {
+  background: var(--hub-accent);
+}
+.hub-switch[data-slot="switch"][data-checked]:hover {
+  background: var(--hub-accent-hover);
+}
+.hub-switch [data-slot="switch-thumb"] {
+  width: 16px;
+  height: 16px;
+  background: #fff;
+}
+
+.hub-tooltip.hub-tooltip {
+  border: 0;
+  border-radius: 6px;
+  background: var(--hub-tooltip);
+  box-shadow: var(--hub-tooltip-shadow);
+  color: #fff;
+  padding: 3px 8px;
+  font-size: var(--text-hub-sm);
+  line-height: var(--text-hub-sm--line-height);
+  corner-shape: round;
+}
+
+.hub-tooltip.hub-tooltip [data-slot="tooltip-viewport"] {
+  padding: 0;
+}
+
+[data-hub-color] .tabler-icon {
+  stroke-width: 1.5;
+}
+
+.hub-menu.hub-menu::before,
+.hub-tooltip.hub-tooltip::before {
+  display: none;
+}
+
+.hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) {
+  background: var(--hub-highlight);
+  color: #fff;
+}
+.dark .hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 20%);
+}
+.hub-menu.hub-menu [data-highlighted]:not(:hover, [data-popup-open]) :is(svg, kbd, span) {
+  color: inherit;
+}
+
+:is(.hub-menu, .hub-dialog, .hub-icon-picker, .hub-field, [data-hub-worker-pane])
+  :is(input, textarea) {
+  font-family: inherit;
+}

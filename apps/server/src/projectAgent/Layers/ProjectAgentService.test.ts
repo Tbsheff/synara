@@ -769,7 +769,7 @@ it.effect("configures a hub and imports exactly one greeting", () => {
     if (imported[0]?.type === "thread.messages.import") {
       assert.equal(imported[0].messages[0]?.role, "assistant");
       assert.equal(
-        imported[0].messages[0]?.text.includes("Hi Dilip, welcome to your new hub."),
+        imported[0].messages[0]?.text.includes("Hi Dilip, excited to get started on Alpha."),
         true,
       );
       const threadCreate = harness.dispatched.find((command) => command.type === "thread.create");

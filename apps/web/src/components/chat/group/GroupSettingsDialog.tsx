@@ -1,27 +1,22 @@
-import type { ModelSelection, ProjectAgentOverview, ProjectId } from "@synara/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ModelSelection, ProjectAgentOverview, ProjectId, ThreadId } from "@synara/contracts";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
+import { appHistory } from "~/appNavigation";
 import { useProjectAgent } from "~/components/chat/project/useProjectAgent";
-import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPopup,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { HubIconButton } from "~/components/hub/HubIconButton";
+import { HUB_PRIMARY_BUTTON_CLASS, HUB_SECONDARY_BUTTON_CLASS } from "~/components/hub/hubStyles";
+import "~/components/hub/settings.css";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
-import { CheckIcon, CircleAlertIcon, PauseIcon } from "~/lib/icons";
+import { CheckIcon, CircleAlertIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-
-import { resolveCoordinatorAppearance } from "./coordinatorAppearance";
 import { GroupSettingsNav } from "./GroupSettingsNav";
 import { GroupSettingsSectionContent } from "./GroupSettingsSectionContent";
 import {
   GROUP_ONBOARDING_SECTIONS,
   GROUP_SETTINGS_SECTIONS,
+  GROUP_SETTINGS_SECTION_LABEL_KEYS,
   HUB_TEXT_FIELD_SECTIONS,
   type GroupSettingsDraft,
   type GroupSettingsSection,
@@ -31,6 +26,9 @@ import { useHubOnboarding } from "./useHubOnboarding";
 import { useHubSettingsEditor } from "./useHubSettingsEditor";
 
 const SAVED_INDICATOR_MS = 2400;
+const DIALOG_MOTION_CLASS_NAME =
+  "duration-[120ms] ease-[cubic-bezier(0.165,0.84,0.44,1)] motion-reduce:transition-none";
+const HEADER_LINE_CLASS_NAME = "border-black/12 dark:border-white/12";
 
 function useSavedFlash(input: {
   readonly open: boolean;
@@ -86,18 +84,14 @@ function useSavedFlash(input: {
 }
 
 function GroupSettingsSaveStatus(props: {
-  readonly onboarding: boolean;
   readonly saving: boolean;
   readonly recentlySaved: boolean;
   readonly hasError: boolean;
 }) {
   const { t } = useTranslation();
-  if (props.onboarding) {
-    return t("settings:chooseHowTheCoordinatorWorksWithThisHub");
-  }
   if (props.saving) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-foreground">
+      <span className="inline-flex items-center gap-1.5">
         <Spinner className="size-3" aria-hidden />
         {t("common:saving")}
       </span>
@@ -105,60 +99,81 @@ function GroupSettingsSaveStatus(props: {
   }
   if (props.recentlySaved && !props.hasError) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-status-success">
+      <span className="inline-flex items-center gap-1.5">
         <CheckIcon className="size-3.5" aria-hidden />
         {t("workspace:saved")}
       </span>
     );
   }
-  return t("workspace:hubSettingsSaveAsYouGo");
+  return null;
 }
 
-function GroupSettingsDialogHeader(props: {
+function GroupSettingsDialogHeader({
+  titleRef,
+  ...props
+}: {
   readonly onboarding: boolean;
-  readonly title: string;
+  readonly titleRef: RefObject<HTMLHeadingElement | null>;
   readonly paused: boolean;
-  readonly coordinatorIcon: string | null | undefined;
-  readonly coordinatorColor: string | null | undefined;
   readonly saving: boolean;
   readonly recentlySaved: boolean;
   readonly hasError: boolean;
+  readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const appearance = resolveCoordinatorAppearance({
-    coordinatorIcon: props.coordinatorIcon,
-    coordinatorColor: props.coordinatorColor,
-  });
-  const HubTitleIcon = appearance.Icon;
-
   return (
-    <DialogHeader className="border-b border-[color:var(--color-border-light)] px-4 pb-3 sm:px-5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {props.onboarding ? null : (
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--color-background-elevated-secondary)]">
-            <HubTitleIcon
-              className={cn("size-3.5 text-muted-foreground", appearance.iconClassName)}
-              aria-hidden
-            />
-          </span>
-        )}
-        <DialogTitle className="min-w-0 truncate">{props.title}</DialogTitle>
-        {props.paused ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-status-waiting/30 bg-status-waiting/10 px-1.5 py-0.5 text-ui-xs font-medium text-status-waiting">
-            <PauseIcon className="size-3" aria-hidden />
-            {t("workspace:hubPaused")}
-          </span>
-        ) : null}
-      </div>
-      <DialogDescription aria-live={props.onboarding ? undefined : "polite"}>
-        <GroupSettingsSaveStatus
-          onboarding={props.onboarding}
-          saving={props.saving}
-          recentlySaved={props.recentlySaved}
-          hasError={props.hasError}
-        />
-      </DialogDescription>
-    </DialogHeader>
+    <div
+      className={cn(
+        "flex h-11 shrink-0 items-center gap-2.5 border-b ps-4 pe-2",
+        HEADER_LINE_CLASS_NAME,
+      )}
+    >
+      <DialogTitle
+        ref={titleRef}
+        tabIndex={-1}
+        className="min-w-0 truncate font-sans text-hub-md font-hub-heading text-hub-ink outline-none"
+      >
+        {props.onboarding ? t("settings:setUpYourHub") : t("workspace:hubSettings")}
+      </DialogTitle>
+      {props.paused ? (
+        <span className="shrink-0 text-hub-sm font-hub-label text-status-waiting">
+          {t("workspace:hubPaused")}
+        </span>
+      ) : null}
+      {props.onboarding ? null : (
+        <span aria-live="polite" className="text-hub-sm text-hub-ink-2">
+          <GroupSettingsSaveStatus
+            saving={props.saving}
+            recentlySaved={props.recentlySaved}
+            hasError={props.hasError}
+          />
+        </span>
+      )}
+      <HubIconButton label={t("common:app_close")} className="ms-auto" onClick={props.onClose}>
+        <XIcon />
+      </HubIconButton>
+    </div>
+  );
+}
+
+function GroupSettingsSectionTitle(props: {
+  readonly section: GroupSettingsSection;
+  readonly onboarding: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex shrink-0 flex-col gap-1 px-4 pt-4">
+      <h2 className="text-hub-md font-hub-heading text-hub-ink">
+        {t(GROUP_SETTINGS_SECTION_LABEL_KEYS[props.section])}
+      </h2>
+      {props.section === "general" ? (
+        <DialogDescription className="text-hub text-hub-ink-2">
+          {props.onboarding
+            ? t("settings:chooseHowTheCoordinatorWorksWithThisHub")
+            : t("workspace:hubSettingsSaveAsYouGo")}
+        </DialogDescription>
+      ) : null}
+    </div>
   );
 }
 
@@ -170,21 +185,19 @@ function GroupSettingsErrorBanner(props: {
   return (
     <div
       role="alert"
-      className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-ui text-destructive sm:mx-5"
+      className="mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 rounded-[8px] bg-hub-danger-fill px-3 py-2 text-hub text-hub-danger"
     >
       <div className="flex min-w-0 items-center gap-2">
         <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0 text-pretty">{props.error}</span>
       </div>
-      <Button
+      <button
         type="button"
-        size="xs"
-        variant="ghost"
-        className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+        className="hub-focus shrink-0 cursor-pointer rounded-[8px] px-2 text-hub font-hub-label outline-none hover:underline"
         onClick={props.onDismiss}
       >
         {t("workspace:hubSettingsDismissError")}
-      </Button>
+      </button>
     </div>
   );
 }
@@ -198,23 +211,35 @@ function GroupSettingsOnboardingFooter(props: {
 }) {
   const { t } = useTranslation();
   return (
-    <DialogFooter className="border-t border-[color:var(--color-border-light)] px-5 py-3">
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3",
+        HEADER_LINE_CLASS_NAME,
+      )}
+    >
       {props.createError ? (
-        <p
-          className="me-auto flex items-center gap-1.5 self-center text-ui text-destructive"
-          role="alert"
-        >
+        <p className="me-auto flex items-center gap-1.5 text-hub text-hub-danger" role="alert">
           <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
           <span>{props.createError}</span>
         </p>
       ) : null}
-      <Button type="button" variant="ghost" disabled={props.creating} onClick={props.onCancel}>
+      <button
+        type="button"
+        className={HUB_SECONDARY_BUTTON_CLASS}
+        disabled={props.creating}
+        onClick={props.onCancel}
+      >
         {t("common:form_cancel")}
-      </Button>
-      <Button type="button" disabled={props.disabled} onClick={props.onCreate}>
+      </button>
+      <button
+        type="button"
+        className={HUB_PRIMARY_BUTTON_CLASS}
+        disabled={props.disabled}
+        onClick={props.onCreate}
+      >
         {t("workspace:createHub")}
-      </Button>
-    </DialogFooter>
+      </button>
+    </div>
   );
 }
 
@@ -237,6 +262,7 @@ function GroupSettingsBody(props: {
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
   readonly onSettingSaved: (() => void) | undefined;
   readonly onDeleted: () => void;
+  readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const { t } = useTranslation();
   if (props.values === null) {
@@ -272,6 +298,7 @@ function GroupSettingsBody(props: {
       onChange={props.onChange}
       onSettingSaved={props.onSettingSaved}
       onDeleted={props.onDeleted}
+      onOpenThread={props.onOpenThread}
     />
   );
 }
@@ -288,8 +315,6 @@ function hasAnyTextError(text: Readonly<Partial<Record<HubTextField, { error: st
 
 function resolveDialogMode(input: {
   readonly onboarding: boolean;
-  readonly projectName: string;
-  readonly onboardingTitle: string;
   readonly onboardingHub: ReturnType<typeof useHubOnboarding>;
   readonly editor: ReturnType<typeof useHubSettingsEditor>["editor"];
   readonly state: ReturnType<typeof useHubSettingsEditor>["state"];
@@ -299,7 +324,6 @@ function resolveDialogMode(input: {
 }) {
   if (input.onboarding) {
     return {
-      title: input.onboardingTitle,
       sections: GROUP_ONBOARDING_SECTIONS,
       values: input.onboardingHub.draft,
       control: input.onboardingHub.textField,
@@ -312,7 +336,6 @@ function resolveDialogMode(input: {
     };
   }
   return {
-    title: input.projectName,
     sections: GROUP_SETTINGS_SECTIONS,
     values: displayedHubSettings(input.state),
     control: input.textField,
@@ -337,8 +360,6 @@ export function GroupSettingsDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly onSaved?: ((overview: ProjectAgentOverview) => void) | undefined;
 }) {
-  const { t } = useTranslation();
-
   const agent = useProjectAgent({ projectId: props.projectId, enabled: props.open });
   const config = agent.overview?.config ?? null;
   const onboarding = props.mode === "onboarding" || (agent.overview !== null && config === null);
@@ -365,6 +386,7 @@ export function GroupSettingsDialog(props: {
   });
   const openRef = useRef(false);
   const contentScrollRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     if (props.open && !openRef.current) {
@@ -383,8 +405,6 @@ export function GroupSettingsDialog(props: {
 
   const resolved = resolveDialogMode({
     onboarding,
-    projectName: props.projectName,
-    onboardingTitle: t("settings:setUpYourHub"),
     onboardingHub,
     editor,
     state,
@@ -399,11 +419,19 @@ export function GroupSettingsDialog(props: {
       const unsavedField = await editor.saveAllTextAndFindUnsaved();
       if (unsavedField !== null) {
         setSection(HUB_TEXT_FIELD_SECTIONS[unsavedField]);
-        return;
+        return false;
       }
-      if (editor.getState().error !== null) return;
+      if (editor.getState().error !== null) return false;
     }
     props.onOpenChange(false);
+    return true;
+  };
+
+  const openThread = async (threadId: ThreadId) => {
+    const coordinatorId = config?.coordinatorThreadId ?? threadId;
+    const path =
+      threadId === coordinatorId ? `/${threadId}` : `/${coordinatorId}?hubWorker=${threadId}`;
+    if (await closeEditor()) appHistory.push(path);
   };
 
   const handleOpenChange = (open: boolean) => {
@@ -418,16 +446,24 @@ export function GroupSettingsDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={handleOpenChange}>
-      <DialogPopup className="h-[min(80vh,720px)] max-w-4xl max-sm:h-[min(92dvh,720px)]">
+      <DialogPopup
+        className={cn(
+          "hub-dialog hub-settings h-[min(800px,calc(100dvh-2rem))] max-w-[960px] overflow-hidden",
+          DIALOG_MOTION_CLASS_NAME,
+        )}
+        backdropClassName={cn("bg-[var(--hub-scrim)]", DIALOG_MOTION_CLASS_NAME)}
+        bottomStickOnMobile={false}
+        showCloseButton={false}
+        initialFocus={titleRef}
+      >
         <GroupSettingsDialogHeader
           onboarding={onboarding}
-          title={resolved.title}
+          titleRef={titleRef}
           paused={!onboarding && config?.pausedAt != null}
-          coordinatorIcon={resolved.values?.coordinatorIcon ?? config?.coordinatorIcon}
-          coordinatorColor={resolved.values?.coordinatorColor ?? config?.coordinatorColor}
           saving={state.savesInFlight > 0}
           recentlySaved={recentlySaved}
           hasError={resolved.error !== null}
+          onClose={() => handleOpenChange(false)}
         />
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <GroupSettingsNav
@@ -440,9 +476,13 @@ export function GroupSettingsDialog(props: {
             {resolved.error ? (
               <GroupSettingsErrorBanner error={resolved.error} onDismiss={editor.clearError} />
             ) : null}
+            <GroupSettingsSectionTitle section={section} onboarding={onboarding} />
             <div
               ref={contentScrollRef}
-              className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
+              className={cn(
+                "min-h-0 min-w-0 flex-1",
+                section === "memory" ? "flex flex-col overflow-hidden" : "overflow-y-auto p-4",
+              )}
             >
               <GroupSettingsBody
                 onboarding={onboarding}
@@ -459,6 +499,7 @@ export function GroupSettingsDialog(props: {
                 onChange={resolved.changeSettings}
                 onSettingSaved={resolved.onSettingSaved}
                 onDeleted={() => props.onOpenChange(false)}
+                onOpenThread={(threadId) => void openThread(threadId)}
               />
             </div>
           </div>

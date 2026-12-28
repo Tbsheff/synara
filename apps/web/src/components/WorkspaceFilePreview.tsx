@@ -444,6 +444,7 @@ export interface WorkspaceFilePreviewProps {
   editable?: boolean;
   liveRevalidationEnabled?: boolean;
   emptyState?: ReactNode;
+  headerHidden?: boolean;
   onReferenceInChat?: ((reference: ChatFileReference) => void) | undefined;
   onAskWhyInChat?: ((reference: ChatFileReference) => void) | undefined;
   onCommentInChat?: ((comment: FileCommentSelection) => void) | undefined;
@@ -996,38 +997,45 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col app-content-surface">
-      <WorkspaceFilePreviewHeader
-        workspaceRoot={props.workspaceRoot}
-        filePath={filePath}
-        isMarkdown={fileIsMarkdown}
-        previewKind={fileIsMarkdown ? "markdown" : fileIsHtml ? "html" : null}
-        markdownPreviewEnabled={showRenderedPreview}
-        onMarkdownPreviewChange={handlePreviewModeChange}
-        onReferenceInChat={onReferenceInChat}
-        onAskWhyInChat={onAskWhyInChat}
-        contentsForCopy={
-          fileIsBinaryPreview || fileQuery.data === undefined ? null : displayedFileContents
-        }
-        truncated={fileQuery.data?.truncated ?? false}
-        onEditFile={editFile}
-        dirty={editBufferDirty}
-        saveState={
-          activeEditBuffer
-            ? activeEditBuffer.error
-              ? t("workspace:saveFailed")
-              : activeEditBuffer.saving
-                ? t("common:saving2")
-                : editBufferDirty
-                  ? t("workspace:unsavedChanges")
-                  : t("workspace:saved")
-            : undefined
-        }
-        saving={activeEditBuffer?.saving ?? false}
-        onSave={activeEditBuffer ? editor.save : undefined}
-        readOnlyReason={readOnlyReason}
-        reloading={fileIsBinaryPreview ? binaryPreviewReloading : fileQuery.isFetching}
-        onReload={workspaceRoot && filePath ? handleFileReload : undefined}
-      />
+      {props.headerHidden ? null : (
+        <WorkspaceFilePreviewHeader
+          workspaceRoot={props.workspaceRoot}
+          filePath={filePath}
+          isMarkdown={fileIsMarkdown}
+          previewKind={fileIsMarkdown ? "markdown" : fileIsHtml ? "html" : null}
+          markdownPreviewEnabled={showRenderedPreview}
+          onMarkdownPreviewChange={handlePreviewModeChange}
+          onReferenceInChat={onReferenceInChat}
+          onAskWhyInChat={onAskWhyInChat}
+          contentsForCopy={
+            fileIsBinaryPreview || fileQuery.data === undefined ? null : displayedFileContents
+          }
+          truncated={fileQuery.data?.truncated ?? false}
+          onEditFile={editFile}
+          dirty={editBufferDirty}
+          saveState={
+            activeEditBuffer
+              ? activeEditBuffer.error
+                ? t("workspace:saveFailed")
+                : activeEditBuffer.saving
+                  ? t("common:saving2")
+                  : editBufferDirty
+                    ? t("workspace:unsavedChanges")
+                    : t("workspace:saved")
+              : undefined
+          }
+          saving={activeEditBuffer?.saving ?? false}
+          onSave={activeEditBuffer ? editor.save : undefined}
+          readOnlyReason={readOnlyReason}
+          reloading={fileIsBinaryPreview ? binaryPreviewReloading : fileQuery.isFetching}
+          onReload={workspaceRoot && filePath ? handleFileReload : undefined}
+        />
+      )}
+      {props.headerHidden && fileQuery.data?.truncated ? (
+        <p className="shrink-0 px-3 py-2 text-ui-sm text-muted-foreground">
+          {t("workspace:workspaceFilePreviewHeader_shownPartially")}
+        </p>
+      ) : null}
       {activeEditBuffer?.error ? (
         <div
           role="alert"

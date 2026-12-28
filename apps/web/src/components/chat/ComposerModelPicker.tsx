@@ -16,6 +16,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -40,6 +41,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuGroup, MenuGroupLabel } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
+import { HUB_COMPOSER_MODEL_LIMIT, HubComposerModelMenu } from "../hub/HubComposerModelMenu";
 import { ComposerEffortBars } from "./ComposerEffortBars";
 import { ComposerModelMenuTrigger } from "./ComposerModelMenuTrigger";
 import { ModelCatalogRefresh } from "./ModelCatalogRefresh";
@@ -90,6 +92,7 @@ import {
   resolveVisibleProviderOptions,
 } from "./ProviderModelPicker";
 import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
+import { useComposerTraitCommit } from "./useComposerTraitCommit";
 import { useTranslation } from "~/i18n";
 
 export type ComposerModelSelectionOptions = {
@@ -123,6 +126,7 @@ type ComposerModelPickerProps = {
   fastModeNotice?: FastModeNotice | null;
   disabled?: boolean;
   effortControl?: ComposerEffortControl;
+  appearance?: "default" | "hub";
   onProviderModelChange: (
     provider: ProviderKind,
     model: ModelSlug,
@@ -191,7 +195,9 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
   const [menuMounted, setMenuMounted] = useState(isMenuOpen);
   const activeProvider = lockedProvider ?? props.provider;
   const effortControl = props.effortControl ?? "menu";
-  const usesEffortSlider = effortControl === "slider";
+  const hub = props.appearance === "hub";
+  const usesEffortSlider = effortControl === "slider" && !hub;
+  const [moreModelsOpen, setMoreModelsOpen] = useState(false);
   const draftPrompt = useComposerDraftStore((store) => {
     if (props.prompt !== undefined) return "";
     const raw = store.draftsByThreadId[threadId]?.prompt ?? "";
@@ -290,6 +296,7 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
       setTab(initialTabForOpen());
       setQuery("");
       setMenuMounted(true);
+      setMoreModelsOpen(false);
     }
     if (open === undefined) {
       setUncontrolledOpen(resolvedOpen);
@@ -309,7 +316,7 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
     if (!isMenuOpen) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [isMenuOpen, tab]);
+  }, [isMenuOpen, moreModelsOpen, tab]);
 
   const draftSelectionByProvider = useComposerDraftStore(
     (store) => store.draftsByThreadId[threadId]?.modelSelectionByProvider,
@@ -457,6 +464,46 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
           });
   const starredModelSlots = new Set(starredModels.map(starredModelSlotKey));
 
+  const currentEffortLabel = resolveComposerTraitStatusLabel(currentTraitSelection, t) ?? "";
+  const hubModelRows =
+    hub && (isMenuOpen || menuMounted)
+      ? buildProviderTabRows({
+          provider: activeProvider,
+          instanceId: activeInstanceId,
+          options: modelOptionsFor(activeProvider, activeInstanceId),
+          query: "",
+          selectedModel: props.model,
+        }).filter((row) => row.selectableModel !== null)
+      : [];
+  const rankedHubRows = hubModelRows.toSorted(
+    (left, right) =>
+      Number(starredModelSlots.has(starredModelSlotKey(right))) -
+      Number(starredModelSlots.has(starredModelSlotKey(left))),
+  );
+  const shortHubRows = rankedHubRows.slice(0, HUB_COMPOSER_MODEL_LIMIT);
+  const selectedHubRow = rankedHubRows.find((row) => row.selected);
+  const hubRows =
+    selectedHubRow && !shortHubRows.includes(selectedHubRow)
+      ? [...shortHubRows.slice(0, -1), selectedHubRow]
+      : shortHubRows;
+  const commitTrait = useComposerTraitCommit({
+    threadId,
+    provider: props.provider,
+    providerInstanceId: props.selectedProviderInstanceId,
+    model: props.model,
+    modelOptions: props.modelOptions,
+  });
+  const changeCurrentEffort = (value: string) => {
+    const plan = planComposerEffortChange({
+      provider: props.provider,
+      selection: currentTraitSelection,
+      prompt: effectivePrompt,
+      value,
+    });
+    if (plan?.kind === "prompt") props.onPromptChange(plan.prompt);
+    else if (plan) commitTrait(plan.patch);
+  };
+
   const commitRow = (
     row: PickerRow,
     model: ModelSlug,
@@ -542,7 +589,7 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
     if (rowIndex === null) return;
     event.preventDefault();
     event.stopPropagation();
-    const row = rows[rowIndex];
+    const row = (hub && !moreModelsOpen ? hubRows : rows)[rowIndex];
     if (row) selectRow(row);
   });
   useEffect(() => {
@@ -559,6 +606,174 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
     rows.length === 0;
   const discoveryError =
     tabAccount === null ? undefined : props.discoveryErrorsByProvider?.[tabAccount.provider];
+
+  const pickerPanel = (
+    <div className={cn("flex flex-col", hub ? "-m-1.5" : "-m-1")}>
+      <ComposerModelPickerTabs
+        tab={tab === STARRED_TAB ? STARRED_TAB : (tabAccount?.instanceId ?? STARRED_TAB)}
+        providerTabs={providerTabs}
+        onTabChange={setTab}
+        onAddProviders={lockedProvider === null ? openProviderSettings : undefined}
+      />
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 *:min-w-0">
+        <SearchIcon aria-hidden="true" className={PICKER_PANEL_PLAIN_SEARCH_ICON_CLASS_NAME} />
+        <Input
+          className={PICKER_PANEL_PLAIN_SEARCH_INPUT_CLASS_NAME}
+          nativeInput
+          unstyled
+          ref={searchInputRef}
+          size="sm"
+          type="search"
+          aria-label={t("chat:searchModels")}
+          placeholder={tab === STARRED_TAB ? t("chat:searchStarred") : t("chat:searchModels2")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDownCapture={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              const firstRow = rows[0];
+              if (firstRow) selectRow(firstRow);
+              return;
+            }
+            if (event.key === "Tab" || MENU_NAVIGATION_KEYS.has(event.key)) return;
+            event.stopPropagation();
+          }}
+        />
+      </div>
+      <div
+        role="tabpanel"
+        className={cn(
+          "max-h-[min(12.5rem,40vh)] min-h-20 overflow-y-auto overscroll-contain p-1",
+          COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME,
+        )}
+      >
+        {modelSelectionIssue ? (
+          <div role="status" className="px-2 py-1.5 text-ui leading-snug text-destructive">
+            {modelSelectionIssue}
+          </div>
+        ) : null}
+        {setupMessage !== null ? (
+          <div className="flex flex-col items-center gap-2 px-3 py-4 text-center">
+            {openProviderTab ? (
+              <ProviderAccountAvatar
+                provider={openProviderTab.provider}
+                accentColor={openProviderTab.accentColor}
+              />
+            ) : null}
+            <span className="text-ui font-medium text-foreground">
+              {openProviderTab?.needsSignIn
+                ? t("settings:signInTo2", { value0: openProviderTab.label })
+                : `${openProviderTab?.label ?? t("chat:thisAccount")} ${t("chat:needsSetup")}`}
+            </span>
+            <span className="text-ui-sm leading-snug text-muted-foreground">{setupMessage}</span>
+            {openProviderTab?.needsSignIn ? (
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setSignInAccount({
+                    provider: openProviderTab.provider,
+                    instanceId: openProviderTab.instanceId,
+                    label: openProviderTab.label,
+                  });
+                }}
+              >
+                {t("chat:providerModelPicker_signIn")}
+              </Button>
+            ) : (
+              <Button type="button" size="xs" variant="outline" onClick={openProviderSettings}>
+                {t("chat:openProviderSetup")}
+              </Button>
+            )}
+          </div>
+        ) : discoveryError ? (
+          <div className="px-2 py-1.5 text-ui leading-snug text-destructive">{discoveryError}</div>
+        ) : null}
+        {setupMessage !== null ? null : isTabLoading ? (
+          <div
+            className="space-y-2 px-2 py-2"
+            aria-label={t("chat:providerModelPicker_loadingModels")}
+          >
+            {Array.from({ length: 5 }, (_, index) => (
+              <Skeleton
+                key={index}
+                className={cn("h-3.5 rounded-full", index % 3 === 0 ? "w-32" : "w-44")}
+              />
+            ))}
+          </div>
+        ) : rows.length > 0 ? (
+          <div className="flex flex-col gap-px">
+            {groupRowElements(rows, (row, index) => (
+              <ComposerModelPickerRow
+                key={row.key}
+                row={row}
+                shortcutHint={
+                  row.selectableModel !== null && index < MODEL_PICKER_SHORTCUT_ROW_LIMIT
+                    ? `${shortcutModifierLabel}${index + 1}`
+                    : null
+                }
+                providerOptions={providerOptionsFor(row.provider)}
+                runtimeModels={runtimeModelsFor(row.provider, row.instanceId ?? row.provider)}
+                prompt={promptFor(row.provider)}
+                starredModelSlots={starredModelSlots}
+                onSelect={selectRow}
+                onSelectEffort={usesEffortSlider ? null : selectRowWithEffort}
+                onToggleStar={toggleStarredModel}
+                onUnstarModel={unstarModel}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="px-2 py-3 text-muted-foreground text-ui leading-relaxed">
+            {normalizedQuery.length > 0
+              ? t("workspace:providerModelPicker_noMatches")
+              : tab === STARRED_TAB
+                ? t("chat:starAModelToPinItHereTogetherWith")
+                : t("chat:noModelsFound")}
+          </div>
+        )}
+      </div>
+      {isMenuOpen && tabAccount && !setupMessage && onRefreshModels ? (
+        <ModelCatalogRefresh
+          key={tabAccount.instanceId}
+          provider={tabAccount.provider}
+          instanceId={tabAccount.instanceId}
+          onRefresh={onRefreshModels}
+        />
+      ) : null}
+      {onRefreshModels &&
+        starredAccounts.map((account) => (
+          <ModelCatalogRefresh
+            key={account.instanceId}
+            provider={account.provider}
+            instanceId={account.instanceId}
+            onRefresh={onRefreshModels}
+            silent
+          />
+        ))}
+      <ComposerModelPickerTraitRows
+        provider={props.provider}
+        providerInstanceId={props.selectedProviderInstanceId}
+        threadId={threadId}
+        model={props.model}
+        runtimeModel={props.runtimeModel}
+        runtimeAgents={props.runtimeAgents}
+        modelOptions={props.modelOptions}
+        prompt={effectivePrompt}
+        onPromptChange={props.onPromptChange}
+        effortControl={effortControl}
+        fastModeNotice={props.provider === "claudeAgent" ? props.fastModeNotice : null}
+      />
+    </div>
+  );
+  const cycleTabOnTab = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    cycleTab(event.shiftKey ? -1 : 1);
+  };
 
   return (
     <Menu
@@ -586,6 +801,7 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
         hideContextWindowLabel={props.hideContextWindowLabel}
         disabled={props.disabled}
         isMenuOpen={isMenuOpen}
+        appearance={props.appearance}
         openPlaceholderLabel={usesEffortSlider ? "Select effort" : null}
         shortcutLabel={props.shortcutLabel}
       />
@@ -602,182 +818,45 @@ function ComposerModelPickerContent(props: ComposerModelPickerProps) {
           disabled={props.disabled}
         />
       ) : null}
-      <ComposerPickerMenuPopup
-        align="start"
-        side="top"
-        className="w-[min(18.5rem,92vw)] bg-popover/55 [--picker-option-min-h:1.75rem] before:backdrop-blur-3xl before:backdrop-saturate-200"
-        {...{ [MODEL_PICKER_POPUP_ATTRIBUTE]: "" }}
-        onKeyDownCapture={(event) => {
-          if (event.key !== "Tab") return;
-          event.preventDefault();
-          event.stopPropagation();
-          cycleTab(event.shiftKey ? -1 : 1);
-        }}
-      >
-        <div className="-m-1 flex flex-col">
-          <ComposerModelPickerTabs
-            tab={tab === STARRED_TAB ? STARRED_TAB : (tabAccount?.instanceId ?? STARRED_TAB)}
-            providerTabs={providerTabs}
-            onTabChange={setTab}
-            onAddProviders={lockedProvider === null ? openProviderSettings : undefined}
-          />
-          <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 *:min-w-0">
-            <SearchIcon aria-hidden="true" className={PICKER_PANEL_PLAIN_SEARCH_ICON_CLASS_NAME} />
-            <Input
-              className={PICKER_PANEL_PLAIN_SEARCH_INPUT_CLASS_NAME}
-              nativeInput
-              unstyled
-              ref={searchInputRef}
-              size="sm"
-              type="search"
-              aria-label={t("chat:searchModels")}
-              placeholder={tab === STARRED_TAB ? t("chat:searchStarred") : t("chat:searchModels2")}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDownCapture={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const firstRow = rows[0];
-                  if (firstRow) selectRow(firstRow);
-                  return;
+      {hub ? (
+        <HubComposerModelMenu
+          rows={hubRows}
+          effort={
+            currentTraitSelection.effortLevels.length > 0
+              ? {
+                  label:
+                    props.provider === "opencode"
+                      ? t("chat:traitsPicker_variant")
+                      : t("chat:traitsPicker_effort"),
+                  value: currentTraitSelection.effort ?? "",
+                  valueLabel: currentEffortLabel,
+                  disabled: currentTraitSelection.ultrathinkPromptControlled,
+                  options: currentTraitSelection.effortLevels.map((level) => ({
+                    value: level.value,
+                    label: level.label,
+                    isDefault: level.value === currentTraitSelection.defaultEffort,
+                  })),
+                  onChange: changeCurrentEffort,
                 }
-                if (event.key === "Tab" || MENU_NAVIGATION_KEYS.has(event.key)) return;
-                event.stopPropagation();
-              }}
-            />
-          </div>
-          <div
-            role="tabpanel"
-            className={cn(
-              "max-h-[min(12.5rem,40vh)] min-h-20 overflow-y-auto overscroll-contain p-1",
-              COMPOSER_PICKER_MODEL_LIST_SCROLL_CLASS_NAME,
-            )}
-          >
-            {modelSelectionIssue ? (
-              <div role="status" className="px-2 py-1.5 text-ui leading-snug text-destructive">
-                {modelSelectionIssue}
-              </div>
-            ) : null}
-            {setupMessage !== null ? (
-              <div className="flex flex-col items-center gap-2 px-3 py-4 text-center">
-                {openProviderTab ? (
-                  <ProviderAccountAvatar
-                    provider={openProviderTab.provider}
-                    accentColor={openProviderTab.accentColor}
-                  />
-                ) : null}
-                <span className="text-ui font-medium text-foreground">
-                  {openProviderTab?.needsSignIn
-                    ? t("settings:signInTo2", { value0: openProviderTab.label })
-                    : `${openProviderTab?.label ?? t("chat:thisAccount")} ${t("chat:needsSetup")}`}
-                </span>
-                <span className="text-ui-sm leading-snug text-muted-foreground">
-                  {setupMessage}
-                </span>
-                {openProviderTab?.needsSignIn ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setSignInAccount({
-                        provider: openProviderTab.provider,
-                        instanceId: openProviderTab.instanceId,
-                        label: openProviderTab.label,
-                      });
-                    }}
-                  >
-                    {t("chat:providerModelPicker_signIn")}
-                  </Button>
-                ) : (
-                  <Button type="button" size="xs" variant="outline" onClick={openProviderSettings}>
-                    {t("chat:openProviderSetup")}
-                  </Button>
-                )}
-              </div>
-            ) : discoveryError ? (
-              <div className="px-2 py-1.5 text-ui leading-snug text-destructive">
-                {discoveryError}
-              </div>
-            ) : null}
-            {setupMessage !== null ? null : isTabLoading ? (
-              <div
-                className="space-y-2 px-2 py-2"
-                aria-label={t("chat:providerModelPicker_loadingModels")}
-              >
-                {Array.from({ length: 5 }, (_, index) => (
-                  <Skeleton
-                    key={index}
-                    className={cn("h-3.5 rounded-full", index % 3 === 0 ? "w-32" : "w-44")}
-                  />
-                ))}
-              </div>
-            ) : rows.length > 0 ? (
-              <div className="flex flex-col gap-px">
-                {groupRowElements(rows, (row, index) => (
-                  <ComposerModelPickerRow
-                    key={row.key}
-                    row={row}
-                    shortcutHint={
-                      row.selectableModel !== null && index < MODEL_PICKER_SHORTCUT_ROW_LIMIT
-                        ? `${shortcutModifierLabel}${index + 1}`
-                        : null
-                    }
-                    providerOptions={providerOptionsFor(row.provider)}
-                    runtimeModels={runtimeModelsFor(row.provider, row.instanceId ?? row.provider)}
-                    prompt={promptFor(row.provider)}
-                    starredModelSlots={starredModelSlots}
-                    onSelect={selectRow}
-                    onSelectEffort={usesEffortSlider ? null : selectRowWithEffort}
-                    onToggleStar={toggleStarredModel}
-                    onUnstarModel={unstarModel}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="px-2 py-3 text-muted-foreground text-ui leading-relaxed">
-                {normalizedQuery.length > 0
-                  ? t("workspace:providerModelPicker_noMatches")
-                  : tab === STARRED_TAB
-                    ? t("chat:starAModelToPinItHereTogetherWith")
-                    : t("chat:noModelsFound")}
-              </div>
-            )}
-          </div>
-          {isMenuOpen && tabAccount && !setupMessage && onRefreshModels ? (
-            <ModelCatalogRefresh
-              key={tabAccount.instanceId}
-              provider={tabAccount.provider}
-              instanceId={tabAccount.instanceId}
-              onRefresh={onRefreshModels}
-            />
-          ) : null}
-          {onRefreshModels &&
-            starredAccounts.map((account) => (
-              <ModelCatalogRefresh
-                key={account.instanceId}
-                provider={account.provider}
-                instanceId={account.instanceId}
-                onRefresh={onRefreshModels}
-                silent
-              />
-            ))}
-          <ComposerModelPickerTraitRows
-            provider={props.provider}
-            providerInstanceId={props.selectedProviderInstanceId}
-            threadId={threadId}
-            model={props.model}
-            runtimeModel={props.runtimeModel}
-            runtimeAgents={props.runtimeAgents}
-            modelOptions={props.modelOptions}
-            prompt={effectivePrompt}
-            onPromptChange={props.onPromptChange}
-            effortControl={effortControl}
-            fastModeNotice={props.provider === "claudeAgent" ? props.fastModeNotice : null}
-          />
-        </div>
-      </ComposerPickerMenuPopup>
+              : null
+          }
+          morePanel={pickerPanel}
+          moreOpen={moreModelsOpen}
+          onMoreOpenChange={setMoreModelsOpen}
+          onSelect={selectRow}
+          onTabKey={cycleTabOnTab}
+        />
+      ) : (
+        <ComposerPickerMenuPopup
+          align="start"
+          side="top"
+          className="w-[min(18.5rem,92vw)] bg-popover/55 [--picker-option-min-h:1.75rem] before:backdrop-blur-3xl before:backdrop-saturate-200"
+          {...{ [MODEL_PICKER_POPUP_ATTRIBUTE]: "" }}
+          onKeyDownCapture={cycleTabOnTab}
+        >
+          {pickerPanel}
+        </ComposerPickerMenuPopup>
+      )}
       {signInAccount ? (
         <ProviderGuidedSignIn
           key={String(signInAccount.instanceId)}

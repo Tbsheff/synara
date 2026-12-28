@@ -9,6 +9,7 @@ import {
   countWaitingHubThreadRows,
   filterHubThreadRows,
   groupHubThreadRows,
+  resolveHubPullRequestChips,
   resolveHubThreadDateBucket,
   resolveHubThreadStatusBadge,
   sortHubThreadRows,
@@ -172,9 +173,9 @@ describe("six-group classification and waiting count", () => {
         group.entries.map(({ row }) => row.thread.id).toSorted(),
       ]),
     ).toEqual([
-      ["review", true, [reviewPr.id, reviewTurn.id].toSorted()],
       ["waiting", true, [waiting.id]],
       ["working", true, [workingQueued.id, workingRunning.id].toSorted()],
+      ["review", true, [reviewPr.id, reviewTurn.id].toSorted()],
       ["landing", true, [landing.id]],
       ["idle", true, [idleVisited.id]],
       ["resolved", false, [resolvedArchived.id, resolvedMerged.id].toSorted()],
@@ -312,5 +313,30 @@ describe("sortHubThreadRows and groupHubThreadRows", () => {
       today.id,
       yesterday.id,
     ]);
+  });
+});
+
+const pullRequest = (number: number, state: "open" | "merged" | "closed") => ({
+  number,
+  state,
+  title: `PR ${number}`,
+  url: `https://github.com/acme/demo/pull/${number}`,
+});
+
+describe("resolveHubPullRequestChips", () => {
+  it("collapses three or more of one state into a count and keeps the others as links", () => {
+    const chips = resolveHubPullRequestChips([
+      pullRequest(1, "closed"),
+      pullRequest(2, "closed"),
+      pullRequest(3, "closed"),
+      pullRequest(4, "merged"),
+      pullRequest(5, "merged"),
+      pullRequest(6, "open"),
+    ]);
+    expect(
+      chips.map((chip) =>
+        chip.kind === "single" ? chip.pullRequest.number : `${chip.count} ${chip.state}`,
+      ),
+    ).toEqual([6, 4, 5, "3 closed"]);
   });
 });

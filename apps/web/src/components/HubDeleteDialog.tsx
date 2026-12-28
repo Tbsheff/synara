@@ -6,16 +6,14 @@ import { readHostSession } from "~/lib/hostSession";
 import { errorText } from "~/lib/hubActions";
 import { useStore } from "~/store";
 import { buildGroupDeletedNotice } from "./chat/group/groupLifecycle.logic";
+import "./hub/list.css";
+import { HUB_DANGER_BUTTON_CLASS, HUB_SECONDARY_BUTTON_CLASS } from "./hub/hubStyles";
 import {
   AlertDialog,
   AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
   AlertDialogPopup,
   AlertDialogTitle,
 } from "./ui/alert-dialog";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
 
 interface DeletableHub {
@@ -40,7 +38,10 @@ export function HubDeleteDialog({
         if (!open && !deleting) onClose();
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup
+        className="hub-dialog hub-new-dialog max-w-[440px]"
+        bottomStickOnMobile={false}
+      >
         {hub ? (
           <HubDeleteForm
             key={hub.id}
@@ -111,41 +112,48 @@ function HubDeleteForm({
         void deleteHub();
       }}
     >
-      <AlertDialogHeader>
-        <AlertDialogTitle className="text-balance">
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-6 pt-[18px] pb-2">
+        <AlertDialogTitle className="text-hub-lg leading-[calc(28/20)] font-hub-heading text-balance text-hub-ink [font-family:inherit] [overflow-wrap:anywhere]">
           {t("workspace:deleteHubNamed", { name: hub.name })}
         </AlertDialogTitle>
-        <AlertDialogDescription className="text-pretty">
+        <AlertDialogDescription className="text-hub text-pretty text-hub-ink-2">
           {t("workspace:deletesTheHubItsCoordinatorContextAndAutomationsThe")}
         </AlertDialogDescription>
-        <div className="mt-3 grid gap-1.5 text-left">
-          <span className="select-text text-ui-sm font-medium text-foreground">
+        <div className="mt-2 flex flex-col gap-3">
+          <span className="text-hub leading-none font-hub-label text-hub-ink select-text">
             {t("workspace:typeToConfirm", { value0: hub.name })}
           </span>
-          <Input
+          <input
             autoFocus
             value={confirmName}
             disabled={deleting}
             placeholder={hub.name}
             aria-label={t("workspace:typeTheHubNameToConfirmDeletion")}
+            className="hub-field h-10 w-full rounded-[10px] bg-hub-field px-4 text-hub-md text-hub-ink outline-none placeholder:text-hub-ink-3"
             onChange={(event) => setConfirmName(event.target.value)}
           />
         </div>
-        <p
-          role="alert"
-          className="mt-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-left text-ui-sm text-destructive empty:hidden"
-        >
+        <p role="alert" className="text-hub-sm text-hub-danger empty:hidden">
           {error}
         </p>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <Button size="sm" type="button" variant="outline" disabled={deleting} onClick={onClose}>
+      </div>
+      <div className="flex shrink-0 justify-end gap-2 px-6 pt-5 pb-6">
+        <button
+          type="button"
+          className={HUB_SECONDARY_BUTTON_CLASS}
+          disabled={deleting}
+          onClick={onClose}
+        >
           {t("common:form_cancel")}
-        </Button>
-        <Button size="sm" type="submit" variant="destructive" disabled={!nameMatches || deleting}>
+        </button>
+        <button
+          type="submit"
+          className={HUB_DANGER_BUTTON_CLASS}
+          disabled={!nameMatches || deleting}
+        >
           {deleting ? t("workspace:deleting") : t("workspace:deleteHub")}
-        </Button>
-      </AlertDialogFooter>
+        </button>
+      </div>
     </form>
   );
 }

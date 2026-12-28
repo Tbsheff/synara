@@ -266,6 +266,8 @@ const SCALAR_TIMELINE_PROP_KEYS: ReadonlyArray<keyof WarmMessagesTimelineProps> 
   "contentInsetBottomPx",
   "contentInsetBottomClearancePx",
   "conversationOnly",
+  "hubVariant",
+  "hubThread",
   "recoverableTurnId",
   "turnRecoveryDisabled",
   "worktreeSetup",

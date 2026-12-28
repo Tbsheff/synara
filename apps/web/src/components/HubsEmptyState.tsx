@@ -1,26 +1,17 @@
-import { useTranslation } from "~/i18n";
-import { HubIcon, PlusIcon } from "~/lib/icons";
-import { Button } from "./ui/button";
+import type { ReactNode } from "react";
 
-export function HubsEmptyState({ onCreate }: { readonly onCreate: () => void }) {
+import { useTranslation } from "~/i18n";
+
+export function HubsEmptyState({ action }: { readonly action: ReactNode }) {
   const { t } = useTranslation();
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-6 pb-16 text-center">
-      <span
-        aria-hidden
-        className="mb-2 flex size-11 items-center justify-center rounded-2xl bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] text-muted-foreground shadow-[0_0_0_1px_var(--border)]"
-      >
-        <HubIcon className="size-5" aria-hidden />
-      </span>
-      <p className="text-ui-lg font-medium text-balance text-foreground">{t("common:noHubsYet")}</p>
-      <p className="max-w-sm text-ui text-pretty text-muted-foreground">
-        {t("workspace:hubsEmptyHint")}
-      </p>
-      <Button size="sm" className="mt-3" onClick={onCreate}>
-        <PlusIcon />
-        {t("workspace:newHub")}
-      </Button>
-    </main>
+    <div className="flex flex-col items-center gap-4 px-3 py-12 text-center">
+      <div className="flex max-w-80 flex-col gap-2">
+        <p className="text-hub font-hub-label text-balance text-hub-ink">{t("common:noHubsYet")}</p>
+        <p className="text-hub text-pretty text-hub-ink-2">{t("workspace:hubsEmptyHint")}</p>
+      </div>
+      {action}
+    </div>
   );
 }
