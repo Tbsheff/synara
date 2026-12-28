@@ -159,6 +159,28 @@ describe("Hub cards in the coordinator chat", () => {
     expect(server.answers[0]).toHaveProperty("answers", {});
   });
 
+  it("keeps the first answer when the user skips the second question", async () => {
+    const worker = workerQuestionThread();
+    const activity = worker.activities[0]!;
+    const payload = JSON.parse(JSON.stringify(activity.payload));
+    const [first] = payload.questions;
+    const second = { ...first, id: "tests", question: "Add a test first?" };
+    const server = createHubServer({
+      messages: [hubMessage("request", "user", "Repair sign-in.")],
+      worker: {
+        ...worker,
+        activities: [{ ...activity, payload: { ...payload, questions: [first, second] } }],
+      },
+    });
+    await openHubChat(server);
+    await decisions().getByRole("button", { name: /^Hold/ }).click();
+    await expect.element(decisions().getByText("Add a test first?")).toBeVisible();
+    expect(server.answers).toHaveLength(0);
+    await decisions().getByRole("button", { name: "Skip", exact: true }).click();
+    await expect.poll(() => server.answers.length).toBe(1);
+    expect(server.answers[0]).toHaveProperty("answers", { release: "Hold" });
+  });
+
   it("clears the card when the user answers in the worker's own pane", async () => {
     const server = createHubServer({
       messages: [hubMessage("request", "user", "Repair sign-in.")],

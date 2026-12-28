@@ -318,10 +318,10 @@ export function ComposerExtrasPanel(props: {
       }
 
       if (event.key === "Enter" || event.key === "Tab") {
-        if (!highlightedRowId) return;
+        if (!highlightedRowId && !hub) return;
         event.preventDefault();
         event.stopPropagation();
-        selectRow(highlightedRowId);
+        if (highlightedRowId) selectRow(highlightedRowId);
       }
     };
 

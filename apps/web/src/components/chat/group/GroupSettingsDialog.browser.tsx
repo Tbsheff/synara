@@ -633,8 +633,12 @@ describe("GroupSettingsDialog", () => {
     );
   });
 
-  it("turns every notification for this hub off and back to the defaults", async () => {
+  it("turns every notification for this hub off and back to the earlier choices", async () => {
     await renderDialog({ initialSection: "notifications" });
+    await page.getByRole("switch", { name: "Errors", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(settings.hubs[PROJECT_ID]?.notifications).toMatchObject({ errors: false }),
+    );
     const all = page.getByRole("switch", { name: "Notify me about this hub" });
     await all.click();
     await vi.waitFor(() =>
@@ -647,7 +651,10 @@ describe("GroupSettingsDialog", () => {
     );
     await all.click();
     await vi.waitFor(() =>
-      expect(settings.hubs[PROJECT_ID]?.notifications).toEqual(DEFAULT_HUB_SETTINGS.notifications),
+      expect(settings.hubs[PROJECT_ID]?.notifications).toEqual({
+        ...DEFAULT_HUB_SETTINGS.notifications,
+        errors: false,
+      }),
     );
   });
 
