@@ -2662,6 +2662,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
 
   const importCoordinatorGreeting = (input: {
     readonly threadId: ThreadId;
+    readonly hubName: string;
     readonly userDisplayName?: string | undefined;
     readonly greeting?: string | undefined;
   }) =>
@@ -2687,7 +2688,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
             {
               messageId,
               role: "assistant",
-              text: input.greeting ?? coordinatorWelcomeText(welcomeName),
+              text: input.greeting ?? coordinatorWelcomeText(welcomeName, input.hubName),
               createdAt: greetingAt,
               updatedAt: greetingAt,
             },
@@ -3517,6 +3518,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           }
           yield* importCoordinatorGreeting({
             threadId: coordinatorThreadId,
+            hubName: project.title,
             userDisplayName: input.userDisplayName,
             greeting: input.greeting,
           });
