@@ -92,6 +92,11 @@ Devin uses its Code or Ask Everytime mode for approval-required workers, dependi
 In a paused or archived hub, the coordinator's automatic Synara tool grant ends and its
 tools follow the thread's access mode again. Gateway permissions still apply to every call.
 
+The coordinator carries your request through. When a thread finishes, it compares the result with
+what you asked for. If a part is missing, uncommitted, failing or unproven, it starts that step
+itself, at most twice without a new message from you. Then it tells you what is left. It does not
+merge, deploy, delete data or publish unless you asked for that.
+
 After it starts threads, Synara watches them for you (see
 [How monitoring works](#how-monitoring-works)). Status updates appear in the coordinator
 conversation as part of its reply, each with a link to the thread.

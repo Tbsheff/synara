@@ -197,7 +197,8 @@ A window closed on the Mates page reopens there, on the same mate.
    blocked); with the merge proof on, its rule applies instead (see below). The answered card says
    whether it merged, joined the merge queue, or why it did not. Not now only dismisses it.
 8. Mates act on what you ask instead of asking first, and may take the next step of your request
-   when a task's result unblocks it. They can verify the result directly or start dependent work
+   when a task's result unblocks it, or when part of the request is still missing, uncommitted,
+   failing or unproven. They can verify the result directly or start dependent work
    from that task's branch. Without a new message from you, a mate starts at most 2 further
    tasks or hand-offs per request. Then it tells you what is left and asks. When it says it will look again later, it schedules a one-time check-back on its chat.
 9. When you ask a mate to keep an eye on something, it adds a **watch**: a heartbeat on its chat.
