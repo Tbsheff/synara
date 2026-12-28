@@ -1744,139 +1744,141 @@ label:has(> select#reasoning-effort) select {
   font-synthesis: none;
 }
 
-.chat-markdown > :first-child {
-  margin-top: 0;
-}
+@layer chat-markdown {
+  .chat-markdown > :first-child {
+    margin-top: 0;
+  }
 
-.chat-markdown > :last-child {
-  margin-bottom: 0;
-}
+  .chat-markdown > :last-child {
+    margin-bottom: 0;
+  }
 
-.chat-markdown p,
-.chat-markdown ul,
-.chat-markdown ol,
-.chat-markdown blockquote,
-.chat-markdown pre,
-.chat-markdown .chat-markdown-table {
-  margin: 0.65rem 0;
-}
+  .chat-markdown p,
+  .chat-markdown ul,
+  .chat-markdown ol,
+  .chat-markdown blockquote,
+  .chat-markdown pre,
+  .chat-markdown .chat-markdown-table {
+    margin: 0.65rem 0;
+  }
 
-.chat-markdown ul {
-  padding-left: 1.25rem;
-  list-style-type: disc;
-}
+  .chat-markdown ul {
+    padding-left: 1.25rem;
+    list-style-type: disc;
+  }
 
-.chat-markdown ol {
-  padding-left: 1.25rem;
-  list-style-type: decimal;
-}
+  .chat-markdown ol {
+    padding-left: 1.25rem;
+    list-style-type: decimal;
+  }
 
-.chat-markdown ul ul {
-  list-style-type: circle;
-}
+  .chat-markdown ul ul {
+    list-style-type: circle;
+  }
 
-.chat-markdown ul ul ul {
-  list-style-type: square;
-}
+  .chat-markdown ul ul ul {
+    list-style-type: square;
+  }
 
-.chat-markdown ol ol {
-  list-style-type: lower-alpha;
-}
+  .chat-markdown ol ol {
+    list-style-type: lower-alpha;
+  }
 
-.chat-markdown ol ol ol {
-  list-style-type: lower-roman;
-}
+  .chat-markdown ol ol ol {
+    list-style-type: lower-roman;
+  }
 
-.chat-markdown li + li {
-  margin-top: 0.25rem;
-}
+  .chat-markdown li + li {
+    margin-top: 0.25rem;
+  }
 
-.chat-markdown li.task-list-item {
-  list-style: none;
-}
+  .chat-markdown li.task-list-item {
+    list-style: none;
+  }
 
-.chat-markdown .chat-markdown-task-checkbox {
-  width: 0.95em;
-  height: 0.95em;
-  margin: 0 0.4em 0.1em -1.4em;
-  vertical-align: middle;
-  accent-color: var(--primary);
-}
+  .chat-markdown .chat-markdown-task-checkbox {
+    width: 0.95em;
+    height: 0.95em;
+    margin: 0 0.4em 0.1em -1.4em;
+    vertical-align: middle;
+    accent-color: var(--primary);
+  }
 
-.chat-markdown .chat-markdown-task-checkbox:not(:disabled) {
-  cursor: pointer;
-}
+  .chat-markdown .chat-markdown-task-checkbox:not(:disabled) {
+    cursor: pointer;
+  }
 
-/* Keep list gutters on both inline edges so a checkbox or marker is not pushed outside the bubble. */
-.chat-markdown[data-direction-mode="auto-blocks"] ul,
-.chat-markdown[data-direction-mode="auto-blocks"] ol {
-  padding-inline: 1.25rem;
-}
+  /* Keep list gutters on both inline edges so a checkbox or marker is not pushed outside the bubble. */
+  .chat-markdown[data-direction-mode="auto-blocks"] ul,
+  .chat-markdown[data-direction-mode="auto-blocks"] ol {
+    padding-inline: 1.25rem;
+  }
 
-.chat-markdown[data-direction-mode="auto-blocks"] .chat-markdown-task-checkbox {
-  margin-inline-start: -1.4em;
-  margin-inline-end: 0.4em;
-}
+  .chat-markdown[data-direction-mode="auto-blocks"] .chat-markdown-task-checkbox {
+    margin-inline-start: -1.4em;
+    margin-inline-end: 0.4em;
+  }
 
-.chat-markdown-technical-isolate {
-  direction: ltr;
-  unicode-bidi: isolate;
-}
+  .chat-markdown-technical-isolate {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
 
-.chat-markdown[data-direction-mode="auto-blocks"] .katex {
-  direction: ltr;
-  unicode-bidi: isolate;
-}
+  .chat-markdown[data-direction-mode="auto-blocks"] .katex {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
 
-.chat-markdown hr {
-  margin: 1.5rem 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-}
+  .chat-markdown hr {
+    margin: 1.5rem 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
 
-.chat-markdown h1,
-.chat-markdown h2,
-.chat-markdown h3,
-.chat-markdown h4,
-.chat-markdown h5,
-.chat-markdown h6 {
-  margin: 1.1em 0 0.35em;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-}
+  .chat-markdown h1,
+  .chat-markdown h2,
+  .chat-markdown h3,
+  .chat-markdown h4,
+  .chat-markdown h5,
+  .chat-markdown h6 {
+    margin: 1.1em 0 0.35em;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
 
-.chat-markdown h1 {
-  font-size: 1.75em;
-}
+  .chat-markdown h1 {
+    font-size: 1.75em;
+  }
 
-.chat-markdown h2 {
-  font-size: 1.55em;
-}
+  .chat-markdown h2 {
+    font-size: 1.55em;
+  }
 
-.chat-markdown h3 {
-  font-size: 1.35em;
-}
+  .chat-markdown h3 {
+    font-size: 1.35em;
+  }
 
-.chat-markdown h4 {
-  font-size: 1.2em;
-}
+  .chat-markdown h4 {
+    font-size: 1.2em;
+  }
 
-.chat-markdown h5 {
-  font-size: 1.1em;
-}
+  .chat-markdown h5 {
+    font-size: 1.1em;
+  }
 
-.chat-markdown h6 {
-  font-size: 1em;
-  color: var(--muted-foreground);
-}
+  .chat-markdown h6 {
+    font-size: 1em;
+    color: var(--muted-foreground);
+  }
 
-.chat-markdown h1 + h2,
-.chat-markdown h2 + h3,
-.chat-markdown h3 + h4,
-.chat-markdown h4 + h5,
-.chat-markdown h5 + h6 {
-  margin-top: 0.5em;
+  .chat-markdown h1 + h2,
+  .chat-markdown h2 + h3,
+  .chat-markdown h3 + h4,
+  .chat-markdown h4 + h5,
+  .chat-markdown h5 + h6 {
+    margin-top: 0.5em;
+  }
 }
 
 .chat-markdown a {
@@ -2103,43 +2105,45 @@ label:has(> select#reasoning-effort) select {
   border-end-end-radius: 0;
 }
 
-.chat-markdown blockquote {
-  border-left: 2px solid var(--border);
-  padding-left: 0.8rem;
-  color: var(--muted-foreground);
-}
+@layer chat-markdown {
+  .chat-markdown blockquote {
+    border-left: 2px solid var(--border);
+    padding-left: 0.8rem;
+    color: var(--muted-foreground);
+  }
 
-.chat-markdown[data-direction-mode="auto-blocks"] blockquote {
-  border-left: 0;
-  border-inline-start: 2px solid var(--border);
-  padding-left: 0;
-  padding-inline-start: 0.8rem;
-}
+  .chat-markdown[data-direction-mode="auto-blocks"] blockquote {
+    border-left: 0;
+    border-inline-start: 2px solid var(--border);
+    padding-left: 0;
+    padding-inline-start: 0.8rem;
+  }
 
-.chat-markdown blockquote[data-github-alert] {
-  --github-alert-color: var(--info);
-  border-left-width: 3px;
-  border-left-color: var(--github-alert-color);
-  color: var(--foreground);
-}
-.chat-markdown blockquote[data-github-alert="tip"] {
-  --github-alert-color: var(--success);
-}
-.chat-markdown blockquote[data-github-alert="important"] {
-  --github-alert-color: var(--status-merged);
-}
-.chat-markdown blockquote[data-github-alert="warning"] {
-  --github-alert-color: var(--warning);
-}
-.chat-markdown blockquote[data-github-alert="caution"] {
-  --github-alert-color: var(--destructive);
-}
-.chat-markdown .markdown-alert-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  color: var(--github-alert-color);
-  font-weight: 500;
+  .chat-markdown blockquote[data-github-alert] {
+    --github-alert-color: var(--info);
+    border-left-width: 3px;
+    border-left-color: var(--github-alert-color);
+    color: var(--foreground);
+  }
+  .chat-markdown blockquote[data-github-alert="tip"] {
+    --github-alert-color: var(--success);
+  }
+  .chat-markdown blockquote[data-github-alert="important"] {
+    --github-alert-color: var(--status-merged);
+  }
+  .chat-markdown blockquote[data-github-alert="warning"] {
+    --github-alert-color: var(--warning);
+  }
+  .chat-markdown blockquote[data-github-alert="caution"] {
+    --github-alert-color: var(--destructive);
+  }
+  .chat-markdown .markdown-alert-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    color: var(--github-alert-color);
+    font-weight: 500;
+  }
 }
 
 .chat-markdown :not(pre) > code {
@@ -2151,13 +2155,15 @@ label:has(> select#reasoning-effort) select {
   font-family: var(--font-chat-code-family);
 }
 
-.chat-markdown--user p,
-.chat-markdown--user ul,
-.chat-markdown--user ol,
-.chat-markdown--user blockquote,
-.chat-markdown--user pre,
-.chat-markdown--user .chat-markdown-table {
-  margin: 0.45rem 0;
+@layer chat-markdown {
+  .chat-markdown--user p,
+  .chat-markdown--user ul,
+  .chat-markdown--user ol,
+  .chat-markdown--user blockquote,
+  .chat-markdown--user pre,
+  .chat-markdown--user .chat-markdown-table {
+    margin: 0.45rem 0;
+  }
 }
 
 .chat-markdown--user :not(pre) > code {
@@ -2622,63 +2628,65 @@ label:has(> select#reasoning-effort) select {
   margin-top: 0;
 }
 
-.editor-markdown-preview .chat-markdown h1,
-.editor-markdown-preview .chat-markdown h2,
-.editor-markdown-preview .chat-markdown h3,
-.editor-markdown-preview .chat-markdown h4,
-.editor-markdown-preview .chat-markdown h5,
-.editor-markdown-preview .chat-markdown h6 {
-  margin: 1.5em 0 0.6em;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-}
+@layer chat-markdown {
+  .editor-markdown-preview .chat-markdown h1,
+  .editor-markdown-preview .chat-markdown h2,
+  .editor-markdown-preview .chat-markdown h3,
+  .editor-markdown-preview .chat-markdown h4,
+  .editor-markdown-preview .chat-markdown h5,
+  .editor-markdown-preview .chat-markdown h6 {
+    margin: 1.5em 0 0.6em;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
 
-.editor-markdown-preview .chat-markdown h1 {
-  font-size: 1.75em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--border);
-}
+  .editor-markdown-preview .chat-markdown h1 {
+    font-size: 1.75em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--border);
+  }
 
-.editor-markdown-preview .chat-markdown h2 {
-  font-size: 1.4em;
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--border);
-}
+  .editor-markdown-preview .chat-markdown h2 {
+    font-size: 1.4em;
+    padding-bottom: 0.25em;
+    border-bottom: 1px solid var(--border);
+  }
 
-.editor-markdown-preview .chat-markdown h3 {
-  font-size: 1.2em;
-}
+  .editor-markdown-preview .chat-markdown h3 {
+    font-size: 1.2em;
+  }
 
-.editor-markdown-preview .chat-markdown h4 {
-  font-size: 1.05em;
-}
+  .editor-markdown-preview .chat-markdown h4 {
+    font-size: 1.05em;
+  }
 
-.editor-markdown-preview .chat-markdown h5 {
-  font-size: 0.95em;
-}
+  .editor-markdown-preview .chat-markdown h5 {
+    font-size: 0.95em;
+  }
 
-.editor-markdown-preview .chat-markdown h6 {
-  font-size: 0.9em;
-  color: var(--muted-foreground);
-}
+  .editor-markdown-preview .chat-markdown h6 {
+    font-size: 0.9em;
+    color: var(--muted-foreground);
+  }
 
-.editor-markdown-preview .chat-markdown p,
-.editor-markdown-preview .chat-markdown ul,
-.editor-markdown-preview .chat-markdown ol,
-.editor-markdown-preview .chat-markdown blockquote,
-.editor-markdown-preview .chat-markdown pre,
-.editor-markdown-preview .chat-markdown .chat-markdown-table {
-  margin: 0.85rem 0;
-}
+  .editor-markdown-preview .chat-markdown p,
+  .editor-markdown-preview .chat-markdown ul,
+  .editor-markdown-preview .chat-markdown ol,
+  .editor-markdown-preview .chat-markdown blockquote,
+  .editor-markdown-preview .chat-markdown pre,
+  .editor-markdown-preview .chat-markdown .chat-markdown-table {
+    margin: 0.85rem 0;
+  }
 
-.editor-markdown-preview .chat-markdown ul,
-.editor-markdown-preview .chat-markdown ol {
-  padding-left: 1.5rem;
-}
+  .editor-markdown-preview .chat-markdown ul,
+  .editor-markdown-preview .chat-markdown ol {
+    padding-left: 1.5rem;
+  }
 
-.editor-markdown-preview .chat-markdown li + li {
-  margin-top: 0.35rem;
+  .editor-markdown-preview .chat-markdown li + li {
+    margin-top: 0.35rem;
+  }
 }
 
 .local-image-preview {
@@ -3808,67 +3816,69 @@ label:has(> select#reasoning-effort) select {
   overscroll-behavior-x: contain;
 }
 
-.chat-markdown table {
-  width: 100%;
-  border-collapse: collapse;
-}
+@layer chat-markdown {
+  .chat-markdown table {
+    width: 100%;
+    border-collapse: collapse;
+  }
 
-.chat-markdown th,
-.chat-markdown td {
-  padding: 0.45rem 0;
-  padding-inline-start: 1rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
-  text-align: start;
-  vertical-align: top;
-  overflow-wrap: break-word;
-  word-break: normal;
-}
+  .chat-markdown th,
+  .chat-markdown td {
+    padding: 0.45rem 0;
+    padding-inline-start: 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+    text-align: start;
+    vertical-align: top;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
 
-.chat-markdown :is(th, td):first-child {
-  padding-inline-start: 0;
-}
+  .chat-markdown :is(th, td):first-child {
+    padding-inline-start: 0;
+  }
 
-.chat-markdown th {
-  padding-top: 0;
-  border-bottom-color: color-mix(in srgb, var(--foreground) 20%, transparent);
-  color: var(--muted-foreground);
-  font-size: var(--text-chat-sm);
-  font-weight: 500;
-  vertical-align: bottom;
-}
+  .chat-markdown th {
+    padding-top: 0;
+    border-bottom-color: color-mix(in srgb, var(--foreground) 20%, transparent);
+    color: var(--muted-foreground);
+    font-size: var(--text-chat-sm);
+    font-weight: 500;
+    vertical-align: bottom;
+  }
 
-.chat-markdown tbody tr:last-child td {
-  border-bottom: 0;
-}
+  .chat-markdown tbody tr:last-child td {
+    border-bottom: 0;
+  }
 
-.chat-markdown td[data-table-column="text"] {
-  min-width: 6em;
-  overflow-wrap: anywhere;
-}
+  .chat-markdown td[data-table-column="text"] {
+    min-width: 6em;
+    overflow-wrap: anywhere;
+  }
 
-.chat-markdown td:is([data-table-column="numeric"], [data-table-column="short"]),
-.chat-markdown
-  th:is([data-table-column="numeric"], [data-table-column="short"]):not(
-    [data-table-header="wrap"]
-  ) {
-  white-space: nowrap;
-}
+  .chat-markdown td:is([data-table-column="numeric"], [data-table-column="short"]),
+  .chat-markdown
+    th:is([data-table-column="numeric"], [data-table-column="short"]):not(
+      [data-table-header="wrap"]
+    ) {
+    white-space: nowrap;
+  }
 
-.chat-markdown :is(th, td)[data-table-column="numeric"] {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
+  .chat-markdown :is(th, td)[data-table-column="numeric"] {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
 
-.chat-markdown td[data-table-cell="empty"] {
-  color: var(--muted-foreground);
-}
+  .chat-markdown td[data-table-cell="empty"] {
+    color: var(--muted-foreground);
+  }
 
-.chat-markdown
-  .inline-visual-blocks
-  :is(h1, h2, h3, h4, h5, h6, p, ul, ol, li, table, th, td, dl, dt, dd, blockquote):not(
-    .inline-visual-markdown *
-  ) {
-  all: revert-layer;
+  .chat-markdown
+    .inline-visual-blocks
+    :is(h1, h2, h3, h4, h5, h6, p, ul, ol, li, table, th, td, dl, dt, dd, blockquote):not(
+      .inline-visual-markdown *
+    ) {
+    all: revert-layer;
+  }
 }
 
 diffs-container {
