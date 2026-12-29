@@ -24,13 +24,10 @@ export function LibraryUploadStatus({ upload }: { upload: ReturnType<typeof useL
   return (
     <>
       {progress || checking ? (
-        <div
-          data-tone="quiet"
-          className="hub-card mx-3 mb-2 flex flex-col gap-1.5 rounded-xl px-3 py-2"
-        >
+        <div className="mx-2 mt-2 flex shrink-0 flex-col gap-1.5 rounded-[12px] bg-hub-field px-3 py-2">
           <div className="flex items-center justify-between gap-2">
             <p
-              className="min-w-0 truncate text-ui-xs font-medium tabular-nums text-foreground"
+              className="min-w-0 truncate text-hub-sm font-hub-label tabular-nums text-hub-ink"
               role="status"
             >
               {progress
@@ -57,25 +54,22 @@ export function LibraryUploadStatus({ upload }: { upload: ReturnType<typeof useL
               })}
               remainingPercent={(progress.done / progress.total) * 100}
               className="h-1.5"
-              fillClassName="bg-primary motion-reduce:transition-none"
+              fillClassName="bg-hub-accent motion-reduce:transition-none"
               markerClassName=""
             />
           ) : null}
         </div>
       ) : null}
       {upload.message ? (
-        <div className="mx-3 mb-2 flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-destructive">
+        <div className="mx-2 mt-2 flex shrink-0 items-start gap-2 rounded-[12px] bg-hub-danger-fill px-3 py-2 text-hub-danger">
           <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <p
-            className="min-w-0 flex-1 text-pretty text-ui-xs leading-snug wrap-anywhere"
-            role="alert"
-          >
+          <p className="min-w-0 flex-1 text-pretty text-hub-sm wrap-anywhere" role="alert">
             {upload.message}
           </p>
           <IconButton
             type="button"
             label={t("workspace:libraryUploadDismiss")}
-            className="-mt-0.5 -mr-1.5 size-5 shrink-0 text-destructive/80 hover:text-destructive sm:size-5"
+            className="-mt-0.5 -mr-1.5 size-5 shrink-0 text-hub-danger sm:size-5"
             onClick={upload.dismissMessage}
           >
             <XIcon className="size-3" />
@@ -104,7 +98,7 @@ function LibraryConflictDialog({
         if (!open) onResolve(null);
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup className="hub-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {t("workspace:libraryConflictTitle", {

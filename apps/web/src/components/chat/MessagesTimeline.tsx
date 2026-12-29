@@ -47,6 +47,28 @@ import {
 import { HubWorkItemRows } from "./group/HubWorkItemRows";
 import { HubAssistantMarkdown } from "./project/HubAssistantMarkdown";
 import { hasHubCardFence } from "./project/hubCards.logic";
+import { HubAnsweredQuestions } from "../hub/HubConversationAnswers";
+import { HubThreadLink } from "../hub/HubConversationLinks";
+import { HubConversationStartActions } from "../hub/HubConversationStart";
+import { HubConversationDateDivider } from "../hub/HubConversationDateDivider";
+import { HubConversationMessageBar } from "../hub/HubConversationMessageBar";
+import {
+  describeHubRows,
+  HUB_TRANSCRIPT_ROW_DEFAULT,
+  type HubRowLayout,
+  hubTranscriptLineHeightPx,
+  hubTranscriptTextStyle,
+} from "../hub/HubConversationRows.logic";
+import {
+  type HubTranscriptVariant,
+  HubTranscriptVariantContext,
+} from "../hub/HubConversationSurface";
+import {
+  type HubThreadCoordinatorMessage,
+  HubThreadCoordinatorRow,
+} from "../hub/HubThreadCoordinatorRow";
+import type { HubThreadCoordinatorGroup } from "../hub/HubThreadTranscript.logic";
+import type { HubThreadTranscript } from "../hub/HubThreadTranscriptContext";
 import { AsyncUserInputCard } from "./AsyncUserInputCard";
 import ChatMarkdown from "../ChatMarkdown";
 import {
@@ -243,6 +265,7 @@ const EMPTY_EDITOR_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const EMPTY_AVAILABLE_EDITORS: ReadonlyArray<EditorId> = [];
 const MAX_VISIBLE_CHANGED_FILES = 3;
 const BOTTOM_CONTENT_INSET_PX = 64;
+const HUB_THREAD_FLOATING_ROW_INSET_PX = 43;
 const MESSAGE_HOVER_REVEAL_CLASS_NAME =
   "opacity-0 transition-opacity pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto";
 const JUMP_HIGHLIGHT_DURATION_MS = 1200;
@@ -498,6 +521,8 @@ interface MessagesTimelineProps {
   turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
   turnTimingByTurnId?: ReadonlyMap<TurnId, TurnTiming> | undefined;
   conversationOnly?: boolean;
+  hubVariant?: HubTranscriptVariant | null;
+  hubThread?: HubThreadTranscript | null;
   recoverableTurnId?: TurnId | null;
   turnRecoveryDisabled?: boolean;
   onContinueFailedTurn?: (turnId: TurnId) => Promise<boolean>;
@@ -551,15 +576,43 @@ interface MessagesTimelineProps {
   findHighlight?: ThreadFindHighlight | null;
 }
 
+const EMPTY_HUB_ROW_LAYOUTS: ReadonlyMap<string, HubRowLayout> = new Map();
+
+function isHubRowHidden(
+  row: MessagesTimelineRow,
+  conversationOnly: boolean,
+  hubThread: HubThreadTranscript | null,
+): boolean {
+  if (row.kind === "message") {
+    const group = hubThread?.coordinatorGroups.get(row.message.id);
+    return group !== undefined && group.id !== row.message.id;
+  }
+  if (!conversationOnly) return false;
+  if (row.kind === "working-header") return true;
+  return (
+    row.kind === "work" &&
+    !row.groupedEntries.some(
+      (entry) =>
+        entry.turnFailure ||
+        entry.providerHandoff ||
+        entry.synaraThreadCreation ||
+        entry.matesNotice ||
+        entry.synaraWorkerNotice,
+    )
+  );
+}
+
 const EMPTY_LIVE_SUBAGENT_RUN_ENTRY_IDS: ReadonlySet<string> = new Set();
 
 function resolveHeightCacheScopeKey(
   heightCacheScope: string | undefined,
   crossTaskOrigin: CrossTaskOrigin | null,
   subagentThread: MessagesTimelineProps["subagentThread"],
+  hubThread: HubThreadTranscript | null,
+  hubVariant: HubTranscriptVariant | null,
 ): string | undefined {
   if (!heightCacheScope) return undefined;
-  return `${heightCacheScope}:${crossTaskOrigin ? "c" : ""}${subagentThread ? "s" : ""}`;
+  return `${heightCacheScope}:${crossTaskOrigin ? "c" : ""}${subagentThread ? "s" : ""}${hubThread ? "h" : ""}${hubVariant ? `:${hubVariant}` : ""}`;
 }
 
 function resolveLegendListMaintainVisibleContentPosition(
@@ -621,6 +674,7 @@ function TimelineUserMessageContent(props: {
   readonly submittingEditedUserMessageId: MessageId | null;
   readonly userMessageTypographyStyle: CSSProperties;
   readonly userMessageBubbleBorderClass: string;
+  readonly isHubTranscript: boolean;
   readonly normalizedChatFontSizePx: number;
   readonly resolvedTheme: "light" | "dark";
   readonly markdownCwd: string | undefined;
@@ -636,6 +690,7 @@ function TimelineUserMessageContent(props: {
     submittingEditedUserMessageId,
     userMessageTypographyStyle,
     userMessageBubbleBorderClass,
+    isHubTranscript,
     normalizedChatFontSizePx,
     resolvedTheme,
     markdownCwd,
@@ -669,17 +724,27 @@ function TimelineUserMessageContent(props: {
       bubble={{
         className: cn(
           "w-max max-w-full min-w-0 self-end",
-          USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
-          userMessageBubbleBorderClass,
-          USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+          isHubTranscript
+            ? "chat-user-message-bubble hub-user-bubble"
+            : [
+                USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
+                userMessageBubbleBorderClass,
+                USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
+              ],
         ),
         findDocumentId: row.message.id,
       }}
       text={bubbleText}
       hasDetails={model.hubBrief !== null}
       expanded={model.userMessageExpanded}
-      lineHeightPx={getChatTranscriptUserMessageLineHeightPx(normalizedChatFontSizePx)}
-      toggleStyle={{ fontSize: `${normalizedChatFontSizePx}px` }}
+      lineHeightPx={
+        isHubTranscript
+          ? hubTranscriptLineHeightPx(normalizedChatFontSizePx)
+          : getChatTranscriptUserMessageLineHeightPx(normalizedChatFontSizePx)
+      }
+      {...(isHubTranscript
+        ? { toggleClassName: "hub-user-bubble__toggle" }
+        : { toggleStyle: { fontSize: `${normalizedChatFontSizePx}px` } })}
       onToggle={() => onToggleExpanded(row.message.id)}
     >
       <UserMessageBody
@@ -1236,6 +1301,7 @@ function TimelineUserMessageFooter(props: {
   readonly formatLocale: string;
   readonly chatMessageFooterStyle: CSSProperties;
   readonly volatileStore: TimelineVolatileStore;
+  readonly showAsHubBar?: boolean;
   readonly onStartEdit: (messageId: MessageId) => void;
   readonly onRevert: (messageId: MessageId) => void;
 }) {
@@ -1249,9 +1315,38 @@ function TimelineUserMessageFooter(props: {
     formatLocale,
     chatMessageFooterStyle,
     volatileStore,
+    showAsHubBar,
     onStartEdit,
     onRevert,
   } = props;
+  const actions = (
+    <>
+      {copyText && (
+        <MessageCopyButton text={copyText} className={MESSAGE_HOVER_REVEAL_CLASS_NAME} />
+      )}
+      {canShowEditUserMessage && (
+        <TimelineUserEditButton
+          messageId={messageId}
+          volatileStore={volatileStore}
+          onStartEdit={onStartEdit}
+        />
+      )}
+      {canRevertAgentWork ? (
+        <TimelineUserRevertButton
+          messageId={messageId}
+          volatileStore={volatileStore}
+          onRevert={onRevert}
+        />
+      ) : null}
+    </>
+  );
+  if (showAsHubBar) {
+    return (
+      <HubConversationMessageBar createdAt={createdAt} timestampFormat={timestampFormat}>
+        {actions}
+      </HubConversationMessageBar>
+    );
+  }
   return (
     <div
       className="flex items-center justify-end gap-2 pr-0.5 font-system-ui font-normal text-[var(--color-text-foreground-tertiary)]"
@@ -1260,25 +1355,7 @@ function TimelineUserMessageFooter(props: {
       <p className={cn("tabular-nums", MESSAGE_HOVER_REVEAL_CLASS_NAME)}>
         {formatDayAwareTimestamp(createdAt, timestampFormat, undefined, formatLocale)}
       </p>
-      <div className="flex items-center gap-0.5">
-        {copyText && (
-          <MessageCopyButton text={copyText} className={MESSAGE_HOVER_REVEAL_CLASS_NAME} />
-        )}
-        {canShowEditUserMessage && (
-          <TimelineUserEditButton
-            messageId={messageId}
-            volatileStore={volatileStore}
-            onStartEdit={onStartEdit}
-          />
-        )}
-        {canRevertAgentWork ? (
-          <TimelineUserRevertButton
-            messageId={messageId}
-            volatileStore={volatileStore}
-            onRevert={onRevert}
-          />
-        ) : null}
-      </div>
+      <div className="flex items-center gap-0.5">{actions}</div>
     </div>
   );
 }
@@ -1296,6 +1373,7 @@ function TimelineAssistantMessageFooter(props: {
   readonly showDeliveredNote: boolean;
   readonly subagentThread: MessagesTimelineProps["subagentThread"];
   readonly chatMessageFooterStyle: CSSProperties;
+  readonly hubBar: { readonly createdAt: string; readonly timestampFormat: TimestampFormat } | null;
   readonly onForkFromMessage: ((messageId: MessageId) => void) | undefined;
   readonly onTogglePinMessage: ((messageId: MessageId) => void) | undefined;
 }) {
@@ -1313,6 +1391,7 @@ function TimelineAssistantMessageFooter(props: {
     showDeliveredNote,
     subagentThread,
     chatMessageFooterStyle,
+    hubBar,
     onForkFromMessage,
     onTogglePinMessage,
   } = props;
@@ -1324,11 +1403,8 @@ function TimelineAssistantMessageFooter(props: {
     goalAchievement !== null ||
     showDeliveredNote;
   if (!visible) return null;
-  return (
-    <div
-      className="mt-1.5 flex flex-wrap items-center gap-0.5 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-1.5 [&>p]:ml-1"
-      style={chatMessageFooterStyle}
-    >
+  const actions = (
+    <>
       {showCopy ? (
         <MessageCopyButton
           text={copyText}
@@ -1358,12 +1434,13 @@ function TimelineAssistantMessageFooter(props: {
           <PinIcon className={MESSAGE_ACTION_ICON_CLASS_NAME} />
         </MessageActionButton>
       ) : null}
-      {assistantMeta.length > 0 ? (
-        <p className={cn("tabular-nums", MUTED_LABEL_TEXT_CLASS_NAME)}>{assistantMeta}</p>
-      ) : null}
+    </>
+  );
+  const notes = (
+    <>
       {goalAchievement !== null ? (
         <>
-          <div aria-hidden className="h-3 w-px shrink-0 bg-border" />
+          {hubBar ? null : <div aria-hidden className="h-3 w-px shrink-0 bg-border" />}
           <p
             className="flex min-w-0 items-center gap-1.5 tabular-nums"
             title={goalAchievement.goal}
@@ -1382,6 +1459,28 @@ function TimelineAssistantMessageFooter(props: {
       {showDeliveredNote && subagentThread ? (
         <SubagentDeliveredNote parentTitle={subagentThread.parentTitle} />
       ) : null}
+    </>
+  );
+  if (hubBar) {
+    return (
+      <>
+        <HubConversationMessageBar {...hubBar}>{actions}</HubConversationMessageBar>
+        {goalAchievement !== null || showDeliveredNote ? (
+          <div className="hub-message-note">{notes}</div>
+        ) : null}
+      </>
+    );
+  }
+  return (
+    <div
+      className="mt-1.5 flex flex-wrap items-center gap-0.5 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-1.5 [&>p]:ml-1"
+      style={chatMessageFooterStyle}
+    >
+      {actions}
+      {assistantMeta.length > 0 ? (
+        <p className={cn("tabular-nums", MUTED_LABEL_TEXT_CLASS_NAME)}>{assistantMeta}</p>
+      ) : null}
+      {notes}
     </div>
   );
 }
@@ -1710,6 +1809,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   turnDiffSummaryByAssistantMessageId,
   turnTimingByTurnId,
   conversationOnly: conversationOnlyProp,
+  hubVariant: hubVariantProp,
+  hubThread: hubThreadProp,
   recoverableTurnId,
   turnRecoveryDisabled,
   onContinueFailedTurn: onContinueFailedTurnProp,
@@ -1844,13 +1945,21 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     () => getAppTypographyScale(normalizedChatFontSizePx),
     [normalizedChatFontSizePx],
   );
+  const hubVariant = resolveOptionalOrNull(hubVariantProp);
+  const isHubTranscript = hubVariant !== null;
   const chatTypographyStyle = useMemo(
-    () => getChatTranscriptTextStyle(normalizedChatFontSizePx),
-    [normalizedChatFontSizePx],
+    () =>
+      isHubTranscript
+        ? hubTranscriptTextStyle(normalizedChatFontSizePx)
+        : getChatTranscriptTextStyle(normalizedChatFontSizePx),
+    [isHubTranscript, normalizedChatFontSizePx],
   );
   const userMessageTypographyStyle = useMemo(
-    () => getChatTranscriptUserMessageTextStyle(normalizedChatFontSizePx),
-    [normalizedChatFontSizePx],
+    () =>
+      isHubTranscript
+        ? hubTranscriptTextStyle(normalizedChatFontSizePx)
+        : getChatTranscriptUserMessageTextStyle(normalizedChatFontSizePx),
+    [isHubTranscript, normalizedChatFontSizePx],
   );
   const chatMessageFooterStyle = useMemo(
     () => getChatMessageFooterTextStyle(normalizedChatFontSizePx),
@@ -1936,6 +2045,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const presentedWorktreeSetup = useWorktreeSetupPresentation(worktreeSetup);
   const conversationOnly = conversationOnlyProp === true;
+  const hubThread = resolveOptionalOrNull(hubThreadProp);
+  const hasHubThread = hubThread !== null;
   // Both maps are rebuilt every streamed flush; identity-stable maps keep `renderRowContent` (and `extraData`) stable.
   const derivedInlineVisualsById = useMemo(
     () => collectInlineVisuals(timelineEntries),
@@ -1989,6 +2100,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         : -1,
     [structuralRows, readingTarget, followLiveOutput],
   );
+  const hubRowLayouts = useMemo(
+    () =>
+      isHubTranscript
+        ? describeHubRows(structuralRows, {
+            hasOlderMessages,
+            isHidden: (row) => isHubRowHidden(row, conversationOnly, hubThread),
+            endsWithThreadLine: (row) =>
+              row.kind === "message" &&
+              Boolean(hubWorkItemsByMessageId?.get(row.message.id)?.length),
+          })
+        : EMPTY_HUB_ROW_LAYOUTS,
+    [
+      isHubTranscript,
+      structuralRows,
+      hasOlderMessages,
+      conversationOnly,
+      hubThread,
+      hubWorkItemsByMessageId,
+    ],
+  );
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -2021,11 +2152,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <div
           aria-hidden="true"
           data-tail-anchor-spacer="true"
-          style={{ height: BOTTOM_CONTENT_INSET_PX }}
+          style={{
+            height: BOTTOM_CONTENT_INSET_PX + (hasHubThread ? HUB_THREAD_FLOATING_ROW_INSET_PX : 0),
+          }}
         />
       </>
     ),
-    [forkDividerAtEnd, forkSourceDivider],
+    [forkDividerAtEnd, forkSourceDivider, hasHubThread],
   );
   // `anchorOffset` carries the container's CSS vertical padding, which the list cannot see because it reads only style props.
   const tailAnchorRowIndex = useMemo(() => {
@@ -2148,6 +2281,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         expandedCollapsedWork,
         settledTurnCollapseTransitions,
         hubWorkItemsByMessageId,
+        hubThread,
+        hubRowLayouts,
         expandedFileListByTurnId,
       }),
     [
@@ -2158,6 +2293,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       expandedWorkGroupsState,
       forkDividerBeforeRowId,
       hasToolGroupSummaryOverrides,
+      hubRowLayouts,
+      hubThread,
       hubWorkItemsByMessageId,
       settledTurnCollapseTransitions,
       submittingEditedUserMessageId,
@@ -2167,6 +2304,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     heightCacheScope,
     crossTaskOrigin,
     subagentThread,
+    hubThread,
+    hubVariant,
   );
   const rowHeightHints = useTimelineRowHeightHints(
     resolvedListRef,
@@ -3020,16 +3159,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   ) =>
     conversationOnly ? (
       <p key={creation.operationId} className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-ui">
-        {creation.threads.map((thread) => (
-          <button
-            key={thread.threadId}
-            type="button"
-            className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
-            onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
-          >
-            {thread.title}
-          </button>
-        ))}
+        {creation.threads.map((thread) =>
+          isHubTranscript ? (
+            <HubThreadLink
+              key={thread.threadId}
+              threadId={ThreadId.makeUnsafe(thread.threadId)}
+              onOpen={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
+            >
+              {thread.title}
+            </HubThreadLink>
+          ) : (
+            <button
+              key={thread.threadId}
+              type="button"
+              className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground/70"
+              onClick={() => onOpenThread?.(ThreadId.makeUnsafe(thread.threadId))}
+            >
+              {thread.title}
+            </button>
+          ),
+        )}
       </p>
     ) : (
       <div key={creation.operationId} className="mt-2 mb-4">
@@ -3146,6 +3295,88 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   };
 
+  const hubCoordinatorGroupOf = (row: MessagesTimelineRow) =>
+    row.kind === "message" && row.message.role === "user" && !subagentThread
+      ? hubThread?.coordinatorGroups.get(row.message.id)
+      : undefined;
+
+  const describeHubCoordinatorMessage = (
+    row: AssistantMessageTimelineRow,
+  ): HubThreadCoordinatorMessage => {
+    const model = deriveUserMessageRowModel({
+      row,
+      crossTaskOrigin: null,
+      firstUserMessageId,
+      matesSourceMate: null,
+      expandedUserMessagesById,
+      editingUserMessageId,
+      hasEditUserMessage: false,
+    });
+    return {
+      id: row.message.id,
+      text: hubWorkBriefFromPrompt(row.message.text) ?? model.userMessageText,
+      attachments: (
+        <TimelineUserAttachments
+          rowId={row.id}
+          renderedAssistantSelections={model.renderedAssistantSelections}
+          renderedBrowserAnnotations={model.renderedBrowserAnnotations}
+          renderedFileComments={model.displayedUserMessage.fileComments}
+          renderedPastedTexts={model.displayedUserMessage.pastedTexts}
+          renderedPullRequestContexts={model.displayedUserMessage.pullRequestContexts}
+          userFiles={model.userFiles}
+          userImages={model.userImages}
+          showUserText={model.showUserText}
+          resolvedTheme={resolvedTheme}
+          onImageExpand={onImageExpand}
+          onUserImageLoad={handleUserImageLoad}
+        />
+      ),
+      actions: (
+        <TimelineUserMessageFooter
+          messageId={row.message.id}
+          createdAt={row.message.createdAt}
+          copyText={model.displayedUserMessage.copyText}
+          canShowEditUserMessage={false}
+          canRevertAgentWork={typeof row.revertTurnCount === "number"}
+          timestampFormat={timestampFormat}
+          formatLocale={formatLocale}
+          chatMessageFooterStyle={chatMessageFooterStyle}
+          volatileStore={volatileStore}
+          onStartEdit={startUserMessageEdit}
+          onRevert={onRevertUserMessage}
+        />
+      ),
+    };
+  };
+
+  const renderHubCoordinatorRow = (
+    group: HubThreadCoordinatorGroup,
+    onViewCoordinator: () => void,
+  ) => {
+    const open = expandedUserMessagesById[group.id] ?? false;
+    const messages = open
+      ? structuralRows.flatMap((row) =>
+          row.kind === "message" && group.messageIds.includes(row.message.id)
+            ? [describeHubCoordinatorMessage(row)]
+            : [],
+        )
+      : [];
+    return (
+      <HubThreadCoordinatorRow
+        group={group}
+        messages={messages}
+        open={open}
+        onToggle={() =>
+          setExpandedUserMessagesById((previous) => ({
+            ...previous,
+            [group.id]: !(previous[group.id] ?? false),
+          }))
+        }
+        onViewCoordinator={onViewCoordinator}
+      />
+    );
+  };
+
   const renderUserMessageRow = (row: AssistantMessageTimelineRow) => {
     if (row.message.id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) {
       return (
@@ -3196,7 +3427,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       row.turnHeader !== undefined && row.turnHeader.outcome !== "completed" && !conversationOnly;
     return (
       <>
-        <div className="flex w-full flex-col gap-3">
+        <div className={cn("flex w-full flex-col", isHubTranscript ? "gap-7" : "gap-3")}>
           {model.showCrossTaskOrigin && crossTaskOrigin ? (
             <CrossTaskOriginLabel
               origin={crossTaskOrigin}
@@ -3207,7 +3438,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             <div
               className={cn(
                 "group flex flex-col items-end gap-1",
-                model.isEditingThisMessage ? "w-full max-w-full" : "max-w-[75%]",
+                isHubTranscript && "relative",
+                model.isEditingThisMessage
+                  ? "w-full max-w-full"
+                  : isHubTranscript
+                    ? "max-w-[85%]"
+                    : "max-w-[75%]",
               )}
             >
               {model.showCrossTaskOrigin ? null : (
@@ -3238,6 +3474,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 submittingEditedUserMessageId={submittingEditedUserMessageId}
                 userMessageTypographyStyle={userMessageTypographyStyle}
                 userMessageBubbleBorderClass={userMessageBubbleBorderClass}
+                isHubTranscript={isHubTranscript}
                 normalizedChatFontSizePx={normalizedChatFontSizePx}
                 resolvedTheme={resolvedTheme}
                 markdownCwd={markdownCwd}
@@ -3264,14 +3501,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   formatLocale={formatLocale}
                   chatMessageFooterStyle={chatMessageFooterStyle}
                   volatileStore={volatileStore}
+                  showAsHubBar={isHubTranscript}
                   onStartEdit={startUserMessageEdit}
                   onRevert={onRevertUserMessage}
                 />
               )}
             </div>
           </div>
-          {messageWorkItems?.length ? (
-            <HubWorkItemRows items={messageWorkItems} onOpenThread={onOpenThread} />
+          {messageWorkItems?.length && !hubRowLayouts.get(row.id)?.threadLineMoved ? (
+            <HubWorkItemRows
+              items={messageWorkItems}
+              placement="below"
+              onOpenThread={onOpenThread}
+            />
           ) : null}
         </div>
         {showNonCompletedTurnHeader && row.turnHeader ? (
@@ -3303,6 +3545,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       hasTogglePinMessage: Boolean(onTogglePinMessage),
       hasForkFromMessage: Boolean(onForkFromMessage),
     });
+    const threadLineFrom = hubRowLayouts.get(row.id)?.threadLineFrom;
+    const leadingWorkItems = threadLineFrom && hubWorkItemsByMessageId?.get(threadLineFrom);
     const responseActionClassName = context.responseContinues
       ? MESSAGE_HOVER_REVEAL_CLASS_NAME
       : undefined;
@@ -3381,7 +3625,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     return (
       <>
         {row.turnHeaderRowId === undefined ? renderSettledTurnHeader(row) : null}
-        <div className="group min-w-0 py-0.5">
+        {leadingWorkItems?.length ? (
+          <div className="mb-2">
+            <HubWorkItemRows
+              items={leadingWorkItems}
+              placement="above"
+              onOpenThread={onOpenThread}
+            />
+          </div>
+        ) : null}
+        <div className={cn("group min-w-0", isHubTranscript ? "relative" : "py-0.5")}>
           {renderInlineWorkSlot(
             context.rawLeadingWorkEntries,
             row.leadingWorkGroupId ?? null,
@@ -3440,24 +3693,30 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             showDeliveredNote={context.showDeliveredNote}
             subagentThread={subagentThread}
             chatMessageFooterStyle={chatMessageFooterStyle}
+            hubBar={isHubTranscript ? { createdAt: row.message.createdAt, timestampFormat } : null}
             onForkFromMessage={onForkFromMessage}
             onTogglePinMessage={onTogglePinMessage}
           />
+          {isHubTranscript ? <HubConversationStartActions messageId={row.message.id} /> : null}
         </div>
       </>
     );
   };
 
-  const renderRowBody = (row: MessagesTimelineRow): ReactNode => {
+  const renderRowBody = (
+    row: MessagesTimelineRow,
+    hubCoordinatorGroup: HubThreadCoordinatorGroup | undefined,
+  ): ReactNode => {
     switch (row.kind) {
       case "work":
         return renderWorkRow(row);
       case "message-segment":
         return renderMessageSegmentRow(row);
       case "message":
-        return row.message.role === "user"
-          ? renderUserMessageRow(row)
-          : renderAssistantMessageRow(row);
+        if (row.message.role !== "user") return renderAssistantMessageRow(row);
+        return hubCoordinatorGroup && hubThread
+          ? renderHubCoordinatorRow(hubCoordinatorGroup, hubThread.onViewCoordinator)
+          : renderUserMessageRow(row);
       case "proposed-plan":
         return (
           <div className="min-w-0 py-0.5">
@@ -3485,7 +3744,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           </>
         );
       case "user-input":
-        return (
+        return isHubTranscript ? (
+          <HubAnsweredQuestions items={row.entry.userInputExchange} />
+        ) : (
           <UserInputExchange
             items={row.entry.userInputExchange}
             chatTypographyStyle={chatTypographyStyle}
@@ -3527,23 +3788,37 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     }
   };
 
-  const renderRowContent = (row: MessagesTimelineRow) => (
-    <TimelineRowShell
-      row={row}
-      volatileStore={volatileStore}
-      enterAnimations={enterAnimations}
-      observeTimelineRow={observeTimelineRow}
-      highlighted={isTimelineRowHighlighted(row, highlightedMessageId)}
-    >
-      {forkDividerBeforeRowId === row.id ? forkSourceDivider : null}
-      {renderRowBody(row)}
-      <TimelineTurnEndMarker
+  const renderRowContent = (row: MessagesTimelineRow) => {
+    const hubCoordinatorGroup = hubCoordinatorGroupOf(row);
+    if (
+      hubCoordinatorGroup &&
+      row.kind === "message" &&
+      row.message.id !== hubCoordinatorGroup.id
+    ) {
+      return <></>;
+    }
+    return (
+      <TimelineRowShell
         row={row}
-        conversationOnly={conversationOnly}
-        fontSize={chatTypographyStyle.fontSize}
-      />
-    </TimelineRowShell>
-  );
+        volatileStore={volatileStore}
+        enterAnimations={enterAnimations}
+        observeTimelineRow={observeTimelineRow}
+        highlighted={isTimelineRowHighlighted(row, highlightedMessageId)}
+        hubLayout={
+          isHubTranscript ? (hubRowLayouts.get(row.id) ?? HUB_TRANSCRIPT_ROW_DEFAULT) : null
+        }
+        timestampFormat={timestampFormat}
+      >
+        {forkDividerBeforeRowId === row.id ? forkSourceDivider : null}
+        {renderRowBody(row, hubCoordinatorGroup)}
+        <TimelineTurnEndMarker
+          row={row}
+          conversationOnly={conversationOnly}
+          fontSize={chatTypographyStyle.fontSize}
+        />
+      </TimelineRowShell>
+    );
+  };
 
   const [rowRenderer] = useState(() => createTimelineRowRenderer(renderRowContent));
   primeTimelineRowRenderer(rowRenderer, renderRowContent);
@@ -3587,6 +3862,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onRespondToAsyncUserInput,
       onResolveWorktreeSetup,
       hubWorkItemsByMessageId,
+      hubThread,
+      hubRowLayouts,
       crossTaskOrigin,
       subagentThread,
       subagentDeliveredMessageIds,
@@ -3640,6 +3917,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onRespondToAsyncUserInput,
       onResolveWorktreeSetup,
       hubWorkItemsByMessageId,
+      hubThread,
+      hubRowLayouts,
       crossTaskOrigin,
       subagentThread,
       subagentDeliveredMessageIds,
@@ -3715,8 +3994,15 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     };
   }, [hasScrollContainer]);
   if (!hasScrollContainer) {
-    return (
+    const emptyState = (
       <TimelineEmptyState historyHeader={historyHeader} emptyStateContent={emptyStateContent} />
+    );
+    return hubVariant ? (
+      <div data-hub-conversation={hubVariant} className="contents">
+        {emptyState}
+      </div>
+    ) : (
+      emptyState
     );
   }
 
@@ -3734,46 +4020,52 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   return (
     <InlineVisualActionsContext.Provider value={inlineVisualActions}>
       <InlineVisualEmbedContext.Provider value={null}>
-        <div ref={timelineRootRef} className="contents" data-messages-timeline-root="true">
-          <LegendList<MessagesTimelineRow>
-            ref={resolvedListRef}
-            data={rows}
-            keyExtractor={extractTimelineRowKey}
-            renderItem={renderTimelineItem}
-            estimatedItemSize={90}
-            drawDistance={TIMELINE_DRAW_DISTANCE_PX}
-            getEstimatedItemSize={rowHeightHints.getEstimatedItemSize}
-            onItemSizeChanged={rowHeightHints.onItemSizeChanged}
-            extraData={timelineExtraData}
-            {...legendListScrollProps}
-            onClickCapture={onMessagesClickCapture}
-            onMouseUp={onMessagesMouseUp}
-            onPointerCancel={handleMessagesPointerCancel}
-            onPointerDown={handleMessagesPointerDown}
-            onPointerUp={onMessagesPointerUp}
-            onScroll={handleListScroll}
-            {...(onTrailHighlightsChange
-              ? {
-                  onViewableItemsChanged: handleViewableItemsChanged,
-                  viewabilityConfig: TRAIL_VIEWABILITY_CONFIG,
-                }
-              : {})}
-            onTouchEnd={onMessagesTouchEnd}
-            onTouchMove={handleMessagesTouchMove}
-            onTouchStart={handleMessagesTouchStart}
-            onWheel={handleMessagesWheel}
-            data-chat-scroll-container="true"
-            // LegendList sets overflow inline, so a CSS class cannot stop this vertical transcript gaining a horizontal scrollbar.
-            showsHorizontalScrollIndicator={false}
-            ListFooterComponent={listFooter}
-            ListHeaderComponent={historyHeader}
-            className={cn(
-              "scroll-edge-fade h-full overscroll-contain py-3 [scrollbar-gutter:stable] sm:py-4",
-              ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
-              CHAT_COLUMN_GUTTER_CLASS_NAME,
-            )}
-          />
-        </div>
+        <HubTranscriptVariantContext.Provider value={hubVariant}>
+          <div
+            ref={timelineRootRef}
+            className="contents"
+            data-messages-timeline-root="true"
+            data-hub-conversation={hubVariant ?? undefined}
+          >
+            <LegendList<MessagesTimelineRow>
+              ref={resolvedListRef}
+              data={rows}
+              keyExtractor={extractTimelineRowKey}
+              renderItem={renderTimelineItem}
+              estimatedItemSize={90}
+              drawDistance={TIMELINE_DRAW_DISTANCE_PX}
+              getEstimatedItemSize={rowHeightHints.getEstimatedItemSize}
+              onItemSizeChanged={rowHeightHints.onItemSizeChanged}
+              extraData={timelineExtraData}
+              {...legendListScrollProps}
+              onClickCapture={onMessagesClickCapture}
+              onMouseUp={onMessagesMouseUp}
+              onPointerCancel={handleMessagesPointerCancel}
+              onPointerDown={handleMessagesPointerDown}
+              onPointerUp={onMessagesPointerUp}
+              onScroll={handleListScroll}
+              {...(onTrailHighlightsChange
+                ? {
+                    onViewableItemsChanged: handleViewableItemsChanged,
+                    viewabilityConfig: TRAIL_VIEWABILITY_CONFIG,
+                  }
+                : {})}
+              onTouchEnd={onMessagesTouchEnd}
+              onTouchMove={handleMessagesTouchMove}
+              onTouchStart={handleMessagesTouchStart}
+              onWheel={handleMessagesWheel}
+              data-chat-scroll-container="true"
+              showsHorizontalScrollIndicator={false}
+              ListFooterComponent={listFooter}
+              ListHeaderComponent={historyHeader}
+              className={cn(
+                "scroll-edge-fade h-full overscroll-contain py-3 [scrollbar-gutter:stable] sm:py-4",
+                ENVIRONMENT_CONTENT_INSET_MOTION_CLASS,
+                isHubTranscript ? null : CHAT_COLUMN_GUTTER_CLASS_NAME,
+              )}
+            />
+          </div>
+        </HubTranscriptVariantContext.Provider>
       </InlineVisualEmbedContext.Provider>
     </InlineVisualActionsContext.Provider>
   );
@@ -3802,6 +4094,8 @@ interface RowHeightRememberGuardState {
   readonly expandedCollapsedWork: Record<string, boolean>;
   readonly settledTurnCollapseTransitions: Record<string, SettledTurnCollapseTransition>;
   readonly hubWorkItemsByMessageId: ReadonlyMap<MessageId, readonly HubWorkItem[]> | undefined;
+  readonly hubThread: HubThreadTranscript | null;
+  readonly hubRowLayouts: ReadonlyMap<string, HubRowLayout>;
   readonly expandedFileListByTurnId: Record<string, boolean>;
 }
 
@@ -3818,6 +4112,7 @@ function hasTransientMessageRowState(
     state.expandedCollapsedWork[messageId] ||
     state.settledTurnCollapseTransitions[messageId] !== undefined ||
     state.hubWorkItemsByMessageId?.has(messageId) ||
+    state.hubThread?.coordinatorGroups.has(messageId) ||
     hasHubCardFence(row.message.text)
   ) {
     return true;
@@ -3836,7 +4131,15 @@ function canRememberTimelineRowHeight(
   row: MessagesTimelineRow,
   state: RowHeightRememberGuardState,
 ): boolean {
-  if (row.id === state.forkDividerBeforeRowId) {
+  const hubLayout = state.hubRowLayouts.get(row.id);
+  if (
+    row.id === state.forkDividerBeforeRowId ||
+    hubLayout?.dividerAt ||
+    (hubLayout &&
+      (hubLayout.gap === "none" ||
+        hubLayout.threadLineFrom !== undefined ||
+        row.kind === "user-input"))
+  ) {
     return false;
   }
   if (row.kind === "work") {
@@ -3902,9 +4205,20 @@ const TimelineRowShell = memo(function TimelineRowShell(props: {
   enterAnimations: TimelineEnterAnimationController;
   observeTimelineRow: (element: HTMLElement | null) => (() => void) | void;
   highlighted: boolean;
+  hubLayout: HubRowLayout | null;
+  timestampFormat: TimestampFormat;
   children: ReactNode;
 }) {
-  const { row, volatileStore, enterAnimations, observeTimelineRow, highlighted, children } = props;
+  const {
+    row,
+    volatileStore,
+    enterAnimations,
+    observeTimelineRow,
+    highlighted,
+    hubLayout,
+    timestampFormat,
+    children,
+  } = props;
   const checkWorkYielded = row.kind === "work";
   const checkAssistantTail =
     row.kind === "message" && row.message.role === "assistant" && row.assistantTurnInProgress;
@@ -3933,16 +4247,22 @@ const TimelineRowShell = memo(function TimelineRowShell(props: {
     <div
       ref={attachRef}
       className={cn(
-        CHAT_COLUMN_FRAME_CLASS_NAME,
-        "px-1 transition-colors duration-500 [contain:layout_style]",
-        resolveTimelineRowPaddingClass(row, yieldedToLiveToolCall, isLiveTailAssistant),
+        hubLayout ? "hub-transcript-row" : [CHAT_COLUMN_FRAME_CLASS_NAME, "px-1"],
+        "transition-colors duration-500 [contain:layout_style]",
+        hubLayout
+          ? null
+          : resolveTimelineRowPaddingClass(row, yieldedToLiveToolCall, isLiveTailAssistant),
         isAssistantMessage ? "group/assistant" : null,
         highlighted ? "rounded-xl bg-[var(--color-background-elevated-secondary)]" : null,
       )}
       data-timeline-row-kind={row.kind}
       data-message-id={messageId}
       data-message-role={messageRole}
+      data-hub-gap={hubLayout?.gap}
     >
+      {hubLayout?.dividerAt ? (
+        <HubConversationDateDivider at={hubLayout.dividerAt} timestampFormat={timestampFormat} />
+      ) : null}
       {children}
     </div>
   );

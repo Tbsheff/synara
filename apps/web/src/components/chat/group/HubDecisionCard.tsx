@@ -1,14 +1,15 @@
-import type { ThreadId } from "@synara/contracts";
+import type { ProviderUserInputAnswers, ThreadId } from "@synara/contracts";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { useTranslation } from "~/i18n";
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "~/lib/icons";
 import { settleAfter } from "~/lib/settle";
-import { cn } from "~/lib/utils";
 import {
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
   setPendingUserInputCustomAnswer,
+  splitRecommendedOptionLabel,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "../../../pendingUserInput";
@@ -21,18 +22,25 @@ import { useStore } from "../../../store";
 import { createThreadSelector } from "../../../storeSelectors";
 import { retainThreadDetailSubscription } from "../../../threadDetailSubscriptionRetention";
 import type { Thread } from "../../../types";
-import { Button } from "../../ui/button";
-import { Input } from "../../ui/input";
+import {
+  HubCard,
+  HubCardButton,
+  HubCardFooter,
+  HubCardHeader,
+  HubCardOption,
+} from "../../hub/HubConversationCard";
 import { LiveStatusSpinner } from "../../ui/spinner";
 import { toastManager } from "../../ui/toast";
-import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "../composerPickerStyles";
 import { respondToThreadUserInput } from "../respondToThreadUserInput";
-import { ThreadAttributionHeader } from "../ThreadAttributionHeader";
 import { usePendingUserInputDrafts } from "../usePendingUserInputDrafts";
-import { UserInputQuestionForm } from "../UserInputQuestionForm";
 
 const NO_REQUESTS: PendingUserInput[] = [];
 const NO_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
+
+function optionIndexFromKey(key: string): number {
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase().charCodeAt(0) - 97;
+  return /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
+}
 
 export function HubThreadDecisions({
   threadId,
@@ -60,16 +68,18 @@ export function HubThreadDecisions({
   const request = requests[0];
   if (!request) {
     return (
-      <div
-        role="status"
-        className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "space-y-1.5 overflow-hidden px-4 py-3")}
-      >
-        <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(threadId)} />
-        <p className="flex items-center gap-2 text-ui-sm text-muted-foreground">
-          <LiveStatusSpinner className="size-3.5 shrink-0" />
-          <span>{t("workspace:hubLoadingQuestion")}</span>
-        </p>
-      </div>
+      <HubCard role="status">
+        <HubCardHeader
+          sourceTitle={thread.title}
+          onOpenSource={() => onOpenThread(threadId)}
+          title={
+            <span className="flex items-center gap-2 font-normal text-hub-ink-2">
+              <LiveStatusSpinner className="size-3.5 shrink-0" />
+              {t("workspace:hubLoadingQuestion")}
+            </span>
+          }
+        />
+      </HubCard>
     );
   }
   return (
@@ -104,31 +114,65 @@ function HubDecisionCard({
   const draft = answers[requestKey] ?? NO_ANSWERS;
   const [questionIndex, setQuestionIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
-  const [submissionVersion, setSubmissionVersion] = useState(0);
   const inFlight = useRef(false);
+  const skippedQuestionIds = useRef(new Set<string>());
+  const autoAdvanceTimerRef = useRef<number | null>(null);
   const progress = derivePendingUserInputProgress(request.questions, draft, questionIndex);
   const { activeQuestion } = progress;
+  const selectedOptionLabelSet = new Set(progress.selectedOptionLabels);
 
-  const saveAnswer = (questionId: string, answer: PendingUserInputDraftAnswer) =>
+  useEffect(
+    () => () => {
+      if (autoAdvanceTimerRef.current !== null) {
+        window.clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
+      }
+    },
+    [activeQuestion?.id, submitting],
+  );
+
+  const saveAnswer = (questionId: string, answer: PendingUserInputDraftAnswer) => {
+    skippedQuestionIds.current.delete(questionId);
     setAnswers((current) => ({
       ...current,
       [requestKey]: { ...current[requestKey], [questionId]: answer },
     }));
+  };
 
-  const advance = async () => {
+  const sendUnskipped = async (latest: Record<string, PendingUserInputDraftAnswer>) => {
+    const resolved = buildPendingUserInputAnswers(
+      request.questions.filter((question) => !skippedQuestionIds.current.has(question.id)),
+      latest,
+    );
+    if (resolved) await send(resolved);
+  };
+
+  const advance = async (override?: Record<string, PendingUserInputDraftAnswer>) => {
     if (inFlight.current) return;
-    const latest = answersRef.current[requestKey] ?? NO_ANSWERS;
+    const latest = { ...(answersRef.current[requestKey] ?? NO_ANSWERS), ...override };
     const current = derivePendingUserInputProgress(request.questions, latest, questionIndex);
     if (!current.canAdvance) return;
     if (!current.isLastQuestion) {
       setQuestionIndex(current.questionIndex + 1);
       return;
     }
-    const resolved = buildPendingUserInputAnswers(request.questions, latest);
-    if (!resolved) return;
+    await sendUnskipped(latest);
+  };
+
+  const skip = () => {
+    if (inFlight.current || !activeQuestion) return;
+    skippedQuestionIds.current.add(activeQuestion.id);
+    if (!progress.isLastQuestion) {
+      setQuestionIndex(progress.questionIndex + 1);
+      return;
+    }
+    void sendUnskipped(answersRef.current[requestKey] ?? NO_ANSWERS);
+  };
+
+  const send = async (resolved: ProviderUserInputAnswers) => {
+    if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
-    setSubmissionVersion((version) => version + 1);
     await settleAfter(
       async () => {
         try {
@@ -155,77 +199,166 @@ function HubDecisionCard({
   };
 
   if (!activeQuestion) return null;
+
+  const selectOption = (optionValue: string) => {
+    const answer = togglePendingUserInputOptionSelection(
+      activeQuestion,
+      answersRef.current[requestKey]?.[activeQuestion.id],
+      optionValue,
+    );
+    saveAnswer(activeQuestion.id, answer);
+    if (activeQuestion.multiSelect) return;
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+    }
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      void advance({ [activeQuestion.id]: answer });
+    }, 200);
+  };
+
+  const handleShortcut = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (/^[1-9]$/.test(event.key)) event.stopPropagation();
+    if (submitting || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+    ) {
+      return;
+    }
+    const option = activeQuestion.options[optionIndexFromKey(event.key)];
+    if (!option) return;
+    event.preventDefault();
+    selectOption(option.value ?? option.label);
+  };
+
+  const questionCount = request.questions.length;
+  const showNavigation = questionCount > 1;
+  const canGoBack = progress.questionIndex > 0;
+  const canGoForward = !progress.isLastQuestion && progress.canAdvance;
   const allowsText = activeQuestion.allowCustomAnswer !== false;
+
+  const showSend = allowsText || activeQuestion.multiSelect;
+  const canSend =
+    activeQuestion.options.length > 0 && !activeQuestion.multiSelect
+      ? progress.customAnswer.trim().length > 0
+      : progress.canAdvance;
+
   return (
-    <UserInputQuestionForm
-      header={
-        <ThreadAttributionHeader title={thread.title} onOpen={() => onOpenThread(thread.id)} />
-      }
-      optionMarkers="letters"
-      keyboardShortcuts="local"
-      questions={request.questions}
-      answers={draft}
-      questionIndex={questionIndex}
-      submissionVersion={submissionVersion}
-      isResponding={submitting}
-      onToggleOption={(questionId, optionValue) => {
-        const question = request.questions.find((entry) => entry.id === questionId);
-        if (!question) return null;
-        const answer = togglePendingUserInputOptionSelection(
-          question,
-          answersRef.current[requestKey]?.[questionId],
-          optionValue,
-        );
-        saveAnswer(questionId, answer);
-        return answer;
-      }}
-      onAdvance={() => void advance()}
-      onPrevious={() => setQuestionIndex(Math.max(0, progress.questionIndex - 1))}
-    >
-      {allowsText || activeQuestion.multiSelect ? (
-        <div className="mt-2 flex items-center gap-2">
-          {allowsText ? (
-            <Input
-              size="sm"
-              className="min-w-0 flex-1"
-              aria-label={t("chat:answer2", { value0: activeQuestion.question })}
-              dir="auto"
-              value={progress.customAnswer}
-              disabled={submitting}
-              placeholder={
-                activeQuestion.options.length > 0
-                  ? t("chat:orTypeYourOwnAnswer")
-                  : t("chat:typeYourAnswer")
-              }
-              onChange={(event) =>
-                saveAnswer(
-                  activeQuestion.id,
-                  setPendingUserInputCustomAnswer(draft[activeQuestion.id], event.target.value),
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                void advance();
-              }}
-            />
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            className="ms-auto shrink-0 transition-[background-color,opacity,transform] duration-150 ease-out motion-reduce:transition-none motion-safe:active:scale-[0.96] disabled:opacity-40"
-            disabled={submitting || !progress.canAdvance}
+    <HubCard onKeyDown={handleShortcut} aria-busy={submitting || undefined}>
+      <HubCardHeader
+        sourceTitle={thread.title}
+        onOpenSource={() => onOpenThread(thread.id)}
+        title={activeQuestion.question}
+        aside={
+          showNavigation ? (
+            <div dir="ltr" className="hub-question-card__steps">
+              <HubCardButton
+                data-icon-only
+                disabled={!canGoBack || submitting}
+                onClick={() => setQuestionIndex(Math.max(0, progress.questionIndex - 1))}
+                aria-label={t("chat:composerPendingUserInputPanel_previousQuestion")}
+              >
+                <ChevronLeftIcon className="size-4" />
+              </HubCardButton>
+              <span>
+                {progress.questionIndex + 1} {t("onboarding:of")} {questionCount}
+              </span>
+              <HubCardButton
+                data-icon-only
+                disabled={!canGoForward || submitting}
+                onClick={() => void advance()}
+                aria-label={t("chat:composerPendingUserInputPanel_nextQuestion")}
+              >
+                <ChevronRightIcon className="size-4" />
+              </HubCardButton>
+            </div>
+          ) : null
+        }
+      />
+      {activeQuestion.multiSelect ? (
+        <p className="hub-question-card__hint">
+          {t("chat:composerPendingUserInputPanel_selectOneOrMore")}
+        </p>
+      ) : null}
+      {activeQuestion.options.length > 0 ? (
+        <div className="hub-question-card__options">
+          {activeQuestion.options.map((option, index) => {
+            const optionValue = option.value ?? option.label;
+            const { label, recommended } = splitRecommendedOptionLabel(option.label);
+            return (
+              <HubCardOption
+                key={`${activeQuestion.id}:${optionValue}`}
+                tile={String.fromCharCode(65 + index)}
+                title={label}
+                badge={recommended ? t("chat:recommended") : undefined}
+                description={
+                  option.description && option.description !== label
+                    ? option.description
+                    : undefined
+                }
+                trailing={<CheckIcon className="hub-question-option__check" />}
+                aria-pressed={selectedOptionLabelSet.has(optionValue)}
+                disabled={submitting}
+                onClick={() => selectOption(optionValue)}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+      {allowsText ? (
+        <div className="hub-question-card__field">
+          <input
+            type="text"
+            aria-label={t("chat:answer2", { value0: activeQuestion.question })}
+            dir="auto"
+            value={progress.customAnswer}
+            disabled={submitting}
+            placeholder={
+              activeQuestion.options.length > 0
+                ? t("chat:orTypeYourOwnAnswer")
+                : t("chat:typeYourAnswer")
+            }
+            onChange={(event) =>
+              saveAnswer(
+                activeQuestion.id,
+                setPendingUserInputCustomAnswer(draft[activeQuestion.id], event.target.value),
+              )
+            }
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void advance();
+            }}
+          />
+        </div>
+      ) : null}
+      <HubCardFooter onOpenSource={() => onOpenThread(thread.id)}>
+        <HubCardButton
+          disabled={submitting}
+          onClick={(event) => {
+            const isRepeatClick = event.detail > 1;
+            if (!isRepeatClick) skip();
+          }}
+        >
+          {t("workspace:hubSkipQuestion")}
+        </HubCardButton>
+        {showSend ? (
+          <HubCardButton
+            data-primary={canSend || undefined}
+            disabled={submitting || !canSend}
             onClick={() => void advance()}
           >
-            {submitting ? <LiveStatusSpinner className="size-3.5 shrink-0" /> : null}
+            {submitting ? <LiveStatusSpinner className="size-3 shrink-0" /> : null}
             {submitting
               ? t("chat:submitting")
               : progress.isLastQuestion
                 ? t("workspace:hubAnswerDecision")
                 : t("onboarding:common_next")}
-          </Button>
-        </div>
-      ) : null}
-    </UserInputQuestionForm>
+          </HubCardButton>
+        ) : null}
+      </HubCardFooter>
+    </HubCard>
   );
 }

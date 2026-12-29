@@ -60,6 +60,7 @@ import {
   IconRefresh,
   IconRotate2,
   IconSelector,
+  IconSpeakerphone,
   IconStar,
   IconStarFilled,
   IconSun,
@@ -235,6 +236,7 @@ export const RefreshCwIcon = adaptIcon(IconRefresh);
 export const RotateCcwIcon = adaptIcon(IconRotate2);
 export const Rows3Icon = adaptIcon(IconLayoutDistributeHorizontal);
 export const SearchIcon: LucideIcon = centralIconWrapper("magnifying-glass");
+export const MegaphoneIcon = adaptIcon(IconSpeakerphone);
 export const SettingsIcon: LucideIcon = centralIconWrapper("settings-gear-4");
 export const StarIcon = adaptIcon(IconStar);
 export const StarFilledIcon = adaptIcon(IconStarFilled);

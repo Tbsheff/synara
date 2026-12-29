@@ -107,7 +107,7 @@ describe("renderMateContextSection", () => {
       "Handle inline in this chat: quick Q&A and explanations, status and portfolio rollups, routing or steering existing threads, spawning named worker threads, and surfacing decisions",
     );
     expect(text).toContain("Honor an explicit user request to do something directly in this chat");
-    expect(text).toContain("Done / Needs you / Still working");
+    expect(text).toContain("Needs you / Done / Still working");
     expect(text).toContain("[title](thread://<id>)");
     expect(text).not.toContain("Act in this chat by default");
     expect(text).not.toContain("Your chat is read-only");
@@ -357,6 +357,59 @@ describe("mate memory in the context", () => {
     expect(withMemory({ projectNotes: [] })).not.toContain("Project notes");
   });
 
+  it.each(["main", "mate"] as const)(
+    "keeps finished work, other mates, global memory and project notes in a busy %s's context",
+    (kind) => {
+      const text = renderMateContextSection({
+        mate: {
+          id: "mate-self",
+          kind,
+          name: "Self",
+          role: "Owns the web app",
+          scope: { projects: "all", paths: [] },
+          scopeProjectNames: [],
+          pinnedSkills: [],
+        },
+        roster: Array.from({ length: 4 }, (_, index) => ({
+          id: `mate-${index}`,
+          kind: "mate" as const,
+          name: `Peer ${index}`,
+          role: "Reviews pull requests",
+          scopeLabel: "every project",
+          busy: false,
+          memoryIndex: INDEX,
+        })),
+        delegation: { chainNames: [], depth: 0, humanRooted: false },
+        controlWithoutAsking: true,
+        finishedWork: [1, 2, 3].map((index) => ({
+          sourceMessageId: `message-${index}`,
+          requestText: "Fix the picker so it keeps the provider",
+          ended: [
+            {
+              title: `Ended ${index}`,
+              state: "finished",
+              resultSummary: "r".repeat(400),
+              threadId: `thread-${index}`,
+              observed: "no PR",
+            },
+          ],
+          stillRunning: [],
+          mustSpeak: true,
+          stepsLeft: 2,
+        })),
+        projectNotes: [
+          { projectId: "repo-web", projectName: "web", lines: ["Working: Dark mode"] },
+        ],
+        globalMemoryIndex: `${INDEX}\n- [Long](memory/2026-01-01-long.md) — ${"m".repeat(1_500)}`,
+      });
+      for (const kept of ["Ended 1", "Ended 3", "Peer 3", "Working: Dark mode"]) {
+        expect(text).toContain(kept);
+      }
+      if (kind === "mate") expect(text).toContain("Global memory (SynMate's memory");
+      expect(text.length).toBeLessThanOrEqual(MATE_CONTEXT_MAX_CHARS);
+    },
+  );
+
   it("keeps the closing tag when a long section is cut", () => {
     const roster = Array.from({ length: 60 }, (_, index) => ({
       id: `mate-${index}`,
@@ -381,7 +434,7 @@ describe("renderOwnTaskReport", () => {
     );
     expect(report).toContain('  - Task "Fix the picker": finished.');
     expect(report).toMatch(
-      /Give the user one tight recap now: lead with one crisp takeaway sentence \(<= 20 words\), emit a matching synara-ui visual \(list or table, grouped Done \/ Needs you \/ Still working with clickable \[title\]\(thread:\/\/<id>\) links and PR status\)/u,
+      /Give the user one tight recap now: lead with one crisp takeaway sentence \(<= 20 words\), emit a matching synara-ui visual \(list or table, grouped Needs you \/ Done \/ Still working with clickable \[title\]\(thread:\/\/<id>\) links and PR status\)/u,
     );
     expect(report).toMatch(/2 of 2 steps you may start on your own are left/u);
     expect(report).not.toMatch(/SILENT/u);

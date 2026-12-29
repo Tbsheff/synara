@@ -10,7 +10,10 @@ import { stopMates } from "../mates/matesActions";
 import { useMatesStore } from "../mates/matesStore";
 import { readNativeApi } from "../nativeApi";
 import {
+  SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_ROW_FOCUS_CLASS_NAME,
+  SIDEBAR_ROW_HOVER_CLASS_NAME,
+  SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
   SIDEBAR_SECTION_LABEL_CLASS_NAME,
 } from "../sidebarRowStyles";
 import { useStore } from "../store";
@@ -247,18 +250,17 @@ export function SidebarOrchestratorsSection({
         >
           <span className="truncate">{t("workspace:sidebarOrchestrators")}</span>
         </div>
-        <SidebarSectionToolbar placement="overlay" forceVisible={createMenuOpen}>
+        <SidebarSectionToolbar
+          placement="overlay"
+          revealOnHover={rows.length > 0}
+          forceVisible={createMenuOpen}
+        >
           {onManageMates ? (
             <SidebarIconButton
               icon={SettingsIcon}
               label={t("workspace:manageMates")}
               tooltip={t("workspace:manageMates")}
               tooltipSide="bottom"
-              className={cn(
-                rows.length > 0 &&
-                  !createMenuOpen &&
-                  "opacity-100 transition-opacity duration-150 ease-out motion-reduce:transition-none md:pointer-events-none md:opacity-0 md:group-hover/project-header:pointer-events-auto md:group-hover/project-header:opacity-100 md:project-header-focus:pointer-events-auto md:project-header-focus:opacity-100",
-              )}
               onClick={onManageMates}
             />
           ) : null}
@@ -270,7 +272,6 @@ export function SidebarOrchestratorsSection({
                 label={t("workspace:newOrchestrator")}
                 tooltip={t("workspace:newOrchestrator")}
                 tooltipSide="bottom"
-                className="text-muted-foreground hover:text-foreground"
               />
               <ComposerPickerMenuPopup align="end" side="bottom" className="w-44">
                 <MenuItem onClick={onCreateMate}>
@@ -289,7 +290,6 @@ export function SidebarOrchestratorsSection({
               label={t("workspace:newHub")}
               tooltip={t("workspace:newHub")}
               tooltipSide="bottom"
-              className="text-muted-foreground hover:text-foreground"
               onClick={onCreateHub}
             />
           )}
@@ -298,18 +298,12 @@ export function SidebarOrchestratorsSection({
       {rows.length > 0 ? (
         <div
           data-testid="sidebar-orchestrators-grid"
-          className={cn(
-            "grid px-0.5 pt-0.5",
-            rows.length === 1
-              ? "grid-cols-1"
-              : "grid-cols-[repeat(auto-fill,minmax(70px,1fr))] gap-1.5",
-          )}
+          className="grid grid-cols-[repeat(auto-fill,minmax(68px,1fr))] gap-2 px-1 pt-0.5"
         >
           {rows.map((row) => (
             <OrchestratorTile
               key={row.id}
               row={row}
-              layout={rows.length === 1 ? "single" : "grid"}
               onHover={() => handleHoverRow(row)}
               onPointerDown={() => handlePointerDownRow(row)}
               onClick={() => openRow(row)}
@@ -334,8 +328,9 @@ export function SidebarOrchestratorsSection({
           type="button"
           onClick={onCreateMate ?? onCreateHub}
           className={cn(
-            "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-border/90 px-2.5 py-2 text-left text-ui text-muted-foreground transition-colors duration-150 hover:border-border-subtle hover:bg-[var(--sidebar-accent)] hover:text-foreground",
-            SIDEBAR_ROW_FOCUS_CLASS_NAME,
+            SIDEBAR_HEADER_ROW_CLASS_NAME,
+            SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
+            SIDEBAR_ROW_HOVER_CLASS_NAME,
           )}
         >
           <SidebarLeadingIcon size="sm" tone="text-inherit">
@@ -353,7 +348,7 @@ export function SidebarOrchestratorsSection({
 type OrchestratorTileStatus = "needsYou" | "working" | "unread" | null;
 
 const TILE_STATUS_DOT_CLASS_NAME: Record<Exclude<OrchestratorTileStatus, null>, string> = {
-  needsYou: "bg-[var(--status-waiting)]",
+  needsYou: "bg-warning",
   working: "animate-pulse bg-[var(--status-working)] motion-reduce:animate-none",
   unread: "bg-[var(--project-blue)]",
 };
@@ -372,33 +367,21 @@ function OrchestratorTileCountBadge({
   id,
   count,
   active,
-  status,
-  inline,
 }: {
   readonly id: ProjectId;
   readonly count: number;
   readonly active: boolean;
-  readonly status: OrchestratorTileStatus;
-  readonly inline?: boolean;
 }) {
   if (count <= 0) return null;
-  const isInline = inline === true;
-  const toneClassName =
-    status === "needsYou"
-      ? "bg-[color-mix(in_srgb,var(--status-waiting)_22%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_52%,transparent)]"
-      : status === "working"
-        ? "bg-[color-mix(in_srgb,var(--status-working)_16%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-working)_36%,transparent)]"
-        : active
-          ? "bg-[color-mix(in_srgb,var(--foreground)_9%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_var(--border-subtle)]"
-          : "bg-[color-mix(in_srgb,var(--foreground)_4%,var(--sidebar))] text-muted-foreground shadow-[0_0_0_1px_var(--border)]";
   return (
     <span
       data-testid={`sidebar-orchestrator-count-${id}`}
       aria-hidden
       className={cn(
-        "pointer-events-none inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-ui-2xs font-medium tabular-nums leading-none whitespace-nowrap",
-        !isInline && "absolute top-1.5 right-1.5 z-10",
-        toneClassName,
+        "pointer-events-none absolute top-1.5 right-1.5 z-10 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-ui-2xs font-medium tabular-nums leading-none whitespace-nowrap",
+        active
+          ? "bg-[color-mix(in_srgb,var(--foreground)_9%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_var(--border-subtle)]"
+          : "bg-[color-mix(in_srgb,var(--foreground)_4%,var(--sidebar))] text-muted-foreground shadow-[0_0_0_1px_var(--border)]",
       )}
     >
       {count}
@@ -482,71 +465,14 @@ function buildOrchestratorMetaParts(input: {
   return parts;
 }
 
-function resolveOrchestratorTileSurfaceClassName(
-  active: boolean,
-  status: OrchestratorTileStatus,
-): string {
-  if (active) {
-    return "bg-card text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_14%,transparent),0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[color-mix(in_srgb,var(--foreground)_8%,var(--sidebar))] dark:shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_18%,transparent)]";
-  }
-  if (status === "needsYou") {
-    return "bg-[color-mix(in_srgb,var(--status-waiting)_6%,var(--sidebar))] text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_36%,transparent)] hover:bg-[color-mix(in_srgb,var(--status-waiting)_10%,var(--sidebar))] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--status-waiting)_52%,transparent)]";
-  }
-  return "bg-[color-mix(in_srgb,var(--foreground)_2.5%,transparent)] text-foreground/85 shadow-[0_0_0_1px_var(--border)] hover:bg-[color-mix(in_srgb,var(--foreground)_5.5%,transparent)] hover:text-foreground hover:shadow-[0_0_0_1px_var(--border-subtle)]";
-}
-
-function OrchestratorTileLabel({
-  name,
-  isSingle,
-  emphasized,
-  tooltipMeta,
-}: {
-  readonly name: string;
-  readonly isSingle: boolean;
-  readonly emphasized: boolean;
-  readonly tooltipMeta: string;
-}) {
-  if (isSingle) {
-    return (
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
-          className={cn(
-            "truncate text-ui leading-tight whitespace-nowrap",
-            emphasized ? "font-medium text-foreground" : "font-normal",
-          )}
-        >
-          {name}
-        </span>
-        {tooltipMeta ? (
-          <span className="truncate text-ui-xs leading-tight text-muted-foreground">
-            {tooltipMeta}
-          </span>
-        ) : null}
-      </span>
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "w-full min-w-0 truncate text-center text-ui-xs leading-tight whitespace-nowrap",
-        emphasized ? "font-medium text-foreground" : "font-normal",
-      )}
-    >
-      {name}
-    </span>
-  );
-}
-
 function OrchestratorTile({
   row,
-  layout,
   onHover,
   onPointerDown,
   onClick,
   onContextMenu,
 }: {
   readonly row: SidebarOrchestratorRow;
-  readonly layout: "grid" | "single";
   readonly onHover: () => void;
   readonly onPointerDown: () => void;
   readonly onClick: () => void;
@@ -563,39 +489,23 @@ function OrchestratorTile({
     working: t("mates:isWorking", { name: row.name }),
     unread: t("mates:unread"),
   };
-  const compactStatusLabels: Record<Exclude<OrchestratorTileStatus, null>, string> = {
-    needsYou: t("workspace:needsYou"),
-    working: t("workspace:status_working"),
-    unread: t("mates:unread"),
-  };
-  const needsYouThreadsLabel =
-    row.needsYouThreadCount > 0
-      ? t("chat:delegatedThreads_needsYou", { count: row.needsYouThreadCount })
-      : null;
-  const runningThreadsLabel =
-    row.runningThreadCount > 0
-      ? t("chat:delegatedThreads_running", { count: row.runningThreadCount })
-      : null;
-  const totalThreadsLabel =
-    row.threadCount > 0 ? t("chat:delegatedThreads_count", { count: row.threadCount }) : null;
+  const statusLabel = status ? statusLabels[status] : null;
   const metaParts = buildOrchestratorMetaParts({
     row,
-    statusLabel: status ? statusLabels[status] : null,
-    needsYouThreadsLabel,
-    runningThreadsLabel,
-    totalThreadsLabel,
-  });
-  const compactMetaParts = buildOrchestratorMetaParts({
-    row,
-    statusLabel: status ? compactStatusLabels[status] : null,
-    needsYouThreadsLabel,
-    runningThreadsLabel,
-    totalThreadsLabel,
+    statusLabel,
+    needsYouThreadsLabel:
+      row.needsYouThreadCount > 0
+        ? t("chat:delegatedThreads_needsYou", { count: row.needsYouThreadCount })
+        : null,
+    runningThreadsLabel:
+      row.runningThreadCount > 0
+        ? t("chat:delegatedThreads_running", { count: row.runningThreadCount })
+        : null,
+    totalThreadsLabel:
+      row.threadCount > 0 ? t("chat:delegatedThreads_count", { count: row.threadCount }) : null,
   });
   const accessibleLabel = [row.name, ...metaParts].join(", ");
-  const tooltipMeta = compactMetaParts.join(" · ");
-  const isSingle = layout === "single";
-  const surfaceClassName = resolveOrchestratorTileSurfaceClassName(row.active, status);
+  const tooltipMeta = metaParts.join(" · ");
 
   return (
     <Tooltip>
@@ -614,41 +524,26 @@ function OrchestratorTile({
             onClick={onClick}
             onContextMenu={onContextMenu}
             className={cn(
-              "group/orchestrator-tile relative flex min-w-0 cursor-pointer select-none",
-              isSingle
-                ? "min-h-14 flex-row items-center gap-2.5 rounded-xl px-2.5 py-2 text-left"
-                : "min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl px-1 pt-2.5 pb-2 text-center",
+              "group/orchestrator-tile relative flex min-h-20 min-w-0 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 pt-2.5 pb-2 text-center select-none",
               "transition-[background-color,box-shadow,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
               SIDEBAR_ROW_FOCUS_CLASS_NAME,
-              surfaceClassName,
+              row.active
+                ? "bg-[color-mix(in_srgb,var(--foreground)_5.5%,var(--sidebar-selected))] text-[var(--sidebar-accent-foreground)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_13%,transparent),0_1px_2px_-1px_rgba(0,0,0,0.06),0_2px_4px_rgba(0,0,0,0.04)] dark:shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_15%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--foreground)_2.5%,transparent)] text-foreground/85 shadow-[0_0_0_1px_var(--border)] hover:bg-[color-mix(in_srgb,var(--foreground)_5.5%,transparent)] hover:text-foreground hover:shadow-[0_0_0_1px_var(--border-subtle)]",
             )}
           />
         }
       >
-        {!isSingle ? (
-          <OrchestratorTileCountBadge
-            id={row.id}
-            count={row.activeThreadCount}
-            active={row.active}
-            status={status}
-          />
-        ) : null}
+        <OrchestratorTileCountBadge id={row.id} count={row.activeThreadCount} active={row.active} />
         <OrchestratorTileAvatar row={row} status={status} />
-        <OrchestratorTileLabel
-          name={row.name}
-          isSingle={isSingle}
-          emphasized={row.active || status === "needsYou"}
-          tooltipMeta={tooltipMeta}
-        />
-        {isSingle ? (
-          <OrchestratorTileCountBadge
-            id={row.id}
-            count={row.activeThreadCount}
-            active={row.active}
-            status={status}
-            inline
-          />
-        ) : null}
+        <span
+          className={cn(
+            "w-full min-w-0 truncate text-center text-ui-sm leading-tight whitespace-nowrap",
+            row.active ? "font-medium text-[var(--sidebar-accent-foreground)]" : "font-normal",
+          )}
+        >
+          {row.name}
+        </span>
       </TooltipTrigger>
       <TooltipPopup side="bottom">
         <span className="flex flex-col items-center gap-0.5 text-center">

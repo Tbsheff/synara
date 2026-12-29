@@ -1,4 +1,4 @@
-import type { ModelSelection, ProjectId } from "@synara/contracts";
+import type { ModelSelection, ProjectId, ThreadId } from "@synara/contracts";
 
 import type { useProjectAgent } from "~/components/chat/project/useProjectAgent";
 
@@ -6,7 +6,7 @@ import { GroupAutoContinueRow } from "./GroupAutoContinueRow";
 import { GroupEnvironmentSection } from "./GroupEnvironmentSection";
 import { GroupGeneralSection } from "./GroupGeneralSection";
 import { GroupInstructionsSection } from "./GroupInstructionsSection";
-import { GroupLifecycleSection } from "./GroupLifecycleSection";
+import { GroupArchiveSection, GroupLifecycleSection } from "./GroupLifecycleSection";
 import { GroupMemorySection } from "./GroupMemorySection";
 import { GroupNotificationsSection } from "./GroupNotificationsSection";
 import { GroupPluginsSection } from "./GroupPluginsSection";
@@ -30,6 +30,7 @@ export function GroupSettingsSectionContent(props: {
   readonly onChange: (patch: Partial<GroupSettingsDraft>) => void;
   readonly onSettingSaved?: (() => void) | undefined;
   readonly onDeleted: () => void;
+  readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const {
     agent,
@@ -61,15 +62,21 @@ export function GroupSettingsSectionContent(props: {
               <GroupAutoContinueRow projectId={projectId} onSaved={onSettingSaved} />
             )
           }
-          notifications={
+          archive={
             onboarding ? null : (
-              <GroupNotificationsSection projectId={projectId} onSaved={onSettingSaved} />
+              <GroupArchiveSection
+                agent={agent}
+                projectName={props.projectName}
+                onDeleted={props.onDeleted}
+              />
             )
           }
           onChange={onChange}
           onSettingSaved={onSettingSaved}
         />
       );
+    case "notifications":
+      return <GroupNotificationsSection projectId={projectId} onSaved={onSettingSaved} />;
     case "memory":
       return (
         <GroupMemorySection
@@ -95,7 +102,7 @@ export function GroupSettingsSectionContent(props: {
         />
       );
     case "usage":
-      return <GroupUsageSection projectId={projectId} />;
+      return <GroupUsageSection projectId={projectId} onOpenThread={props.onOpenThread} />;
     case "advanced":
       return (
         <GroupLifecycleSection

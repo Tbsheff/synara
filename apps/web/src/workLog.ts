@@ -222,7 +222,9 @@ export interface WorkLogUserInputExchangeItem {
   header: string;
   question: string;
   options: ReadonlyArray<string>;
+  optionDescriptions: ReadonlyArray<string>;
   answer: string | null;
+  resolvedAt: string;
 }
 
 export type WorkLogLiveActivityState =
@@ -2098,7 +2100,9 @@ function withUserInputExchanges(
         header: question.header,
         question: question.question,
         options: question.options.map((option) => option.label),
+        optionDescriptions: question.options.map((option) => option.description),
         answer: formatUserInputAnswer(pair.answers, question),
+        resolvedAt: entry.createdAt,
       })),
     };
     userInputExchangeEntryCache.set(entry, { request: pair.request, entry: exchangeEntry });

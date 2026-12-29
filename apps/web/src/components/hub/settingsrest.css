@@ -1,0 +1,148 @@
+.hub-repo-popover[data-slot="popover-popup"] {
+  width: 302px;
+}
+.hub-repo-popover [data-slot="popover-viewport"] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.hub-usage-stat {
+  font-size: calc(var(--app-font-size-ui) * 36 / 13);
+  line-height: 1.25;
+}
+
+[data-hub-usage-kind="coordinator"] {
+  --hub-usage-color: rgb(37 125 224);
+}
+[data-hub-usage-kind="threads"] {
+  --hub-usage-color: rgb(244 114 48);
+}
+.dark [data-hub-usage-kind="coordinator"] {
+  --hub-usage-color: rgb(51 140 237);
+}
+
+.hub-composer {
+  border: 1px solid rgb(0 0 0 / 8%);
+  background: var(--hub-popup);
+  box-shadow:
+    0 1px 2px rgb(11 11 11 / 6%),
+    0 2px 8px rgb(11 11 11 / 8%);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.hub-composer:hover {
+  border-color: rgb(0 0 0 / 20%);
+}
+.hub-composer:focus-within {
+  border-color: rgb(0 0 0 / 20%);
+  box-shadow:
+    0 2px 4px rgb(11 11 11 / 6%),
+    0 6px 16px rgb(11 11 11 / 8%);
+}
+.dark .hub-composer {
+  border-color: rgb(255 255 255 / 4%);
+  box-shadow:
+    0 1px 2px rgb(11 11 11 / 6%),
+    0 2px 8px rgb(0 0 0 / 24%);
+}
+.dark .hub-composer:hover,
+.dark .hub-composer:focus-within {
+  border-color: rgb(255 255 255 / 20%);
+}
+
+.hub-memory-doc {
+  color: var(--hub-ink);
+}
+.hub-memory-doc .chat-markdown {
+  color: var(--hub-ink);
+  font-size: var(--text-hub);
+  line-height: var(--text-hub--line-height);
+}
+.hub-memory-doc .chat-markdown > :first-child {
+  margin-top: 0;
+}
+.hub-memory-doc .chat-markdown h1 {
+  margin: 0 0 9px;
+  font-size: calc(var(--app-font-size-ui) * 24.5 / 13);
+  font-weight: 580;
+  line-height: 1.25;
+}
+.hub-memory-doc .chat-markdown h2 {
+  margin: 0 0 9px;
+  font-size: calc(var(--app-font-size-ui) * 19.25 / 13);
+  font-weight: 580;
+  line-height: 1.25;
+}
+
+.hub-memory-doc .chat-markdown ul,
+.hub-memory-doc .chat-markdown ol {
+  margin: 9px 0;
+  padding-left: 28px;
+}
+.hub-memory-doc .chat-markdown li {
+  padding-left: 7px;
+}
+.hub-memory-doc .chat-markdown li + li {
+  margin-top: 4.66px;
+}
+.hub-memory-doc .chat-markdown blockquote:not([data-github-alert]) {
+  margin: 28px 0 14px 7px;
+  border-inline-start: 4px solid rgb(0 0 0 / 10%);
+  padding-inline-start: 14px;
+  color: var(--hub-ink-2);
+}
+.dark .hub-memory-doc .chat-markdown blockquote:not([data-github-alert]) {
+  border-inline-start-color: rgb(255 255 255 / 10%);
+}
+
+.hub-plugins .max-w-2xl {
+  max-width: none;
+  padding-inline: 0;
+}
+.hub-plugins .px-3.pb-10 {
+  padding: 0;
+}
+.hub-plugins .rounded-xl {
+  border-radius: 8px;
+}
+.hub-plugins .border-b-2 {
+  height: 32px;
+  font-size: var(--text-hub);
+  font-weight: var(--hub-weight-label);
+}
+.hub-plugins .rounded-full.border {
+  flex-wrap: wrap;
+  border: 0;
+  border-radius: 10px;
+  background: var(--hub-field);
+}
+.hub-plugins .rounded-full.border > button {
+  border-radius: 8px;
+}
+.hub-plugins .rounded-full.border > button[aria-pressed="true"] {
+  background: var(--hub-selected);
+  color: var(--hub-ink);
+  box-shadow: none;
+}
+.hub-plugins [data-slot="input-group"] {
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--hub-field);
+  box-shadow: none;
+}
+.hub-plugins [data-slot="input-group"]:focus-within {
+  box-shadow: 0 0 0 1px var(--hub-accent);
+}
+.hub-plugins .border-dashed {
+  border-style: solid;
+  border-color: var(--hub-line);
+  border-radius: 12px;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-composer {
+    transition: none;
+  }
+}

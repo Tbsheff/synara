@@ -1,0 +1,24 @@
+.hub-viewer-dialog[data-slot="dialog-popup"] {
+  position: fixed;
+  inset: 40px;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border-radius: 12px;
+}
+
+.hub-info-dialog[data-slot="dialog-popup"] {
+  width: 400px;
+  max-width: 100%;
+  padding: 24px;
+}
+
+[data-hub-library] input {
+  font-family: inherit;
+}
+
+.hub-menu.hub-view-menu {
+  min-width: 166.5px;
+}

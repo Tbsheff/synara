@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useCallback,
+  useContext,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -31,6 +32,10 @@ import {
 } from "./WarmMessagesTimelinePool";
 import { composerOverlayAffordanceBottomPx } from "./composerOverlay";
 import { MessageTrail } from "./MessageTrail";
+import { HubConversationScrollButton } from "../hub/HubConversationScrollButton";
+import { HubTranscriptContext } from "../hub/HubConversationSurface";
+import { HubThreadFloatingRow } from "../hub/HubThreadFloatingRow";
+import { useHubThreadTranscript } from "../hub/HubThreadTranscriptContext";
 import { createActiveTrailStore, deriveMessageTrailItems } from "./messageTrail.logic";
 import { createThreadFindHighlightStore, type ThreadFindHighlightStore } from "./threadFind.logic";
 import { AgentActivityDetailView } from "./AgentActivityDetailView";
@@ -272,6 +277,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
         }
       : undefined;
 
+  const hubTranscript = useContext(HubTranscriptContext);
+  const hubThread = useHubThreadTranscript(activeThreadId);
   const [activeTrailStore] = useState(() => createActiveTrailStore());
   const [fallbackFindHighlightStore] = useState(() => createThreadFindHighlightStore());
   const findHighlightStore = findHighlightStoreProp ?? fallbackFindHighlightStore;
@@ -401,6 +408,8 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
     turnDiffSummaryByAssistantMessageId,
     turnTimingByTurnId,
     conversationOnly: conversationOnly === true,
+    hubVariant: hubTranscript?.variant ?? null,
+    hubThread,
     onOpenTurnDiff,
     onOpenThread,
     ...(onOpenAutomation ? { onOpenAutomation } : {}),
@@ -457,6 +466,7 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
   return (
     <div
       data-chat-transcript-pane="true"
+      data-hub-color={hubTranscript?.colorKey}
       inert={terminalWorkspaceTerminalTabActive}
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
@@ -511,13 +521,25 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
           </div>
         ) : null}
 
-        {!agentActivityDetail ? (
+        {agentActivityDetail ? null : hubThread ? (
+          <HubThreadFloatingRow
+            visible={scrollButtonVisible}
+            onScrollToBottom={onScrollToBottom}
+            frameStyle={scrollButtonFrameStyle}
+          />
+        ) : hubTranscript ? (
+          <HubConversationScrollButton
+            visible={scrollButtonVisible}
+            onClick={onScrollToBottom}
+            frameStyle={scrollButtonFrameStyle}
+          />
+        ) : (
           <ScrollToBottomButton
             visible={scrollButtonVisible}
             onClick={onScrollToBottom}
             frameStyle={scrollButtonFrameStyle}
           />
-        ) : null}
+        )}
 
         {runningSubagentRun ? (
           <div

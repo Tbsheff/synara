@@ -15,10 +15,11 @@ import { isDefaultGroupCoordinatorName } from "../../../lib/groupCoordinatorName
 
 export const GROUP_SETTINGS_SECTIONS = [
   "general",
+  "notifications",
   "memory",
   "environment",
-  "usage",
   "plugins",
+  "usage",
   "advanced",
 ] as const;
 export type GroupSettingsSection = (typeof GROUP_SETTINGS_SECTIONS)[number];
@@ -30,8 +31,15 @@ export const GROUP_ONBOARDING_SECTIONS: ReadonlyArray<GroupSettingsSection> = [
   "plugins",
 ];
 
+export const GROUP_SETTINGS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<GroupSettingsSection>> = [
+  ["general", "notifications", "memory"],
+  ["environment", "plugins"],
+  ["usage", "advanced"],
+];
+
 export const GROUP_SETTINGS_SECTION_LABEL_KEYS = {
   general: "workspace:hubSettingsGeneral",
+  notifications: "workspace:hubSettingsNotifications",
   memory: "workspace:hubMemory",
   environment: "workspace:hubSettingsEnvironment",
   usage: "workspace:hubSettingsUsage",

@@ -17,6 +17,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -104,7 +105,11 @@ import {
   resolveRoutePanelBootstrap,
   stripEditorViewSearchParams,
 } from "../../routes/-chatThreadRoute.logic";
-import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindings";
+import {
+  isShortcutDispatchSuspended,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { paneSwitchLayerClassName } from "~/lib/disclosureMotion";
 import { cn } from "~/lib/utils";
@@ -119,22 +124,26 @@ import {
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import { isCodeEditorFocused } from "~/lib/codeEditorFocus";
 import { useThreadPullRequests } from "~/hooks/useThreadPullRequests";
-import { collectGroupThreadSummaries } from "./project/groupOverview.logic";
+import { buildGroupThreadRows, collectGroupThreadSummaries } from "./project/groupOverview.logic";
 import { useHubWorkItems } from "./project/useHubWorkItems";
 import { prefetchProjectAgent } from "./project/useProjectAgent";
 import { useProjectAgentSummaries } from "./project/useProjectAgentSummaries";
 import { useThreadDetailPrewarm } from "../../threadDetailPrewarm";
 import {
+  HUB_PANE_DEFAULT_WIDTH_RATIO,
+  HUB_PANE_LIST_WIDTH_PX,
   HUB_WORKER_PANE_MIN_WIDTH_PX,
   nextHubRightPaneTabRequest,
   resolveHubCoordinatorContext,
   resolveHubWorkerFit,
+  resolveHubWorkerSwitchGroups,
   type HubCoordinatorContext,
   type HubRightPaneTab,
   type HubRightPaneTabRequest,
   type HubWorkerFit,
 } from "./project/hubWorkerPane.logic";
 import {
+  HUB_PINNED_THREADS_TAB_KEY,
   resolveActiveSingleChatRightSurface,
   resolveUnifiedRightSidebarState,
 } from "./rightSurfaceCoordination.logic";
@@ -184,14 +193,6 @@ function resolveDockMaxWidth({ startWidth }: { startWidth: number }) {
   });
 }
 
-function resolveHubDockMaxWidth({ startWidth }: { startWidth: number }) {
-  return resolveComposerMaxPanelWidth({
-    startWidth,
-    minWidth: HUB_WORKER_PANE_MIN_WIDTH_PX,
-    paneScopeId: SINGLE_CHAT_PANE_SCOPE_ID,
-  });
-}
-
 function shouldAcceptDockWidth({
   nextWidth,
   wrapper,
@@ -216,6 +217,8 @@ function shouldAcceptDockWidth({
     },
   });
 }
+
+const acceptHubDockWidth = () => true;
 
 function prefetchHubCoordinatorPanes(): void {
   void import("./project/HubWorkerPane");
@@ -1444,6 +1447,50 @@ export function SingleChatSurface(props: {
     () => hubGroupThreads.filter((thread) => (thread.archivedAt ?? null) === null).length,
     [hubGroupThreads],
   );
+  const hubUnreadThreadCount = useMemo(() => {
+    if (!hubCoordinatorContext) {
+      return 0;
+    }
+    return buildGroupThreadRows({
+      threads: hubGroupThreads,
+      taskByThreadId: new Map(),
+      indexArchivedThreadIds: new Set(),
+      pullRequests: new Map(),
+      projectNameById: new Map(),
+      groupProjectId: hubCoordinatorContext.projectId,
+      groupProjectName: activeProject?.name ?? "Hub",
+    }).filter((row) => row.unread).length;
+  }, [activeProject?.name, hubCoordinatorContext, hubGroupThreads]);
+  const openFirstHubThread = () => {
+    if (!hubCoordinatorContext) return;
+    const first = resolveHubWorkerSwitchGroups({
+      threads: threadSummaries,
+      groupProjectId: hubCoordinatorContext.projectId,
+      groupProjectName: activeProject?.name ?? "Hub",
+      coordinatorThreadId: hubCoordinatorContext.coordinatorThreadId,
+      memberThreadIds: hubCoordinatorContext.memberThreadIds,
+      needsYouThreadIds: hubCoordinatorContext.needsYouThreadIds,
+      queuedThreadIds: hubWorkerQueuedThreadIds,
+      projectNameById: new Map(),
+    })[0]?.rows[0]?.thread.id;
+    if (first) handleOpenHubWorker(first);
+  };
+  const handleSetHubExpanded = (next: boolean) => {
+    if (hubProjectId === null) return;
+    if (
+      next &&
+      unifiedSidebar.activeHubTabKey === HUB_PINNED_THREADS_TAB_KEY &&
+      hubViewState.activeTab === "activity" &&
+      !unifiedSidebar.showHubWorker &&
+      !unifiedSidebar.showDockPane
+    ) {
+      openFirstHubThread();
+    }
+    setHubRightPaneZoomed(hubProjectId, next);
+  };
+  const toggleHubExpandedByShortcut = useEffectEvent(() =>
+    handleSetHubExpanded(!hubViewState.rightPaneZoomed),
+  );
   const hubWaitingWorkerIds = useMemo(() => {
     if (!hubCoordinatorContext) {
       return [];
@@ -1489,6 +1536,9 @@ export function SingleChatSurface(props: {
         !hasOpenDismissibleOverlay() &&
         !isTerminalFocused()
       ) {
+        const cancelsHubRename =
+          event.target instanceof Element && event.target.closest(".hub-header-title") !== null;
+        if (cancelsHubRename) return;
         if (hubRightPaneZoomed && hubProjectId !== null) {
           event.preventDefault();
           event.stopPropagation();
@@ -1545,7 +1595,7 @@ export function SingleChatSurface(props: {
         }
         event.preventDefault();
         event.stopPropagation();
-        toggleHubRightPaneZoomed(hubProjectId);
+        toggleHubExpandedByShortcut();
         return;
       }
       if (command === "hub.waiting.next") {
@@ -1577,7 +1627,6 @@ export function SingleChatSurface(props: {
     searchKeybindings,
     setDockOpen,
     setHubRightPaneZoomed,
-    toggleHubRightPaneZoomed,
     unifiedSidebar.open,
     unifiedSidebar.showHubWorker,
   ]);
@@ -1789,8 +1838,15 @@ export function SingleChatSurface(props: {
           isVisible &&
           hubCoordinatorContext !== null &&
           hubCoordinatorContext.projectId === layerContext.projectId;
-        const showPanel = isCurrentHubActive && !unifiedSidebar.showHubWorker;
         const showWorker = isCurrentHubActive && unifiedSidebar.showHubWorker;
+        const showListBesideThread = showWorker && hubRightPaneZoomed;
+        const showPanel = isCurrentHubActive && (!showWorker || showListBesideThread);
+        const listPaneStyle = showListBesideThread
+          ? { right: "auto", width: HUB_PANE_LIST_WIDTH_PX + 1 }
+          : undefined;
+        const threadPaneStyle = showListBesideThread
+          ? { left: HUB_PANE_LIST_WIDTH_PX + 1 }
+          : undefined;
         return (
           <div
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -1805,7 +1861,9 @@ export function SingleChatSurface(props: {
                 paneSwitchLayerClassName(showPanel, "back", {
                   slideOnMount: warmHubWorkerThreadId !== null,
                 }),
+                showListBesideThread && "border-r border-hub-line",
               )}
+              style={listPaneStyle}
             >
               <FrozenHubLayer isActive={showPanel}>
                 <Suspense fallback={null}>
@@ -1848,6 +1906,7 @@ export function SingleChatSurface(props: {
                   "absolute inset-0 flex min-h-0 flex-1 flex-col overflow-hidden",
                   paneSwitchLayerClassName(showWorker, "forward"),
                 )}
+                style={threadPaneStyle}
               >
                 <FrozenHubLayer isActive={showWorker}>
                   <Suspense fallback={null}>
@@ -1870,6 +1929,7 @@ export function SingleChatSurface(props: {
                       onFocus={() => setFocusedHubPane("worker")}
                       onSelectThread={handleOpenHubWorker}
                       onOpenFullThread={handleOpenFullHubWorker}
+                      onOpenThreadSplit={handleOpenHubThreadSplit}
                       onOpenTurnDiff={(turnId, filePath) =>
                         handleOpenWorkerTurnDiff(warmHubWorkerThreadId, turnId, filePath)
                       }
@@ -1896,6 +1956,10 @@ export function SingleChatSurface(props: {
           ariaLabel: activeProject?.name ?? "Hub",
           activePinnedTabKey: unifiedSidebar.activeHubTabKey,
           threadCount: hubActiveThreadCount,
+          unreadCount: hubUnreadThreadCount,
+          threadOpen: unifiedSidebar.showHubWorker,
+          expandShortcut: shortcutLabelForCommand(searchKeybindings, "hub.pane.zoom"),
+          toggleShortcut: shortcutLabelForCommand(searchKeybindings, "rightDock.toggle"),
           waitingCount: hubWaitingWorkerIds.length,
           onSelectThreads: handleSelectUnifiedHubThreads,
           onSelectContext: handleSelectUnifiedHubContext,
@@ -1910,7 +1974,11 @@ export function SingleChatSurface(props: {
 
   return (
     <WorkspaceFileOpenerContext.Provider value={dockFileOpener}>
-      <ContentCard ref={surfaceRootRef} className={cn("relative", CHAT_BACKGROUND_CLASS_NAME)}>
+      <ContentCard
+        ref={surfaceRootRef}
+        data-hub-surface={hubCoordinatorContext ? "" : undefined}
+        className={cn("relative", CHAT_BACKGROUND_CLASS_NAME)}
+      >
         <KeptChatPane slotKey={SINGLE_CHAT_PANE_SCOPE_ID} threadId={props.threadId}>
           <ChatPaneBody
             fileOpener={dockFileOpener}
@@ -1953,6 +2021,7 @@ export function SingleChatSurface(props: {
                     externalProjectPanel: {
                       open: unifiedSidebar.showHubLayer,
                       onOpenChange: handleToggleHubRightPane,
+                      unreadCount: hubUnreadThreadCount,
                       onScratchpadSurfaceChange: handleScratchpadSurfaceChange,
                     },
                   }
@@ -1982,16 +2051,15 @@ export function SingleChatSurface(props: {
           renderWarmHubContent={renderHubRightPaneContent}
           maximized={hubCoordinatorContext ? hubViewState.rightPaneZoomed : undefined}
           onMaximizedChange={
-            hubCoordinatorContext && hubProjectId !== null
-              ? (next) => setHubRightPaneZoomed(hubProjectId, next)
-              : undefined
+            hubCoordinatorContext && hubProjectId !== null ? handleSetHubExpanded : undefined
           }
           minWidth={
             hubCoordinatorContext ? HUB_WORKER_PANE_MIN_WIDTH_PX : THREAD_RIGHT_DOCK_MIN_WIDTH
           }
+          {...(hubCoordinatorContext ? { openWidthFraction: HUB_PANE_DEFAULT_WIDTH_RATIO } : {})}
           widthStorageKey={`chat_right_dock_width:${props.threadId}`}
-          resolveMaxWidth={hubCoordinatorContext ? resolveHubDockMaxWidth : resolveDockMaxWidth}
-          shouldAcceptWidth={shouldAcceptDockWidth}
+          {...(hubCoordinatorContext ? {} : { resolveMaxWidth: resolveDockMaxWidth })}
+          shouldAcceptWidth={hubCoordinatorContext ? acceptHubDockWidth : shouldAcceptDockWidth}
           motionKey={`${props.threadId}:${dockMotionEpoch}`}
           floatingBrowserVisible={floatingBrowserVisible}
           onEditDiffFile={handleEditDiffFileFromDock}

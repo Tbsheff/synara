@@ -390,6 +390,7 @@ export function ComposerCommandMenu(props: {
           ? commandMenuTitle(item)
           : item.label,
       secondary: commandMenuSecondaryText(item),
+      slashCommand: item.type === "slash-command" || item.type === "provider-native-command",
       trailing:
         item.type === "provider-native-command" && item.notice ? (
           <span className="inline-flex items-center gap-1.5">

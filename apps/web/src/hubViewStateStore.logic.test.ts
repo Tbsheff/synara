@@ -2,7 +2,6 @@ import { ProjectId, ThreadId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  buildHubWorkerStripThreadIds,
   DEFAULT_HUB_VIEW_STATE,
   pushRecentCoordinatorThreadId,
   resolveEffectiveHubWorkerThreadId,
@@ -315,18 +314,5 @@ describe("hubViewStateStore state transitions, MRU back-and-forth, waiting jump,
         activeWorkerThreadId: WORKER_2,
       }),
     ).toBe(WORKER_1);
-  });
-
-  it("builds a bounded 4-item worker strip prioritizing pinned, active, and recent workers", () => {
-    expect(
-      buildHubWorkerStripThreadIds({
-        activeWorkerThreadId: WORKER_3,
-        pinnedWorkerThreadIds: [WORKER_1, ARCHIVED_WORKER],
-        recentWorkerThreadIds: [WORKER_3, WORKER_2, WORKER_4, WORKER_5],
-        existingThreadIds,
-        archivedThreadIds,
-        limit: 4,
-      }),
-    ).toEqual([WORKER_1, WORKER_3, WORKER_2, WORKER_4]);
   });
 });

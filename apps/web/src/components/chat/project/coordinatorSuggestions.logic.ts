@@ -51,18 +51,10 @@ export function recommendSetupMessageId(threadId: ThreadId): MessageId {
   return MessageId.makeUnsafe(`hub-recommend-setup:${threadId}`);
 }
 
-export function shouldShowCoordinatorSuggestions(input: {
-  readonly isCoordinatorThread: boolean;
-  readonly messages: ReadonlyArray<{ readonly role: string }>;
-}): boolean {
-  if (!input.isCoordinatorThread) {
-    return false;
-  }
-  let userCount = 0;
-  let assistantCount = 0;
-  for (const message of input.messages) {
-    if (message.role === "user") userCount += 1;
-    if (message.role === "assistant") assistantCount += 1;
-  }
-  return userCount === 0 && assistantCount === 1;
+export function coordinatorGreetingMessageId(input: {
+  readonly hasOlderMessages: boolean;
+  readonly messages: ReadonlyArray<{ readonly id: MessageId; readonly role: string }>;
+}): MessageId | null {
+  const first = input.messages[0];
+  return first?.role === "assistant" && !input.hasOlderMessages ? first.id : null;
 }

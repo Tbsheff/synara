@@ -9,7 +9,6 @@ import {
   libraryEntryTypeBucket,
   nextLibrarySort,
   sortLibraryEntries,
-  toggleLibraryDirectory,
 } from "./libraryPanel.logic";
 
 const entry = (
@@ -133,6 +132,15 @@ describe("flattenLibraryRows", () => {
     expect(expanded[1]?.depth).toBe(1);
   });
 
+  it("starts below the root when a folder is open", () => {
+    const rows = flattenLibraryRows({
+      ...base,
+      expandedDirectories: new Set<string>(),
+      directory: "Artifacts",
+    });
+    expect(rows.map((row) => row.entry.relativePath)).toEqual(["Artifacts/plan.pdf"]);
+  });
+
   it("searches every loaded directory even when collapsed", () => {
     const found = flattenLibraryRows({
       ...base,
@@ -174,15 +182,5 @@ describe("flattenLibraryRows", () => {
       typeFilter: "images",
     });
     expect(rows.map((row) => row.entry.relativePath)).toEqual(["Artifacts"]);
-  });
-});
-
-describe("toggleLibraryDirectory", () => {
-  it("adds and removes paths without mutating the input", () => {
-    const initial = new Set(["Artifacts"]);
-    const collapsed = toggleLibraryDirectory(initial, "Artifacts");
-    expect(collapsed.has("Artifacts")).toBe(false);
-    expect(initial.has("Artifacts")).toBe(true);
-    expect(toggleLibraryDirectory(collapsed, "Artifacts").has("Artifacts")).toBe(true);
   });
 });

@@ -1,0 +1,84 @@
+.hub-header.hub-header {
+  position: relative;
+  z-index: 20;
+  height: 45px;
+  background: color-mix(in srgb, var(--hub-bg) 85%, transparent);
+  color: var(--hub-ink);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  user-select: none;
+}
+.hub-header::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: rgb(0 0 0 / 12%);
+  content: "";
+  pointer-events: none;
+}
+.dark .hub-header::after {
+  background: rgb(255 255 255 / 12%);
+}
+.hub-header .tabler-icon {
+  stroke-width: 1.5;
+}
+.hub-header [data-surface-tab-active] {
+  box-shadow: inset 0 0 0 0.5px var(--app-rail-inset-border);
+}
+
+.hub-header-button {
+  position: relative;
+  display: inline-flex;
+  min-width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 0 4px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--hub-ink);
+  cursor: pointer;
+  corner-shape: round;
+}
+.hub-header-title {
+  height: 28px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  color: var(--hub-ink);
+  font-family: inherit;
+  font-size: var(--text-hub);
+  font-weight: var(--hub-weight-label);
+  line-height: var(--text-hub--line-height);
+  corner-shape: round;
+}
+.hub-header-button:is(:hover, [aria-expanded="true"]),
+.hub-header-title:is(button):hover {
+  background-color: var(--hub-ghost);
+}
+.hub-header-button:is(:active, [aria-expanded="true"]),
+.hub-header-title:is(button):active {
+  background-image: linear-gradient(var(--hub-field), var(--hub-field));
+}
+.dark .hub-header-button:is(:active, [aria-expanded="true"]),
+.dark .hub-header-title:is(button):active {
+  background-image: linear-gradient(var(--hub-ghost), var(--hub-ghost));
+}
+
+.hub-under-header {
+  clip-path: inset(-45px 0 0);
+}
+.hub-under-header-transcript {
+  margin-top: -45px;
+}
+.hub-under-header-transcript [data-chat-scroll-container="true"] {
+  --_scroll-fade-size-t: 0px;
+  padding-top: calc(45px + var(--spacing) * 4);
+  scroll-padding-top: 45px;
+}
+[data-sidebar-layout="rail"] .chat-content-card:has(.hub-header-window)::after {
+  border-top-color: transparent;
+}
+[data-sidebar-layout="rail"]:has(.hub-header-window) .app-rail-header-divider {
+  display: none;
+}

@@ -66,6 +66,7 @@ const harness = vi.hoisted(() => {
           entries: [] as LibraryEntry[],
           nextCursor: null as number | null,
         })),
+        delete: vi.fn(async (_input: { projectId: ProjectId; relativePath: string }) => ({})),
         status: vi.fn(async () => ({
           root: "/tmp/group",
           remoteConfigured: false,
@@ -105,6 +106,7 @@ const harness = vi.hoisted(() => {
     contextMenu: {
       show: vi.fn(async (_items: readonly { id: string }[]) => null as string | null),
     },
+    dialogs: { confirm: vi.fn(async (_message: string) => false) },
     git: { readWorkingTreeDiff: vi.fn(async () => ({ patch: "", truncated: false })) },
     shell: { openExternal: vi.fn(async () => undefined) },
   };
@@ -124,7 +126,7 @@ vi.mock("~/components/PluginLibrary", () => ({
 }));
 
 import { toastManager } from "~/components/ui/toast";
-import { makeProject } from "~/storeTestFixtures";
+import { makeProject, makeState, makeThread } from "~/storeTestFixtures";
 import { useHubArtifactSeenStore } from "~/hubArtifactSeenStore";
 import { useHubViewStateStore } from "~/hubViewStateStore";
 import { useStore } from "~/store";
@@ -274,9 +276,10 @@ describe("ProjectPanel configured state", () => {
       expect(harness.api.projectAgent.listThreadIndex).toHaveBeenCalledTimes(threadIndexCalls + 1),
     );
 
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "View options" }).click();
+    await page.getByRole("menuitem", { name: "Hub settings" }).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("General"));
-    expect(document.body.textContent).toContain("alpha");
+    await expect.element(page.getByRole("textbox", { name: "Hub name" })).toHaveValue("alpha");
     expect(document.body.textContent).not.toContain("Set up your hub");
   });
 });
@@ -350,6 +353,12 @@ function setSidebarSummaries(summaries: readonly SidebarThreadSummary[]) {
   });
 }
 
+function dispatchedCommands(type: string) {
+  return (harness.api.orchestration.dispatchCommand.mock.calls as unknown[][])
+    .map(([command]) => command as { type: string; threadId: ThreadId })
+    .filter((command) => command.type === type);
+}
+
 describe("ProjectPanel polished sections", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -361,6 +370,7 @@ describe("ProjectPanel polished sections", () => {
       projects: [makeProject({ id: PROJECT_ID, kind: "group", name: "alpha", cwd: "/tmp/group" })],
       sidebarThreadSummaryById: {},
       threadIds: [],
+      threadShellById: {},
     });
     useHubViewStateStore.setState(useHubViewStateStore.getInitialState(), true);
     useHubArtifactSeenStore.setState(useHubArtifactSeenStore.getInitialState(), true);
@@ -394,18 +404,19 @@ describe("ProjectPanel polished sections", () => {
     expect(document.body.textContent).not.toContain("No threads yet");
   });
 
-  it("shows the Library in Context above memory, repositories and documents", async () => {
+  it("shows the Library in Context with the hub documents in its table", async () => {
     await renderPanel();
     await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByRole("region", { name: "Context" })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Memory" })).toBeInTheDocument();
     const library = page.getByTestId("hub-context-library");
     await expect.element(library.getByRole("button", { name: "Edit instructions" })).toBeVisible();
-    const memory = page.getByRole("button", { name: "Memory" }).element();
-    expect(library.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      memory.getBoundingClientRect().top,
-    );
-    await expect.element(page.getByRole("button", { name: "Linked repositories" })).toBeVisible();
+    for (const name of [/^Memory/, /^Decisions/, /^Playbook/]) {
+      await expect.element(library.getByRole("button", { name })).toBeVisible();
+    }
+    await library.getByRole("button", { name: "New", exact: true }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Link repository" }))
+      .toBeInTheDocument();
   });
 
   it("lists every hub thread by state in the Threads section, not an empty state", async () => {
@@ -572,7 +583,10 @@ describe("ProjectPanel polished sections", () => {
     await renderPanel();
 
     await expect.element(page.getByRole("tab", { name: /^Threads/ })).toHaveTextContent("2");
+    await expect.element(page.getByTestId("hub-threads-waiting-badge")).not.toBeInTheDocument();
+    await page.getByRole("tab", { name: "Context" }).click();
     await expect.element(page.getByTestId("hub-threads-waiting-badge")).toHaveTextContent("1");
+    await page.getByRole("tab", { name: /^Threads/ }).click();
     await expect.element(page.getByText("Ready for review", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Polish dark mode")).toBeVisible();
 
@@ -605,9 +619,9 @@ describe("ProjectPanel polished sections", () => {
     await expect.element(threadsTab).toHaveTextContent("1");
     await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
 
-    harness.api.contextMenu.show.mockResolvedValueOnce("resolve");
     await page.getByRole("button", { name: /^Fix worker completion summaries/ }).hover();
     await page.getByTestId("hub-thread-menu").click();
+    await page.getByRole("menuitem", { name: "Resolve" }).click();
 
     await vi.waitFor(() => {
       expect(harness.api.orchestration.dispatchCommand).toHaveBeenCalledWith(
@@ -622,6 +636,75 @@ describe("ProjectPanel polished sections", () => {
 
     await page.getByRole("button", { name: /Resolved/ }).click();
     await expect.element(page.getByText("Fix worker completion summaries")).toBeVisible();
+  });
+
+  it("deletes a thread with Backspace in its menu only after the user confirms", async () => {
+    const target = makeThreadSummary(ThreadId.makeUnsafe("thread-delete"), { title: "Delete me" });
+    const other = makeThreadSummary(ThreadId.makeUnsafe("thread-keep"), { title: "Keep me" });
+    setSidebarSummaries([target, other]);
+    useStore.setState({
+      threadShellById:
+        makeState(makeThread({ id: target.id, projectId: PROJECT_ID })).threadShellById ?? {},
+    });
+    await renderPanel();
+
+    const openMenu = async () => {
+      await page.getByRole("button", { name: /^Delete me/ }).click({ button: "right" });
+      await expect.element(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+    };
+    await openMenu();
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(harness.api.dialogs.confirm).toHaveBeenCalledOnce());
+    expect(harness.api.dialogs.confirm.mock.calls[0]![0]).toContain("Delete me");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    expect(dispatchedCommands("thread.delete")).toEqual([]);
+
+    harness.api.dialogs.confirm.mockResolvedValueOnce(true);
+    await openMenu();
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(dispatchedCommands("thread.delete")).toHaveLength(1));
+    expect(dispatchedCommands("thread.delete")[0]!.threadId).toBe(target.id);
+  });
+
+  it("resolves exactly the selected threads and leaves selection", async () => {
+    const threads = ["One", "Two", "Three"].map((title) =>
+      makeThreadSummary(ThreadId.makeUnsafe(`thread-${title}`), { title: `Task ${title}` }),
+    );
+    setSidebarSummaries(threads);
+    await renderPanel();
+
+    await page.getByRole("checkbox", { name: "Select Task One" }).click();
+    await page.getByRole("checkbox", { name: "Select Task Three" }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("2 selected");
+    await page.getByRole("button", { name: "Resolve", exact: true }).click();
+
+    await vi.waitFor(() =>
+      expect(
+        dispatchedCommands("thread.archive")
+          .map((command) => command.threadId)
+          .toSorted(),
+      ).toEqual([threads[0]!.id, threads[2]!.id].toSorted()),
+    );
+    await expect.element(page.getByTestId("hub-threads-search")).toBeVisible();
+  });
+
+  it("runs a row menu shortcut once instead of moving the menu highlight", async () => {
+    const worker = makeThreadSummary(ThreadId.makeUnsafe("thread-pin"), { title: "Pin me" });
+    setSidebarSummaries([worker]);
+    await renderPanel();
+    const bucket = () =>
+      document.querySelector("[data-hub-thread-bucket]")?.getAttribute("data-hub-thread-bucket");
+
+    await page.getByRole("button", { name: /^Pin me/ }).click({ button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: "Pin" })).toBeVisible();
+    await userEvent.keyboard("p");
+    await vi.waitFor(() => expect(bucket()).toBe("pinned"));
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+
+    await page.getByRole("button", { name: /^Pin me/ }).click({ button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+    await userEvent.keyboard("r");
+    await expect.element(page.getByRole("dialog")).toBeVisible();
   });
 
   it("creates a new thread when clicking + in orchestrator mode from Threads or Context", async () => {
@@ -694,9 +777,10 @@ describe("ProjectPanel polished sections", () => {
     await renderPanel();
 
     await page.getByRole("button", { name: /Resolved/ }).click();
-    harness.api.contextMenu.show.mockResolvedValueOnce("reopen");
-    await page.getByRole("button", { name: /^Upgrade the client/ }).hover();
-    await page.getByTestId("hub-thread-menu").click();
+    await page.getByRole("button", { name: /^Upgrade the client/ }).click({ button: "right" });
+    await expect.element(page.getByRole("menuitem", { name: "Reopen" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Resolve" })).not.toBeInTheDocument();
+    await page.getByRole("menuitem", { name: "Reopen" }).click();
 
     await vi.waitFor(() => {
       expect(harness.api.projectAgent.updateTask).toHaveBeenCalledWith(
@@ -706,9 +790,6 @@ describe("ProjectPanel polished sections", () => {
         expect.objectContaining({ type: "thread.unarchive", threadId: worker.id }),
       );
     });
-    const offered = harness.api.contextMenu.show.mock.calls[0]![0].map((item) => item.id);
-    expect(offered).toContain("reopen");
-    expect(offered).not.toContain("resolve");
   });
 
   it("undoes a resolved task with the revision that resolving saved", async () => {
@@ -726,9 +807,9 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([worker]);
     await renderPanel();
 
-    harness.api.contextMenu.show.mockResolvedValueOnce("resolve");
     await page.getByRole("button", { name: /^Write docs/ }).hover();
     await page.getByTestId("hub-thread-menu").click();
+    await page.getByRole("menuitem", { name: "Resolve" }).click();
     await vi.waitFor(() => expect(addToast).toHaveBeenCalledOnce());
     await addToast.mock.calls[0]![0].data!.archiveUndo!.onUndo();
 
@@ -766,8 +847,7 @@ describe("ProjectPanel polished sections", () => {
 
     const bucket = () =>
       document.querySelector("[data-hub-thread-bucket]")?.getAttribute("data-hub-thread-bucket");
-    await expect.element(page.getByText("Review the pull request")).toBeVisible();
-    await expect.element(page.getByTestId("hub-thread-unread")).toBeInTheDocument();
+    await expect.element(page.getByRole("link", { name: /#12/ })).toBeVisible();
     expect(bucket()).toBe("review");
 
     landing.resolve({ landing: [{ number: 12, reason: "merge-queue" }] });
@@ -778,7 +858,7 @@ describe("ProjectPanel polished sections", () => {
       numbers: [12],
     });
 
-    await page.getByRole("button", { name: /#12/ }).click();
+    await page.getByRole("link", { name: /#12/ }).click();
     expect(onOpenPullRequest).toHaveBeenCalledExactlyOnceWith(pullRequest.url);
     expect(onOpenThread).not.toHaveBeenCalled();
   });
@@ -807,31 +887,16 @@ describe("ProjectPanel polished sections", () => {
 
     await page.getByTestId("hub-panel-add-menu").click();
     await page.getByTestId("hub-panel-open-scheduled").click();
-    const tab = page.getByRole("tab", { name: "Scheduled tasks" });
+    const tab = page.getByRole("tab", { name: "Scheduled" });
     await expect.element(tab).toHaveAttribute("aria-selected", "true");
-    const view = page.getByRole("tabpanel", { name: "Scheduled tasks" });
+    const view = page.getByRole("tabpanel", { name: "Scheduled" });
     await view.getByText("Nightly checks").click();
     expect(onOpenAutomation).toHaveBeenCalledExactlyOnceWith("nightly");
 
-    await page.getByRole("button", { name: "Back to threads" }).click();
+    await page.getByRole("button", { name: "Close Scheduled" }).click();
     await expect.element(tab).not.toBeInTheDocument();
     await expect.element(page.getByText("One", { exact: true })).toBeVisible();
     harness.api.automation.list.mockResolvedValue({ definitions: [], runs: [] });
-  });
-
-  it("reaches Scheduled tasks from a row when the dock owns the tab bar", async () => {
-    const queryClient = new QueryClient();
-    await render(
-      <QueryClientProvider client={queryClient}>
-        <div className="relative flex h-[600px] w-[420px] flex-col">
-          <ProjectPanel {...panelProps()} variant="pane" hideHeader />
-        </div>
-      </QueryClientProvider>,
-    );
-    await page.getByTestId("hub-panel-scheduled-row").click();
-    await expect.element(page.getByText(/^No scheduled tasks yet/)).toBeVisible();
-    await page.getByRole("button", { name: "Back to threads" }).click();
-    await expect.element(page.getByTestId("hub-panel-scheduled-row")).toBeVisible();
   });
 
   const artifact = (name: string, modifiedAt: string): LibraryEntry => ({
@@ -864,7 +929,7 @@ describe("ProjectPanel polished sections", () => {
     setSidebarSummaries([worker]);
     await renderPanel();
     const strip = page.getByTestId("hub-artifacts-strip");
-    await expect.element(strip.getByText("Ship the parser first.")).toBeInTheDocument();
+    await expect.element(strip.getByText("known.md")).toBeInTheDocument();
     await expect.element(page.getByTestId("hub-artifact-new")).not.toBeInTheDocument();
 
     listArtifacts([known, artifact("plan.md", minutesAgo(1))]);
@@ -881,12 +946,49 @@ describe("ProjectPanel polished sections", () => {
     await fresh.click();
     await expect.element(page.getByRole("heading", { name: "Launch plan" })).toBeVisible();
     await page.getByRole("button", { name: "Back to threads" }).click();
-    await expect.element(page.getByRole("button", { name: "Open plan.md" })).toBeVisible();
+    await expect.element(strip.getByRole("button", { name: "Open plan.md" })).toBeVisible();
     await expect.element(page.getByTestId("hub-artifact-new")).not.toBeInTheDocument();
     listArtifacts([]);
   });
 
-  const INITIAL_INSTRUCTION_READS = ["instructions card", "inline editor"].length;
+  it("deletes an artifact only after the user confirms", async () => {
+    listArtifacts([artifact("plan.md", minutesAgo(1))]);
+    setSidebarSummaries([makeThreadSummary(ThreadId.makeUnsafe("thread-1"), { title: "One" })]);
+    await renderPanel();
+    const deleteFromMenu = async () => {
+      await page.getByRole("button", { name: "Actions for plan.md" }).click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+    };
+
+    await deleteFromMenu();
+    await vi.waitFor(() => expect(harness.api.dialogs.confirm).toHaveBeenCalledOnce());
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    expect(harness.api.projectAgent.library.delete).not.toHaveBeenCalled();
+
+    harness.api.dialogs.confirm.mockResolvedValueOnce(true);
+    await deleteFromMenu();
+    await vi.waitFor(() =>
+      expect(harness.api.projectAgent.library.delete).toHaveBeenCalledExactlyOnceWith({
+        projectId: PROJECT_ID,
+        relativePath: "Artifacts/thread-1/plan.md",
+      }),
+    );
+    listArtifacts([]);
+  });
+
+  const INITIAL_INSTRUCTION_READS = ["instructions card", "settings editor"].length;
+
+  async function openInstructionsEditor() {
+    await page.getByRole("tab", { name: "Context" }).click();
+    await page.getByRole("button", { name: "Edit instructions" }).click();
+    return page.getByRole("textbox", { name: "Hub instructions" });
+  }
+
+  async function reopenInstructionsEditor() {
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").query()).toBeNull();
+    await page.getByRole("button", { name: "Edit instructions" }).click();
+  }
 
   function makeDocumentRead(content: string, revision: number) {
     return {
@@ -918,12 +1020,10 @@ describe("ProjectPanel polished sections", () => {
     });
 
     await renderPanel();
-    await page.getByRole("tab", { name: "Context" }).click();
-    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    const textarea = await openInstructionsEditor();
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Threads/ }).click();
-    await page.getByRole("tab", { name: "Context" }).click();
+    await reopenInstructionsEditor();
     await vi.waitFor(() => expect(reads).toBe(INITIAL_INSTRUCTION_READS + 1));
 
     (textarea.element() as HTMLTextAreaElement).focus();
@@ -959,8 +1059,7 @@ describe("ProjectPanel polished sections", () => {
     );
 
     await renderPanel();
-    await page.getByRole("tab", { name: "Context" }).click();
-    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    const textarea = await openInstructionsEditor();
     await expect.element(textarea).toHaveValue("A");
 
     await textarea.fill("B");
@@ -1001,12 +1100,10 @@ describe("ProjectPanel polished sections", () => {
     );
 
     await renderPanel();
-    await page.getByRole("tab", { name: "Context" }).click();
-    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    const textarea = await openInstructionsEditor();
     await expect.element(textarea).toHaveValue("A");
 
-    await page.getByRole("tab", { name: /^Threads/ }).click();
-    await page.getByRole("tab", { name: "Context" }).click();
+    await reopenInstructionsEditor();
     await vi.waitFor(() => expect(reads).toBe(INITIAL_INSTRUCTION_READS + 1));
 
     await textarea.fill("B");
@@ -1031,8 +1128,7 @@ describe("ProjectPanel polished sections", () => {
       Promise.resolve(input?.logicalPath === "instructions.md" ? saved : makeDocumentRead("", 1)),
     );
     await renderPanel();
-    await page.getByRole("tab", { name: "Context" }).click();
-    const textarea = page.getByRole("textbox", { name: "Instructions" });
+    const textarea = await openInstructionsEditor();
     await expect.element(textarea).toHaveValue("A");
 
     saved = makeDocumentRead("Saved from the card", 2);
@@ -1065,8 +1161,10 @@ describe("ProjectPanel polished sections", () => {
     const onOpenThread = vi.fn();
     await renderPanel({ activeThreadId: newerWaiting.id, onOpenThread });
 
+    await page.getByRole("tab", { name: "Context" }).click();
     await page.getByTestId("hub-threads-waiting-badge").click();
     expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(olderWaiting.id);
+    await page.getByRole("tab", { name: /^Threads/ }).click();
 
     const firstRow = page
       .getByRole("button", { name: /^Renew signing cert/ })

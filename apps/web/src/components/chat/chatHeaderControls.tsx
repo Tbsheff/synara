@@ -502,6 +502,7 @@ export interface SurfacePanelToggleState {
   readonly onOpenChange: (open: boolean) => void;
   readonly attention?: boolean;
   readonly attentionCount?: number;
+  readonly unreadCount?: number;
 }
 
 const SURFACE_PANEL_TOGGLE_CLASS_NAME = cn(

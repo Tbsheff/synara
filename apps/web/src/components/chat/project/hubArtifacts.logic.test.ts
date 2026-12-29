@@ -2,6 +2,7 @@ import type { LibraryEntry } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  groupHubArtifactsByThreadId,
   hubArtifactTextExcerpt,
   isHubArtifactNew,
   loadRecentHubArtifacts,
@@ -92,5 +93,21 @@ describe("previews", () => {
 
   it("shows the first lines without heading marks or blank lines", () => {
     expect(hubArtifactTextExcerpt("# Title\n\n  \nBody line  \n")).toBe("Title\nBody line");
+  });
+});
+
+describe("groupHubArtifactsByThreadId", () => {
+  it("matches encoded folders to their thread and skips files outside a thread folder", () => {
+    const artifact = (path: string) => ({ ...entry(path), previewKind: "text" as const });
+    const plan = artifact("Artifacts/thread%2F1/plan.md");
+    const chart = artifact("Artifacts/thread%2F1/out/chart.png");
+    const grouped = groupHubArtifactsByThreadId([
+      plan,
+      chart,
+      artifact("Artifacts/loose.md"),
+      artifact("Artifacts/50%/notes.md"),
+    ]);
+    expect(grouped.get("thread/1")).toEqual([plan, chart]);
+    expect([...grouped.keys()]).toEqual(["thread/1", "50%"]);
   });
 });

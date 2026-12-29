@@ -5,7 +5,6 @@ import type { HubRightPaneTab } from "./components/chat/project/hubWorkerPane.lo
 
 const MAX_RECENT_WORKERS_PER_HUB = 12;
 const MAX_RECENT_COORDINATORS = 8;
-export const DEFAULT_HUB_WORKER_STRIP_LIMIT = 4;
 
 export interface HubViewState {
   readonly openWorkerThreadId: ThreadId | null;
@@ -397,53 +396,6 @@ export function resolveNextWaitingHubWorkerId(input: {
     return input.waitingThreadIds[0] ?? null;
   }
   return input.waitingThreadIds[(index + 1) % input.waitingThreadIds.length] ?? null;
-}
-
-export function buildHubWorkerStripThreadIds(input: {
-  readonly activeWorkerThreadId: ThreadId;
-  readonly pinnedWorkerThreadIds: readonly ThreadId[];
-  readonly recentWorkerThreadIds: readonly ThreadId[];
-  readonly existingThreadIds: ReadonlySet<ThreadId>;
-  readonly archivedThreadIds: ReadonlySet<ThreadId>;
-  readonly limit?: number | undefined;
-}): ThreadId[] {
-  const limit = Math.max(1, input.limit ?? DEFAULT_HUB_WORKER_STRIP_LIMIT);
-  const result: ThreadId[] = [];
-  const seen = new Set<ThreadId>();
-  const tryAdd = (threadId: ThreadId, allowArchived: boolean) => {
-    if (seen.has(threadId) || result.length >= limit) {
-      return;
-    }
-    if (!input.existingThreadIds.has(threadId)) {
-      return;
-    }
-    if (!allowArchived && input.archivedThreadIds.has(threadId)) {
-      return;
-    }
-    seen.add(threadId);
-    result.push(threadId);
-  };
-
-  for (const pinnedId of input.pinnedWorkerThreadIds) {
-    tryAdd(pinnedId, false);
-  }
-  tryAdd(input.activeWorkerThreadId, true);
-  for (const recentId of input.recentWorkerThreadIds) {
-    tryAdd(recentId, false);
-  }
-
-  if (
-    !seen.has(input.activeWorkerThreadId) &&
-    input.existingThreadIds.has(input.activeWorkerThreadId)
-  ) {
-    if (result.length >= limit) {
-      result[result.length - 1] = input.activeWorkerThreadId;
-    } else {
-      result.push(input.activeWorkerThreadId);
-    }
-  }
-
-  return result;
 }
 
 export function pushRecentCoordinatorThreadId(

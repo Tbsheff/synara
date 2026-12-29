@@ -1,8 +1,11 @@
+import { formatRelativeTime, formatRelativeTimeAgo } from "~/lib/relativeTime";
+
 import {
   GROUP_THREAD_FAMILY_PRIORITY,
   GROUP_THREAD_SECTIONS,
   orderGroupThreadRowsWithHierarchy,
   type GroupThreadHierarchyEntry,
+  type GroupThreadPullRequest,
   type GroupThreadRow,
   type GroupThreadSectionId,
 } from "./groupOverview.logic";
@@ -105,9 +108,7 @@ export function filterHubThreadRows(
       row.line?.kind === "text" ? row.line.text : null,
       row.taskLine,
       row.thread.branch,
-      row.pullRequest ? `#${row.pullRequest.number}` : null,
-      row.pullRequest?.title,
-      row.pullRequest?.state,
+      ...row.pullRequests.flatMap(({ number, title, state }) => [`#${number}`, title, state]),
     ]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .map((value) => value.toLowerCase());
@@ -258,4 +259,49 @@ function buildHubThreadGroups(
     });
   }
   return groups;
+}
+
+export type HubPullRequestChip =
+  | { readonly kind: "single"; readonly pullRequest: GroupThreadPullRequest }
+  | {
+      readonly kind: "group";
+      readonly state: GroupThreadPullRequest["state"];
+      readonly count: number;
+    };
+
+const MAX_SINGLE_CHIPS_PER_STATE = 2;
+
+export function resolveHubPullRequestChips(
+  pullRequests: readonly GroupThreadPullRequest[],
+): HubPullRequestChip[] {
+  return (["open", "merged", "closed"] as const).flatMap((state): HubPullRequestChip[] => {
+    const matching = pullRequests.filter((pullRequest) => pullRequest.state === state);
+    if (matching.length > MAX_SINGLE_CHIPS_PER_STATE) {
+      return [{ kind: "group", state, count: matching.length }];
+    }
+    return matching.map((pullRequest) => ({ kind: "single", pullRequest }));
+  });
+}
+
+const HUB_RELATIVE_TIME_LIMIT_MS = 7 * 86_400_000;
+
+export function formatHubDate(iso: string, nowMs: number, locale?: string): string {
+  const date = new Date(iso);
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === new Date(nowMs).getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+export function formatHubThreadTimeAgo(iso: string, nowMs: number, locale?: string): string {
+  return nowMs - Date.parse(iso) < HUB_RELATIVE_TIME_LIMIT_MS
+    ? formatRelativeTimeAgo(iso, nowMs, locale)
+    : formatHubDate(iso, nowMs, locale);
+}
+
+export function formatHubThreadTime(iso: string, nowMs: number, locale?: string): string {
+  return nowMs - Date.parse(iso) < HUB_RELATIVE_TIME_LIMIT_MS
+    ? formatRelativeTime(iso, nowMs, locale)
+    : formatHubDate(iso, nowMs, locale);
 }

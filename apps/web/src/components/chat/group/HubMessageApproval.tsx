@@ -13,14 +13,12 @@ import { type KeyboardEvent, useRef } from "react";
 
 import { useTranslation } from "~/i18n";
 import { TriangleAlertIcon } from "~/lib/icons";
-import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 
 import { useStore } from "../../../store";
 import { getThreadFromState } from "../../../threadDerivation";
+import { HubCard, HubCardHeader, HubCardOption } from "../../hub/HubConversationCard";
 import { toastManager } from "../../ui/toast";
-import { ComposerChoiceRow, type ComposerChoiceTone } from "../ComposerChoiceRow";
-import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "../composerPickerStyles";
 
 const pendingQueryKey = (projectId: ProjectId) => ["hub-messages", "pending", projectId] as const;
 
@@ -28,13 +26,13 @@ const CHOICES: ReadonlyArray<{
   readonly decision: HubMessageDecision;
   readonly labelKey: string;
   readonly descriptionKey: string;
-  readonly tone: ComposerChoiceTone;
+  readonly tone: "neutral" | "destructive";
 }> = [
   {
     decision: "allow-once",
     labelKey: "workspace:hubMessage_allowOnce",
     descriptionKey: "workspace:hubMessage_allowOnceDescription",
-    tone: "primary",
+    tone: "neutral",
   },
   {
     decision: "always-allow",
@@ -97,10 +95,7 @@ function PendingHubMessages({
   );
   if (messages.length === 0) return null;
   return (
-    <section
-      aria-label={t("workspace:hubMessage_approvals")}
-      className="-mx-1 mb-2 max-h-[45vh] space-y-2 overflow-y-auto overscroll-contain px-1 py-0.5"
-    >
+    <section aria-label={t("workspace:hubMessage_approvals")} className="hub-question-list">
       {messages.map((message) => (
         <HubMessageCard key={message.id} message={message} />
       ))}
@@ -155,19 +150,16 @@ function HubMessageCard({ message }: { message: HubMessage }) {
   };
 
   return (
-    <div
+    <HubCard
       role="group"
       aria-label={t("workspace:hubMessage_title", { hub })}
       aria-busy={answer.isPending || undefined}
       onKeyDown={answerByDigit}
-      className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-3.5 py-3")}
     >
-      <p className="min-w-0 break-words text-ui-lg font-medium leading-snug text-balance text-foreground">
-        {t("workspace:hubMessage_title", { hub })}
-      </p>
+      <HubCardHeader title={t("workspace:hubMessage_title", { hub })} />
       {message.askReason === "loop-limit" ? (
-        <p className="mt-1.5 flex items-start gap-1.5 text-ui-sm leading-snug text-pretty text-status-waiting">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <p className="hub-question-card__hint flex items-start gap-1.5 text-hub-waiting">
+          <TriangleAlertIcon aria-hidden className="mt-px size-4 shrink-0" />
           <span>{t("workspace:hubMessage_loopLimit", { limit: HUB_MESSAGE_MAX_AUTOMATIC })}</span>
         </p>
       ) : null}
@@ -175,23 +167,23 @@ function HubMessageCard({ message }: { message: HubMessage }) {
         role="region"
         aria-label={t("workspace:hubMessage_text")}
         dir="auto"
-        className="mt-2.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--color-background-elevated-secondary)] px-3 py-2 text-ui leading-relaxed text-foreground ring-1 ring-inset ring-foreground/[0.06]"
+        className="hub-question-card__quote"
       >
         {message.text}
       </div>
-      <div className="mt-2.5 space-y-0.5">
+      <div className="hub-question-card__options">
         {CHOICES.map((choice, index) => (
-          <ComposerChoiceRow
+          <HubCardOption
             key={choice.decision}
-            shortcut={index + 1}
-            label={t(choice.labelKey)}
+            tile={String(index + 1)}
+            title={t(choice.labelKey)}
             description={t(choice.descriptionKey, { hub })}
             tone={choice.tone}
             disabled={answer.isPending}
-            onSelect={() => answerOnce(choice.decision)}
+            onClick={() => answerOnce(choice.decision)}
           />
         ))}
       </div>
-    </div>
+    </HubCard>
   );
 }

@@ -11,6 +11,7 @@ import {
   isHubWorkerThread,
   isHubWorkerThreadErrored,
   nextHubRightPaneTabRequest,
+  resolveAdjacentHubThreadIds,
   resolveHubCoordinatorContext,
   resolveHubRightPaneNavAction,
   resolveHubWorkerComposerPlaceholderKey,
@@ -374,12 +375,33 @@ describe("shouldCloseHubWorkerOnEscape", () => {
     expect(
       resolveHubWorkerEscapeAction({ ...baseEscape, fit: "side-by-side", zoomed: false }),
     ).toBe("none");
+    expect(
+      resolveHubWorkerEscapeAction({ ...baseEscape, fit: "side-by-side", focused: true }),
+    ).toBe("back");
     expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "full", zoomed: true })).toBe(
       "unzoom",
     );
     expect(resolveHubWorkerEscapeAction({ ...baseEscape, fit: "overlay", zoomed: false })).toBe(
       "close",
     );
+  });
+});
+
+describe("resolveAdjacentHubThreadIds", () => {
+  it("stops at both ends and returns nothing for a thread outside the list", () => {
+    const orderedThreadIds = [WORKER_A, WORKER_B, WORKER_REPO];
+    expect(resolveAdjacentHubThreadIds({ orderedThreadIds, threadId: WORKER_A })).toEqual({
+      previousThreadId: null,
+      nextThreadId: WORKER_B,
+    });
+    expect(resolveAdjacentHubThreadIds({ orderedThreadIds, threadId: WORKER_REPO })).toEqual({
+      previousThreadId: WORKER_B,
+      nextThreadId: null,
+    });
+    expect(resolveAdjacentHubThreadIds({ orderedThreadIds, threadId: EXTERNAL_THREAD })).toEqual({
+      previousThreadId: null,
+      nextThreadId: null,
+    });
   });
 });
 
@@ -471,7 +493,7 @@ describe("worker pane header status and composer placeholder", () => {
       detail: null,
     });
 
-    expect(resolveHubWorkerComposerPlaceholderKey("working")).toBe("chat:placeholder_followUp");
+    expect(resolveHubWorkerComposerPlaceholderKey("working")).toBe("workspace:hubReplyInThread");
     expect(resolveHubWorkerComposerPlaceholderKey("resolved")).toBe(
       "workspace:hubReplyToReopenThread",
     );

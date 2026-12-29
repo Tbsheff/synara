@@ -1,6 +1,7 @@
-import { useRef } from "react";
-import { ComposerPickerMenuPopup } from "~/components/chat/ComposerPickerMenuPopup";
-import { IconButton } from "~/components/ui/icon-button";
+import { Fragment, useRef, type ReactNode } from "react";
+
+import { HubIconButton } from "~/components/hub/HubIconButton";
+import { HubMenuPopup } from "~/components/hub/HubMenuPopup";
 import {
   Menu,
   MenuGroup,
@@ -11,295 +12,307 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { SearchInput } from "~/components/ui/search-input";
 import { useTranslation } from "~/i18n";
 import {
-  AddPlusIcon,
-  ArrowLeftIcon,
+  ChevronRightIcon,
+  FileIcon,
   FilterIcon,
-  PanelCollapseIcon,
-  PanelExpandIcon,
+  FolderAddIcon,
+  FolderIcon,
+  LinkIcon,
+  PlusIcon,
   SearchIcon,
   XIcon,
 } from "~/lib/icons";
-import { cn } from "~/lib/utils";
 
-import type { LibraryTypeFilter, LibraryViewMode } from "./libraryPanel.logic";
+import type { LibrarySortKey, LibraryTypeFilter, LibraryViewMode } from "./libraryPanel.logic";
 
-const TYPE_FILTER_OPTIONS: ReadonlyArray<{
-  readonly value: LibraryTypeFilter;
-  readonly labelKey: string;
-}> = [
-  { value: "all", labelKey: "workspace:all" },
-  { value: "documents", labelKey: "workspace:documents" },
+const TYPE_FILTER_OPTIONS = [
+  { value: "all", labelKey: "workspace:libraryAllTypes" },
   { value: "images", labelKey: "workspace:images" },
+  { value: "documents", labelKey: "workspace:documents" },
   { value: "code", labelKey: "common:code" },
   { value: "other", labelKey: "chat:other" },
-];
+] as const;
 
-const TYPE_FILTER_LABEL_KEY_BY_VALUE = new Map(
-  TYPE_FILTER_OPTIONS.map((option) => [option.value, option.labelKey]),
-);
+const SORT_OPTIONS = [
+  { value: "name", labelKey: "common:scripts_name" },
+  { value: "modifiedAt", labelKey: "workspace:libraryDateModified" },
+] as const;
 
 const VIEW_MODE_OPTIONS = [
-  { value: "list" as const, labelKey: "workspace:list" },
-  { value: "grid" as const, labelKey: "workspace:grid" },
-];
+  { value: "list", labelKey: "workspace:list" },
+  { value: "grid", labelKey: "workspace:grid" },
+] as const;
 
-export interface LibraryHeaderBack {
+const RADIO_CLASS = "[&_svg]:size-4 [&_svg]:text-hub-accent";
+const GROUP_LABEL_CLASS = "flex h-7 items-center px-2.5 py-0 text-hub font-normal text-hub-ink-2";
+const NEW_ITEM_ICON_CLASS = "-ml-px mr-[5px] size-[18px] shrink-0";
+
+export interface LibraryCrumb {
+  readonly key: string;
   readonly label: string;
-  readonly ariaLabel: string;
-  readonly title: string;
-  readonly pathTooltip: string;
-  readonly onBack: () => void;
+  readonly ariaLabel?: string | undefined;
+  readonly onSelect?: (() => void) | undefined;
 }
 
-function LibraryHeaderBrowseActions(props: {
+export interface LibraryNewMenu {
+  readonly disabled: boolean;
+  readonly onUpload: (kind: "files" | "folder") => void;
+  readonly onNewFolder: () => void;
+  readonly onLinkRepository?: (() => void) | undefined;
+}
+
+export interface LibraryViewMenu {
   readonly typeFilter: LibraryTypeFilter;
+  readonly typeCounts: Readonly<Record<LibraryTypeFilter, number>> | null;
   readonly onTypeFilterChange: (filter: LibraryTypeFilter) => void;
+  readonly sortKey: LibrarySortKey;
+  readonly onSortKeyChange: (key: LibrarySortKey) => void;
   readonly viewMode: LibraryViewMode;
   readonly onViewModeChange: (mode: LibraryViewMode) => void;
-  readonly addDisabled: boolean;
-  readonly onAdd: (kind: "files" | "folder") => void;
-  readonly searchOpen: boolean;
-  readonly onToggleSearch: () => void;
   readonly onShowHistory: () => void;
-}) {
+  readonly onOpenSettings?: (() => void) | undefined;
+}
+
+export interface LibrarySearchField {
+  readonly open: boolean;
+  readonly query: string;
+  readonly onOpen: () => void;
+  readonly onQueryChange: (query: string) => void;
+  readonly onClose: () => void;
+}
+
+function NewMenu({ disabled, onUpload, onNewFolder, onLinkRepository }: LibraryNewMenu) {
   const { t } = useTranslation();
-  const filterActive = props.typeFilter !== "all";
   return (
-    <>
-      <Menu>
-        <MenuTrigger
-          render={
-            <IconButton
-              type="button"
-              label={t("workspace:libraryAdd")}
-              title={t("workspace:libraryAdd")}
-              disabled={props.addDisabled}
-            >
-              <AddPlusIcon className="size-3.5" />
-            </IconButton>
-          }
-        />
-        <ComposerPickerMenuPopup align="end">
-          <MenuItem onClick={() => props.onAdd("files")}>{t("workspace:addFiles")}</MenuItem>
-          <MenuItem onClick={() => props.onAdd("folder")}>
-            {t("workspace:libraryAddFolder")}
+    <Menu>
+      <MenuTrigger
+        render={
+          <HubIconButton label={t("workspace:libraryNew")} disabled={disabled}>
+            <PlusIcon />
+          </HubIconButton>
+        }
+      />
+      <HubMenuPopup align="end">
+        <MenuItem onClick={() => onUpload("files")}>
+          <FileIcon aria-hidden className={NEW_ITEM_ICON_CLASS} />
+          {t("workspace:libraryUploadFiles")}
+        </MenuItem>
+        <MenuItem onClick={() => onUpload("folder")}>
+          <FolderIcon aria-hidden className={NEW_ITEM_ICON_CLASS} />
+          {t("workspace:libraryUploadFolder")}
+        </MenuItem>
+        <MenuItem onClick={onNewFolder}>
+          <FolderAddIcon aria-hidden className={NEW_ITEM_ICON_CLASS} />
+          {t("workspace:libraryNewFolder")}
+        </MenuItem>
+        {onLinkRepository ? (
+          <MenuItem onClick={onLinkRepository}>
+            <LinkIcon aria-hidden className={NEW_ITEM_ICON_CLASS} />
+            {t("workspace:libraryLinkRepository")}
           </MenuItem>
-        </ComposerPickerMenuPopup>
-      </Menu>
-      <IconButton
-        type="button"
-        label={t("workspace:searchLibrary")}
-        tooltip={t("workspace:searchLibrary")}
-        aria-expanded={props.searchOpen}
-        className={cn(
-          props.searchOpen && "bg-[var(--color-background-button-secondary)] text-foreground",
-        )}
-        onClick={props.onToggleSearch}
-      >
-        <SearchIcon className="size-3.5" />
-      </IconButton>
-      <Menu>
-        <MenuTrigger
-          render={
-            <IconButton
-              type="button"
-              label={t("workspace:libraryFilter")}
-              title={t("workspace:libraryFilter")}
-              className={cn(
-                filterActive && "bg-[var(--color-background-button-secondary)] text-foreground",
-              )}
-            >
-              <FilterIcon className="size-3.5" />
-              {filterActive ? (
-                <span
-                  aria-hidden
-                  className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground"
-                />
-              ) : null}
-            </IconButton>
-          }
-        />
-        <ComposerPickerMenuPopup align="end">
-          <MenuGroup>
-            <MenuGroupLabel>{t("workspace:type")}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={props.typeFilter}
-              onValueChange={(next) => props.onTypeFilterChange(next as LibraryTypeFilter)}
-            >
-              {TYPE_FILTER_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.value} value={option.value}>
-                  {t(option.labelKey)}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuGroup>
-            <MenuGroupLabel>{t("workspace:viewMode")}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={props.viewMode}
-              onValueChange={(next) => props.onViewModeChange(next as LibraryViewMode)}
-            >
-              {VIEW_MODE_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.value} value={option.value}>
-                  {t(option.labelKey)}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuItem onClick={props.onShowHistory}>{t("workspace:libraryHistory")}</MenuItem>
-        </ComposerPickerMenuPopup>
-      </Menu>
-    </>
+        ) : null}
+      </HubMenuPopup>
+    </Menu>
   );
 }
 
-function LibraryHeaderSearchBar(props: {
-  readonly query: string;
-  readonly onQueryChange: (query: string) => void;
-  readonly onClose: () => void;
-}) {
+function ViewMenu(props: LibraryViewMenu) {
   const { t } = useTranslation();
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const filtered = props.typeFilter !== "all";
   return (
-    <div className="px-3 pb-2.5">
-      <div className="relative">
-        <SearchInput
-          ref={searchInputRef}
-          autoFocus
-          value={props.query}
-          onChange={(event) => props.onQueryChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) {
-              return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            event.nativeEvent.stopPropagation();
-            props.onClose();
-          }}
-          maxLength={256}
-          placeholder={t("workspace:searchLibrary2")}
-          aria-label={t("workspace:searchLibrary")}
-          className={cn(props.query.length > 0 && "[&>[data-slot=input]]:pr-7")}
-        />
-        {props.query.length > 0 ? (
-          <button
-            type="button"
-            aria-label={t("chat:clear")}
-            className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-hidden transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-            onClick={() => {
-              props.onQueryChange("");
-              searchInputRef.current?.focus();
-            }}
+    <Menu>
+      <MenuTrigger
+        render={
+          <HubIconButton label={t("workspace:libraryViewOptions")}>
+            <FilterIcon />
+            {filtered ? (
+              <span
+                aria-hidden
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-hub-accent"
+              />
+            ) : null}
+          </HubIconButton>
+        }
+      />
+      <HubMenuPopup align="end" sideOffset={4} className="hub-view-menu">
+        <MenuGroup>
+          <MenuGroupLabel className={GROUP_LABEL_CLASS}>{t("workspace:type")}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={props.typeFilter}
+            onValueChange={(next) => props.onTypeFilterChange(next as LibraryTypeFilter)}
           >
-            <XIcon className="size-3" />
-          </button>
+            {TYPE_FILTER_OPTIONS.map((option) => {
+              const count = option.value === "all" ? null : props.typeCounts?.[option.value];
+              return (
+                <MenuRadioItem
+                  key={option.value}
+                  value={option.value}
+                  className={RADIO_CLASS}
+                  disabled={count === 0 && props.typeFilter !== option.value}
+                >
+                  {t(option.labelKey)}
+                  {typeof count === "number" && props.typeFilter !== option.value ? (
+                    <span className="ml-auto pl-4 text-hub-ink-2 tabular-nums">{count}</span>
+                  ) : null}
+                </MenuRadioItem>
+              );
+            })}
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel className={GROUP_LABEL_CLASS}>
+            {t("workspace:librarySortByLabel")}
+          </MenuGroupLabel>
+          <MenuRadioGroup
+            value={props.sortKey}
+            onValueChange={(next) => props.onSortKeyChange(next as LibrarySortKey)}
+          >
+            {SORT_OPTIONS.map((option) => (
+              <MenuRadioItem key={option.value} value={option.value} className={RADIO_CLASS}>
+                {t(option.labelKey)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel className={GROUP_LABEL_CLASS}>{t("workspace:viewMode")}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={props.viewMode}
+            onValueChange={(next) => props.onViewModeChange(next as LibraryViewMode)}
+          >
+            {VIEW_MODE_OPTIONS.map((option) => (
+              <MenuRadioItem key={option.value} value={option.value} className={RADIO_CLASS}>
+                {t(option.labelKey)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuItem onClick={props.onShowHistory}>{t("workspace:libraryHistory")}</MenuItem>
+        {props.onOpenSettings ? (
+          <MenuItem onClick={props.onOpenSettings}>{t("workspace:libraryHubSettings")}</MenuItem>
         ) : null}
-      </div>
+      </HubMenuPopup>
+    </Menu>
+  );
+}
+
+function SearchField({ query, onQueryChange, onClose }: LibrarySearchField) {
+  const { t } = useTranslation();
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <div
+      role="search"
+      className="flex h-7 w-64 min-w-0 shrink items-center gap-2 rounded-[8px] bg-hub-field pr-1 pl-2.5 focus-within:shadow-[0_0_0_1px_var(--hub-accent),0_0_0_4px_rgb(37_125_224/0.08)]"
+    >
+      <SearchIcon aria-hidden className="size-4 shrink-0 text-hub-ink-2" />
+      <input
+        ref={inputRef}
+        autoFocus
+        type="text"
+        value={query}
+        maxLength={256}
+        placeholder={t("workspace:librarySearchContext")}
+        aria-label={t("workspace:librarySearchContext")}
+        className="h-full min-w-0 flex-1 bg-transparent text-hub text-hub-ink outline-hidden placeholder:text-hub-ink-3"
+        onChange={(event) => onQueryChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          event.nativeEvent.stopPropagation();
+          onClose();
+        }}
+      />
+      <button
+        type="button"
+        aria-label={t("chat:clear")}
+        className="hub-focus flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-hub-ink outline-hidden hover:bg-hub-ghost"
+        onClick={() => {
+          if (query === "") {
+            onClose();
+            return;
+          }
+          onQueryChange("");
+          inputRef.current?.focus();
+        }}
+      >
+        <XIcon aria-hidden className="size-4" />
+      </button>
     </div>
   );
 }
 
-export function LibraryPanelHeader(props: {
-  readonly back?: LibraryHeaderBack | undefined;
-  readonly typeFilter: LibraryTypeFilter;
-  readonly onTypeFilterChange: (filter: LibraryTypeFilter) => void;
-  readonly viewMode: LibraryViewMode;
-  readonly onViewModeChange: (mode: LibraryViewMode) => void;
-  readonly addDisabled: boolean;
-  readonly onAdd: (kind: "files" | "folder") => void;
-  readonly query: string;
-  readonly onQueryChange: (query: string) => void;
-  readonly searchOpen: boolean;
-  readonly onSearchOpenChange: (open: boolean) => void;
-  readonly onShowHistory: () => void;
-  readonly fullHeight: boolean;
-  readonly onFullHeightChange: ((fullHeight: boolean) => void) | undefined;
-  readonly onClose: () => void;
+export function LibraryPanelHeader({
+  crumbs,
+  newMenu,
+  search,
+  viewMenu,
+  trailing,
+}: {
+  readonly crumbs: readonly LibraryCrumb[];
+  readonly newMenu?: LibraryNewMenu | undefined;
+  readonly search?: LibrarySearchField | undefined;
+  readonly viewMenu?: LibraryViewMenu | undefined;
+  readonly trailing?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { typeFilter, back } = props;
-  const closeSearch = () => {
-    props.onSearchOpenChange(false);
-    props.onQueryChange("");
-  };
   return (
-    <div className="shrink-0">
-      <div className="flex items-center gap-1.5 px-3 pt-2.5 pb-2">
-        {back ? (
-          <button
-            type="button"
-            aria-label={back.ariaLabel}
-            title={back.title}
-            className="-ml-1 flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-ui font-medium text-foreground outline-hidden transition-colors hover:bg-[var(--color-background-button-secondary-hover)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-            onClick={back.onBack}
-          >
-            <ArrowLeftIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 truncate" title={back.pathTooltip}>
-              {back.label}
-            </span>
-          </button>
-        ) : (
-          <p className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
-            {typeFilter === "all"
-              ? t("workspace:libraryAllFiles")
-              : t(TYPE_FILTER_LABEL_KEY_BY_VALUE.get(typeFilter) ?? "workspace:libraryAllFiles")}
-          </p>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {!back ? (
-            <LibraryHeaderBrowseActions
-              typeFilter={typeFilter}
-              onTypeFilterChange={props.onTypeFilterChange}
-              viewMode={props.viewMode}
-              onViewModeChange={props.onViewModeChange}
-              addDisabled={props.addDisabled}
-              onAdd={props.onAdd}
-              searchOpen={props.searchOpen}
-              onToggleSearch={() =>
-                props.searchOpen ? closeSearch() : props.onSearchOpenChange(true)
-              }
-              onShowHistory={props.onShowHistory}
-            />
-          ) : null}
-          {props.onFullHeightChange ? (
-            <IconButton
-              type="button"
-              label={
-                props.fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")
-              }
-              tooltip={props.fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
-              onClick={() => props.onFullHeightChange?.(!props.fullHeight)}
-            >
-              {props.fullHeight ? (
-                <PanelCollapseIcon className="size-3.5" />
-              ) : (
-                <PanelExpandIcon className="size-3.5" />
-              )}
-            </IconButton>
-          ) : null}
-          <IconButton
-            type="button"
-            label={t("workspace:closeLibrary")}
-            tooltip={t("common:app_close")}
-            onClick={props.onClose}
-          >
-            <XIcon className="size-3.5" />
-          </IconButton>
-        </div>
+    <div
+      data-library-subheader
+      className="mb-0.5 flex h-[37px] shrink-0 items-center gap-1 border-b border-hub-line px-2"
+    >
+      <div
+        className={
+          search?.open
+            ? "flex shrink-0 items-center text-hub font-hub-label"
+            : "flex min-w-0 items-center text-hub font-hub-label"
+        }
+      >
+        {crumbs.map((crumb, index) => (
+          <Fragment key={crumb.key}>
+            {index > 0 ? (
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3 shrink-0 text-hub-ink-2 rtl:-scale-x-100"
+              />
+            ) : null}
+            {crumb.onSelect ? (
+              <button
+                type="button"
+                aria-label={crumb.ariaLabel}
+                className="hub-focus h-7 min-w-0 max-w-40 shrink cursor-pointer truncate rounded-[8px] px-[9px] text-hub-ink-2 outline-hidden hover:bg-hub-ghost hover:text-hub-ink"
+                onClick={crumb.onSelect}
+              >
+                {crumb.label}
+              </button>
+            ) : (
+              <span className="min-w-0 truncate px-[9px] text-hub-ink" title={crumb.label}>
+                {crumb.label}
+              </span>
+            )}
+          </Fragment>
+        ))}
       </div>
-      {!back && props.searchOpen ? (
-        <LibraryHeaderSearchBar
-          query={props.query}
-          onQueryChange={props.onQueryChange}
-          onClose={closeSearch}
-        />
+      <div className="min-w-0 flex-1" />
+      {newMenu ? <NewMenu {...newMenu} /> : null}
+      {search ? (
+        search.open ? (
+          <SearchField {...search} />
+        ) : (
+          <HubIconButton label={t("workspace:librarySearchContext")} onClick={search.onOpen}>
+            <SearchIcon />
+          </HubIconButton>
+        )
       ) : null}
+      {viewMenu ? <ViewMenu {...viewMenu} /> : null}
+      {trailing}
     </div>
   );
 }

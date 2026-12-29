@@ -1,5 +1,5 @@
 import type { ProjectId, ResolvedKeybindingsConfig, ThreadId } from "@synara/contracts";
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useContext, useEffect, useRef, useState, type RefObject } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
@@ -27,6 +27,8 @@ import {
 } from "~/openThreadTabs.logic";
 import { useOpenThreadTabsStore } from "~/openThreadTabsStore";
 
+import { HubHeaderTabsContext } from "../hub/HubHeaderContext";
+import { HubTabIcon, useHubTabAppearances } from "../hub/HubTabIcon";
 import { ProviderIcon } from "../ProviderIcon";
 import { getNextVisibleSidebarThreadId } from "../Sidebar.logic";
 import { ThreadRunningSpinner } from "../ThreadRunningSpinner";
@@ -84,6 +86,8 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
       prewarmThreadDetailForActivation(threadId);
     }, 80);
   };
+  const hubHeader = useContext(HubHeaderTabsContext);
+  const hubAppearances = useHubTabAppearances();
   const { handleNewThread, projects } = useHandleNewThread();
   const readRouteThreadId = useReadRouteThreadId();
   const [enqueueClose] = useState(createOpenThreadTabCloseQueue);
@@ -228,7 +232,24 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
     });
   };
 
-  return (
+  const onlyTab = tabs.length === 1 ? tabs[0] : undefined;
+  if (hubHeader && onlyTab?.threadId === activeThreadId) {
+    return (
+      <div
+        className="flex min-w-0"
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement;
+          if (!event.currentTarget.contains(target) || target.closest("input")) return;
+          event.preventDefault();
+          openTabContextMenu(onlyTab, { x: event.clientX, y: event.clientY });
+        }}
+      >
+        {hubHeader.identity}
+      </div>
+    );
+  }
+
+  const strip = (
     <SurfaceContentTabs
       ariaLabel={t("chat:openThreads")}
       activeKey={shownThreadId}
@@ -236,6 +257,7 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
       onMove={moveThreadTab}
       tabs={tabs.map((tab) => {
         const active = tab.threadId === shownThreadId;
+        const hubAppearance = hubHeader ? hubAppearances.get(tab.threadId) : undefined;
         return {
           key: tab.threadId,
           title: tab.title,
@@ -243,6 +265,8 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
             <span role="img" aria-label={t("workspace:status_working")} className="inline-flex">
               <ThreadRunningSpinner className="size-3.5" />
             </span>
+          ) : hubAppearance ? (
+            <HubTabIcon appearance={hubAppearance} />
           ) : tab.isTerminal ? (
             <TerminalIcon className="size-3.5 text-[var(--color-text-accent)]" />
           ) : (
@@ -267,7 +291,9 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
           },
           onClose: () => closeTab(tab.threadId, tab.projectId),
           onTitleDoubleClick:
-            tab.threadId === activeThreadId ? props.onRenameActiveThread : undefined,
+            tab.threadId === activeThreadId
+              ? (hubHeader?.onRename ?? props.onRenameActiveThread)
+              : undefined,
           onContextMenu: (position) => openTabContextMenu(tab, position),
         };
       })}
@@ -293,5 +319,13 @@ export const OpenThreadTabStrip = memo(function OpenThreadTabStrip(props: {
         ) : null
       }
     />
+  );
+  return hubHeader ? (
+    <>
+      {strip}
+      {hubHeader.tabActions}
+    </>
+  ) : (
+    strip
   );
 });

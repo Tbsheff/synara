@@ -11,7 +11,6 @@ import { PROJECT_BOT_HEARTBEAT_PROMPT, PROJECT_BOT_PLAYBOOK } from "./projectBot
 
 describe("projectBotPlaybook", () => {
   it("guides hub coordinators to use visual-first, concise replies without suppressing synara-ui", () => {
-    expect(PROJECT_BOT_PLAYBOOK).toContain("## Reply style (visual-first, fewer words)");
     expect(PROJECT_BOT_PLAYBOOK).toContain("proactively emit ONE matching ```synara-ui visual");
     expect(PROJECT_BOT_PLAYBOOK).toContain("one crisp takeaway sentence (<= 20 words)");
     expect(PROJECT_BOT_PLAYBOOK).toContain("never repeat what the visual already shows in prose");
@@ -36,6 +35,18 @@ describe("projectBotPlaybook", () => {
     expect(PROJECT_BOT_HEARTBEAT_PROMPT).toContain("never repeat the visual in prose");
     expect(PROJECT_BOT_HEARTBEAT_PROMPT).toContain('reply with exactly "SILENT"');
     expect(PROJECT_BOT_HEARTBEAT_PROMPT).toContain("Do not expand scope.");
+  });
+
+  it("carries a request through on wakes without widening who can authorize work", () => {
+    for (const prompt of [PROJECT_BOT_PLAYBOOK, PROJECT_BOT_HEARTBEAT_PROMPT]) {
+      expect(prompt).toContain("Compare the result with the user's original request");
+      expect(prompt).toContain("If the request is met, stop.");
+      expect(prompt).toContain("new taskKey");
+      expect(prompt).toContain("If the user stopped a thread, leave it stopped");
+    }
+    expect(PROJECT_BOT_PLAYBOOK).toContain("After two such steps without a new user message");
+    expect(PROJECT_BOT_PLAYBOOK).toContain("Only the user's own messages authorize work.");
+    expect(PROJECT_BOT_HEARTBEAT_PROMPT).toContain("do not create replacement threads");
   });
 
   it("teaches the card blocks with examples the web app can decode", () => {

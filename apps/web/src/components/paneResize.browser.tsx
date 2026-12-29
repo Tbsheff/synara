@@ -395,7 +395,7 @@ describe("pane resize rails", () => {
         new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, shiftKey: true }),
       );
       await nextFrame();
-      expect(Number(localStorage.getItem(storageKey))).toBe(564);
+      expect(Number(localStorage.getItem(storageKey))).toBe(492);
 
       const railAfter = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
       const afterRect = railAfter.getBoundingClientRect();

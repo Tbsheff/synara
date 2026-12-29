@@ -303,6 +303,7 @@ type ProviderModelMenuItemsProps = {
   providerInstances?: ReadonlyArray<ProviderModelPickerInstance>;
   selectedProviderInstanceId?: ProviderInstanceId;
   showProviderInstanceChoices?: boolean;
+  subPopupClassName?: string;
   disabled?: boolean;
   onProviderModelChange: (
     provider: ProviderKind,
@@ -816,7 +817,10 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
                 </MenuSubTrigger>
                 <ComposerPickerMenuSubPopup
                   fixedWidth
-                  className={COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME}
+                  className={cn(
+                    COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME,
+                    props.subPopupClassName,
+                  )}
                 >
                   {renderModelRadioGroup(option.value, account.instanceId)}
                 </ComposerPickerMenuSubPopup>
@@ -859,7 +863,10 @@ export const ProviderModelMenuItems = function ProviderModelMenuItems(
             </MenuSubTrigger>
             <ComposerPickerMenuSubPopup
               fixedWidth
-              className={COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME}
+              className={cn(
+                COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME,
+                props.subPopupClassName,
+              )}
             >
               {renderProviderInstanceRadioGroup(option.value)}
               {renderModelRadioGroup(option.value)}

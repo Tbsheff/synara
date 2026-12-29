@@ -1,40 +1,37 @@
-import { ProjectId } from "@synara/contracts";
+import { MessageId, ProjectId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  COORDINATOR_SUGGESTION_CHIPS,
+  coordinatorGreetingMessageId,
   isFirstHub,
-  shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./coordinatorSuggestions.logic";
 
-describe("shouldShowCoordinatorSuggestions", () => {
-  it("shows chips only on a coordinator thread with one assistant message and no user messages", () => {
+describe("coordinatorGreetingMessageId", () => {
+  const id = MessageId.makeUnsafe("welcome");
+  const find = (overrides: Partial<Parameters<typeof coordinatorGreetingMessageId>[0]>) =>
+    coordinatorGreetingMessageId({
+      hasOlderMessages: false,
+      messages: [{ id, role: "assistant" }],
+      ...overrides,
+    });
+
+  it("finds the seeded greeting and keeps it after the user writes", () => {
+    expect(find({})).toBe(id);
     expect(
-      shouldShowCoordinatorSuggestions({
-        isCoordinatorThread: true,
-        messages: [{ role: "assistant" }],
+      find({
+        messages: [
+          { id, role: "assistant" },
+          { id: MessageId.makeUnsafe("ask"), role: "user" },
+        ],
       }),
-    ).toBe(true);
-    expect(
-      shouldShowCoordinatorSuggestions({
-        isCoordinatorThread: false,
-        messages: [{ role: "assistant" }],
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowCoordinatorSuggestions({
-        isCoordinatorThread: true,
-        messages: [{ role: "assistant" }, { role: "user" }],
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowCoordinatorSuggestions({
-        isCoordinatorThread: true,
-        messages: [{ role: "assistant" }, { role: "assistant" }],
-      }),
-    ).toBe(false);
-    expect(COORDINATOR_SUGGESTION_CHIPS).toHaveLength(3);
+    ).toBe(id);
+  });
+
+  it("does not take a user message or a partly loaded history for the greeting", () => {
+    expect(find({ messages: [] })).toBeNull();
+    expect(find({ messages: [{ id, role: "user" }] })).toBeNull();
+    expect(find({ hasOlderMessages: true })).toBeNull();
   });
 });
 

@@ -21,13 +21,13 @@ import {
 } from "~/lib/panelResize";
 import { cn } from "~/lib/utils";
 
-import { PANE_SURFACE_CLASS_NAME } from "~/surfaceStyles";
 import {
   clampHubWorkerPaneWidth,
   HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
   HUB_WORKER_PANE_DEFAULT_WIDTH_PX,
   HUB_WORKER_PANE_MIN_WIDTH_PX,
   type HubWorkerFit,
+  resolveHubPaneKeyboardWidth,
 } from "./hubWorkerPane.logic";
 
 const HUB_WORKER_WIDTH_STORAGE_KEY_PREFIX = "hub_worker_pane_width";
@@ -92,12 +92,24 @@ export function HubRightPaneShell({
     return true;
   };
 
+  const resizeByKey = (key: string, shiftKey: boolean) => {
+    const containerWidthPx = paneRef.current?.parentElement?.clientWidth;
+    if (containerWidthPx === undefined) return false;
+    const nextWidth = resolveHubPaneKeyboardWidth({
+      key,
+      shiftKey,
+      widthPx: paneWidth,
+      minWidthPx: HUB_WORKER_PANE_MIN_WIDTH_PX,
+      maxWidthPx: containerWidthPx - HUB_WORKER_ORCHESTRATOR_MIN_WIDTH_PX,
+      halfWidthPx: containerWidthPx / 2,
+    });
+    if (nextWidth === null) return false;
+    applyResizedWidth(nextWidth);
+    return true;
+  };
+
   const handleResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const step = event.shiftKey ? 48 : 24;
-    const delta = event.key === "ArrowLeft" ? step : -step;
-    applyResizedWidth(paneWidth + delta);
+    if (resizeByKey(event.key, event.shiftKey)) event.preventDefault();
   };
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -176,11 +188,10 @@ export function HubRightPaneShell({
         data-hub-worker-fit={fit}
         data-split-pane-focused={isFocused ? "true" : undefined}
         className={cn(
-          "isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-foreground",
+          "isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-hub-bg text-foreground",
           fit === "side-by-side"
             ? cn(
-                "relative flex-none border-l border-[var(--app-surface-divider)]",
-                PANE_SURFACE_CLASS_NAME,
+                "relative flex-none border-l border-hub-line",
                 PANE_REVEAL_MOTION_CLASS,
                 PANE_REVEAL_FROM_RIGHT_CLASS,
               )
@@ -207,9 +218,10 @@ export function HubRightPaneShell({
             aria-label={t("workspace:resizeSidebar")}
             aria-valuemin={HUB_WORKER_PANE_MIN_WIDTH_PX}
             aria-valuenow={Math.round(paneWidth)}
-            className="group/resize absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 touch-none cursor-col-resize bg-transparent after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:bg-transparent after:transition-[background-color] after:duration-150 hover:after:bg-foreground/20 focus-visible:outline-hidden focus-visible:after:bg-ring/50"
+            className="absolute inset-y-0 left-0 z-20 w-2 touch-none cursor-col-resize after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-px after:bg-hub-accent after:opacity-0 after:transition-opacity after:duration-60 hover:after:opacity-100 hover:after:delay-60 focus-visible:outline-hidden focus-visible:after:w-[3px] focus-visible:after:opacity-100 motion-reduce:after:transition-none [[data-resizing=true]_&]:after:w-[3px] [[data-resizing=true]_&]:after:opacity-100"
             onPointerDown={startResize}
             onKeyDown={handleResizeKeyDown}
+            onDoubleClick={() => resizeByKey("Enter", false)}
           />
         ) : null}
         {children}

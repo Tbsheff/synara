@@ -135,6 +135,7 @@ export interface RuntimeUsageControlsProps {
   activeContextWindowLabel?: string | null | undefined;
   pendingContextWindowLabel?: string | null | undefined;
   className?: string | undefined;
+  popupClassName?: string | undefined;
   // Needed outside the composer footer, which provides the @container the responsive sr-only fallback depends on.
   hideLabel?: boolean | undefined;
 }
@@ -147,6 +148,7 @@ export function RuntimeUsageControls({
   activeRuntimeMode,
   onRuntimeModeChange,
   className,
+  popupClassName,
   hideLabel: hideLabelProp,
 }: RuntimeUsageControlsProps) {
   const { t } = useTranslation();
@@ -212,7 +214,7 @@ export function RuntimeUsageControls({
           <ComposerPickerMenuPopup
             align="start"
             side="top"
-            className="runtime-mode-menu w-[26rem] min-w-[26rem]"
+            className={cn("runtime-mode-menu w-[26rem] min-w-[26rem]", popupClassName)}
           >
             <MenuRadioGroup
               className="flex flex-col gap-1"

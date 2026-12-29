@@ -18,6 +18,11 @@ import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { ComposerStopButton } from "./ComposerStopButton";
 import { ComposerVoiceButton } from "./ComposerVoiceButton";
+import { HubComposerSendTooltip } from "../hub/HubComposerSendTooltip";
+import {
+  HUB_COMPOSER_ACTION_CLASS_NAME,
+  HUB_COMPOSER_STOP_CLASS_NAME,
+} from "../hub/hubComposerStyles";
 import { ComposerVoiceRecorderBar } from "./ComposerVoiceRecorderBar";
 import {
   COMPOSER_ACTION_CIRCLE_CLASS_NAME,
@@ -25,6 +30,7 @@ import {
 } from "./composerPickerStyles";
 interface ChatComposerFooterProps {
   layout?: "row" | "block";
+  appearance?: "default" | "hub";
   isComposerFooterCompact: boolean;
   leadingControls: ReactNode;
   composerPickerControls: ReactNode;
@@ -99,6 +105,7 @@ function SendButtonSpinner() {
 
 export const ChatComposerFooter = memo(function ChatComposerFooter({
   layout: layoutProp,
+  appearance,
   isComposerFooterCompact,
   leadingControls,
   composerPickerControls,
@@ -113,6 +120,11 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
   const { t } = useTranslation();
 
   const row = (layoutProp ?? "block") === "row";
+  const hub = appearance === "hub";
+  const actionClassName = hub ? HUB_COMPOSER_ACTION_CLASS_NAME : COMPOSER_ACTION_CIRCLE_CLASS_NAME;
+  const sendClassName = hub
+    ? cn(HUB_COMPOSER_ACTION_CLASS_NAME, "hub-composer-send")
+    : COMPOSER_ACTION_CIRCLE_CLASS_NAME;
   const voiceActive = voice.recording || voice.transcribing;
   const showStop =
     (submission.phase === "running" ||
@@ -192,7 +204,7 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
                 variant="ghost"
                 className={cn(
                   "shrink-0 whitespace-nowrap text-ui-sm sm:text-ui-sm font-normal",
-                  row ? COMPOSER_ACTION_CIRCLE_CLASS_NAME : "px-2 sm:px-3",
+                  row ? actionClassName : "px-2 sm:px-3",
                 )}
                 size="sm"
                 type="button"
@@ -229,6 +241,7 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
         {voice.enabled && (voice.recording || voice.transcribing) ? (
           <ComposerVoiceRecorderBar
             disabled={submission.connecting || submission.busy || submission.expired}
+            className={hub ? "hub-composer-recorder" : undefined}
             isRecording={voice.recording}
             isWaitingForAudio={voice.waitingForAudio}
             isTranscribing={voice.transcribing}
@@ -241,12 +254,12 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
           />
         ) : null}
         {pendingInput?.progress ? (
-          row ? (
+          row || hub ? (
             <Button
               type="submit"
               variant="prominent"
               size="icon-xs"
-              className={COMPOSER_ACTION_CIRCLE_CLASS_NAME}
+              className={sendClassName}
               disabled={
                 pendingInput.responding ||
                 (pendingInput.progress.isLastQuestion
@@ -266,7 +279,7 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
               ) : pendingInput.progress.isLastQuestion ? (
                 <ComposerSendArrowIcon
                   aria-hidden="true"
-                  className="size-5 shrink-0 translate-y-px"
+                  className={hub ? "size-[18px]! shrink-0" : "size-5 shrink-0 translate-y-px"}
                 />
               ) : (
                 <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0" />
@@ -298,7 +311,7 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
             !voice.transcribing &&
             !submission.hasPendingUserInputs ? (
               <ComposerVoiceButton
-                appearance="circle"
+                appearance={hub ? "hub" : "circle"}
                 disabled={submission.connecting || submission.busy || submission.expired}
                 isRecording={false}
                 isStarting={voice.starting}
@@ -309,6 +322,9 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
             ) : null}
             {!voice.recording && !voice.transcribing ? (
               <ComposerStopButton
+                className={
+                  hub ? cn(HUB_COMPOSER_ACTION_CLASS_NAME, HUB_COMPOSER_STOP_CLASS_NAME) : undefined
+                }
                 onClick={submission.onInterrupt}
                 aria-label={
                   submission.usageLimitStopAvailable
@@ -421,7 +437,7 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
             <>
               {voice.enabled ? (
                 <ComposerVoiceButton
-                  appearance="circle"
+                  appearance={hub ? "hub" : "circle"}
                   disabled={submission.connecting || submission.busy || submission.expired}
                   isRecording={voice.recording}
                   isStarting={voice.starting}
@@ -430,55 +446,57 @@ export const ChatComposerFooter = memo(function ChatComposerFooter({
                   onClick={voice.onToggle}
                 />
               ) : null}
-              <Button
-                type={showResume ? "button" : "submit"}
-                variant="prominent"
-                size="icon-xs"
-                className={COMPOSER_ACTION_CIRCLE_CLASS_NAME}
-                disabled={
-                  submission.busy ||
-                  submission.connecting ||
-                  submission.expired ||
-                  submission.hasPendingCacheReview ||
-                  voice.transcribing ||
-                  submission.preparingImages ||
-                  (!submission.hasContent && !showResume)
-                }
-                {...(showResume ? { onClick: onResumeClick } : {})}
-                aria-label={
-                  submission.connecting
-                    ? t("chat:composer_connecting")
-                    : voice.transcribing
-                      ? t("chat:composer_transcribingVoice")
-                      : submission.preparingImages
-                        ? t("chat:optimizingImage")
-                        : submission.preparingWorktree
-                          ? t("workspace:composer_preparingWorktree")
-                          : submission.busy
-                            ? t("chat:sending")
-                            : showResume
-                              ? t("chat:composer_resumeTask")
-                              : t("chat:composer_sendMessage")
-                }
-                title={
-                  submission.hasPendingCacheReview
-                    ? t("chat:chooseHowToResumeTheHeldMessageAbove")
-                    : showResume
-                      ? t("chat:composer_resumeTask")
-                      : undefined
-                }
-              >
-                {submission.connecting || submission.busy || submission.preparingImages ? (
-                  <SendButtonSpinner />
-                ) : showResume ? (
-                  <PlayIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                ) : (
-                  <ComposerSendArrowIcon
-                    aria-hidden="true"
-                    className="size-5 shrink-0 translate-y-px"
-                  />
-                )}
-              </Button>
+              <HubComposerSendTooltip enabled={hub && !showResume}>
+                <Button
+                  type={showResume ? "button" : "submit"}
+                  variant="prominent"
+                  size="icon-xs"
+                  className={sendClassName}
+                  disabled={
+                    submission.busy ||
+                    submission.connecting ||
+                    submission.expired ||
+                    submission.hasPendingCacheReview ||
+                    voice.transcribing ||
+                    submission.preparingImages ||
+                    (!submission.hasContent && !showResume)
+                  }
+                  {...(showResume ? { onClick: onResumeClick } : {})}
+                  aria-label={
+                    submission.connecting
+                      ? t("chat:composer_connecting")
+                      : voice.transcribing
+                        ? t("chat:composer_transcribingVoice")
+                        : submission.preparingImages
+                          ? t("chat:optimizingImage")
+                          : submission.preparingWorktree
+                            ? t("workspace:composer_preparingWorktree")
+                            : submission.busy
+                              ? t("chat:sending")
+                              : showResume
+                                ? t("chat:composer_resumeTask")
+                                : t("chat:composer_sendMessage")
+                  }
+                  title={
+                    submission.hasPendingCacheReview
+                      ? t("chat:chooseHowToResumeTheHeldMessageAbove")
+                      : showResume
+                        ? t("chat:composer_resumeTask")
+                        : undefined
+                  }
+                >
+                  {submission.connecting || submission.busy || submission.preparingImages ? (
+                    <SendButtonSpinner />
+                  ) : showResume ? (
+                    <PlayIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  ) : (
+                    <ComposerSendArrowIcon
+                      aria-hidden="true"
+                      className={hub ? "size-[18px]! shrink-0" : "size-5 shrink-0 translate-y-px"}
+                    />
+                  )}
+                </Button>
+              </HubComposerSendTooltip>
             </>
           )
         ) : null}

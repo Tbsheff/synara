@@ -72,6 +72,27 @@ export function selectRecentHubArtifacts(entries: readonly LibraryEntry[]): read
     }));
 }
 
+export function groupHubArtifactsByThreadId(
+  artifacts: readonly HubArtifact[],
+): ReadonlyMap<string, readonly HubArtifact[]> {
+  const byThreadId = new Map<string, HubArtifact[]>();
+  for (const artifact of artifacts) {
+    const [, folder, ...rest] = artifact.relativePath.split("/");
+    if (!folder || rest.length === 0) continue;
+    const threadId = decodeArtifactFolder(folder);
+    byThreadId.set(threadId, [...(byThreadId.get(threadId) ?? []), artifact]);
+  }
+  return byThreadId;
+}
+
+function decodeArtifactFolder(folder: string): string {
+  try {
+    return decodeURIComponent(folder);
+  } catch {
+    return folder;
+  }
+}
+
 export async function loadRecentHubArtifacts(
   listPage: (cursor: number | undefined) => Promise<HubArtifactPage>,
 ): Promise<{ readonly root: string; readonly artifacts: readonly HubArtifact[] }> {

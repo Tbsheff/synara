@@ -62,11 +62,13 @@ import { closeOpenThreadTab, createOpenThreadTabCloseQueue } from "../../openThr
 import { useOpenThreadTabsStore } from "../../openThreadTabsStore";
 import { StatusDot } from "~/components/ui/status-chip";
 import { cn } from "~/lib/utils";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { useOpenFavoriteEditorShortcut } from "~/hooks/useOpenFavoriteEditorShortcut";
 import type { RepoDiffTotals } from "~/hooks/useRepoDiffTotals";
 import { ProviderIcon } from "../ProviderIcon";
 import { ProviderUsageMenuControl } from "../ProviderUsageMenuControl";
 import { EnvironmentToggle, type EnvironmentToggleState } from "./environment/EnvironmentToggle";
+import { HubHeader, HubHeaderPanelToggle, type HubHeaderHub } from "../hub/HubHeader";
 import { HubHeaderActions } from "./HubHeaderActions";
 import { SurfacePanelToggle, type SurfacePanelToggleState } from "./chatHeaderControls";
 import type { ThreadHandoffTarget } from "~/lib/threadHandoff";
@@ -183,6 +185,7 @@ interface ChatHeaderProps {
   environment?: EnvironmentToggleState | null;
   projectPanel?: SurfacePanelToggleState | null;
   libraryPanel?: SurfacePanelToggleState | null;
+  hub?: HubHeaderHub | null;
   editorChatControls?: {
     projectId: ProjectId;
     activeSurface: "chat" | "terminal";
@@ -533,6 +536,7 @@ export const ChatHeader = React.memo(function ChatHeader({
   environment: environmentProp,
   projectPanel = null,
   libraryPanel = null,
+  hub = null,
   editorChatControls: editorChatControlsProp,
   onRunProjectScript,
   onAddProjectScript,
@@ -683,7 +687,7 @@ export const ChatHeader = React.memo(function ChatHeader({
     !collapseActions &&
     Boolean(environment && projectPanel && libraryPanel && onToggleRightDock && showDiffToggle);
   // Everything on the right but the side panel, the pane's own controls and close.
-  const secondaryActions = (
+  const threadActions = (
     <>
       {!minimalChrome && !hideHandoffControls && !environment ? (
         <ProviderUsageMenuControl provider={activeProvider} />
@@ -764,6 +768,11 @@ export const ChatHeader = React.memo(function ChatHeader({
           visibleWhen="pull-available"
         />
       ) : null}
+    </>
+  );
+  const secondaryActions = (
+    <>
+      {threadActions}
 
       {/* Environment: one button consolidating Open-in-editor and most git actions into
             the Environment panel. Pull still appears in this action cluster when the
@@ -835,6 +844,33 @@ export const ChatHeader = React.memo(function ChatHeader({
       environment !== null ||
       paneChrome?.overflowAction !== undefined ||
       Boolean(activeProjectName));
+  if (hub) {
+    return (
+      <HubHeader
+        key={hub.id}
+        hub={hub}
+        threadTabs={threadTabs}
+        panels={{ environment, project: projectPanel, library: libraryPanel }}
+        actions={threadActions}
+        panelToggle={
+          onToggleRightDock && showDiffToggle ? (
+            rightDockOpen ? null : (
+              <HubHeaderPanelToggle
+                attention={projectPanel}
+                shortcut={shortcutLabelForCommand(keybindings, "rightDock.toggle")}
+                onToggle={onToggleRightDock}
+              />
+            )
+          ) : (
+            rightPanelToggleControl
+          )
+        }
+        hideSidebarControls={hideSidebarControls}
+        paneChrome={paneChrome}
+        onClosePane={isSplitPane ? onCloseThreadPane : undefined}
+      />
+    );
+  }
   return (
     <div ref={headerRef} className={cn("flex min-w-0 flex-1 items-center gap-2", className)}>
       <div

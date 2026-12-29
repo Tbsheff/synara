@@ -2,15 +2,12 @@ import type { ProjectId } from "@synara/contracts";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import {
-  SettingsCard,
-  SettingsRow,
-  SettingsSectionShell,
-} from "~/components/settings/SettingsPanelPrimitives";
 import { Switch } from "~/components/ui/switch";
 import { useTranslation } from "~/i18n";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
+
+import { HubSettingsRow } from "./HubSettingsRow";
 
 export function HubMessagingSetting({
   projectCwd,
@@ -59,22 +56,26 @@ function HubMessagingSwitch({
       ? t("workspace:hubMessaging_saveError")
       : null;
   return (
-    <SettingsSectionShell title="workspace:hubMessaging_section">
-      <SettingsCard>
-        <SettingsRow
-          title="workspace:hubMessaging_title"
-          description="workspace:hubMessaging_description"
-          status={status ? <span role="alert">{status}</span> : undefined}
-          control={
-            <Switch
-              aria-label={t("workspace:hubMessaging_title")}
-              checked={isShownOn}
-              disabled={!settings.isSuccess || save.isPending}
-              onCheckedChange={(checked) => save.mutate(Boolean(checked))}
-            />
-          }
-        />
-      </SettingsCard>
-    </SettingsSectionShell>
+    <HubSettingsRow
+      label={t("workspace:hubMessaging_title")}
+      description={
+        <>
+          {t("workspace:hubMessaging_description")}
+          {status ? (
+            <span role="alert" className="block text-hub-danger">
+              {status}
+            </span>
+          ) : null}
+        </>
+      }
+    >
+      <Switch
+        className="hub-switch"
+        aria-label={t("workspace:hubMessaging_title")}
+        checked={isShownOn}
+        disabled={!settings.isSuccess || save.isPending}
+        onCheckedChange={(checked) => save.mutate(Boolean(checked))}
+      />
+    </HubSettingsRow>
   );
 }
