@@ -27,7 +27,6 @@ import {
   type WorkspaceThreadEntry,
 } from "../lib/hosts/workspaceSidebar";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useStableCallback } from "../hooks/useStableCallback";
 import { executionKey } from "../lib/hosts/executionContext";
 import * as Schema from "effect/Schema";
 import { CATALOG_OPEN_EVENT } from "~/lib/projectCatalog/navigation";
@@ -264,6 +263,7 @@ import { gitBranchesQueryOptions } from "../lib/gitReactQuery";
 import { resolveComposerSlashRootBranch } from "../composerSlashCommands";
 import { dispatchThreadRename } from "../lib/threadRename";
 import { quotePosixShellArgument } from "../lib/shellQuote";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useStableValue } from "~/hooks/useStableValue";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import {
@@ -2045,9 +2045,10 @@ const SidebarInner = memo(function SidebarInner({
   const chatsSectionVisible = appSettings.showChatsSection;
   const groupsSectionVisible = GROUPS_ON && appSettings.showGroupsSection;
   const mateProjectIds = useMateProjectIds();
-  const { handleNewThread } = useHandleNewThread();
-  const { handleNewChat } = useHandleNewChat();
-  const { handleNewGroupChat } = useHandleNewGroupChat();
+  // All closures here share one context per render: handlers that capture each other but change on different renders would keep every past render alive.
+  const handleNewThread = useStableCallback(useHandleNewThread().handleNewThread);
+  const handleNewChat = useStableCallback(useHandleNewChat().handleNewChat);
+  const handleNewGroupChat = useStableCallback(useHandleNewGroupChat().handleNewGroupChat);
   const { continueThreadHandoff, createThreadHandoff } = useThreadHandoff();
   const routeThreadId = useParams({
     strict: false,
@@ -2534,7 +2535,7 @@ const SidebarInner = memo(function SidebarInner({
     },
     [clearDismissedThreadStatus, markThreadUnread],
   );
-  const canSnoozeThread = useCallback(
+  const canSnoozeThread = useStableCallback(
     (
       thread: Pick<
         SidebarThreadSummary,
@@ -2554,7 +2555,6 @@ const SidebarInner = memo(function SidebarInner({
         coordinatorThreadIds,
         membersLoaded,
       }),
-    [groupProjectIdSet, summariesByProjectId, coordinatorThreadIds, membersLoaded],
   );
   const resolveThreadStatusForSidebar = useThreadStatusResolver(
     activeDismissedThreadStatusKeyByThreadId,
@@ -2604,32 +2604,21 @@ const SidebarInner = memo(function SidebarInner({
     return () => window.clearTimeout(timeout);
   }, [optimisticActiveThreadId, routeThreadId]);
 
-  const clearThreadNotification = useCallback(
-    (threadId: ThreadId) => {
-      const thread = sidebarThreadSummaryById[threadId];
-      if (!thread) {
-        return;
-      }
-      const threadStatus = resolveThreadStatusForSidebar(thread);
+  const clearThreadNotification = useStableCallback(
+    (thread: SidebarThreadSummary, threadStatus: ThreadStatusPill | null) => {
       if (!threadStatus?.dismissible) {
         return;
       }
       if (threadStatus.label === "Completed") {
-        markThreadVisited(threadId, thread.latestTurn?.completedAt ?? undefined);
+        markThreadVisited(thread.id, thread.latestTurn?.completedAt ?? undefined);
         return;
       }
       if (threadStatus.label === "Reminder") {
-        markThreadVisited(threadId, thread.snoozeReminderAt ?? undefined);
+        markThreadVisited(thread.id, thread.snoozeReminderAt ?? undefined);
         return;
       }
-      dismissThreadStatus(threadId, threadStatus.dismissalKey);
+      dismissThreadStatus(thread.id, threadStatus.dismissalKey);
     },
-    [
-      dismissThreadStatus,
-      markThreadVisited,
-      resolveThreadStatusForSidebar,
-      sidebarThreadSummaryById,
-    ],
   );
   const routeTerminalState = routeThreadId
     ? selectThreadTerminalState(terminalStateByThreadId, routeThreadId)
@@ -3037,32 +3026,23 @@ const SidebarInner = memo(function SidebarInner({
     }, 0);
     return () => window.clearTimeout(settle);
   }, [optimisticPinnedStateByProjectId, projects]);
-  const focusMostRecentThreadForProject = useCallback(
-    (projectId: ProjectId) => {
-      const latestThread = sortThreadsForSidebar(
-        displaySidebarThreads.filter(
-          (thread) =>
-            thread.projectId === projectId &&
-            isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
-        ),
-        appSettings.sidebarThreadSortOrder,
-        { attentionFirst: appSettings.sidebarThreadAttentionFirst },
-      )[0];
-      if (!latestThread) return;
-
-      void navigate({
-        to: "/$threadId",
-        params: { threadId: latestThread.id },
-      });
-    },
-    [
-      appSettings.sidebarThreadAttentionFirst,
+  const focusMostRecentThreadForProject = useStableCallback((projectId: ProjectId) => {
+    const latestThread = sortThreadsForSidebar(
+      displaySidebarThreads.filter(
+        (thread) =>
+          thread.projectId === projectId &&
+          isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+      ),
       appSettings.sidebarThreadSortOrder,
-      displaySidebarThreads,
-      hideAutomationRunThreads,
-      navigate,
-    ],
-  );
+      { attentionFirst: appSettings.sidebarThreadAttentionFirst },
+    )[0];
+    if (!latestThread) return;
+
+    void navigate({
+      to: "/$threadId",
+      params: { threadId: latestThread.id },
+    });
+  });
 
   const openOrCreateProjectThreadFromSnapshot = useCallback(
     async (projectId: ProjectId, snapshot: OrchestrationShellSnapshot): Promise<boolean> => {
@@ -3225,23 +3205,20 @@ const SidebarInner = memo(function SidebarInner({
     ],
   );
 
-  const handleOpenProjectFromSearch = useCallback(
-    (projectId: string) => {
-      const typedProjectId = ProjectId.makeUnsafe(projectId);
-      const hasProjectThread = sidebarThreads.some(
-        (thread) =>
-          thread.projectId === typedProjectId &&
-          isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
-      );
-      if (hasProjectThread) {
-        focusMostRecentThreadForProject(typedProjectId);
-        return;
-      }
+  const handleOpenProjectFromSearch = useStableCallback((projectId: string) => {
+    const typedProjectId = ProjectId.makeUnsafe(projectId);
+    const hasProjectThread = sidebarThreads.some(
+      (thread) =>
+        thread.projectId === typedProjectId &&
+        isSidebarThreadVisible(thread, { hideAutomationRunThreads }),
+    );
+    if (hasProjectThread) {
+      focusMostRecentThreadForProject(typedProjectId);
+      return;
+    }
 
-      void handleNewThread(typedProjectId);
-    },
-    [focusMostRecentThreadForProject, handleNewThread, hideAutomationRunThreads, sidebarThreads],
-  );
+    void handleNewThread(typedProjectId);
+  });
 
   useEffect(() => {
     if (!threadsHydrated) return;
@@ -3263,7 +3240,7 @@ const SidebarInner = memo(function SidebarInner({
     };
   }, [threadsHydrated, projects, handleOpenProjectFromSearch]);
 
-  const resolveBackTargetForThreads = useCallback(
+  const resolveBackTargetForThreads = useStableCallback(
     (threads: readonly SidebarThreadSummary[], extraAvailableThreadIds?: ReadonlySet<string>) => {
       const latestThread =
         sortThreadsForSidebar(threads, appSettings.sidebarThreadSortOrder, {
@@ -3284,12 +3261,6 @@ const SidebarInner = memo(function SidebarInner({
         latestThreadId: latestThread?.id ?? null,
       });
     },
-    [
-      appSettings.sidebarThreadAttentionFirst,
-      appSettings.sidebarThreadSortOrder,
-      lastThreadRoute,
-      splitViewsById,
-    ],
   );
 
   const groupDraftThreadIds = useMemo(() => {
@@ -3315,14 +3286,12 @@ const SidebarInner = memo(function SidebarInner({
     () => groupSidebarThreads.filter((thread) => (thread.archivedAt ?? null) === null),
     [groupSidebarThreads],
   );
-  const resolveBackToGroupsTarget = useCallback(
-    () => resolveBackTargetForThreads(activeGroupSidebarThreads, groupDraftThreadIds),
-    [activeGroupSidebarThreads, resolveBackTargetForThreads, groupDraftThreadIds],
+  const resolveBackToGroupsTarget = useStableCallback(() =>
+    resolveBackTargetForThreads(activeGroupSidebarThreads, groupDraftThreadIds),
   );
 
-  const resolveBackToThreadsTarget = useCallback(
-    () => resolveBackTargetForThreads(visibleNonGroupSidebarThreads, nonGroupDraftThreadIds),
-    [nonGroupDraftThreadIds, resolveBackTargetForThreads, visibleNonGroupSidebarThreads],
+  const resolveBackToThreadsTarget = useStableCallback(() =>
+    resolveBackTargetForThreads(visibleNonGroupSidebarThreads, nonGroupDraftThreadIds),
   );
 
   const navigateToBackTarget = useCallback(
@@ -3573,7 +3542,7 @@ const SidebarInner = memo(function SidebarInner({
     ],
   );
 
-  const prefetchModelsForPrimaryNewThread = useCallback(() => {
+  const prefetchModelsForPrimaryNewThread = useStableCallback(() => {
     if (!primaryNewThreadTarget) {
       return;
     }
@@ -3581,7 +3550,7 @@ const SidebarInner = memo(function SidebarInner({
     prefetchModelsForProjectNewThread(primaryNewThreadTarget.projectId, {
       passive: true,
     });
-  }, [prefetchModelsForProjectNewThread, primaryNewThreadTarget]);
+  });
 
   useEffect(() => {
     if (!primaryNewThreadTarget) {
@@ -3592,7 +3561,7 @@ const SidebarInner = memo(function SidebarInner({
     });
   }, [prefetchModelsForProjectNewThread, primaryNewThreadTarget]);
 
-  const handlePrimaryNewThread = useCallback(() => {
+  const handlePrimaryNewThread = useStableCallback(() => {
     if (pathname === "/remote") {
       const environmentId = new URLSearchParams(activeWorkspaceSearch).get("environment");
       const session = workspaceSessions.find(
@@ -3636,15 +3605,7 @@ const SidebarInner = memo(function SidebarInner({
     }
 
     handleStartAddProject();
-  }, [
-    pathname,
-    activeWorkspaceSearch,
-    workspaceSessions,
-    handleNewThread,
-    handleStartAddProject,
-    prefetchModelsForProjectNewThread,
-    primaryNewThreadTarget,
-  ]);
+  });
 
   const handleImportThread = useCallback(
     async (target: ThreadImportTarget, externalId: string) => {
@@ -3845,29 +3806,21 @@ const SidebarInner = memo(function SidebarInner({
   }, []);
   useEffect(() => cancelHoverPrewarm, [cancelHoverPrewarm]);
 
-  const scheduleThreadHoverPrewarm = useCallback(
-    (threadId: ThreadId) => {
-      cancelHoverPrewarm();
-      if (threadId === activeSidebarThreadId) {
-        return;
-      }
-      if (hasThreadDetailResumeCursor(threadId)) {
-        prewarmThreadDetailForIntent(threadId);
-        return;
-      }
-      // Dwell guard so rapid mouse sweeps fire no requests while a brief pause before clicking warms the cold thread.
-      hoverPrewarmTimerRef.current = setTimeout(() => {
-        hoverPrewarmTimerRef.current = null;
-        prewarmThreadDetailForActivation(threadId);
-      }, 120);
-    },
-    [
-      activeSidebarThreadId,
-      cancelHoverPrewarm,
-      prewarmThreadDetailForActivation,
-      prewarmThreadDetailForIntent,
-    ],
-  );
+  const scheduleThreadHoverPrewarm = useStableCallback((threadId: ThreadId) => {
+    cancelHoverPrewarm();
+    if (threadId === activeSidebarThreadId) {
+      return;
+    }
+    if (hasThreadDetailResumeCursor(threadId)) {
+      prewarmThreadDetailForIntent(threadId);
+      return;
+    }
+    // Dwell guard so rapid mouse sweeps fire no requests while a brief pause before clicking warms the cold thread.
+    hoverPrewarmTimerRef.current = setTimeout(() => {
+      hoverPrewarmTimerRef.current = null;
+      prewarmThreadDetailForActivation(threadId);
+    }, 120);
+  });
 
   const primeThreadActivation = useCallback(
     (event: ReactPointerEvent<HTMLElement>, threadId: ThreadId) => {
@@ -4327,7 +4280,7 @@ const SidebarInner = memo(function SidebarInner({
         return;
       }
       if (clicked === "clear-notification") {
-        clearThreadNotification(threadId);
+        if (threadSummary) clearThreadNotification(threadSummary, threadStatus);
         return;
       }
       if (clicked === "snooze-cancel") {
@@ -5876,24 +5829,21 @@ const SidebarInner = memo(function SidebarInner({
     resolveThreadStatusForSidebar,
     statusThreadsByProjectId,
   ]);
-  const handleCreateGroupChat = useCallback(
-    async (groupProjectId?: ProjectId) => {
-      const targetProjectId =
-        groupProjectId ??
-        resolveGroupChatTargetProjectId({
-          activeProject: activeRouteProject,
-          groupProjects,
-        });
-      if (!targetProjectId) {
-        void navigate({ to: "/hubs" });
-        return;
-      }
-      await handleNewGroupChat(targetProjectId, { fresh: true });
-    },
-    [activeRouteProject, groupProjects, handleNewGroupChat, navigate],
-  );
+  const handleCreateGroupChat = useStableCallback(async (groupProjectId?: ProjectId) => {
+    const targetProjectId =
+      groupProjectId ??
+      resolveGroupChatTargetProjectId({
+        activeProject: activeRouteProject,
+        groupProjects,
+      });
+    if (!targetProjectId) {
+      void navigate({ to: "/hubs" });
+      return;
+    }
+    await handleNewGroupChat(targetProjectId, { fresh: true });
+  });
 
-  const handleCreatePaletteChat = useCallback(async () => {
+  const handleCreatePaletteChat = useStableCallback(async () => {
     try {
       if (
         await dispatchSelectedWorkspaceChatCreation(
@@ -5911,7 +5861,7 @@ const SidebarInner = memo(function SidebarInner({
         description: error instanceof Error ? error.message : "Try again.",
       });
     }
-  }, [pathname, activeWorkspaceSearch, isOnGroups, handleCreateGroupChat, handleCreateHomeChat]);
+  });
 
   const sidebarThreadSortOrder = appSettings.sidebarThreadSortOrder;
   const groupMemberThreadIdsByProjectId = useMemo(() => {
@@ -6389,14 +6339,11 @@ const SidebarInner = memo(function SidebarInner({
     () => [...threadJumpCommandByThreadId.keys()],
     [threadJumpCommandByThreadId],
   );
-  const getCurrentSidebarShortcutContext = useCallback(
-    () => ({
-      terminalFocus: isTerminalFocused(),
-      terminalOpen,
-      terminalWorkspaceOpen,
-    }),
-    [terminalOpen, terminalWorkspaceOpen],
-  );
+  const getCurrentSidebarShortcutContext = useStableCallback(() => ({
+    terminalFocus: isTerminalFocused(),
+    terminalOpen,
+    terminalWorkspaceOpen,
+  }));
   const [threadJumpLabelByThreadId, setThreadJumpLabelByThreadId] =
     useState<ReadonlyMap<string, string>>(EMPTY_THREAD_JUMP_LABELS);
   const threadJumpLabelsRef = useRef<ReadonlyMap<string, string>>(EMPTY_THREAD_JUMP_LABELS);
@@ -8573,7 +8520,7 @@ const SidebarInner = memo(function SidebarInner({
     projectDefault: null,
     newChatDefault,
   });
-  const openNewCoordinator = (coordinatorThreadId: ThreadId) => {
+  const openNewCoordinator = useStableCallback((coordinatorThreadId: ThreadId) => {
     pendingCoordinatorActivationRef.current?.cancel();
     pendingCoordinatorActivationRef.current = {
       pathname,
@@ -8596,7 +8543,7 @@ const SidebarInner = memo(function SidebarInner({
         },
       }),
     };
-  };
+  });
   const projectAgentDialogProject = projectAgentDialogState
     ? (projectById.get(projectAgentDialogState.projectId) ?? null)
     : null;

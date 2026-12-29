@@ -274,7 +274,11 @@ import { SidechatExpiryReactor } from "./orchestration/Services/SidechatExpiryRe
 import { ProjectionStateIncompleteError } from "./persistence/Errors";
 import { makeShellStreamProjector } from "./wsShellStream";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
-import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
+import {
+  isShellRelevantEvent,
+  keepLatestShellEventPerThread,
+  SHELL_REPLAY_FILTER,
+} from "./orchestration/threadShellEvents";
 import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
 import { ProviderDiscoveryService } from "./provider/Services/ProviderDiscoveryService";
 import { discoverSkillsCatalog, synaraSkillsDir } from "./provider/skillsCatalog";
@@ -368,6 +372,9 @@ import {
   shouldRejectUntrustedRequestOrigin,
 } from "./trustedOrigins";
 import { bufferLiveUiStream, type LiveUiStreamDropReport } from "./wsStreamBackpressure";
+import { toWindowedHttpEffectWebsocket } from "./wsStreamWindow";
+import { snapshotEventStream } from "./wsSnapshotEventStream";
+import { terminalEventStream } from "./wsTerminalEventStream";
 import {
   makeCursorSafeSnapshotLiveStream,
   makeResnapshotEscalationTracker,
@@ -620,19 +627,8 @@ const failLiveUiStreamForSnapshotResync = (report: LiveUiStreamDropReport) =>
     }),
   );
 
-function isShellRelevantEvent(event: OrchestrationEvent): boolean {
-  return (
-    event.type === "space.created" ||
-    event.type === "space.meta-updated" ||
-    event.type === "space.order-updated" ||
-    event.type === "space.deleted" ||
-    event.type === "project.created" ||
-    event.type === "project.meta-updated" ||
-    event.type === "project.deleted" ||
-    event.type === "thread.deleted" ||
-    (event.aggregateKind === "thread" && shouldPublishThreadShellForEvent(event))
-  );
-}
+// The journal read is synchronous, so a batched resume that skips past rows it does not send stays bounded.
+const SHELL_RESUME_MAX_GAP = 4_096;
 
 // Just under the client's 60-second request deadline: deleting a large node_modules outlasts Git's default limit.
 const MANUAL_WORKTREE_REMOVAL_TIMEOUT_MS = 55_000;
@@ -2097,6 +2093,21 @@ const makeWsRpcHandlersLayer = () =>
             projectionReadModelQuery,
             input.compact === true,
           );
+          const replayShellEvents = (
+            fromSequenceExclusive: number,
+            throughSequenceInclusive: number,
+          ) =>
+            orchestrationEngine
+              .readEventsThrough(
+                fromSequenceExclusive,
+                throughSequenceInclusive,
+                undefined,
+                SHELL_REPLAY_FILTER,
+              )
+              .pipe(
+                Stream.filter(isShellRelevantEvent),
+                Stream.mapError((cause) => toWsRpcError(cause, "Failed to replay shell events")),
+              );
           return streamAdmission.guard(
             clientId,
             { key: "orchestration.shell" },
@@ -2108,9 +2119,14 @@ const makeWsRpcHandlersLayer = () =>
               resumeFromSequence: input.afterSequence,
               batchReplay: input.batchReplay,
               emitEmptyBatchReplay: input.batchReplay === true,
-              validateReplaySuffix: (cursor, limit) =>
+              resumeReplayFits: (sequenceExclusive, throughSequenceInclusive) =>
+                Effect.succeed(
+                  input.batchReplay === true &&
+                    throughSequenceInclusive - sequenceExclusive <= SHELL_RESUME_MAX_GAP,
+                ),
+              validateReplaySuffix: (cursor) =>
                 eventStore
-                  .hasCompleteShellReplaySuffix(cursor, limit)
+                  .hasCompleteShellReplaySuffix(cursor, SHELL_RESUME_MAX_GAP)
                   .pipe(
                     Effect.mapError((cause) =>
                       toWsRpcError(cause, "Failed to verify shell replay"),
@@ -2130,15 +2146,16 @@ const makeWsRpcHandlersLayer = () =>
                 ),
               snapshotSequence: (snapshot) => snapshot.snapshotSequence,
               getHighWaterSequence: getOrchestrationHighWaterSequence,
-              replay: (fromSequenceExclusive, throughSequenceInclusive) =>
-                orchestrationEngine
-                  .readEventsThrough(fromSequenceExclusive, throughSequenceInclusive)
-                  .pipe(
-                    Stream.filter(isShellRelevantEvent),
-                    Stream.mapError((cause) =>
-                      toWsRpcError(cause, "Failed to replay shell events"),
-                    ),
+              replay: replayShellEvents,
+              coalescedReplay: (fromSequenceExclusive, throughSequenceInclusive) =>
+                replayShellEvents(fromSequenceExclusive, throughSequenceInclusive).pipe(
+                  Stream.mapArray(
+                    (page) =>
+                      keepLatestShellEventPerThread(
+                        page,
+                      ) as unknown as Arr.NonEmptyReadonlyArray<OrchestrationEvent>,
                   ),
+                ),
             }).pipe(
               // Preserve Effect chunk batching so bursts of shell events share one RPC Chunk + Ack.
               Stream.mapArrayEffect((items) =>
@@ -3035,14 +3052,7 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: "terminal.events" },
-            Stream.callback((queue) =>
-              Effect.gen(function* () {
-                const unsubscribe = yield* terminalManager.subscribe((event) => {
-                  Effect.runFork(Queue.offer(queue, event).pipe(Effect.asVoid));
-                });
-                yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-              }),
-            ),
+            terminalEventStream(terminalManager.subscribe),
           ),
 
         [WS_METHODS.serverGetRuntimeStatus]: () =>
@@ -4007,9 +4017,14 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: `projectAgent.events:${input.projectId}` },
-            projectAgentService
-              .streamEvents(input)
-              .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
+            snapshotEventStream(
+              "projectAgent.events",
+              projectAgentService
+                .streamEvents(input)
+                .pipe(
+                  Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed")),
+                ),
+            ),
           ),
         [WS_METHODS.matesList]: () =>
           rpcEffect(
@@ -4118,11 +4133,14 @@ const makeWsRpcHandlersLayer = () =>
             ? streamAdmission.guard(
                 clientId,
                 { key: "mates.events" },
-                mateService
-                  .streamEvents()
-                  .pipe(
-                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
-                  ),
+                snapshotEventStream(
+                  "mates.events",
+                  mateService
+                    .streamEvents()
+                    .pipe(
+                      Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
+                    ),
+                ),
               )
             : Stream.fail(
                 toWsRpcError(
@@ -4161,20 +4179,23 @@ const makeWsRpcHandlersLayer = () =>
           streamAdmission.guard(
             clientId,
             { key: "automation.events" },
-            Stream.merge(
-              Stream.fromEffect(
-                automationService.list({}).pipe(
-                  Effect.map(({ definitions, runs, memories }) => ({
-                    type: "snapshot" as const,
-                    definitions,
-                    runs,
-                    memories,
-                  })),
+            snapshotEventStream(
+              "automation.events",
+              Stream.merge(
+                Stream.fromEffect(
+                  automationService.list({}).pipe(
+                    Effect.map(({ definitions, runs, memories }) => ({
+                      type: "snapshot" as const,
+                      definitions,
+                      runs,
+                      memories,
+                    })),
+                  ),
                 ),
+                automationService.streamEvents,
+              ).pipe(
+                Stream.mapError((cause) => toWsRpcError(cause, "Automation event stream failed")),
               ),
-              automationService.streamEvents,
-            ).pipe(
-              Stream.mapError((cause) => toWsRpcError(cause, "Automation event stream failed")),
             ),
           ),
         ...canvasRpcHandlers,
@@ -4202,8 +4223,11 @@ const makeWsRpcHandlersLayer = () =>
             ? streamAdmission.guard(
                 clientId,
                 { key: "todo.events" },
-                todoService.streamChanges.pipe(
-                  Stream.mapError((cause) => toWsRpcError(cause, "Task event stream failed")),
+                snapshotEventStream(
+                  "todo.events",
+                  todoService.streamChanges.pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Task event stream failed")),
+                  ),
                 ),
               )
             : Stream.fail(tasksUnavailableError()),
@@ -4319,7 +4343,7 @@ const makeRpcWebSocketHttpEffect = Effect.gen(function* () {
     ),
     yield* Effect.scope,
   );
-  return yield* RpcServer.toHttpEffectWebsocket(
+  return yield* toWindowedHttpEffectWebsocket(
     AdmittedWsFeatureRpcGroup.merge(AdmittedWsSwarmRpcGroup)
       .merge(AdmittedWsHubSettingsRpcGroup)
       .merge(AdmittedWsHubMessagingRpcGroup)

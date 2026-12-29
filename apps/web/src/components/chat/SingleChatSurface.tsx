@@ -83,10 +83,9 @@ import {
   ThreadRightDock,
   useThreadRightDock,
 } from "./ThreadRightDock";
+import { ContentCard } from "../ContentCard";
 import {
   CHAT_BACKGROUND_CLASS_NAME,
-  CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-  CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
   CHAT_ROUTE_INSET_SHELL_CLASS_NAME,
 } from "./composerPickerStyles";
 import { routeSingleDockPaneOpenRequest } from "./dockPaneOpenRequest";
@@ -1751,9 +1750,7 @@ export function SingleChatSurface(props: {
   if (props.search.view === "editor") {
     return (
       <WorkspaceFileOpenerContext.Provider value={editorFileOpener}>
-        <div
-          className={cn(CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME, CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME)}
-        >
+        <ContentCard className={CHAT_BACKGROUND_CLASS_NAME}>
           <Suspense fallback={<ChatMountLoader />}>
             <EditorWorkspaceView
               workspaceRoot={workspaceRoot}
@@ -1821,7 +1818,7 @@ export function SingleChatSurface(props: {
               }
             />
           </Suspense>
-        </div>
+        </ContentCard>
       </WorkspaceFileOpenerContext.Provider>
     );
   }
@@ -1977,14 +1974,10 @@ export function SingleChatSurface(props: {
 
   return (
     <WorkspaceFileOpenerContext.Provider value={dockFileOpener}>
-      <div
+      <ContentCard
         ref={surfaceRootRef}
         data-hub-surface={hubCoordinatorContext ? "" : undefined}
-        className={cn(
-          "relative",
-          CHAT_MAIN_VIEWPORT_SHELL_CLASS_NAME,
-          CHAT_MAIN_CONTENT_SURFACE_CLASS_NAME,
-        )}
+        className={cn("relative", CHAT_BACKGROUND_CLASS_NAME)}
       >
         <KeptChatPane slotKey={SINGLE_CHAT_PANE_SCOPE_ID} threadId={props.threadId}>
           <ChatPaneBody
@@ -2101,7 +2094,7 @@ export function SingleChatSurface(props: {
             />
           </Suspense>
         ) : null}
-      </div>
+      </ContentCard>
     </WorkspaceFileOpenerContext.Provider>
   );
 }
